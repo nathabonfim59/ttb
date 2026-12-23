@@ -42,3 +42,19 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 - [x] Workspaces of other machines in the switcher
 - [x] Passwords in the system's keychain
+
+## Found when comparing with tty59's documentation again
+
+- [ ] Git: stash, commit and push in one step, publish a branch, start a repository, solve conflicts, discard everything
+- [ ] Git history: branches as lines, a filter, all branches, and a commit's menu (cherry-pick, revert, reset, branch from here)
+- [ ] Files: `files_show_hidden`; search as you type, with case, whole word and folding by file
+- [ ] Find in the scrollback: match case, regular expressions
+- [ ] Tabs: new worktree tab, offer to remove a worktree with its tab, hibernate, new agent tab, fork beside or below
+- [ ] Workspaces: stop one, open one in another window, its tabs in the switcher
+- [ ] Copy: `copy_join_wrapped`, copy the rows as shown, Ctrl-V at the prompt
+- [ ] Prompt: when a command last ran and whether it failed, ranking by folder, more command descriptions
+- [ ] Search Everywhere: what you use most comes first, other shells (`custom_shells`), sessions of more agents, a menu for a row
+- [ ] SSH: a page for saved hosts with defaults and forwards, import from `~/.ssh/config`, reconnect a pane
+- [ ] GitHub: label filter, more than 50, stacked pull requests, changed files, choice of remote, without `gh`
+- [ ] Files dragged in from the desktop
+- [ ] Settings: `restore_session`, `config.json.corrupt`, `--config-dir`

@@ -228,7 +228,23 @@ pub fn Doc.tones(d: Doc, from: u64, count: u64) -> Vec<Vec<u32>> {
 /// A color for each character: comments, strings, numbers and common keywords, in any language.
 pub fn colored(line: str, kind: str) -> Vec<u32> {
     let out: Vec<u32> = []
-    if kind == "diff" || kind == "log" {
+    if kind == "log" {
+        // The lines of branches by their column, then the commit.
+        let k: u64 = 0
+        let lanes: bool = true
+        for w in line.split(" ") {
+            if k > 0 { out.push(0) }
+            let sha: bool = commit_in(line) == w && w != ""
+            for c in w.chars() {
+                let u: u32 = c
+                if lanes && u != '|' && u != '/' && u != '\\' && u != '_' && u != '*' && u != '-' && u != '.' { lanes = false }
+                out.push(if sha { ttb59.vt.PALETTE + 3 } else if lanes { ttb59.vt.PALETTE + 1 + (out.len() / 2 % 6).to_u32() } else { 0 })
+            }
+            k += 1
+        }
+        return out
+    }
+    if kind == "diff" {
         let c: u32 = if line.starts_with("+++") || line.starts_with("---") || line.starts_with("diff ") || line.starts_with("commit ") { ttb59.vt.PALETTE + 6 } else if line.starts_with("@@") { ttb59.vt.PALETTE + 5 } else if line.starts_with("+") { ttb59.vt.PALETTE + 2 } else if line.starts_with("-") { ttb59.vt.PALETTE + 1 } else { 0 }
         for _ in line.chars() { out.push(c) }
         return out
@@ -327,7 +343,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     if at < u.doc.left { u.doc.left = at }
     if at >= u.doc.left + room { u.doc.left = at - room + 1 }
     for r in 0..h + 1 { for c in x..x + w { rows[r].cells[c] = ttb59.vt.Cell {} } }
-    put(mut rows, 0, x + 1, w - 2, "${u.doc.title}${if u.doc.dirty { " ●" } else { "" }}   ${if edit { "^S save  ^F find  ^Z undo  Alt-Z wrap  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "page" || u.doc.kind == "picture" || u.doc.kind == "diff" { "^O other view  Esc close" } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show commit  Esc close" } else { "Esc close" }}", ACCENT, ttb59.vt.BOLD)
+    put(mut rows, 0, x + 1, w - 2, "${u.doc.title}${if u.doc.dirty { " ●" } else { "" }}   ${if edit { "^S save  ^F find  ^Z undo  Alt-Z wrap  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "page" || u.doc.kind == "picture" || u.doc.kind == "diff" { "^O other view  Esc close" } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }}", ACCENT, ttb59.vt.BOLD)
     u.doc.gutter = gutter
     u.doc.room = room
     u.doc.map.clear()
@@ -515,7 +531,7 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
                 let n: u64 = 0
                 while n < u.doc.col && (line.byte(n) == ' ' || line.byte(n) == 9) { n += 1 }
                 u.doc.insert("\n${line[0..n]}")
-            } else if u.doc.kind == "log" { u.show_commit(mut l)? },
+            } else if u.doc.kind == "log" { u.history_key(mut l, "")? },
             .Tab => if edit {
                 u.doc.keep(false)
                 u.doc.insert(if u.doc.lines.any({ x => x.starts_with("\t") }) { "\t" } else { "    " }) },
@@ -526,7 +542,7 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             .Text(s) => if edit {
                 u.doc.keep(true)
                 u.doc.insert(s)
-            } else if s == "q" { u.doc = Doc {} },
+            } else if s == "q" { u.doc = Doc {} } else if u.doc.kind == "log" { u.history_key(mut l, s)? },
             _ => {},
         }
     }

@@ -159,33 +159,6 @@ fn Ui.file_rows(u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<PanelRow
     }
 }
 
-fn Ui.change_rows(u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } {
-    if u.panel.repo == "" {
-        rows.push(PanelRow { label: "Not in a git repository" })
-        return
-    }
-    let st: ttb59.sys.Done = u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo)
-    if st.code != 0 {
-        rows.push(PanelRow { label: st.err.trim(), color: ttb59.vt.PALETTE + 1 })
-        return
-    }
-    let ahead: ttb59.sys.Done = u.run(mut l, ["git", "rev-list", "--left-right", "--count", "@{upstream}...HEAD"], u.panel.repo)
-    let n: Vec<str> = ahead.out.trim().split("\t")
-    rows.push(PanelRow { label: "$branch${if ahead.code == 0 && n.len() == 2 { "  ↓${n[0]} ↑${n[1]}" } else { "  not published" }}", color: ACCENT })
-    let all: Vec<Change> = changes(st.out)
-    for g in [("merge", "Merge Changes"), ("staged", "Staged Changes"), ("changed", "Changes"), ("new", "Untracked")] {
-        let first: bool = true
-        for c in all {
-            if c.group != g.0 { continue }
-            if first { rows.push(header(g.1)) }
-            first = false
-            let k: u32 = match c.group { "merge" => 1, "staged" => 2, "changed" => 3, _ => 6 }
-            rows.push(PanelRow { label: "${c.mark} ${c.path}", color: ttb59.vt.PALETTE + k, act: g.0.clone(), arg: c.path.clone() })
-        }
-    }
-    if all.is_empty() { rows.push(PanelRow { label: "Nothing changed" }) }
-}
-
 fn Ui.find_in_files(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
     u.panel.rows.clear()
     u.panel.at = 0
@@ -216,89 +189,6 @@ fn Ui.find_in_files(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host 
     u.note = if count >= 2000 { "only the first 2000 matches are shown" } else if count == 1 { "1 match" } else { "$count matches" }
 }
 
-/// Runs git in the repository, shows what it complains about, and reads the panel again.
-fn Ui.git(mut u: Ui, mut l: Link, argv: Vec<str>, done: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if u.panel.repo == "" { u.find_repo(mut l)? }
-    if u.panel.repo == "" {
-        u.note = "not in a git repository"
-        return
-    }
-    let all: Vec<str> = ["git"]
-    for a in argv { all.push(a.clone()) }
-    let r: ttb59.sys.Done = u.run(mut l, all, u.panel.repo)
-    u.note = if r.code == 0 { done.clone() } else { "git: ${r.err.trim().replace("\n", " ")}" }
-    u.side_stale = true
-    u.fill_panel(mut l)?
-}
-
-fn Ui.find_repo(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let r: std.json.Value = l.call("pane.list", "{}")?
-    if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(u.active) { u.panel.cwd = ttb59.server.text(x, "cwd") } } }
-    let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
-    u.panel.repo = if top.code == 0 { top.out.trim() } else { "" }
-}
-
-/// The git actions; false when `name` isn't one.
-fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    match name {
-        "ScmStageAll" => u.git(mut l, ["add", "-A"], "staged everything")?,
-        "ScmUnstageAll" => u.git(mut l, ["reset", "-q"], "unstaged everything")?,
-        "ScmCommit" | "ScmCommitAmend" | "ScmCreateBranch" if arg == "" => u.ask(match name {
-            "ScmCommit" => "Commit message",
-            "ScmCommitAmend" => "New message of the last commit",
-            _ => "Name of the new branch",
-        }, name),
-        "ScmCommit" => u.git(mut l, ["commit", "-m", arg.clone()], "committed")?,
-        "ScmCommitAmend" => u.git(mut l, ["commit", "--amend", "-m", arg.clone()], "replaced the last commit")?,
-        "ScmCreateBranch" => u.git(mut l, ["switch", "-c", arg.clone()], "now on $arg")?,
-        "ScmCheckoutBranch" if arg == "" => {
-            u.find_repo(mut l)?
-            let all: Vec<Hit> = []
-            for b in u.run(mut l, ["git", "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"], u.panel.repo).out.lines() { if b != "" { all.push(Hit { label: b.clone(), act: "ScmCheckoutBranch", arg: b.clone() }) } }
-            u.finder = Finder { open: true, mode: "pick", title: "Switch to branch", all }
-            u.filter_hits()
-        },
-        "ScmCheckoutBranch" => u.git(mut l, ["switch", arg.clone()], "now on $arg")?,
-        // These may ask for a password or take a while, so they run where that can be seen.
-        "ScmPush" | "ScmPull" | "ScmFetch" | "ScmSync" => {
-            u.find_repo(mut l)?
-            let line: str = match name {
-                "ScmPush" => "git push -u origin HEAD",
-                "ScmPull" => "git pull",
-                "ScmFetch" => "git fetch --all --prune",
-                _ => "git pull && git push",
-            }
-            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(u.panel.repo)},\"type\":\"$line\"}")?
-        },
-        "ScmToggleGraph" => {
-            u.find_repo(mut l)?
-            let r: ttb59.sys.Done = u.run(mut l, ["git", "log", "--graph", "--all", "-n", "500", "--date=short", "--format=%h %ad %an: %s%d"], u.panel.repo)
-            if r.code != 0 { u.note = "git: ${r.err.trim()}" } else {
-                u.doc = text_doc("log", "History", "", r.out)
-                u.panel.focus = false
-            }
-        },
-        // The path comes after the answer.
-        "ScmDiscard" => {
-            let f: Vec<str> = arg.split("\t")
-            if f.len() != 3 || std.text.ascii_lower_str(f[0]) != "yes" { u.note = "nothing was discarded" } else if f[1] == "new" { u.git(mut l, ["clean", "-f", "-q", "--", f[2].clone()], "deleted ${f[2]}")? } else { u.git(mut l, ["restore", "--", f[2].clone()], "discarded the changes to ${f[2]}")? }
-        },
-        _ => return false,
-    }
-    true
-}
-
-fn Ui.show_commit(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    for w in u.doc.lines[u.doc.row].split(" ") {
-        let hexy: bool = w.len() >= 7
-        for b in std.bytes.of_str(w) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { hexy = false } }
-        if !hexy { continue }
-        let r: ttb59.sys.Done = u.run(mut l, ["git", "show", "--stat", "--patch", w.clone()], u.panel.repo)
-        if r.code == 0 { u.open_diff(w, r.out) } else { u.note = "git: ${r.err.trim()}" }
-        return
-    }
-}
-
 /// Does what Enter on a row means.
 fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.panel.at >= u.panel.rows.len() { return }
@@ -322,15 +212,19 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
             let at: u64 = arg.find(" ") catch { NotFound { .. } => return }
             u.open_file(mut l, arg[at + 1..arg.len()].clone(), std.num.parse_u64(arg[0..at]) catch { _ => 1 })?
         },
-        "new" | "merge" => u.open_file(mut l, "${u.panel.repo}/$arg", 1)?,
-        "staged" | "changed" => {
-            let argv: Vec<str> = ["git", "diff"]
-            if act == "staged" { argv.push("--cached") }
-            argv.push("--")
-            argv.push(arg.clone())
-            let r: ttb59.sys.Done = u.run(mut l, argv, u.panel.repo)
-            if r.code == 0 { u.open_diff(arg, r.out) } else { u.note = "git: ${r.err.trim()}" }
-            u.panel.focus = false
+        "new" | "merge" => { let _ = u.scm(mut l, "ScmOpen", arg)? },
+        "staged" | "changed" => { let _ = u.scm(mut l, if act == "staged" { "ScmDiffStaged" } else { "ScmDiffChanged" }, arg)? },
+        "group" => u.change_menu(act, arg),
+        "commit" => if arg != "" { let _ = u.scm(mut l, "ScmShow", arg)? },
+        // An action, with what it is about after a space.
+        "git" => {
+            let w: Vec<str> = arg.split(" ")
+            let _ = u.scm(mut l, w[0], if w.len() > 1 { w[1].clone() } else { "" })?
+        },
+        "history" => {
+            if !save_setting("scm_graph_expanded", std.json.Value.parse(if u.conf.graph { "false" } else { "true" }) ?? .Null) { u.note = "couldn't write ${config_dir()}/config.json" }
+            u.reload()
+            u.fill_panel(mut l)?
         },
         _ => {},
     }
@@ -391,12 +285,10 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb59.sys.Sys, std.sy
             u.panel.hidden = !u.panel.hidden
             u.fill_panel(mut l)?
         },
-        "s" | " " if act == "staged" => u.git(mut l, ["reset", "-q", "--", arg], "unstaged")?,
-        "s" | " " if act == "changed" || act == "new" || act == "merge" => u.git(mut l, ["add", "-A", "--", arg], "staged")?,
-        "x" if act == "changed" || act == "new" => {
-            u.ask("${if act == "new" { "Delete" } else { "Discard the changes to" }} $arg? Type yes", "ScmDiscard")
-            u.finder.extra = "\t$act\t$arg"
-        },
+        "s" | " " if act == "staged" => { let _ = u.scm(mut l, "ScmUnstage", arg)? },
+        "s" | " " if act == "changed" || act == "new" || act == "merge" => { let _ = u.scm(mut l, "ScmStage", arg)? },
+        "x" if act == "changed" || act == "new" => { let _ = u.scm(mut l, "ScmAskDiscard", "$act\t$arg")? },
+        "m" if u.panel.tab == 3 => u.change_menu(act, arg),
         "a" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmStageAll", "")? },
         "c" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmCommit", "")? },
         "p" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmPush", "")? },
@@ -406,7 +298,7 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb59.sys.Sys, std.sy
 }
 
 /// A click in the panel, in cells from its own corner.
-fn Ui.panel_click(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.panel.focus = true
     if row == 0 {
         let x: u64 = 1
@@ -425,6 +317,10 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
     }
     if row >= 2 && u.panel.top + row - 2 < u.panel.rows.len() {
         u.panel.at = u.panel.top + row - 2
+        if button == 2 {
+            if u.panel.tab == 3 { u.change_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) }
+            return
+        }
         u.panel_open(mut l)?
     }
 }
@@ -443,7 +339,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
     let hint: str = match u.panel.tab {
         1 => if u.panel.far.args.is_empty() { "Enter open  . hidden files" } else { "d get u put m name o mode x delete n N new" },
         2 => "› ${u.panel.query}",
-        3 => "s stage  x discard  c commit  p push",
+        3 => "s stage  x discard  c commit  p push  m more",
         4 => "${if u.panel.gh_closed { "Closed" } else { "Open" }} ${if u.panel.gh_pulls { "pulls" } else { "issues" }}: i p switch  o ${if u.panel.gh_closed { "open" } else { "closed" }}  b web",
         _ => u.root(),
     }
