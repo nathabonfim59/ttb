@@ -14,6 +14,7 @@
 - A path or address that leads somewhere has faint dots below it when the pointer rests on it.
 - `ttb59` can be called by name in every pane (`install_cli_on_path`). `ttb59 scope` says where one is.
 - `editor_git_gutter` switches off the marks for changed lines.
+- An AppImage for Linux and a setup program for Windows.
 - macOS: ttb59.app can be the default terminal, and a click on a notification goes to its pane.
 - The window has a graphical interface: the sidebar, tabs, panels, menus, forms and Search Everywhere are painted with your system's interface font, on surfaces of their own, with rounded selections, input fields and shadows. `"ui_style": "cells"` brings the old look back.
 - What panels, open files and forms do with a key can be clicked as well: buttons in the window, the hints themselves in a terminal.

@@ -124,8 +124,7 @@ const PARTS: [str; 3] = ["ttb59.exe", "ttb59w.exe", "linux/ttb59"]
 
 /// Windows keeps a program that runs from being deleted, but it can get another name. The new ones are
 /// put in place, or with `back` the old ones again.
-fn swap_parts(back: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let dir: str = std.path.parent(own_program()) ?? "."
+fn swap_parts(from: str, dir: str, back: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     for f in PARTS {
         let (here, old) = ("$dir/$f", "$dir/.ttb59-old-${f.replace("/", "-")}")
         if back {
@@ -134,7 +133,7 @@ fn swap_parts(back: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
             std.sys.Fs.rename(old, here) catch { std.sys.IoError { .. } => {} }
             continue
         }
-        let fresh: str = "${update_dir()}/$f"
+        let fresh: str = "$from/$f"
         if !(std.sys.Fs.exists(fresh) ?? false) { continue }
         std.sys.Fs.remove(old) catch { std.sys.IoError { .. } => {} }
         // The server may still run from it.
@@ -143,6 +142,28 @@ fn swap_parts(back: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
         let data: Vec<u8> = std.sys.Fs.read(fresh) catch { std.sys.IoError { .. } => [] }
         std.sys.Fs.write(here, data) catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $here" } }
     }
+}
+
+/// Puts a package that lies unpacked in `from` into a folder, over what was there; the programs of a
+/// ttb59 that runs get other names. When the new one doesn't run, the old one is back.
+pub fn settle_in(from: str, dir: str, version: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    std.sys.Fs.make_dir_all("$dir/linux") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } }
+    let failed: str = try { swap_parts(from, dir, false)?
+        ""
+    } catch { Fail { msg, .. } => msg }
+    if failed == "" && version_said("$dir/ttb59.exe") != version { failed = "ttb59 $version doesn't run on this computer" }
+    if failed != "" {
+        swap_parts(from, dir, true) catch { Fail { .. } => {} }
+        fail Fail { msg: failed }
+    }
+    for f in ["LICENSE", "README.md", "CHANGELOG.md"] { copy_over("$from/$f", "$dir/$f") }
+    std.sys.Fs.make_dir_all("$dir/licenses") catch { std.sys.IoError { .. } => {} }
+    for f in std.sys.Fs.list("$from/licenses") catch { std.sys.IoError { .. } => [] } { copy_over("$from/licenses/${f.name}", "$dir/licenses/${f.name}") }
+}
+
+fn copy_over(from: str, to: str) needs { std.sys.Host } {
+    let data: Vec<u8> = std.sys.Fs.read(from) catch { std.sys.IoError { .. } => return }
+    std.sys.Fs.write(to, data) catch { std.sys.IoError { .. } => {} }
 }
 
 /// Fetches a release, checks it and leaves the program in `update_dir`.
@@ -203,7 +224,7 @@ fn beside(program: str, name: str) -> str { "${std.path.parent(program) ?? "."}/
 fn install(version: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let program: str = own_program()
     if std.os.windows() {
-        swap_parts(false) catch { Fail { msg, .. } => {
+        swap_parts(update_dir(), std.path.parent(own_program()) ?? ".", false) catch { Fail { msg, .. } => {
             put_back()
             fail Fail { msg }
         } }
@@ -232,7 +253,7 @@ pub fn clear_out(dir: str) needs { ttb59.sys.Sys, std.sys.Host } {
 
 fn put_back() needs { ttb59.sys.Sys, std.sys.Host } {
     if std.os.windows() {
-        swap_parts(true) catch { Fail { .. } => {} }
+        swap_parts(update_dir(), std.path.parent(own_program()) ?? ".", true) catch { Fail { .. } => {} }
         return
     }
     std.sys.Fs.rename(beside(own_program(), "old"), own_program()) catch { std.sys.IoError { .. } => {} } }

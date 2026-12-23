@@ -21,6 +21,13 @@ sudo apt install ./ttb59_*_amd64.deb              # Debian, Ubuntu
 sudo pacman -U ttb59-*-x86_64.pkg.tar.zst         # Arch
 ```
 
+There is an AppImage too, which needs no installing: make it executable and open it, and it is a window; in a terminal it is
+the command. It copies the program to `~/.local/share/ttb59/appimage`, because your shells go on after the window.
+
+```sh
+chmod +x ttb59-*-linux-x86_64.AppImage && ./ttb59-*-linux-x86_64.AppImage
+```
+
 From the version after 0.1.0 there are builds for arm64 as well: `linux-arm64`, `_arm64.deb` and `-aarch64.pkg.tar.zst`.
 
 To build it yourself, see the [README](https://github.com/nathabonfim59/ttb59#build).
