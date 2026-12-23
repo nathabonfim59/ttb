@@ -65,8 +65,8 @@ try {
   Line 'echo "$([char]27)[1;32mgreen$([char]27)[0m $([char]27)[44m blue $([char]27)[0m 漢字 ⌘ ☃ ελλ"; echo "😀 👩‍💻 🇧🇷 ✅ end"'
   Shot text
   Set-Clipboard "echo pasted-x"; Keys $C $S 0x56; Check "ctrl-shift-v pastes" (All) 'echo pasted-x'; Keys 13
-  # A copied screen, to an agent that a line read from the keyboard stands in for.
-  Line 'Read-Host | Set-Content "$env:TTB59_CONFIG_DIR\said"'
+  # A copied screen, to an agent that a program reading one line stands in for.
+  Line "cmd /v:on /c 'set /p x=&echo !x!>%TTB59_CONFIG_DIR%\said'"
   $env:TTB59_PANE = @(Panes)[0]; '{"hook_event_name":"UserPromptSubmit","session_id":"m1"}' | & $t hook claude
   $i = [Drawing.Bitmap]::new(40, 30); $g = [Drawing.Graphics]::FromImage($i); $g.Clear([Drawing.Color]::Red); $g.Dispose(); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()
   "before: $(T agents --json)"; Keys $C $S 0x56; Start-Sleep 1; Shot picture; Keys 13; $f = "$(Get-Content -Raw "$dir\conf\said")".Trim().Trim("'")
