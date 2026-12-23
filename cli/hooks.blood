@@ -4,11 +4,11 @@ namespace ttb59.cli
 /// Every agent's events, each with the status it means.
 fn event_status(event: str) -> str {
     match event {
-        "SessionStart" | "sessionStart" => "idle",
-        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "BeforeAgent" | "BeforeTool" | "AfterTool" | "beforeSubmitPrompt" | "preToolUse" => "working",
-        "Notification" | "PermissionRequest" => "waiting",
-        "Stop" | "AfterAgent" | "stop" => "done",
-        "SessionEnd" | "sessionEnd" => "gone",
+        "SessionStart" | "sessionStart" | "session_start" => "idle",
+        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "BeforeAgent" | "BeforeTool" | "AfterTool" | "beforeSubmitPrompt" | "preToolUse" | "PermissionResult" | "pre_agent" | "pre_tool" | "post_tool" => "working",
+        "Notification" | "PermissionRequest" | "notification" => "waiting",
+        "Stop" | "AfterAgent" | "stop" | "Interrupt" | "StopFailure" | "post_agent" => "done",
+        "SessionEnd" | "sessionEnd" | "session_end" => "gone",
         _ => "",
     }
 }
@@ -23,6 +23,10 @@ struct Hooked {
     events: str
     /// Entries are bare commands, and the file has a version.
     bare: bool = false
+    /// Entries name the shell, and the file has a version.
+    shell: bool = false
+    /// The file is TOML: our hooks are a block at its end.
+    toml: bool = false
 }
 
 fn hooked_agents() -> Vec<Hooked> {
@@ -33,6 +37,9 @@ fn hooked_agents() -> Vec<Hooked> {
         Hooked { name: "qwen", env: "", home: ".qwen", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop SessionEnd" },
         Hooked { name: "droid", env: "", home: ".factory", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop SessionEnd" },
         Hooked { name: "cursor", env: "", home: ".cursor", file: "hooks.json", events: "sessionStart beforeSubmitPrompt preToolUse stop sessionEnd", bare: true },
+        Hooked { name: "copilot", env: "COPILOT_HOME", home: ".copilot", file: "hooks/ttb59.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest Stop SessionEnd", shell: true },
+        Hooked { name: "kimi", env: "KIMI_CODE_HOME", home: ".kimi-code", file: "config.toml", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest PermissionResult Stop Interrupt SessionEnd", toml: true },
+        Hooked { name: "vibe", env: "", home: ".vibe", file: "hooks.toml", events: "session_start pre_agent pre_tool post_tool notification post_agent session_end", toml: true },
     ]
 }
 
@@ -48,7 +55,7 @@ pub fn report(agent: str, pane: u64, input: str) -> str {
 
 fn Hooked.mark(a: Hooked) -> str { "ttb59 hook ${a.name}" }
 
-fn Hooked.entry(a: Hooked) -> str { if a.bare { "{\"command\":\"${a.mark()}\"}" } else { "{\"hooks\":[{\"type\":\"command\",\"command\":\"${a.mark()}\"}]}" } }
+fn Hooked.entry(a: Hooked) -> str { if a.shell { "{\"type\":\"command\",\"bash\":\"${a.mark()}\"}" } else if a.bare { "{\"command\":\"${a.mark()}\"}" } else { "{\"hooks\":[{\"type\":\"command\",\"command\":\"${a.mark()}\"}]}" } }
 
 /// An agent's settings with our hooks added, or taken out. Everything else stays as it was.
 pub fn Hooked.settings(a: Hooked, old: std.json.Value, add: bool) -> std.json.Value {
@@ -83,9 +90,33 @@ pub fn Hooked.settings(a: Hooked, old: std.json.Value, add: bool) -> std.json.Va
             } else { out.push(keys.get(i), values.get(i).clone()) }
         }
     }
-    if add && a.bare && old.get_view("version").is_none() { out.push("version", std.json.Value.parse("1") ?? .Null) }
+    if add && (a.bare || a.shell) && old.get_view("version").is_none() { out.push("version", std.json.Value.parse("1") ?? .Null) }
     if !placed && done.len() > 0 { out.push("hooks", done) }
     std.json.ObjectBuilder.finish(move out)
+}
+
+const BLOCK: str = "# >>> ttb59 hooks"
+const BLOCK_END: str = "# <<< ttb59 hooks"
+
+/// The TOML file `old` with our block at its end, or without it.
+pub fn Hooked.toml_with(a: Hooked, old: str, add: bool) -> str {
+    let out: str = ""
+    let ours: bool = false
+    for l in old.lines() {
+        if l == BLOCK { ours = true }
+        if !ours { out.push("$l\n") }
+        if l == BLOCK_END { ours = false }
+    }
+    while out.ends_with("\n\n") { out = out[0..out.len() - 1].clone() }
+    if !add { return out }
+    if out != "" { out.push("\n") }
+    out.push("$BLOCK\n")
+    for e in a.events.split(" ") {
+        if a.name == "vibe" { out.push("[[hooks]]\nname = \"ttb59-$e\"\ntype = \"$e\"\n${if e == "notification" { "match = \"approval_requested\"\n" } else { "" }}") } else { out.push("[[hooks]]\nevent = \"$e\"\n") }
+        out.push("command = \"${a.mark()}\"\n")
+    }
+    out.push("$BLOCK_END\n")
+    out
 }
 
 fn Hooked.dir(a: Hooked) -> str needs { std.sys.Host } {
@@ -101,8 +132,8 @@ pub fn hooks(add: bool, which: str) needs { ttb59.sys.Sys, std.sys.Host } fails 
         any = true
         change_hooks(a, add)?
     }
-    if !any && which == "all" { fail ttb59.client.Fail { msg: "found none of the agents that take hooks (claude, codex, gemini, qwen, droid, cursor)" } }
-    if !any { fail ttb59.client.Fail { msg: "no hooks for `$which`; there are for claude, codex, gemini, qwen, droid and cursor" } }
+    if !any && which == "all" { fail ttb59.client.Fail { msg: "found none of the agents that take hooks (claude, codex, gemini, qwen, droid, cursor, copilot, kimi, vibe)" } }
+    if !any { fail ttb59.client.Fail { msg: "no hooks for `$which`; there are for claude, codex, gemini, qwen, droid, cursor, copilot, kimi and vibe" } }
 }
 
 fn change_hooks(a: Hooked, add: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
@@ -111,12 +142,21 @@ fn change_hooks(a: Hooked, add: bool) needs { ttb59.sys.Sys, std.sys.Host } fail
     if !there && !add { return }
     // Droid reads this file instead when it is there.
     if a.name == "droid" && present("${a.dir()}/hooks.json") { fail ttb59.client.Fail { msg: "droid keeps its hooks in ${a.dir()}/hooks.json here: add `${a.mark()}` with its /hooks command" } }
-    let raw: str = if there { std.sys.Fs.read_text(path) catch { _ => fail ttb59.client.Fail { msg: "can't read $path" } } } else { "{}" }
+    let raw: str = if there { std.sys.Fs.read_text(path) catch { _ => fail ttb59.client.Fail { msg: "can't read $path" } } } else { if a.toml { "" } else { "{}" } }
+    if a.toml {
+        for l in raw.lines() { if l.replace(" ", "").starts_with("hooks=") { fail ttb59.client.Fail { msg: "$path already has a `hooks =` line, so I left it alone" } } }
+        write_hooks(a, add, path, there, raw, a.toml_with(raw, add))?
+        return
+    }
     let old: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "$path is not plain JSON, so I left it alone" } }
     if !old.is_object() { fail ttb59.client.Fail { msg: "$path is not a JSON object, so I left it alone" } }
     let next: str = std.json.format_pretty(a.settings(old, add).encode()) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "can't write the new settings" } }
+    write_hooks(a, add, path, there, raw, "$next\n")?
+}
+
+fn write_hooks(a: Hooked, add: bool, path: str, there: bool, raw: str, next: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     if there && !ttb59.server.write_private("$path.before-ttb59", raw) { fail ttb59.client.Fail { msg: "can't save a copy of $path" } }
-    if !ttb59.server.write_private(path, "$next\n") { fail ttb59.client.Fail { msg: "can't write $path" } }
+    if !ttb59.server.write_private(path, next) { fail ttb59.client.Fail { msg: "can't write $path" } }
     say("${if add { "added to" } else { "removed from" }} $path${if there { " (the old one is $path.before-ttb59)" } else { "" }}")
     if add && a.name == "codex" { say("codex runs new hooks once you accept them with its /hooks command") }
 }

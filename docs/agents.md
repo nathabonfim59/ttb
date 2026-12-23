@@ -20,7 +20,7 @@ For exact status, let them report it:
 
 ```sh
 ttb59 hooks install          # Claude Code
-ttb59 hooks install all      # also Codex, Gemini, Qwen, Droid and Cursor
+ttb59 hooks install all      # every one it finds: also Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi, Vibe
 ttb59 hooks remove all
 ```
 

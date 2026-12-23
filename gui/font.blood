@@ -372,7 +372,7 @@ pub fn Face.fill_gaps(mut f: Face) needs { ttb59.sys.Sys, std.sys.Host } {
     for c in std.mem.replace(mut f.missing, []) {
         if f.asked.len() >= 24 { return }
         if f.fonts.any({ one => one.glyph_of(c) != 0 }) {
-            let _ = f.drawn.remove(c)
+            f.forget(c)
             continue
         }
         let hex: str = ""
@@ -386,7 +386,46 @@ pub fn Face.fill_gaps(mut f: Face) needs { ttb59.sys.Sys, std.sys.Host } {
         let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, FONT_MAX) catch { _ => continue }
         if parse(move raw) is .Some(one) && one.glyph_of(c) != 0 {
             f.fonts.push(one.clone())
-            let _ = f.drawn.remove(c)
+            f.forget(c)
         }
     }
+}
+
+/// Draws a character anew in every style.
+fn Face.forget(mut f: Face, c: u32) { for style in 0..4u32 { let _ = f.drawn.remove(styled(c, style)) } }
+
+/// The font of a family in a style, when fontconfig has that family and not just something like it.
+fn named(family: str, style: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Host } {
+    if family == "" || family.contains(":") { return [] }
+    let got: Vec<str> = ttb59.sys.output(["fc-match", "-f", "%{family}|%{style}|%{file}", "$family$style:fontformat=TrueType"]).trim().split("|")
+    if got.len() != 3 || !lower(got[0]).contains(lower(family)) { return [] }
+    let kind: str = lower(got[1])
+    if style.contains("bold") && !kind.contains("bold") { return [] }
+    if style.contains("italic") && !kind.contains("italic") && !kind.contains("oblique") { return [] }
+    let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(got[2], FONT_MAX) catch { _ => return [] }
+    if parse(move raw) is .Some(f) { [f.clone()] } else { [] }
+}
+
+fn lower(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        let u: u32 = c
+        out.push(std.text.from_scalar(if u >= 'A' && u <= 'Z' { u + 32 } else { u }))
+    }
+    out
+}
+
+/// Adds the bold and italic faces and the fallbacks the settings name.
+fn Face.complete(mut f: Face, conf: ttb59.client.Settings) needs { ttb59.sys.Sys, std.sys.Host } {
+    let plain: str = if conf.font_family != "" && !named(conf.font_family, "").is_empty() { conf.font_family.clone() } else { "DejaVu Sans Mono" }
+    let own: (str, str) = (conf.font_bold.clone(), conf.font_italic.clone())
+    let bold: Vec<Font> = if own.0 != "" { named(own.0, "") } else { named(plain, ":bold") }
+    let italic: Vec<Font> = if own.1 != "" { named(own.1, "") } else { named(plain, ":italic") }
+    f.styles = [bold, italic, named(plain, ":bold:italic")]
+    let rest: Vec<Font> = if f.fonts.len() > 1 { f.fonts.slice(1, f.fonts.len()) } else { [] }
+    let all: Vec<Font> = [f.fonts[0].clone()]
+    for name in conf.fallbacks { for one in named(name, "") { all.push(one.clone()) } }
+    for one in rest { all.push(one.clone()) }
+    f.fonts = all
+    f.drawn = Map.new()
 }

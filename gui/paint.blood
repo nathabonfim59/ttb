@@ -7,6 +7,8 @@ pub struct Face {
     plain_h: u64 = 0
     plain_base: u64 = 0
     fonts: Vec<Font>
+    /// Bold, italic and both; empty where the family has none.
+    styles: Vec<Vec<Font>> = [[], [], []]
     size: f64
     pub cell_w: u64
     pub cell_h: u64
@@ -31,12 +33,26 @@ pub fn Face.resize(mut f: Face, size: f64) {
     if f.size == size { return }
     let fonts: Vec<Font> = std.mem.replace(mut f.fonts, [])
     let asked: Vec<str> = f.asked.clone()
+    let styles: Vec<Vec<Font>> = std.mem.replace(mut f.styles, [])
     f = face(move fonts, size)
     f.asked = asked
+    f.styles = styles
 }
 
-fn Face.prepare(mut f: Face, c: u32) {
-    if f.drawn.contains(c) { return }
+/// Which glyph a character has in a style: 0 plain, 1 bold, 2 italic, 3 both.
+fn styled(c: u32, style: u32) -> u32 { c | (style << 24) }
+
+fn Face.prepare(mut f: Face, c: u32, style: u32) {
+    let key: u32 = styled(c, style)
+    if f.drawn.contains(key) { return }
+    if style > 0 {
+        for one in f.styles[style.to_u64() - 1] {
+            let id: u64 = one.glyph_of(c)
+            if id == 0 { continue }
+            f.drawn.insert(key, one.draw(id, f.size))
+            return
+        }
+    }
     let g: Glyph = f.fonts[0].draw(0, f.size)
     let found: bool = false
     for one in f.fonts {
@@ -48,7 +64,21 @@ fn Face.prepare(mut f: Face, c: u32) {
         }
     }
     if !found { f.missing.push(c) }
-    f.drawn.insert(c, g)
+    // Without a bold face the letter is drawn twice, a dot apart.
+    if style & 1 != 0 { g = g.thicker() }
+    f.drawn.insert(key, g)
+}
+
+fn Glyph.thicker(g: Glyph) -> Glyph {
+    let out: Glyph = g.clone()
+    out.w = g.w + 1
+    out.cover = std.Vec.filled(out.w * g.h, 0)
+    for y in 0..g.h { for x in 0..out.w {
+        let here: u32 = if x < g.w { g.cover[y * g.w + x].to_u32() } else { 0 }
+        let left: u32 = if x > 0 { g.cover[y * g.w + x - 1].to_u32() } else { 0 }
+        out.cover[y * out.w + x] = std.num.min(here + left * (255 - here) / 255, 255).to_u8()
+    } }
+    out
 }
 
 /// Lines `ratio` times the font size apart, or as the font asks for when it is 0.
@@ -180,11 +210,9 @@ pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb59.vt.Row, x0: u64, y: u64
         // The accent is drawn over its letter.
         for part in [c.base(), c.mark()] {
         if part == 0 || (part >= 0xfe00 && part <= 0xfe0f) { continue }
-        f.prepare(part)
-        if f.drawn.get_view(part) is .Some(g) {
-            p.glyph(g, x.to_i64(), (y + f.base).to_i64(), front)
-            if c.attr & ttb59.vt.BOLD != 0 { p.glyph(g, x.to_i64() + 1, (y + f.base).to_i64(), front) }
-        }
+        let style: u32 = (if c.attr & ttb59.vt.BOLD != 0 { 1 } else { 0 }) + (if c.attr & ttb59.vt.ITALIC != 0 { 2 } else { 0 })
+        f.prepare(part, style)
+        if f.drawn.get_view(styled(part, style)) is .Some(g) { p.glyph(g, x.to_i64(), (y + f.base).to_i64(), front) }
         }
     }
 }

@@ -31,8 +31,15 @@ check "gone once it exits" "$(r agents --json)" '"agents":[]'
 mkdir -p "$dir/claude"; echo '{"model":"m"}' > "$dir/claude/settings.json"
 r hooks install >/dev/null; check "hooks install keeps settings" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m","hooks":{"SessionStart"'
 r hooks remove >/dev/null; check "hooks come out again" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m"}'
-mkdir -p "$dir/h1" "$dir/h2/.codex" "$dir/h2/.gemini"; hooks() { env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$1" "$t" hooks install all 2>&1; echo "code $?"; }
+mkdir -p "$dir/h1" "$dir/h2/.codex" "$dir/h2/.gemini" "$dir/h2/.copilot" "$dir/h2/.kimi-code"; echo "model = 1" > "$dir/h2/.kimi-code/config.toml"; hooks() { env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$1" "$t" hooks install all 2>&1; echo "code $?"; }
 check "hooks for all says when there are no agents" "$(hooks "$dir/h1")" "found none"
 check "and works when there are" "$(hooks "$dir/h2"; ls "$dir/h2/.codex" "$dir/h2/.gemini")" "code 0"
 check "for each of them" "$(cat "$dir/h2/.codex/hooks.json" "$dir/h2/.gemini/settings.json")" BeforeAgent
+python3 -I - "$dir/h2" > "$dir/parsed" 2>&1 <<'P'
+import json, sys, tomllib
+d = sys.argv[1]
+t = tomllib.load(open(d + "/.kimi-code/config.toml", "rb")); c = json.load(open(d + "/.copilot/hooks/ttb59.json"))
+print(t["model"], len(t["hooks"]), t["hooks"][0]["command"], c["version"], c["hooks"]["Stop"][0]["bash"])
+P
+check "and what copilot and kimi read is valid" "$(cat "$dir/parsed")" "1 9 ttb59 hook kimi 1 ttb59 hook copilot"
 exit $bad

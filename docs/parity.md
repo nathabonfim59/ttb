@@ -19,7 +19,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 - [ ] A switcher that shows while Ctrl-Tab is held
 - [ ] Dragging panes, and tabs into splits and back
 - [ ] Scrollbar, smooth scrolling
-- [ ] Bold and italic fonts, a list of fallback fonts, ligatures, a size of its own for everything around the terminal
+- [ ] Ligatures, a size of its own for everything around the terminal
 - [ ] Theme gradients and background images, `.itermcolors` files, a color editor
 - [ ] Key sequences other than the Ctrl-B ones, tab shortcuts within a group
 
@@ -34,7 +34,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 - [ ] Inbox and Kanban
 - [ ] Status read from the screen for agents without hooks
-- [ ] Hooks beyond Claude Code, Codex, Gemini, Qwen, Droid and Cursor
+- [ ] Hooks beyond Claude Code, Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi and Vibe
 - [ ] Resuming sessions of every agent; past sessions of more than Claude Code and Codex
 
 ## Files

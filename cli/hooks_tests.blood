@@ -23,9 +23,22 @@ test "each agent gets the shape it reads" {
     let empty: std.json.Value = std.json.Value.parse("{}")?
     for a in hooked_agents() {
         let s: str = a.settings(empty, true).encode()
-        assert s.contains(a.mark()) && s.contains("\"version\":1") == a.bare
+        assert s.contains(a.mark()) && s.contains("\"version\":1") == (a.bare || a.shell)
         for e in a.events.split(" ") { assert event_status(e) != "" }
     }
     assert report("cursor", 1, "{\"hook_event_name\":\"stop\",\"conversation_id\":\"c-1\"}").contains("c-1")
     assert report("gemini", 1, "{\"hook_event_name\":\"AfterAgent\",\"session_id\":\"g\"}").contains("done")
+}
+
+test "hooks in TOML are a block that comes out again" {
+    let k: Hooked = Hooked { name: "kimi", env: "", home: "", file: "", events: "Stop SessionEnd", toml: true }
+    let old: str = "model = \"x\"\n\n[a]\nb = 1\n"
+    let one: str = k.toml_with(old, true)
+    assert one.starts_with(old) && one.contains("[[hooks]]\nevent = \"Stop\"\ncommand = \"ttb59 hook kimi\"")
+    assert k.toml_with(one, true) == one && k.toml_with(one, false) == old
+}
+
+test "what the newer agents report" {
+    assert report("vibe", 1, "{\"hook_event_name\":\"post_agent\",\"session_id\":\"s\"}").contains("\"done\"")
+    assert report("kimi", 1, "{\"hook_event_name\":\"PermissionRequest\"}").contains("\"waiting\"")
 }

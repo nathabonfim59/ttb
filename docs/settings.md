@@ -28,6 +28,8 @@ at once.
 | `ssh_warn_on_close` | `false` | ask before closing a pane that is in `ssh` |
 | `agent_commands` | `{}` | your own names for agents: `{"cc": "claude"}` |
 | `cursor_blink` | `true` | unless the program in the pane says otherwise |
+| `font_family_bold`, `font_family_italic` | the family's own | |
+| `font_fallbacks` | `[]` | fonts to try, in order, for characters the first one lacks; after them any installed font that has the character |
 | `line_height` | the font's own | times the font size, 0.5 to 4 |
 | `window_opacity` | `1` | 0.2 to 1 |
 | `bell` | `"visual"` | or `none`, `audible`, `both` |

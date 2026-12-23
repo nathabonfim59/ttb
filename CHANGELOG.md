@@ -18,6 +18,8 @@
 - A menu on right click in a pane. A double click takes whole addresses, paths and what is between brackets; Shift-click
   extends a selection; a double click on a tab names it.
 - Copy, paste, font size and full screen work from Search Everywhere in the window too.
+- Bold and italic text use the font's own bold and italic faces. `font_fallbacks` names further fonts.
+- `hooks install` knows Copilot, Kimi and Vibe too, and Kimi and Hermes sessions resume after a restart.
 - New settings: shell, starting folder and environment of new panes, the pointer and the wheel, readable bright colors,
   the window at startup, line height, window opacity, blinking cursor and bell. Edits to `config.json` apply at once.
 - Go to Workspace 1 to 9, for keys of your own.
