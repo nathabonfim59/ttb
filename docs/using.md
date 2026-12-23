@@ -195,7 +195,11 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   `i` and `p` switch between them, `o` between open and closed, `l` shows only one label, `u` picks the remote (a fork
   starts with `upstream`), `d` shows a pull request's whole diff, `b` opens the row in the browser and `r` reads again.
   Enter opens a row as a page. A pull request then lists its files below it, and Enter on one opens its patch. Pull
-  requests that build on each other stand together, joined by a line.
+  requests that build on each other stand together, joined by a line, and that of the branch checked out here is on
+  top as well. Below each open one is how it is doing: `✓5` checks passed, `✗1/5` failed, `●3/5` still going, whether it
+  is approved or changes are wanted, and conflicts. This is read every 20 seconds and takes a login. The page has every
+  check, who reviewed it and whether it can be merged.
+  With several accounts in the GitHub CLI, one that can see the repository is found and kept for its owner.
   The login is `GH_TOKEN`, `GITHUB_TOKEN` or that of the GitHub CLI; public repositories work without one, 60 requests
   an hour. ttb59 asks from your computer, also for a far workspace, and only while the tab is open. It needs `curl`.
   GitHub Enterprise isn't supported.

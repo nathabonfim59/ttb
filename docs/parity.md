@@ -11,7 +11,6 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [ ] Windows: a restart of the server ends the programs in the panes
 - [ ] Editor: language servers, a split, GB18030
 - [ ] Files over 16 MB as bytes; copying and saving pictures that are shown
-- [ ] GitHub: checks, reviews and whether a pull request can be merged; several `gh` accounts
 - [ ] Changes: a filter, a tree, a diff that stays current, folding files in it
 - [ ] Agents: a composer for long messages, pasting pictures
 - [ ] `ssh` panes: completing paths there, files dropped on a pane
@@ -75,6 +74,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [x] Sessions of more agents than Claude Code and Codex
 - [x] SSH: reconnect a pane
 - [x] SSH: a page for saved hosts with defaults and forwards, import from `~/.ssh/config`
+- [x] GitHub: checks, reviews and whether a pull request can be merged; several `gh` accounts
 - [x] GitHub: label filter, more than 50, stacked pull requests, changed files, choice of remote, without `gh`
 - [x] Files dragged in from the desktop
 - [x] Settings: `restore_session`, `config.json.corrupt`, `--config-dir`
