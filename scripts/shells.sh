@@ -13,7 +13,7 @@ echo skip_global_compinit=1 > "$HOME/.zshenv"
 mkdir -p "$HOME/.config/nushell" "$HOME/.local/share/fish"; echo '$env.PROMPT_COMMAND = "> "; $env.PROMPT_COMMAND_RIGHT = ""; $env.PROMPT_INDICATOR = ""; $env.config.show_banner = false' > "$HOME/.config/nushell/config.nu"
 echo 'echo from-before' > "$HOME/.bash_history"; echo 'echo from-before' > "$HOME/.zsh_history"; printf -- '- cmd: echo from-before\n  when: 1700000000\n' > "$HOME/.local/share/fish/fish_history"
 first() { r pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2; }
-r() { timeout 30 "$t" "$@" 2>&1; }
+r() { timeout 40 "$t" "$@" 2>&1; }
 # What the server knows of the commands that ran.
 ran() { python3 -I - "$TTB59_SOCKET" <<'P'
 import json, socket, sys
@@ -25,7 +25,7 @@ P
 for sh in bash zsh fish nu pwsh; do
   where=$(command -v $sh) || { echo "     $sh isn't here"; continue; }
   export SHELL=$where TTB59_SOCKET="$dir/$sh/s.sock"; mkdir -m 700 "$dir/$sh"
-  r new "$HOME" >/dev/null; p=%$(first); r wait $p --until free --timeout 20 >/dev/null
+  r new "$HOME" >/dev/null; p=%$(first); r wait $p --until free --timeout 30 >/dev/null
   # PowerShell takes its time to start on a busy machine.
   r send $p "cd $dir/work" --enter; for _ in $(seq 60); do sleep 0.25; r pane ls | grep -qF "$dir/work" && break; done; r wait $p --until free --timeout 10 >/dev/null
   check "$sh says its folder" "$(r pane ls)" "$dir/work"
@@ -49,7 +49,7 @@ mkdir -m 700 "$dir/in" "$dir/out"; echo '{}' > "$dir/conf/config.json"
 for sh in bash zsh fish nu pwsh; do
   where=$(command -v $sh) || continue
   export SHELL=$where; mkdir -p -m 700 "$dir/in-$sh"
-  export TTB59_SOCKET="$dir/in-$sh/s.sock"; r new "$dir/work" >/dev/null; q=%$(first); r wait $q --until free --timeout 20 >/dev/null
+  export TTB59_SOCKET="$dir/in-$sh/s.sock"; r new "$dir/work" >/dev/null; q=%$(first); r wait $q --until free --timeout 30 >/dev/null
   export TTB59_SOCKET="$dir/out/s.sock"; SHELL=/bin/sh r new /tmp >/dev/null; p=%$(r pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
   r send $p "env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$dir/in-$sh/s.sock $t" --enter; sleep 1
   r send $p 'echo on"e"'; sleep 0.3; r send $p $'\e\r'; sleep 0.5; r send $p 'echo tw"o"'; sleep 0.4

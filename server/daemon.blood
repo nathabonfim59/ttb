@@ -236,6 +236,19 @@ fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.En
     }
 }
 
+/// How many milliseconds a shell has until its first prompt. An Enter that comes before is lost to
+/// some, and those are slow to start on a busy machine.
+pub fn patience(argv: Vec<str>, most: u64) -> u64 {
+    let name: str = if argv.is_empty() { "" } else { std.text.ascii_lower_str(argv[0].replace("\\", "/")) }
+    for x in ["pwsh", "pwsh.exe", "powershell", "powershell.exe", "nu", "nu.exe"] { if name == x || name.ends_with("/$x") { return 20000 } }
+    most
+}
+
+test "slow shells get more time" {
+    assert patience(["/usr/bin/pwsh", "-NoLogo"], 3000) == 20000 && patience(["C:\\x\\PowerShell.exe"], 3000) == 20000
+    assert patience(["/bin/bash"], 3000) == 3000 && patience(["/bin/menu"], 5000) == 5000 && patience([], 1) == 1
+}
+
 fn type_first(mut p: Pane) {
     if p.first_line == "" { return }
     p.input.push_str("${p.first_line}\r")
@@ -300,7 +313,7 @@ fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
         d.panes[i].input.push_str(clip_answer("write", "ENOSYS", id))
         d.panes[i].clip = .None
     }
-    for p in mut d.panes { if p.first_line != "" && now - p.born > 3000 * MS { type_first(mut p) } }
+    for p in mut d.panes { if p.first_line != "" && now - p.born > (if p.hooked { patience(p.argv, 3000) } else { 3000 }) * MS { type_first(mut p) } }
     let gone: Vec<u64> = []
     for p in mut d.panes {
         if !p.ended || p.lost { continue }
@@ -1061,7 +1074,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             // With ssh in front, only marks from the far shell say whether it waits for input.
             let blind: bool = host != "" && d.panes[at].prompt_front != front
             // A shell that will say so is not there yet before its first prompt.
-            let early: bool = d.panes[at].hooked && d.panes[at].at_prompt.is_none() && std.sys.Clock.now() < d.panes[at].born + 5000 * MS
+            let early: bool = d.panes[at].hooked && d.panes[at].at_prompt.is_none() && std.sys.Clock.now() < d.panes[at].born + patience(d.panes[at].argv, 5000) * MS
             let free: bool = !blind && !early && (d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid))
             let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
             "{\"free\":$free,\"history\":${std.json.encode(own_history(d, d.panes[at].id))},\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
