@@ -45,7 +45,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Works | Not yet |
 |---|---|
 | Persistent shells, workspaces, tabs, split panes | X11, macOS and Windows |
-| Blood's `vt` engine: colors, wide characters, scrollback, reflow, links; kitty and sixel pictures | Kitty's keyboard protocol in the window |
+| Blood's `vt` engine: colors, wide characters, scrollback, reflow, links; kitty and sixel pictures; kitty's keyboard protocol in the window | |
 | Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | |
 | Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | |
 | A skill for coding agents: `ttb59 skill install` | |
@@ -57,7 +57,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search | Fish and other shells |
 | Themes (12, or your own YAML), `config.json`, settings and shortcut pages | Languages other than English |
 | Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, input methods (not yet tried with a real one) | Tray icon |
-| Other machines over `ssh`: `machine install`, `-m HOST` on any command, `machine forward` | SFTP browser, saved profiles, reconnecting |
+| Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward` | SFTP browser, reconnecting |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |
 | Agents: detection, live status, `wait --until done`, resume after a restart, fork, hooks for Claude Code, Codex, Gemini, Qwen, Droid and Cursor | Hooks for the other agents |

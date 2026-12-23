@@ -1,0 +1,69 @@
+/// Machines saved by name, in `servers.json` beside `config.json`: how to reach each with `ssh`.
+/// Passwords are never kept; `ssh` and its agent know those.
+namespace ttb59.client
+
+pub struct Host {
+    pub name: str
+    pub host: str
+    /// Options for `ssh`, like `-J jump` or `-L 3000:localhost:3000`.
+    pub options: Vec<str>
+}
+
+/// `me@host:2222` as an address and a port, which is "" when there is none.
+pub fn address(s: str) -> (str, str) {
+    let user: str = ""
+    let rest: str = s.clone()
+    let at: u64 = s.find("@") catch { NotFound { .. } => s.len() }
+    if at < s.len() {
+        user = s[0..at + 1].clone()
+        rest = s[at + 1..s.len()].clone()
+    }
+    if rest.starts_with("[") {
+        let end: u64 = rest.find("]") catch { NotFound { .. } => return (s.clone(), "") }
+        return ("$user${rest[1..end]}", if rest[end + 1..rest.len()].starts_with(":") { rest[end + 2..rest.len()].clone() } else { "" })
+    }
+    let p: Vec<str> = rest.split(":")
+    if p.len() == 2 { ("$user${p[0]}", p[1].clone()) } else { (s.clone(), "") }
+}
+
+pub fn hosts_in(raw: str) -> Vec<Host> {
+    let out: Vec<Host> = []
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return out }
+    let .Some(xs) = v.get_view("hosts") else { return out }
+    if !xs.is_array() { return out }
+    for i in 0..xs.len() {
+        let .Some(x) = xs.at_view(i) else { break }
+        let h: Host = Host { name: ttb59.server.text(x, "name"), host: ttb59.server.text(x, "host"), options: [] }
+        if x.get_view("options") is .Some(o) { if o.is_array() { for k in 0..o.len() { if o.at_view(k) is .Some(s) { h.options.push(s.as_str() ?? "") } } } }
+        if h.name != "" && h.host != "" && !h.host.starts_with("-") { out.push(h) }
+    }
+    out
+}
+
+pub fn hosts_text(all: Vec<Host>) -> str {
+    let out: Vec<str> = []
+    for h in all { out.push("    {\"name\": ${std.json.encode(h.name)}, \"host\": ${std.json.encode(h.host)}, \"options\": ${std.json.encode(h.options)}}") }
+    "{\n  \"hosts\": [\n${std.text.join(out, ",\n")}\n  ]\n}\n"
+}
+
+fn hosts_path() -> str needs { std.sys.Host } { "${ttb59.server.config_dir()}/servers.json" }
+
+pub fn saved_hosts() -> Vec<Host> needs { std.sys.Host } { hosts_in(std.sys.Fs.read_text(hosts_path()) catch { _ => "" }) }
+
+pub fn save_hosts(all: Vec<Host>) -> bool needs { ttb59.sys.Sys, std.sys.Host } { ttb59.server.write_private(hosts_path(), hosts_text(all)) }
+
+/// The arguments that make `ssh` reach a saved machine, or whatever `ssh` itself knows by that name.
+pub fn ssh_args(name: str) -> Vec<str> needs { std.sys.Host } {
+    for h in saved_hosts() {
+        if h.name != name { continue }
+        let (at, port) = address(h.host)
+        let out: Vec<str> = h.options.clone()
+        if port != "" {
+            out.push("-p")
+            out.push(port)
+        }
+        out.push(at)
+        return out
+    }
+    [name.clone()]
+}

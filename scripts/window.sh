@@ -33,6 +33,8 @@ keys "clear; cat $dir/pic"; keys -k Return; sleep 0.6; grim -t ppm "$dir/pic.ppm
 count() { python3 -I -c 'import sys; d=open(sys.argv[1],"rb").read(); h=len(d)%3; print(sum(1 for i in range(h,len(d),3) if d[i:i+3]==bytes.fromhex(sys.argv[2])))' "$dir/pic.ppm" "$1"; }
 check "a kitty picture is drawn" "$(count ff0080 | awk '$1>2000{print "many"}')" many
 check "and a sixel one" "$(count 00ff00 | awk '$1>500{print "many"}')" many
+keys "stty raw -echo; printf '\\033[>1u'; head -c 7 | od -An -c > $dir/keys; stty sane; printf '\\033[<u'"; keys -k Return; sleep 0.4; keys -M ctrl a -m ctrl; sleep 0.4
+check "kitty's keyboard protocol" "$(tr -d ' \n' < "$dir/keys")" '033[97;5u'
 keys -M ctrl -M shift p -m shift -m ctrl; keys 'theme'; keys -k Return; keys 'nord'; keys -k Return; sleep 0.4
 check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
 cd "$dir" && git init -q -b main shown && printf 'fn main() {\n    let x = "text" // note\n}\n' > shown/main.rs && "$t" new "$dir/shown" --name shown >/dev/null

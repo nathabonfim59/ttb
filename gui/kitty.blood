@@ -1,0 +1,56 @@
+/// Keys for programs that asked for kitty's keyboard protocol, spelled by Blood's `vt`.
+namespace ttb59.gui
+
+fn first_char(s: str) -> u32 {
+    for c in s.chars() { return c }
+    0
+}
+
+/// 5 for F5, 0 for any other key.
+fn f_number(name: str) -> u8 { if name.len() > 1 && name.starts_with("F") { std.num.min(std.num.parse_u64(name[1..name.len()]) ?? 0, 35).to_u8() } else { 0 } }
+
+/// "" for a key that says nothing on its own.
+pub fn Keyboard.kitty(mut k: Keyboard, code: u32, t: vt.Terminal, action: vt.KeyAction) -> str {
+    let name: str = k.symbol(code)
+    let mods: vt.KeyMods = vt.KeyMods { shift: k.mods & SHIFT != 0, alt: k.mods & ALT != 0, ctrl: k.mods & CONTROL != 0, super_key: k.mods & SUPER != 0, caps_lock: k.mods & LOCK != 0, num_lock: k.mods & NUM != 0 }
+    let text: str = ""
+    let shifted: Option<u32> = .None
+    let key: vt.Key = match name {
+        "Up" => .Up
+        "Down" => .Down
+        "Left" => .Left
+        "Right" => .Right
+        "Home" => .Home
+        "End" => .End
+        "Prior" => .PageUp
+        "Next" => .PageDown
+        "Insert" => .Insert
+        "Delete" => .Delete
+        "Return" | "KP_Enter" => .Enter
+        "Tab" | "ISO_Left_Tab" => .Tab
+        "BackSpace" => .Backspace
+        "Escape" => .Escape
+        _ => {
+            if f_number(name) > 0 { .F(f_number(name)) } else {
+                if action is .Release { text = k.char_of(name) } else if mods.ctrl || mods.alt || mods.super_key { text = "" } else {
+                    // An accent key waits here as it does for other programs.
+                    text = k.bytes(code, false)
+                    if text == "" { return "" }
+                    if std.text.char_count(text) > 1 { return text }
+                }
+                // The key itself, whatever Shift makes of it.
+                let was: u32 = k.mods
+                k.mods = was & (NUM | THIRD)
+                let base: u32 = first_char(k.char_of(k.symbol(code)))
+                k.mods = was
+                let now: u32 = first_char(k.char_of(name))
+                if base == 0 { base = now }
+                if base == 0 { return text }
+                if mods.shift && now != 0 && now != base { shifted = .Some(now) }
+                .Char(base)
+            }
+        }
+    }
+    if action is .Release { text = "" }
+    std.text.from_utf8_lossy(t.encode_key(vt.KeyEvent { key, mods, action, text, shifted_key: shifted }, .None).view_of())
+}

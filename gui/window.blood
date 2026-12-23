@@ -31,6 +31,10 @@ struct Window {
     open: bool = true
     typed: str = ""
     cursor_keys: bool = false
+    /// Keys as the program in front heard they went: pressed, held or let go.
+    presses: Vec<(u32, vt.KeyAction)> = []
+    /// The program in front asked for kitty's keyboard protocol and nothing covers it.
+    fancy: bool = false
     clip: Clipboard = Clipboard {}
     ime: Composer = Composer {}
     serial: u32 = 0
@@ -248,6 +252,12 @@ fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
             if what != "" {
                 w.held = .None
                 w.todo.push(what)
+            } else if w.fancy {
+                w.presses.push((code, if down { .Press } else { .Release }))
+                if down {
+                    w.held = .Some(code)
+                    w.again = now + 400000000
+                } else if w.held == .Some(code) { w.held = .None }
             } else if down {
                 let s: str = w.keys.bytes(code, w.cursor_keys)
                 if s != "" {
@@ -414,7 +424,10 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         ]
         if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, if w.held is .Some(_) { 20 } else { 1000 }) }
         let now: u64 = std.sys.Clock.now()
-        for v in u.views { if v.id == u.active { w.cursor_keys = v.term.modes().cursor_keys } }
+        for v in u.views { if v.id == u.active {
+            w.cursor_keys = v.term.modes().cursor_keys
+            w.fancy = !v.term.e.kitty_flags().is_empty() && !u.covered()
+        } }
         let _ = w.conn.fill(0)
         while w.conn.next() is .Some(m) {
             let e: Msg = m.clone()
@@ -423,7 +436,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         w.conn.check()?
         if w.held is .Some(code) && now >= w.again {
             w.again = now + 33000000
-            w.typed.push(w.keys.bytes(code, w.cursor_keys))
+            if w.fancy { w.presses.push((code, .Repeat)) } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
         }
         w.act(mut u, mut l, f, scale, mut clicks)?
         let stay: bool = true
@@ -431,6 +444,9 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         if !stay { break }
         if u.to_copy != "" { w.clip.offer_text(mut w.conn, std.mem.replace(mut u.to_copy, ""), w.serial) }
         for n in std.mem.replace(mut u.notices, []) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
+        for p in std.mem.replace(mut w.presses, []) {
+            for v in u.views { if v.id == u.active { w.typed.push(w.keys.kitty(p.0, v.term.e, p.1)) } }
+        }
         if w.typed != "" {
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
             if !ttb59.client.on_keys(mut u, mut l, bytes)? { break }

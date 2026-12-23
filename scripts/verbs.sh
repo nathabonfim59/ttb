@@ -3,7 +3,10 @@
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home"
 export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home" CLAUDE_CONFIG_DIR="$dir/claude"
-trap 'TTB59_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1; "$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
+trap 'r machine add mine me@box.test:2222 -- -J hop; check "a saved machine is listed" "$(r machine ls)" "me@box.test:2222"
+check "and reached by its name" "$(r -m mine ls; tail -1 "$dir/reached")" me@box.test
+check "and forgotten" "$(r machine rm mine; r machine ls | grep -c mine)" 0
+TTB59_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1; "$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; port=$((20000 + $$ % 20000))
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 r() { timeout 20 "$t" "$@" 2>&1; }
@@ -50,7 +53,8 @@ check "restart keeps the layout" "$(r server restart; r ls)" $'one\t3\t3'
 cat > "$dir/ssh" <<S
 #!/bin/bash
 # A stand-in: runs the command here, with a server of its own.
-while [[ \$1 == -* ]]; do [ "\$1" = -o ] && shift; shift; done
+while [[ \$1 == -* ]]; do [[ "\$1" =~ ^-[opJ]$ ]] && shift; shift; done
+echo "\$1" >> "$dir/reached"
 shift; export HOME="$dir/far" TTB59_SOCKET="$dir/far/s.sock"; exec sh -c "\$*"
 S
 chmod +x "$dir/ssh"; mkdir -m 700 "$dir/far"; export PATH="$dir:$PATH"
