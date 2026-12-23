@@ -1,0 +1,88 @@
+/// Keeps workspaces on disk, so a restarted daemon brings back the layout, each pane's folder and
+/// what was on its screen. The programs themselves are gone; every pane gets a fresh shell.
+namespace ttb59.server
+
+const KEPT_ROWS: u64 = 2000
+const SAVE_EVERY: u64 = 5000 * MS
+
+pub fn state_dir(socket: str) -> str needs { std.sys.Host } {
+    if std.sys.Env.var_non_empty("TTB59_STATE") is .Some(d) { return d }
+    if std.sys.Env.var_non_empty("TTB59_SOCKET") is .Some(_) { return "${std.path.parent(socket) ?? "/tmp"}/state" }
+    let base: str = std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? "${std.sys.Env.var("HOME") ?? "/tmp"}/.local/state"
+    "$base/ttb59"
+}
+
+fn read_node(v: std.json.Value) -> Option<Node> {
+    if v.get_view("Leaf") is .Some(l) { return .Some(Node.Leaf(num(l, "pane") ?? 0)) }
+    let .Some(s) = v.get_view("Split") else { return .None }
+    let .Some(av) = s.get_view("a") else { return .None }
+    let .Some(bv) = s.get_view("b") else { return .None }
+    let .Some(a) = read_node(av) else { return .None }
+    let .Some(b) = read_node(bv) else { return .None }
+    let ratio: f64 = if s.get_view("ratio") is .Some(r) { r.as_f64() ?? 0.5 } else { 0.5 }
+    .Some(Node.Split { down: text(s, "axis") == "Vertical", ratio, a, b })
+}
+
+/// Writes the layout, and the screens that changed since the last time.
+fn save(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
+    d.saved_at = std.sys.Clock.now()
+    let spaces: Vec<str> = []
+    for w in d.spaces { spaces.push(space_json(d, w)) }
+    let panes: Vec<str> = []
+    for p in d.panes { if p.ws != 0 { panes.push(pane_json(d, p)) } }
+    let all: str = "{\"seq\":${d.seq},\"workspaces\":[${std.text.join(spaces, ",")}],\"panes\":[${std.text.join(panes, ",")}]}"
+    if all != d.saved && write_private("${d.state}/layout.json", all) { d.saved = all }
+    for p in mut d.panes {
+        if !p.dirty || p.ws == 0 { continue }
+        if write_private("${d.state}/pane-${p.id}", p.term.replay_last(KEPT_ROWS)) { p.dirty = false }
+    }
+}
+
+/// Starts a shell in every place the saved layout had one.
+fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    let raw: str = std.sys.Fs.read_text("${d.state}/layout.json") catch { _ => return }
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
+    let next: u64 = num(v, "seq") ?? 0
+    let alive: Vec<u64> = []
+    if v.get_view("panes") is .Some(ps) {
+        for i in 0..ps.len() {
+            let .Some(p) = ps.at_view(i) else { break }
+            let id: u64 = num(p, "pane") ?? 0
+            let (rows, cols) = size_of(p)
+            let cwd: str = text(p, "cwd")
+            if !(std.sys.Fs.exists(cwd) ?? false) { cwd = "" }
+            // `open_pane` numbers a pane one after `seq`.
+            if id == 0 { continue }
+            d.seq = id - 1
+            let _ = open_pane(mut d, num(p, "workspace") ?? 0, [], cwd, rows, cols) catch { Fail { .. } => continue }
+            let old: str = std.sys.Fs.read_text("${d.state}/pane-$id") catch { _ => "" }
+            let at: u64 = d.panes.len() - 1
+            d.panes[at].term.feed_str(old)
+            d.panes[at].term.feed_str("\x1b[?1049l\x1b[!p\x1b[0m\r\n")
+            d.panes[at].term.replies.clear()
+            d.panes[at].term.events.clear()
+            alive.push(id)
+        }
+    }
+    if v.get_view("workspaces") is .Some(ws) {
+        for i in 0..ws.len() {
+            let .Some(w) = ws.at_view(i) else { break }
+            let space: Workspace = Workspace { id: num(w, "id") ?? 0, name: text(w, "name"), active: num(w, "active_tab") ?? 0 }
+            if w.get_view("tabs") is .Some(ts) {
+                for j in 0..ts.len() {
+                    let .Some(t) = ts.at_view(j) else { break }
+                    let .Some(rv) = t.get_view("root") else { continue }
+                    let .Some(root) = read_node(rv) else { continue }
+                    let ids: Vec<u64> = []
+                    root.panes(mut ids)
+                    if !ids.all({ id => alive.contains(id) }) { continue }
+                    space.tabs.push(Tab { id: num(t, "id") ?? 0, name: text(t, "name"), root, active: num(t, "active") ?? ids[0] })
+                }
+            }
+            if space.tabs.is_empty() { continue }
+            if !space.tabs.any({ t => t.id == space.active }) { space.active = space.tabs[0].id }
+            d.spaces.push(move space)
+        }
+    }
+    d.seq = std.num.max(next, d.seq)
+}

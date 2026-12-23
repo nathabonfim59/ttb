@@ -22,6 +22,8 @@ struct Pane {
     /// Whether the shell is at a prompt, once it has said so.
     at_prompt: Option<bool> = .None
     last_exit: Option<i64> = .None
+    /// Printed something since its screen was last written to disk.
+    dirty: bool = true
 }
 
 struct Conn {
@@ -44,6 +46,10 @@ pub struct Daemon {
     seq: u64 = 0
     started: u64
     stopping: bool = false
+    state: str
+    /// The layout as last written to disk.
+    saved: str = ""
+    saved_at: u64 = 0
 }
 
 pub fn socket_path() -> str needs { ttb59.sys.Sys, std.sys.Host } {
@@ -76,7 +82,8 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
     ttb59.sys.ignore_sigpipe()
     let path: str = socket_path()
     let listener: i32 = listen(path)?
-    let d: Daemon = Daemon { listener, path, started: std.sys.Clock.now() }
+    let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now() }
+    restore(mut d)
     while !d.stopping {
         let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: d.listener, events: ttb59.sys.POLLIN, revents: 0 }]
         for c in d.conns { fds.push(ttb59.sys.PollFd { fd: c.fd, events: if c.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, revents: 0 }) }
@@ -87,7 +94,9 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
         pump_panes(mut d)
         pump_conns(mut d)
         reap(mut d)
+        if std.sys.Clock.now() - d.saved_at > SAVE_EVERY { save(mut d) }
     }
+    save(mut d)
     for p in d.panes { hang_up(p) }
     for c in mut d.conns {
         let _ = c.io.flush(c.fd)
@@ -132,6 +141,7 @@ fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys } {
         }
         if got.is_empty() { continue }
         d.panes[i].term.feed(got.view_of())
+        d.panes[i].dirty = true
         let answers: std.bytes.Bytes = std.mem.replace(mut d.panes[i].term.replies, std.bytes.Bytes.new())
         d.panes[i].input.push_bytes(answers.view_of())
         let id: u64 = d.panes[i].id
@@ -279,7 +289,8 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     env.push("TTB59_WS=$ws")
     env.push("TTB59_SOCKET=${d.path}")
     let dir: str = if cwd != "" { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
-    let cmd: Vec<str> = if argv.is_empty() { [std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh"] } else { argv.clone() }
+    let near: str = std.path.parent(d.path) ?? "/tmp"
+    let cmd: Vec<str> = if argv.is_empty() { hooked(std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh", near, mut env) } else { argv.clone() }
     let size: ttb59.sys.WinSize = ttb59.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16() }
     let pty: ttb59.sys.Pty = ttb59.sys.open_pty(cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
     d.panes.push(Pane { id, ws, pty, term: ttb59.vt.Term.new(rows, cols), argv: cmd, cwd: dir, input: std.bytes.Bytes.new() })
@@ -421,6 +432,8 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(text(v, "data")), .Standard) catch { std.Malformed { .. } => fail Fail { msg: "bad data" } }
             d.panes[at].input.push_bytes(bytes)
+            // Enter at a prompt starts something; the shell says so a moment later.
+            if d.panes[at].at_prompt is .Some(true) && bytes.contains(13) { d.panes[at].at_prompt = .Some(false) }
             "true"
         },
         "pane.resize" => {

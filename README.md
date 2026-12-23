@@ -16,8 +16,7 @@ Needs Blood 0.0.19 and Clang 19.
 
 ```sh
 BLOOD_CC=clang-19 blood build -o bin/ttb59
-scripts/smoke.sh bin/ttb59      # end-to-end checks, on their own sockets
-scripts/attach.sh bin/ttb59
+BLOOD_CC=clang-19 scripts/check.sh      # type check, unit tests and end-to-end checks
 ```
 
 ## Use
@@ -41,8 +40,10 @@ ttb59 run -- make lint          # streams the output, exits with its code
 |---|---|
 | Persistent shells, workspaces, tabs, split panes | A window of its own |
 | VT engine: colors, wide characters, alternate screen, scroll regions, scrollback | Text reflow on resize, images |
-| `run`, `split`, `send`, `capture`, `wait`, `events`, JSON output | Agent status, shell integration scripts, search |
-| Interactive client: tabs, splits, live redraw | Restore after a reboot, git panels, SSH and remote workspaces, settings and themes |
+| `run`, `split`, `send`, `capture`, `wait`, `events`, JSON output | Search, prompt editor |
+| Interactive client: tabs, splits, live redraw | Git panels, SSH and remote workspaces, settings and themes |
+| Shell integration for bash, zsh and fish | |
+| Layout, folders and screens come back after a crash or reboot | |
 
 ## Credits
 

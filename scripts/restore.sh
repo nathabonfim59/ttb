@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Shell integration, and coming back after the daemon died. Usage: scripts/restore.sh bin/ttb59
+set -uo pipefail
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home" "$dir/work"
+export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home"
+trap '"$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
+bad=0
+check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
+r() { timeout 20 "$t" "$@" 2>&1; }
+r new "$dir/home" --name kept >/dev/null
+p=%$(r pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+r wait $p --timeout 5; r send $p "cd $dir/work && echo before-the-crash" --enter; r wait $p --timeout 5
+check "bash reports its folder" "$(r pane ls)" "$dir/work"
+r send $p 'sleep 0.6; (exit 3)' --enter; r wait $p --timeout 5
+check "a command sent and waited for has ended" "$(r pane state $p --json)" '"last_exit":3'
+q=$(r split $p --v); before=$(r ls --json)
+sleep 6; pkill -9 -f "^$t server run"; sleep 0.5
+after=$(r ls --json)
+check "the layout comes back" "$after" "$before"
+check "with what was on screen" "$(r capture $p)" before-the-crash
+check "in the same folder" "$(r send $p 'echo now-in-$PWD' --enter; sleep 0.5; r capture $p)" "now-in-$dir/work"
+check "files are private" "$(stat -c %a "$dir/state/layout.json" "$dir/state" | tr '\n' ' ')" "600 700"
+exit $bad

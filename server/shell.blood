@@ -1,0 +1,77 @@
+/// Teaches the user's shell to say where it is: prompt, command start, command end and folder. The
+/// scripts load the user's own configuration first and live next to the socket.
+namespace ttb59.server
+
+const BASH: str = """
+[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
+[ -r ~/.bashrc ] && . ~/.bashrc
+__ttb59_prompt() {
+    local code=$$?
+    printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' "$$code" "$$HOSTNAME" "$$PWD"
+    return $$code
+}
+PROMPT_COMMAND="__ttb59_prompt$${PROMPT_COMMAND:+;$$PROMPT_COMMAND}"
+PS0='\\[\\033]133;C\\007\\]'"$$PS0"
+"""
+
+const ZSH: str = """
+ZDOTDIR=$${TTB59_ZDOTDIR:-$$HOME}
+[[ -r $$ZDOTDIR/.zshrc ]] && . $$ZDOTDIR/.zshrc
+__ttb59_precmd() {
+    local code=$$?
+    printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' $$code $$HOST $$PWD
+}
+__ttb59_preexec() { printf '\\033]133;C\\007' }
+precmd_functions=(__ttb59_precmd $$precmd_functions)
+preexec_functions+=(__ttb59_preexec)
+"""
+
+const ZSHENV: str = """
+[[ -r $${TTB59_ZDOTDIR:-$$HOME}/.zshenv ]] && . $${TTB59_ZDOTDIR:-$$HOME}/.zshenv
+"""
+
+const FISH: str = """
+function __ttb59_prompt --on-event fish_prompt
+    printf '\\033]7;file://%s%s\\007\\033]133;A\\007' (hostname) $$PWD
+end
+function __ttb59_before --on-event fish_preexec
+    printf '\\033]133;C\\007'
+end
+function __ttb59_after --on-event fish_postexec
+    printf '\\033]133;D;%s\\007' $$status
+end
+"""
+
+pub fn write_private(path: str, text: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let old: u32 = ttb59.sys.private_umask(true, 0)
+    let dir: str = std.path.parent(path) ?? "/"
+    let ok: bool = try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    let _ = ttb59.sys.private_umask(false, old)
+    ok
+}
+
+/// The command and extra environment that start `shell` with the hooks. A shell it doesn't know
+/// starts as it is.
+pub fn hooked(shell: str, dir: str, mut env: Vec<str>) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+    let plain: Vec<str> = [shell.clone()]
+    if shell.ends_with("/bash") {
+        let rc: str = "$dir/shell/bash.sh"
+        return if write_private(rc, BASH) { [shell.clone(), "--rcfile", rc] } else { plain }
+    }
+    if shell.ends_with("/zsh") {
+        if !write_private("$dir/shell/.zshrc", ZSH) || !write_private("$dir/shell/.zshenv", ZSHENV) { return plain }
+        if std.sys.Env.var_non_empty("ZDOTDIR") is .Some(own) { env.push("TTB59_ZDOTDIR=$own") }
+        env.retain { e => !e.starts_with("ZDOTDIR=") }
+        env.push("ZDOTDIR=$dir/shell")
+        return plain
+    }
+    if shell.ends_with("/fish") {
+        let rc: str = "$dir/shell/hooks.fish"
+        return if write_private(rc, FISH) { [shell.clone(), "-C", "source '$rc'"] } else { plain }
+    }
+    plain
+}
