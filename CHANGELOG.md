@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `-m HOST attach` and `-m HOST window` keep their place when the connection is lost, and connect again.
+- A pane that ends at the wrong moment no longer closes the client.
 - `hooks install all` says so when it finds no agents.
 
 ## 0.1.0 (2026-12-23)

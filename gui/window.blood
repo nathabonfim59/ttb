@@ -459,7 +459,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         for v in std.mem.replace(mut l.events, []) { if ttb59.client.on_event(mut u, v) { relayout = true } }
         if relayout && !ttb59.client.refresh(mut u, mut l)? { break }
         u.focused = w.focused
-        u.tick(mut l)?
+        u.tick(mut l) catch { e => u.survive(e)? }
         w.paint(mut u, mut f, mut cv)?
         w.conn.flush()?
         let fds: Vec<ttb59.sys.PollFd> = [
@@ -482,9 +482,12 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             w.again = now + 33000000
             if w.fancy { w.presses.push((code, .Repeat)) } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
         }
-        w.act(mut u, mut l, f, cv.scale, mut cv.clicks)?
+        w.act(mut u, mut l, f, cv.scale, mut cv.clicks) catch { e => u.survive(e)? }
         let stay: bool = true
-        for name in std.mem.replace(mut w.todo, []) { if stay { stay = w.do(mut u, mut l, name)? } }
+        for name in std.mem.replace(mut w.todo, []) { if stay { stay = w.do(mut u, mut l, name) catch { e => {
+            u.survive(e)?
+            true
+        } } } }
         if !stay { break }
         if u.to_copy != "" { w.clip.offer_text(mut w.conn, std.mem.replace(mut u.to_copy, ""), w.serial) }
         for n in std.mem.replace(mut u.notices, []) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
@@ -493,7 +496,11 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         }
         if w.typed != "" {
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
-            if !ttb59.client.on_keys(mut u, mut l, bytes)? { break }
+            stay = ttb59.client.on_keys(mut u, mut l, bytes) catch { e => {
+                u.survive(e)?
+                true
+            } }
+            if !stay { break }
         }
         while l.next(0)? is .Some(v) { l.events.push(v) }
     }

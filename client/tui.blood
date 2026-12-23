@@ -140,7 +140,7 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
         let relayout: bool = false
         for v in std.mem.replace(mut l.events, []) { if on_event(mut u, v) { relayout = true } }
         if relayout && !refresh(mut u, mut l)? { return }
-        u.tick(mut l)?
+        u.tick(mut l) catch { e => u.survive(e)? }
         draw(mut u)
         let fds: Vec<ttb59.sys.PollFd> = [
             ttb59.sys.PollFd { fd: 0, events: ttb59.sys.POLLIN, revents: 0 },
@@ -154,7 +154,7 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
             let at: u64 = 0
             let raw: [u8] = got.view_of()
             while at < raw.len() {
-                if mouse_event(raw, mut at) is .Some(e) { u.mouse(mut l, e, mut clicks)? } else if ttb59.server.starts(raw[at..raw.len()], "\x1b[I") || ttb59.server.starts(raw[at..raw.len()], "\x1b[O") {
+                if mouse_event(raw, mut at) is .Some(e) { u.mouse(mut l, e, mut clicks) catch { why => u.survive(why)? } } else if ttb59.server.starts(raw[at..raw.len()], "\x1b[I") || ttb59.server.starts(raw[at..raw.len()], "\x1b[O") {
                     u.focused = raw[at + 2] == 'I'
                     at += 3
                 } else {
@@ -162,7 +162,12 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
                     at += 1
                 }
             }
-            if !typed.is_empty() && !on_keys(mut u, mut l, typed.view_of())? { return }
+            let stay: bool = true
+            if !typed.is_empty() { stay = on_keys(mut u, mut l, typed.view_of()) catch { e => {
+                u.survive(e)?
+                true
+            } } }
+            if !stay { return }
         }
         if u.to_copy != "" { write_tty("\x1b]52;c;${std.enc.base64_str(std.bytes.of_str(std.mem.replace(mut u.to_copy, "")), .Standard)}\x07") }
         for n in std.mem.replace(mut u.notices, []) { write_tty("\x1b]777;notify;ttb59;$n\x07") }
@@ -171,9 +176,20 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
 }
 
 /// Reads the workspace again; false when it has no shells left.
+/// Takes a request that failed as something to say, as when a pane ended just before it was asked
+/// about. Only a lost server ends a session.
+pub fn Ui.survive(mut u: Ui, why: Fail) fails { Fail } {
+    if why.lost { fail Fail { msg: why.msg.clone(), code: why.code, lost: true } }
+    u.note = why.msg.clone()
+    u.side_stale = true
+}
+
 fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.gone { return false }
-    u.space = l.call("attach", "{\"ws\":${std.json.encode(u.ws)}}") catch { Fail { .. } => return false }
+    u.space = l.call("attach", "{\"ws\":${std.json.encode(u.ws)}}") catch { Fail { msg, code, lost } => {
+        if lost { fail Fail { msg, code, lost } }
+        return false
+    } }
     let count: u64 = if u.space.get_view("tabs") is .Some(t) { t.len() } else { 0 }
     if count == 0 { return false }
     arrange(mut u, mut l)?
