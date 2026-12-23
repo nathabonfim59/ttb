@@ -23,7 +23,12 @@
 - The editor marks the lines that differ from git, goes from one change to the next with F7, and puts back what was there.
 - UTF-16, UTF-8 with BOM and Windows-1252 files can be edited and stay as they are. `.editorconfig` is followed.
 - *Give to Agent* types the file and the selected lines for the agent in the tab.
-- *Info* shows the processor and memory of each process, on Linux and macOS.
+- *Info* shows the processor and memory of each process.
+- Tab completes files and folders in `ssh` panes whose shell says where it is.
+- The form of a machine can be tried before it is saved, and stays open when something is wrong. Its menu shows its workspaces and updates ttb59 there; *Info* says how far away it is.
+- Addresses that a table broke over several rows open whole.
+- Fixed: `clear` left pictures on the screen.
+- Kitty pictures that programs give by the name of a file or of shared memory (that on Linux only).
 - Suggestions prefer what you ran in this folder and leave out commands that failed. Search Everywhere finds actions in every language of the interface.
 - Forking a conversation while its agent is in the middle of a turn warns first.
 - Fixed: an agent counted as working for as long as an earlier one's "esc to interrupt" was still on the screen.

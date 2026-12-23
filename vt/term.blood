@@ -52,6 +52,8 @@ pub struct Term {
     noted: (str, str, str)
     /// An unfinished sequence that this reads itself.
     held: std.bytes.Bytes
+    /// The last three bytes of the output before.
+    tail: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
 fn pixels(rows: u64, cols: u64) -> Option<vt.PixelSize> { .Some(vt.PixelSize.new((cols * CELL_W).to_u32(), (rows * CELL_H).to_u32())) }
@@ -255,7 +257,30 @@ fn read_row(s: vt.Screen, at: u64, mut links: Vec<str>) -> Row {
 
 pub fn Term.feed_str(mut t: Term, s: str) { t.feed(std.bytes.of_str(s)) }
 
+/// Whether the J at `at` ends what clears the screen, which may have begun in the output before.
+fn Term.clears(t: Term, bytes: [u8], at: u64) -> bool {
+    let want: Vec<u8> = [0x1b, '[', '2']
+    for k in 0..3u64 {
+        // From the back.
+        let back: u64 = k + 1
+        let b: u8 = if at >= back { bytes[at - back] } else {
+            let old: u64 = back - at
+            if old > t.tail.len() { return false }
+            t.tail.view_of()[t.tail.len() - old]
+        }
+        if b != want[2 - k] { return false }
+    }
+    true
+}
+
 pub fn Term.feed(mut t: Term, bytes: [u8]) {
+    t.take(bytes)
+    let keep: std.bytes.Bytes = std.mem.replace(mut t.tail, std.bytes.Bytes.new())
+    keep.push_bytes(bytes[bytes.len() - std.num.min(bytes.len(), 3)..bytes.len()])
+    t.tail.push_bytes(keep.view_of()[keep.len() - std.num.min(keep.len(), 3)..keep.len()])
+}
+
+fn Term.take(mut t: Term, bytes: [u8]) {
     let from: u64 = 0
     let i: u64 = 0
     let n: u64 = bytes.len()
@@ -284,6 +309,12 @@ pub fn Term.feed(mut t: Term, bytes: [u8]) {
                     }
                 }
                 i += 1
+                if b == 'J' && t.e.kitty_placement_count() > 0 && t.clears(bytes, i - 1) {
+                    // Pictures go with the screen, which the engine leaves to us.
+                    t.e.feed(bytes[from..i])
+                    from = i
+                    t.e.feed(std.bytes.of_str("\x1b_Ga=d,q=2\x1b\\"))
+                }
                 // What follows an escape and a P is kept from the engine.
                 if t.state is .Dcs { from = i }
             }

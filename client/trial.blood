@@ -1,0 +1,74 @@
+/// Trying the machine in a form before it is saved: one connection of its own, which asks nothing.
+namespace ttb59.client
+
+const SIGNED: str = "Connected and signed in"
+const SIGNED_IN: str = "ttb59-signed-in"
+
+/// Starts the test with what the form has now.
+fn Ui.try_host(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    u.drop_trial()
+    let v: Vec<str> = []
+    for x in u.finder.fields { v.push(x.value.trim()) }
+    let h: Host = Host { name: "", host: "", options: [] }
+    match host_from(v, h, true) {
+        .Ok(x) => h = x.clone(),
+        .Err(why) => {
+            u.finder.said = why.clone()
+            return
+        },
+    }
+    // Not over a connection that is there already, which would answer for the login that one was made with.
+    let argv: Vec<str> = ["ssh", "-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none"]
+    if boolean(read_config() ?? .Null, "verify_host_keys", true) { for a in ["-o", "StrictHostKeyChecking=yes"] { argv.push(a.clone()) } }
+    for a in args_of(h) { argv.push(a.clone()) }
+    argv.push("echo $SIGNED_IN")
+    let env: Vec<str> = asking(h.name, "quiet")
+    for (k, x) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") { env.push("$k=$x") } }
+    let now: u64 = std.sys.Clock.now() / MS
+    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { ttb59.sys.SysError { .. } => {
+        u.finder.said = "there is no ssh here"
+        return
+    } }
+    u.trial.push(Other { name: h.name.clone(), child: c, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until: now + 20000 })
+    u.trial_at = now
+    u.finder.said = "Trying…"
+}
+
+fn Ui.drop_trial(mut u: Ui) needs { ttb59.sys.Sys } {
+    for t in mut u.trial { t.stop() }
+    u.trial.clear()
+}
+
+/// Shows how the test went once that is known.
+fn Ui.settle_trial(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.trial.is_empty() { return }
+    if !u.finder.open || u.finder.mode != "form" {
+        u.drop_trial()
+        return
+    }
+    let now: u64 = std.sys.Clock.now() / MS
+    let ended: bool = ttb59.sys.read_some(u.trial[0].child.stdout, mut u.trial[0].out, 65536) is .Closed
+    let _ = ttb59.sys.read_some(u.trial[0].child.stderr, mut u.trial[0].err, 65536)
+    let out: str = std.text.from_utf8_lossy(u.trial[0].out.view_of())
+    let err: str = std.text.from_utf8_lossy(u.trial[0].err.view_of())
+    if out.contains(SIGNED_IN) { u.finder.said = "${u.say(SIGNED)}, ${now - u.trial_at} ms" } else if ended { u.finder.said = refusal(err) } else if now > u.trial[0].until { u.finder.said = "no answer" } else { return }
+    u.drop_trial()
+    u.stale = true
+}
+
+/// What `ssh` said when it didn't get in, in short.
+pub fn refusal(err: str) -> str {
+    if err.contains("IDENTIFICATION HAS CHANGED") { return "Its key isn't the one it had before" }
+    if err.contains("host key is known for") || err.contains("Host key verification failed") { return "Its key is new: connect once to compare it" }
+    let last: str = ""
+    for l in err.lines() { if l.trim() != "" { last = l.trim() } }
+    if last.contains("Permission denied") && (last.contains("password") || last.contains("keyboard-interactive")) { return "It wants a password, and none that fits is kept" }
+    if last == "" { "can't be reached" } else { last }
+}
+
+test "why a machine lets nobody in" {
+    assert refusal("me@box: Permission denied (publickey,password).\r\n") == "It wants a password, and none that fits is kept"
+    assert refusal("No ED25519 host key is known for box and you have requested strict checking.\nHost key verification failed.\n").starts_with("Its key is new")
+    assert refusal("ssh: connect to host box port 22: Connection refused\n\n") == "ssh: connect to host box port 22: Connection refused"
+    assert refusal("me@box: Permission denied (publickey).") == "me@box: Permission denied (publickey)." && refusal("") == "can't be reached"
+}

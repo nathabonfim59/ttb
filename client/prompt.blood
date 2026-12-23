@@ -219,7 +219,9 @@ pub fn words_of(text: str) -> (Vec<str>, str) {
 fn Ui.complete(mut u: Ui, mut l: Link, text: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let (before, word) = words_of(text)
     // The files and programs there are not the ones here.
-    for x in u.side { if x.tab == u.current() && x.host { return false } }
+    let away: bool = false
+    for x in u.side { if x.tab == u.current() && x.host { away = true } }
+    if away { return u.complete_far(mut l, before, word)? }
     // Quoting is the shell's business.
     if word.contains("\"") || word.contains("'") || word.contains("$$") || word.contains("\\") || word.contains("`") { return false }
     let all: Vec<Hit> = []
@@ -262,6 +264,37 @@ fn Ui.complete(mut u: Ui, mut l: Link, text: str) -> bool needs { ttb59.sys.Sys,
     }
     if all.is_empty() { return false }
     if all.len() == 1 {
+        send_keys(u, mut l, std.bytes.of_str(all[0].arg))?
+        return true
+    }
+    u.finder = Finder { open: true, mode: "pick", title: "Complete ${if word == "" { "here" } else { word }}", all }
+    u.filter_hits()
+    true
+}
+
+/// Files and folders of the machine the shell is on, when it says where it is.
+fn Ui.complete_far(mut u: Ui, mut l: Link, before: Vec<str>, word: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if (before.is_empty() && !word.contains("/")) || word.starts_with("-") { return false }
+    for x in ["\"", "'", "$$", "\\", "`"] { if word.contains(x) { return false } }
+    let cut: u64 = 0
+    for i in 0..word.len() { if word.byte(i) == '/' { cut = i + 1 } }
+    let head: str = word[0..cut].clone()
+    let leaf: str = word[cut..word.len()].clone()
+    if !u.find_far(mut l)? { return false }
+    let dir: str = if head.starts_with("/") { head.clone() } else if head.starts_with("~/") { head[2..head.len()].clone() } else if head.starts_with("~") || u.panel.far.shell == "" { return false } else { "${u.panel.far.shell}/$head" }
+    let r: ttb59.sys.Done = u.sftp(mut l, "${if dir == "" { "" } else { "cd ${far_quote(dir)}\n" }}ls -lan")
+    if r.code != 0 { return false }
+    let only: bool = !before.is_empty() && (before[0] == "cd" || before[0] == "pushd" || before[0] == "rmdir")
+    let all: Vec<Hit> = []
+    for f in far_listing(r.out).1 {
+        // What a link leads to isn't in the list; it may be a folder.
+        if !f.name.starts_with(leaf) || (f.name.starts_with(".") && leaf == "") || (only && f.kind != "d" && f.kind != "l") { continue }
+        let rest: str = f.name[leaf.len()..f.name.len()].clone()
+        all.push(Hit { label: "$head${f.name}${if f.kind == "d" { "/" } else { "" }}", act: "Complete", arg: "${escaped(rest)}${if f.kind == "d" { "/" } else if f.kind == "l" { "" } else { " " }}" })
+    }
+    if all.is_empty() { return false }
+    if all.len() == 1 {
+        if all[0].arg == "" { return false }
         send_keys(u, mut l, std.bytes.of_str(all[0].arg))?
         return true
     }

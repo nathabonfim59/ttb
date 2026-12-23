@@ -18,7 +18,8 @@ They are kept in `~/.config/ttb59/servers.json`.
 **SSH Machines…** in Search Everywhere or the settings lists saved machines, with a form for each: address, key, jump
 host, proxy, how to sign in and more. *Defaults for Every Machine* holds what isn't set there. It also adds and removes port
 forwards that open with the connection, and imports what `~/.ssh/config` has. **Edit or Save This SSH Machine…** in the menu
-of an `ssh` tab opens the form for where you are. Everything is kept as options for `ssh` in `servers.json`; passwords
+of an `ssh` tab opens the form for where you are. *Test* (Ctrl-T) in the form tries the machine before you save it, on a
+connection of its own: it says how long signing in took, or what stopped it. Everything is kept as options for `ssh` in `servers.json`; passwords
 are never in it.
 
 `ssh` checks the keys of machines as it always does. `{"verify_host_keys": false}` turns that off, which lets anyone in
@@ -62,6 +63,8 @@ machine. Enter opens a folder, or a file up to 4 MB in the editor; Ctrl-S saves 
 | `g`, `~` | the folder the shell is in, the home folder |
 | `.`, `r` | hidden files, read again |
 | `,` or a right click | all of this as a menu |
+
+Tab completes files and folders there, when the shell says which folder it is in.
 
 Transfers go on in the background, also when you close the window. An upload gets its name only once it is complete, and a
 download never replaces a file.
@@ -132,7 +135,10 @@ where ttb59 is missing you are asked whether to install it: that writes `~/.loca
 *Open Workspace in Another Window* works there too, on the connection that is there already: it ends when the first
 window lets go of it, and the second then connects by itself. Search Everywhere finds the past agent sessions of the machine you are on.
 
-The machines are asked when you open the switcher, for at most 20 seconds and without questions. One that can't be
+A machine's menu in *SSH Machines…* shows only its workspaces, and installs or updates ttb59 there. *Info* says how long a
+message to the machine and back takes.
+
+The machines are asked when you open the switcher, for at most 20 seconds and without questions. What a machine had last time shows until it answers. One that can't be
 reached says why.
 
 When the connection is lost, `attach` and `window` keep showing what was there and try again until the

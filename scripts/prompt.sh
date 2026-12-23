@@ -4,7 +4,7 @@
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); real=$(realpath "$1"); fake=$(mktemp -d); mkdir "$fake/bin" "$fake/far" "$fake/tmp" "$fake/far/there"
 # What sshd would do: the user's shell runs the line, with a home and a folder for temporary files of its own.
-printf '#!/bin/bash\nfor a; do [ "$a" = -G ] && exit; done\n[ -t 0 ] || exit 1\ncd %s\nexec env HOME=%s TMPDIR=%s SHELL="$(cat %s/shell)" "$(cat %s/shell)" -c "${*: -1}"\n' "$fake/far" "$fake/far" "$fake/tmp" "$fake" "$fake" > "$fake/bin/ssh"
+printf '#!/bin/bash\ncase "$*" in *" sftp") cd %s; exec /usr/lib/openssh/sftp-server ;; esac\nfor a; do [ "$a" = -G ] && exit; done\n[ -t 0 ] || exit 1\ncd %s\nexec env HOME=%s TMPDIR=%s SHELL="$(cat %s/shell)" "$(cat %s/shell)" -c "${*: -1}"\n' "$fake/far" "$fake/far" "$fake/far" "$fake/tmp" "$fake" "$fake" > "$fake/bin/ssh"
 chmod +x "$fake/bin/ssh"; ln -s "$real" "$fake/bin/ttb59"; export PATH="$fake/bin:$PATH"
 . "$here/inside.sh"
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT
@@ -37,6 +37,7 @@ for sh in bash zsh fish; do
     q=%$(inner pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); check "$sh over ssh: the line to run first" "$(inner capture $q)" "signed in"
     key 'cd there' --enter; sleep 0.5; [ $sh = fish ] || check "$sh over ssh: has a short title" "$(inner pane ls)" "ssh box.example"; check "$sh over ssh: says its folder" "$(inner pane ls | grep -P "^$q\t|^ *$q\b")" "$fake/far/there"
     key "sh -c 'exit 4'" --enter; sleep 0.5; check "$sh over ssh: and how a command ended" "$(inner pane state $q)" '"last_exit":4'
+    [ $sh != bash ] || { touch "$fake/far/there/a far file"; key 'ls a'; key --key tab; for _ in 1 2 3 4 5 6; do last | grep -q far && break; sleep 0.3; done; check "tab knows the files over there" "$(last)" 'a\ far\ file'; key --key C-u; }
     check "$sh over ssh: leaves nothing behind" "$(ls -A "$fake/tmp" | wc -l)" 0
     key 'exit' --enter; sleep 0.5
 done

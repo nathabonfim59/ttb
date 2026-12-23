@@ -228,6 +228,14 @@ fn Ui.host_here(u: Ui, mut l: Link) -> Option<Host> needs { ttb59.sys.Sys, std.s
     .Some(Host { name: "", host: if port == "" { target } else { "$target:$port" }, options: s.options() })
 }
 
+/// The form once more with what was typed, and what is wrong with that.
+fn Ui.host_again(mut u: Ui, typed: Vec<str>, key: str, old: Host, why: str) {
+    let fields: Vec<Field> = host_form(old, true)
+    for i in 0..fields.len() { if i < typed.len() { fields[i].value = typed[i].clone() } }
+    u.form(if key == "" || key.starts_with("+") { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t$key", fields)
+    u.finder.said = why.clone()
+}
+
 /// The actions of machines; false when `name` isn't one.
 fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let f: Vec<str> = arg.split("\t")
@@ -237,7 +245,7 @@ fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
     for h in all { if h.name == key && key != "" { old = h.clone() } }
     match name {
         "ManageHosts" => u.host_page(),
-        "HostMenu" => u.menu(arg, [("Connect", "Connect", arg.clone()), ("Edit…", "HostEdit", arg.clone()), ("Port Forwards…", "HostPorts", arg.clone()), ("Duplicate…", "HostCopy", arg.clone()), ("Forget Password", "HostForget", arg.clone()), ("Delete…", "HostDelete", arg.clone())]),
+        "HostMenu" => u.menu(arg, [("Connect", "Connect", arg.clone()), ("Workspaces There…", "HostSpaces", arg.clone()), ("Edit…", "HostEdit", arg.clone()), ("Port Forwards…", "HostPorts", arg.clone()), ("Duplicate…", "HostCopy", arg.clone()), ("Install or Update ttb59 There", "InstallFar", arg.clone()), ("Forget Password", "HostForget", arg.clone()), ("Delete…", "HostDelete", arg.clone())]),
         "HostEdit" | "HostCopy" => if arg == "*" { u.form("Defaults for Every Machine", "HostDefaults", "", host_form(Host { name: "", host: "", options: default_options() }, false)) } else {
             let copy: bool = name == "HostCopy"
             if copy { old.name = "" }
@@ -246,6 +254,11 @@ fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
         "EditThisHost" => if u.host_here(mut l) is .Some(h) {
             u.form(if h.name == "" { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t${h.name}", host_form(h, true))
         } else { u.note = "no ssh runs in this pane" },
+        "HostSpaces" => {
+            let _ = u.act(mut l, "SwitchWorkspace", "")?
+            u.finder.query = arg.clone()
+            u.filter_hits()
+        },
         "HostDefaults" => match host_from(f, Host { name: "", host: "", options: [] }, false) {
             .Ok(h) => if !write_hosts(all, h.options) { u.note = "couldn't write servers.json" } else { u.host_page() },
             .Err(why) => u.note = why.clone(),
@@ -254,13 +267,13 @@ fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
             // A copy keeps the forwards of the one it is of.
             if key.starts_with("+") { for h in all { if "+${h.name}" == key { old.options = h.options.clone() } } }
             match host_from(f, old, true) {
-                .Ok(h) => if h.name != key && all.any({ x => x.name == h.name }) { u.note = "there is already a machine ${h.name}" } else {
+                .Ok(h) => if h.name != key && all.any({ x => x.name == h.name }) { u.host_again(f, key, old, "there is already a machine ${h.name}") } else {
                     let at: u64 = all.len()
                     for i in 0..all.len() { if all[i].name == key { at = i } }
                     if at < all.len() { all[at] = h.clone() } else { all.push(h.clone()) }
                     if save_hosts(all) { u.note = "saved ${h.name}" } else { u.note = "couldn't write servers.json" }
                 },
-                .Err(why) => u.note = why.clone(),
+                .Err(why) => u.host_again(f, key, old, why),
             }
         },
         "HostDelete" => if f.len() == 1 { u.menu("Delete the machine $arg here? Its passwords are forgotten too; nothing over there changes", [("Keep it", "KeepOpen", ""), ("Delete it", "HostDelete", "yes\t$arg")]) } else {
