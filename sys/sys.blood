@@ -9,12 +9,19 @@ pub const POLLHUP: i16 = 16
 pub const POLLNVAL: i16 = 32
 
 const O_RDONLY: i32 = 0
-const O_NONBLOCK: i32 = 0x800
-const O_CLOEXEC: i32 = 0x80000
+const O_NONBLOCK: i32 = if std.os.linux() { 0x800 } else { 4 }
+const O_CLOEXEC: i32 = if std.os.linux() { 0x80000 } else { 0x1000000 }
+const F_SETFD: i32 = 2
 const F_SETFL: i32 = 4
-const MSG_NOSIGNAL: i32 = 0x4000
+/// O_WRONLY | O_CREAT | O_APPEND, and O_EXCL.
+const ADDING: i32 = if std.os.linux() { 0x441 } else { 0x209 }
+const O_EXCL: i32 = if std.os.linux() { 0x80 } else { 0x800 }
+/// The size of the head of one control message.
+const CMSG: u64 = if std.os.linux() { 16 } else { 12 }
+const SCM_LEVEL: u32 = if std.os.linux() { 1 } else { 0xffff }
+const MSG_NOSIGNAL: i32 = if std.os.linux() { 0x4000 } else { 0 }
 const EINTR: i32 = 4
-const EAGAIN: i32 = 11
+const EAGAIN: i32 = if std.os.linux() { 11 } else { 35 }
 
 /// One `struct pollfd`.
 @derive(Copy)
@@ -88,12 +95,14 @@ pub extern service Sys {
     fn fcntl(fd: i32, cmd: i32, ...arg: i32) -> i32 fails { std.os.Errno } = "fcntl";
     fn sendmsg(fd: i32, msg: MsgHdr, flags: i32) -> i64 fails { std.os.Errno } = "sendmsg";
     fn recvmsg(fd: i32, mut msg: MsgHdr, flags: i32) -> i64 fails { std.os.Errno } = "recvmsg";
-    fn memfd_create(@ptr name: [u8], flags: u32) -> i32 fails { std.os.Errno } = "memfd_create";
+    @target(os: "linux") fn memfd_create(@ptr name: [u8], flags: u32) -> i32 fails { std.os.Errno } = "memfd_create";
     fn ftruncate(fd: i32, len: i64) -> i32 fails { std.os.Errno } = "ftruncate";
-    fn pipe2(mut fds: FdPair, flags: i32) -> i32 fails { std.os.Errno } = "pipe2";
+    @target(os: "macos") fn pipe(mut fds: FdPair) -> i32 fails { std.os.Errno } = "pipe";
+    @target(os: "linux") fn pipe2(mut fds: FdPair, flags: i32) -> i32 fails { std.os.Errno } = "pipe2";
     fn kill(pid: i32, sig: i32) -> i32 fails { std.os.Errno } = "kill";
     fn waitpid(pid: i32, mut status: IntOut, options: i32) -> i32 fails { std.os.Errno } = "waitpid";
-    fn statfs(@ptr path: [u8], mut out: StatFs) -> i32 fails { std.os.Errno } = "statfs";
+    fn getpid() -> i32 = "getpid";
+    @target(os: "linux") fn statfs(@ptr path: [u8], mut out: StatFs) -> i32 fails { std.os.Errno } = "statfs";
     fn getuid() -> u32 = "getuid";
     fn getppid() -> i32 = "getppid";
     fn socket(domain: i32, kind: i32, proto: i32) -> i32 fails { std.os.Errno } = "socket";
@@ -101,7 +110,13 @@ pub extern service Sys {
     fn connect(fd: i32, @ptr addr: [u8], len: u32) -> i32 fails { std.os.Errno } = "connect";
     fn bind(fd: i32, @ptr addr: [u8], len: u32) -> i32 fails { std.os.Errno } = "bind";
     fn listen(fd: i32, backlog: i32) -> i32 fails { std.os.Errno } = "listen";
-    fn accept4(fd: i32, @ptr addr: Option<[u8]>, @ptr len: Option<[u32]>, flags: i32) -> i32 fails { std.os.Errno } = "accept4";
+    @target(os: "macos") fn accept(fd: i32, @ptr addr: Option<[u8]>, @ptr len: Option<[u32]>) -> i32 fails { std.os.Errno } = "accept";
+    @target(os: "macos") fn getpeereid(fd: i32, mut uid: IntOut, mut gid: IntOut) -> i32 fails { std.os.Errno } = "getpeereid";
+    @target(os: "macos") fn exe_path(@ptr mut buf: [u8], mut len: IntOut) -> i32 = "_NSGetExecutablePath";
+    @target(os: "macos") fn all_pids(@ptr mut buf: [u8], size: i32) -> i32 = "proc_listallpids";
+    @target(os: "macos") fn pid_info(pid: i32, flavor: i32, arg: u64, @ptr mut buf: [u8], size: i32) -> i32 = "proc_pidinfo";
+    @target(os: "macos") fn sysctl(@ptr name: [i32], n: u32, @ptr mut old: [u8], @ptr mut len: [u64], new: u64, new_len: u64) -> i32 = "sysctl";
+    @target(os: "linux") fn accept4(fd: i32, @ptr addr: Option<[u8]>, @ptr len: Option<[u32]>, flags: i32) -> i32 fails { std.os.Errno } = "accept4";
     fn getsockopt(fd: i32, level: i32, name: i32, @ptr mut value: [u32], mut len: IntOut) -> i32 fails { std.os.Errno } = "getsockopt";
     fn umask(mode: u32) -> u32 = "umask";
     /// Copies nothing and answers `dst`: the address of a buffer, for the pointers inside `msghdr`.
@@ -118,7 +133,7 @@ pub extern service Sys {
     fn attrs_pgroup(mut a: Attrs, pgroup: i32) -> i32 = "posix_spawnattr_setpgroup";
     fn attrs_sigmask(mut a: Attrs, mask: Mask) -> i32 = "posix_spawnattr_setsigmask";
     fn attrs_sigdefault(mut a: Attrs, mask: Mask) -> i32 = "posix_spawnattr_setsigdefault";
-    fn execvpe(@ptr path: [u8], @ptr argv: [u64], @ptr envp: [u64]) -> i32 fails { std.os.Errno } = "execvpe";
+    @target(os: "linux") fn execvpe(@ptr path: [u8], @ptr argv: [u64], @ptr envp: [u64]) -> i32 fails { std.os.Errno } = "execvpe";
     fn signal(sig: i32, handler: u64) -> u64 = "signal";
 }
 
@@ -150,10 +165,10 @@ fn errno_text(code: i32) -> str {
         19 => "no such device",
         20 => "not a directory",
         32 => "broken pipe",
-        98 => "address already in use",
-        104 => "connection reset by peer",
-        110 => "timed out",
-        111 => "connection refused",
+        48 | 98 => "address already in use",
+        54 | 104 => "connection reset by peer",
+        60 | 110 => "timed out",
+        61 | 111 => "connection refused",
         _ => "error $code",
     }
 }
@@ -183,6 +198,9 @@ pub fn close(fd: i32) needs { Sys } {
 pub fn set_nonblocking(fd: i32) needs { Sys } {
     let _ = Sys.fcntl(fd, F_SETFL, O_NONBLOCK) catch { std.os.Errno { .. } => -1 }
 }
+
+/// Keeps a descriptor from the programs we start, where the call that made it could not.
+fn keep_own(fd: i32) needs { Sys } { let _ = Sys.fcntl(fd, F_SETFD, 1) catch { std.os.Errno { .. } => -1 } }
 
 /// What one read of a non-blocking descriptor gave.
 @derive(Copy, Eq)
@@ -220,7 +238,10 @@ pub fn write_some(fd: i32, bytes: [u8]) -> Option<u64> needs { Sys } {
 
 /// An anonymous file of `len` zero bytes.
 pub fn memfd(name: str, len: u64) -> i32 needs { Sys } fails { SysError } {
-    let fd: i32 = Sys.memfd_create(cstr(name), 1) catch { std.os.Errno { code } => fail SysError { code, what: "create shared memory" } }
+    let fd: i32 = -1
+    if std.os.target() is .Linux {
+        fd = Sys.memfd_create(cstr(name), 1) catch { std.os.Errno { code } => fail SysError { code, what: "create shared memory" } }
+    } else { fail SysError { code: 78, what: "create shared memory" } }
     let _ = Sys.ftruncate(fd, len.to_i64()) catch {
         std.os.Errno { code } => {
             close(fd)
@@ -264,11 +285,11 @@ pub fn send_fds(sock: i32, bytes: [u8], fds: Vec<i32>) -> u64 needs { Sys } fail
     let control: std.bytes.Bytes = std.bytes.Bytes.new()
     let nfds: u64 = fds.len()
     if nfds > 0 {
-        push_word(mut control, 16 + 4 * nfds)
-        control.push_u32_le(1)
+        if CMSG == 16 { push_word(mut control, 16 + 4 * nfds) } else { control.push_u32_le((CMSG + 4 * nfds).to_u32()) }
+        control.push_u32_le(SCM_LEVEL)
         control.push_u32_le(1)
         for fd in fds { control.push_u32_le(fd.to_u32()) }
-        if nfds % 2 == 1 { control.push_u32_le(0) }
+        if CMSG == 16 && nfds % 2 == 1 { control.push_u32_le(0) }
     }
     let control_len: u64 = control.len()
     let iov_len: u64 = iov.len()
@@ -305,7 +326,8 @@ pub fn recv_fds(sock: i32, mut into: std.bytes.Bytes, max: u64, mut fds: Vec<i32
         flags: 0, pad1: 0,
     }
     // MSG_CMSG_CLOEXEC, MSG_DONTWAIT.
-    let r: Result<i64, i32> = try { Result.Ok(Sys.recvmsg(sock, mut msg, 0x40000040)?) } catch { std.os.Errno { code } => Result.Err(code) }
+    let how: i32 = if std.os.linux() { 0x40000040 } else { 0x80 }
+    let r: Result<i64, i32> = try { Result.Ok(Sys.recvmsg(sock, mut msg, how)?) } catch { std.os.Errno { code } => Result.Err(code) }
     // The buffers the header points into must outlive the call.
     if data.len() + iov.len() + control.len() == 0 { return .Empty }
     let n: u64 = match r {
@@ -314,23 +336,31 @@ pub fn recv_fds(sock: i32, mut into: std.bytes.Bytes, max: u64, mut fds: Vec<i32
     }
     let c: [u8] = control.view_of()
     let at: u64 = 0
-    while at + 16 <= msg.controllen && at + 16 <= 256 {
-        let len: u64 = std.bytes.load_u64_le(c, at)
-        if len < 16 || at + len > 256 { break }
-        if std.bytes.load_u32_le(c, at + 8) == 1 && std.bytes.load_u32_le(c, at + 12) == 1 {
-            for i in 0..(len - 16) / 4 { fds.push(std.bytes.load_u32_le(c, at + 16 + 4 * i).to_i32()) }
+    // The length has four bytes on macOS, with the flags right behind it.
+    let filled: u64 = msg.controllen & 0xffff_ffff
+    while at + CMSG <= filled && at + CMSG <= 256 {
+        let len: u64 = std.bytes.load_u32_le(c, at).to_u64()
+        if len < CMSG || at + len > 256 { break }
+        if std.bytes.load_u32_le(c, at + CMSG - 8) == SCM_LEVEL && std.bytes.load_u32_le(c, at + CMSG - 4) == 1 {
+            for i in 0..(len - CMSG) / 4 {
+                let fd: i32 = std.bytes.load_u32_le(c, at + CMSG + 4 * i).to_i32()
+                if std.os.macos() { keep_own(fd) }
+                fds.push(fd)
+            }
         }
-        at += (len + 7) / 8 * 8
+        let step: u64 = if CMSG == 16 { 8 } else { 4 }
+        at += (len + step - 1) / step * step
     }
     if n == 0 { return .Closed }
     into.push_bytes(data.view_range(0, n))
     .Data(n)
 }
 
-/// Whether `path` is on tmpfs or ramfs.
+/// Whether `path` is on tmpfs or ramfs; macOS has neither.
 pub fn in_memory(path: str) -> bool needs { Sys } {
     let st: StatFs = StatFs { words: [0; 16] }
-    let rc: i32 = Sys.statfs(cstr(path), mut st) catch { std.os.Errno { .. } => -1 }
+    let rc: i32 = -1
+    if std.os.target() is .Linux { rc = Sys.statfs(cstr(path), mut st) catch { std.os.Errno { .. } => -1 } }
     rc == 0 && (st.words[0] == 0x01021994 || st.words[0] == 0x858458f6)
 }
 
@@ -341,14 +371,12 @@ pub fn open_input(path: str) -> i32 needs { Sys } {
 
 /// Creates a file only the user can read, for appending, or -1; one already there is refused.
 pub fn create_private(path: str) -> i32 needs { Sys } {
-    // O_WRONLY | O_CREAT | O_EXCL | O_APPEND
-    Sys.open(cstr(path), 0x4c1 | O_CLOEXEC, 0o600) catch { std.os.Errno { .. } => -1 }
+    Sys.open(cstr(path), ADDING | O_EXCL | O_CLOEXEC, 0o600) catch { std.os.Errno { .. } => -1 }
 }
 
 /// Adds to the end of a file, false when not all of it could be written.
 pub fn append(path: str, bytes: [u8]) -> bool needs { Sys } {
-    // O_WRONLY | O_CREAT | O_APPEND
-    let fd: i32 = Sys.open(cstr(path), 0x441 | O_CLOEXEC, 0o600) catch { std.os.Errno { .. } => return false }
+    let fd: i32 = Sys.open(cstr(path), ADDING | O_CLOEXEC, 0o600) catch { std.os.Errno { .. } => return false }
     defer close(fd)
     let at: u64 = 0
     while at < bytes.len() {

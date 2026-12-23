@@ -200,42 +200,8 @@ pub fn agent_in(argv: Vec<str>) -> str {
     ""
 }
 
-/// A process's command line, empty when it is gone.
-pub fn command_line(pid: i32) -> Vec<str> needs { std.sys.Fs } {
-    let raw: Vec<u8> = std.sys.Fs.read("/proc/$pid/cmdline") catch { std.sys.IoError { .. } => return [] }
-    let out: Vec<str> = std.text.from_utf8_lossy(raw).split("\0")
-    out.retain { s => s != "" }
-    out
-}
-
-pub struct Proc {
-    pub pid: i32
-    pub parent: i32
-    pub name: str
-}
-
-/// Every process of the machine, from `/proc`.
-pub fn processes() -> Vec<Proc> needs { std.sys.Fs } {
-    let out: Vec<Proc> = []
-    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
-    for e in all {
-        let pid: i64 = std.num.parse_i64(e.name) catch { _ => continue }
-        let stat: str = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => continue }
-        // The name is in parentheses and may hold any character, a parenthesis too.
-        let open: u64 = stat.find("(") catch { _ => continue }
-        let close: u64 = 0
-        for i in 0..stat.len() { if stat.byte(i) == ')' { close = i } }
-        if close <= open { continue }
-        let rest: Vec<str> = stat[close + 1..stat.len()].trim().split(" ")
-        if rest.len() < 2 { continue }
-        let parent: i64 = std.num.parse_i64(rest[1]) catch { _ => continue }
-        out.push(Proc { pid: pid.to_i32(), parent: parent.to_i32(), name: stat[open + 1..close].clone() })
-    }
-    out
-}
-
 /// `root`'s tree in reading order, with depths.
-pub fn tree(all: Vec<Proc>, root: i32, depth: u64, mut out: Vec<(u64, u64)>) {
+pub fn tree(all: Vec<ttb59.sys.Proc>, root: i32, depth: u64, mut out: Vec<(u64, u64)>) {
     for i in 0..all.len() {
         if all[i].pid == root { out.push((i, depth)) }
     }
@@ -296,8 +262,31 @@ pub fn listeners(table: str) -> Vec<(str, u64, str)> {
     out
 }
 
+/// The listening sockets in what `lsof -Fpn` prints: a `p` line for each process, `n` for each address.
+pub fn from_lsof(text: str) -> Vec<Port> {
+    let out: Vec<Port> = []
+    let pid: i32 = 0
+    for l in text.lines() {
+        if l.starts_with("p") { pid = (std.num.parse_u64(l[1..l.len()]) ?? 0).to_i32() }
+        if !l.starts_with("n") { continue }
+        let colon: u64 = 0
+        for i in 1..l.len() { if l.byte(i) == ':' { colon = i } }
+        if colon == 0 { continue }
+        let port: u64 = std.num.parse_u64(l[colon + 1..l.len()]) ?? 0
+        let named: str = l[1..colon].clone()
+        let addr: str = if named == "*" { "0.0.0.0" } else { named }
+        if port != 0 && !out.any({ o => o.port == port && o.addr == addr }) { out.push(Port { port, pid, addr }) }
+    }
+    out
+}
+
 /// The ports these processes listen on.
-pub fn listening(pids: Vec<i32>) -> Vec<Port> needs { std.sys.Fs } {
+pub fn listening(pids: Vec<i32>) -> Vec<Port> needs { ttb59.sys.Sys, std.sys.Host } {
+    if std.os.macos() {
+        let ids: Vec<str> = []
+        for p in pids { ids.push("$p") }
+        return if ids.is_empty() { [] } else { from_lsof(ttb59.sys.output(["/usr/sbin/lsof", "-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-Fpn", "-p", std.text.join(ids, ",")])) }
+    }
     let all: Vec<(str, u64, str)> = []
     for t in ["/proc/net/tcp", "/proc/net/tcp6"] {
         // These files have no size, so the bounded readers refuse them.

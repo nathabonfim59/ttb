@@ -1,0 +1,29 @@
+name: mac
+on:
+  push: { branches: [mac] }
+permissions: { contents: read }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          set -eu
+          v=0.0.19; a=blood-$v-macos-arm64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
+          mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
+          curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
+          grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
+          brew install -q bash coreutils
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood build --dev -o bin/ttb59
+      - run: blood test sys vt server cli client gui
+        if: always()
+      - run: bash scripts/smoke.sh bin/ttb59
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ttb59-macos-arm64, path: bin/ttb59 }

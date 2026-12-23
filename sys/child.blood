@@ -7,6 +7,8 @@ const SIGPIPE: i32 = 13
 const SIGKILL: i32 = 9
 const ESRCH: i32 = 3
 const WNOHANG: i32 = 1
+/// Every signal but the two nobody can change.
+const SETTABLE: u64 = 0x7fff_ffff & ~(1 << 8) & ~(1 << (if std.os.linux() { 18 } else { 16 }))
 
 /// What to start. Nothing is inherited: `env` is the whole environment.
 pub struct Spawn {
@@ -38,7 +40,13 @@ pub enum Exit {
 
 fn pipe_pair() -> FdPair needs { Sys } fails { SysError } {
     let p: FdPair = FdPair { a: -1, b: -1 }
-    let _ = Sys.pipe2(mut p, O_CLOEXEC) catch { std.os.Errno { code } => fail SysError { code, what: "create a pipe" } }
+    if std.os.target() is .Linux {
+        let _ = Sys.pipe2(mut p, O_CLOEXEC) catch { std.os.Errno { code } => fail SysError { code, what: "create a pipe" } }
+    } else if std.os.target() is .MacOs {
+        let _ = Sys.pipe(mut p) catch { std.os.Errno { code } => fail SysError { code, what: "create a pipe" } }
+        keep_own(p.a)
+        keep_own(p.b)
+    }
     p
 }
 
@@ -96,7 +104,7 @@ pub fn spawn(s: Spawn) -> Child needs { Sys } fails { SysError } {
     let empty: Mask = Mask { words: [0; 16] }
     let _ = Sys.attrs_sigmask(mut attrs, empty)
     let defaults: Mask = Mask { words: [0; 16] }
-    defaults.words[0] = 0x7fff_ffff & ~(1 << 8) & ~(1 << 18)
+    defaults.words[0] = SETTABLE
     let _ = Sys.attrs_sigdefault(mut attrs, defaults)
     let argv: CArray = c_array(s.argv)
     let envp: CArray = c_array(s.env)
@@ -214,7 +222,20 @@ pub fn finish(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64) -> Done n
 pub fn replace(program: str, argv: Vec<str>, env: Vec<str>) needs { Sys } {
     let a: CArray = c_array(argv)
     let e: CArray = c_array(env)
-    let _ = Sys.execvpe(cstr(program), a.words, e.words) catch { std.os.Errno { .. } => -1 }
+    if std.os.target() is .Linux {
+        let _ = Sys.execvpe(cstr(program), a.words, e.words) catch { std.os.Errno { .. } => -1 }
+    } else {
+        // POSIX_SPAWN_SETEXEC: the new program takes this process's place.
+        let actions: Actions = Actions { words: [0; 12] }
+        let attrs: Attrs = Attrs { words: [0; 48] }
+        let _ = Sys.actions_init(mut actions)
+        let _ = Sys.attrs_init(mut attrs)
+        let _ = Sys.attrs_flags(mut attrs, 0x40)
+        let pid: IntOut = IntOut { value: -1 }
+        let _ = Sys.spawn(mut pid, cstr(program), actions, attrs, a.words, e.words)
+    }
+    // The arrays point into these buffers, so they live until here.
+    if a.text.len() + e.text.len() == 0 { pause(0) }
 }
 
 /// Ends a helper program and forgets it.

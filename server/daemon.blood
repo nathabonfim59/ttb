@@ -519,19 +519,19 @@ fn pane_json(d: Daemon, p: Pane) -> str {
 }
 
 /// What runs in the pane as an agent: what it reported, or at least that it is there.
-fn agent_json(p: Pane, exited: bool) -> str needs { ttb59.sys.PtySys, std.sys.Host } {
+fn agent_json(p: Pane, exited: bool) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
     let rest: str = "\"title\":${std.json.encode(p.term.title)},\"workspace\":${p.ws},\"cwd\":${std.json.encode(p.cwd)}"
     let front: i32 = p.pty.foreground()
-    let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_behind(command_line(front)) }
+    let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_behind(ttb59.sys.command_line(front)) }
     if p.agent is .Some(a) {
         // Back at the shell, whatever the agent said last is over.
         let over: bool = front == p.pty.pid && p.at_prompt.is_some()
         if !over || (exited && running == "") {
-            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"launch\":${std.json.encode(if running == "" { "" } else { launch_line(a.name, command_line(front)) })},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)}}"
+            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"launch\":${std.json.encode(if running == "" { "" } else { launch_line(a.name, ttb59.sys.command_line(front)) })},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)}}"
         }
     }
     if running == "" { return "null" }
-    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"handled\":false,$rest,\"session_id\":\"\",\"launch\":${std.json.encode(launch_line(running, command_line(front)))},\"for_secs\":0}"
+    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"handled\":false,$rest,\"session_id\":\"\",\"launch\":${std.json.encode(launch_line(running, ttb59.sys.command_line(front)))},\"for_secs\":0}"
 }
 
 /// The history file a pane has for itself, or "".
@@ -541,9 +541,9 @@ fn own_history(d: Daemon, pane: u64) -> str needs { std.sys.Host } {
 }
 
 /// Where the pane's front program really runs, as the inside of a JSON object.
-fn context(p: Pane) -> str needs { ttb59.sys.PtySys, std.sys.Fs } {
+fn context(p: Pane) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Fs } {
     let front: i32 = p.pty.foreground()
-    let argv: Vec<str> = command_line(front)
+    let argv: Vec<str> = ttb59.sys.command_line(front)
     let host: str = remote(argv)
     let far: str = if host == "" { "null" } else { "{\"kind\":\"ssh\",\"argv\":${std.json.encode(argv)},\"target\":${std.json.encode(host)}}" }
     "\"remote\":$far,\"local_pty\":true,\"at_prompt\":${if p.at_prompt is .Some(b) { "$b" } else { "null" }},\"remote_prompt_seen\":${host != "" && p.prompt_front == front}"
@@ -559,7 +559,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             again(mut d, id)?
             "true"
         },
-        "status" => "{\"pid\":${std.sys.Fs.read_link("/proc/self") ?? "0"},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"socket\":${std.json.encode(d.path)}}",
+        "status" => "{\"pid\":${ttb59.sys.me()},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"socket\":${std.json.encode(d.path)}}",
         "stop" => {
             d.stopping = true
             "true"
@@ -794,7 +794,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                     if !ids.contains(p.id) { continue }
                     if p.id == t.active {
                         cwd = p.cwd.clone()
-                        host = remote(command_line(p.pty.foreground()))
+                        host = remote(ttb59.sys.command_line(p.pty.foreground()))
                         if label == "" && p.at_prompt != Option.Some(true) { label = p.term.title.clone() }
                     }
                     let a: std.json.Value = std.json.Value.parse(agent_json(p, false)) ?? .Null
@@ -881,11 +881,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                     let since: u64 = if d.panes[at].agent is .Some(a) && same { a.since } else { std.sys.Clock.now() }
                     let argv: Vec<str> = if d.panes[at].agent is .Some(a) && a.session == text(v, "session") { a.argv.clone() } else { [] }
                     if argv.is_empty() {
-                        let all: Vec<Proc> = processes()
+                        let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
                         let order: Vec<(u64, u64)> = []
                         tree(all, d.panes[at].pty.pid, 0, mut order)
                         for (i, _) in order { if argv.is_empty() {
-                            let words: Vec<str> = command_line(all[i].pid)
+                            let words: Vec<str> = ttb59.sys.command_line(all[i].pid)
                             if agent_behind(words) == name { argv = words }
                         } }
                     }
@@ -938,7 +938,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         },
         // What the programs of every pane listen on.
         "ports" => {
-            let all: Vec<Proc> = processes()
+            let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
             let out: Vec<str> = []
             let pids: Vec<i32> = []
             for p in d.panes {
@@ -956,7 +956,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         "pane.procs" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let front: i32 = d.panes[at].pty.foreground()
-            let all: Vec<Proc> = processes()
+            let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
             let order: Vec<(u64, u64)> = []
             tree(all, d.panes[at].pty.pid, 0, mut order)
             let out: Vec<str> = []
@@ -974,7 +974,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         "pane.state" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let front: i32 = d.panes[at].pty.foreground()
-            let host: str = remote(command_line(front))
+            let host: str = remote(ttb59.sys.command_line(front))
             // With ssh in front, only marks from the far shell say whether it waits for input.
             let blind: bool = host != "" && d.panes[at].prompt_front != front
             // A shell that will say so is not there yet before its first prompt.
