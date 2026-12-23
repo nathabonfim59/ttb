@@ -6,7 +6,7 @@ t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); dir=$(mktemp -d); chmod 
 export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 win= sway=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
-mkdir "$dir/conf"; echo '{"copy_on_select": true}' > "$dir/conf/config.json"
+mkdir "$dir/conf"; echo '{"ui_style": "cells", "copy_on_select": true}' > "$dir/conf/config.json"
 printf 'output HEADLESS-1 resolution 1100x600\ndefault_border none\n' > "$dir/cfg"
 sway -c "$dir/cfg" >"$dir/sway.log" 2>&1 & sway=$!
 for _ in $(seq 50); do s=$(ls "$dir" | grep -m1 -E '^wayland-[0-9]+$') && break; sleep 0.1; done
@@ -32,7 +32,7 @@ check "a double click takes a word" "$(timeout 3 wl-paste -n 2>&1)" "word-one"
 # Tabs on top, the switcher and keys one after the other.
 keys() { wtype -s 200 "$@"; }
 front() { "$t" ls --json | grep -o '"active_tab":[0-9]*' | cut -d: -f2; }
-echo '{"tab_bar_position": "top", "keybindings": {"NewTab": "ctrl-g n", "RenameTab": "ctrl-g ctrl-r"}}' > "$dir/conf/config.json"; sleep 1.6
+echo '{"ui_style": "cells", "tab_bar_position": "top", "keybindings": {"NewTab": "ctrl-g n", "RenameTab": "ctrl-g ctrl-r"}}' > "$dir/conf/config.json"; sleep 1.6
 one=$(front); keys -M ctrl g -m ctrl -s 100 n; sleep 0.4; two=$(front)
 check "keys one after the other run an action" "$([ "$one" != "$two" ] && echo new)" new
 keys -M ctrl g -m ctrl -s 100 n; sleep 0.4; three=$(front); q=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
@@ -43,11 +43,11 @@ keys -M ctrl -k Tab -s 200 -k Tab -s 600 -m ctrl; wait $shots; sleep 0.3
 check "ctrl-tab walks the recent tabs, and letting go picks" "$(front)" "$one"
 keys -M ctrl -k Tab -m ctrl; sleep 0.4; check "a short one goes back" "$(front)" "$three"
 mouse 'to 40 14' down up; check "a click on the strip shows a tab" "$(front)" "$one"
-echo '{"tab_group_shortcuts": true}' > "$dir/conf/config.json"; git init -q "$dir/repo"; "$t" send $p "cd $dir/repo; printf '\\033]7;file://localhost%s\\007\\033]0;in repo\\007' \"\$PWD\"" --enter; sleep 2
+echo '{"ui_style": "cells", "tab_group_shortcuts": true}' > "$dir/conf/config.json"; git init -q "$dir/repo"; "$t" send $p "cd $dir/repo; printf '\\033]7;file://localhost%s\\007\\033]0;in repo\\007' \"\$PWD\"" --enter; sleep 2
 keys -M alt -M shift 2 -m shift -m alt; sleep 0.4; check "alt-shift-2 goes to the tab last used in the second group" "$(front)" "$three"
 keys -M alt 1 -m alt; sleep 0.4; check "and alt-1 to the first tab of that group" "$(front)" "$two"
 # The key that zooms a pane lets an open file fill the window, and docks it again.
-echo '{"font_size": 9, "sidebar_collapsed": true}' > "$dir/conf/config.json"; echo in-file > "$dir/repo/f.txt"; "$t" "$dir/repo" >/dev/null 2>&1; sleep 2.4; f=$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
+echo '{"ui_style": "cells", "font_size": 9, "sidebar_collapsed": true}' > "$dir/conf/config.json"; echo in-file > "$dir/repo/f.txt"; "$t" "$dir/repo" >/dev/null 2>&1; sleep 2.4; f=$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
 wide() { "$t" pane ls --json | grep -o "\"pane\":$f,.*" | grep -o '"cols":[0-9]*' | head -1 | cut -d: -f2; }
 "$t" send "%$f" 'clear; echo ./f.txt' --enter; sleep 0.5; was=$(wide)
 keys -M ctrl -s 2000 -m ctrl & held=$!; sleep 0.4; mouse 'to 40 14' 'to 32 12' down up; wait $held; sleep 0.4; now=$(wide); grim "$pics/docked.png"

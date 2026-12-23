@@ -176,6 +176,8 @@ struct Ui {
     /// The tab the document is of, those of other tabs, and whether documents fill this one.
     doc_tab: u64 = 0
     stash: Vec<Stash> = []
+    /// Where a right click was, until something else is done.
+    right_at: Option<(u64, u64)> = .None
     /// A click asked to leave.
     pub leaving: bool = false
     /// The other files that are open in this tab, the place of the one in front among them, and
@@ -550,6 +552,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
     }
     let start: u8 = u.conf.prefix
     if u.finder.open { return u.finder_keys(mut l, bytes)? }
+    u.right_at = .None
     if u.find.open {
         u.find_keys(bytes)
         return true
@@ -726,7 +729,13 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
     let cursor: Option<(u64, u64)> = .None
     if u.apart() {
         let area: ttb59.server.Rect = u.pane_area()
-        let deep: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(area.rows, area.cols)
+        // A setting can change the room a moment before the panes are laid out for it.
+        let (tall, wide) = (area.rows, area.cols)
+        for r in u.rects {
+            tall = std.num.max(tall, r.row + r.rows - FAR)
+            wide = std.num.max(wide, r.col + r.cols - FAR)
+        }
+        let deep: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(tall, wide)
         // For a moment everything is counted from the first of their own cells.
         let landing: Option<Landing> = u.landing()
         for r in mut u.rects {
@@ -743,6 +752,9 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
             r.row += FAR
             r.col += FAR
         }
+        if tall > area.rows { deep = deep.slice(0, area.rows) }
+        if wide > area.cols { for r in mut deep { r.cells = r.cells.slice(0, area.cols) } }
+        if cursor is .Some(c) { if c.0 >= area.rows || c.1 >= area.cols { cursor = .None } }
         u.under.push(Under { rows: deep, cursor })
         if cursor.is_some() { cursor = .Some((FAR, FAR)) }
         for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }

@@ -12,7 +12,7 @@ for _ in $(seq 50); do s=$(ls "$dir" | grep -m1 -E '^wayland-[0-9]+$') && break;
 [ -n "$s" ] || { echo "FAIL no compositor"; tail -5 "$dir/sway.log"; exit 1; }
 export WAYLAND_DISPLAY=$s; bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
-mkdir -p "$dir/conf/themes"
+mkdir -p "$dir/conf/themes"; echo '{"ui_style": "cells"}' > "$dir/conf/config.json"
 python3 -I - "$dir" <<'P'
 import struct, sys, zlib
 d = sys.argv[1]; w, h = 40, 30
@@ -29,7 +29,7 @@ open(d + "/conf/themes/Sea.itermcolors", "w").write("<plist><dict>" + "".join("<
 P
 # The color of a pixel, as rrggbb.
 at() { grim -t ppm "$dir/pic.ppm"; python3 -I -c 'import sys; d=open(sys.argv[1],"rb").read(); i=len(d)-1100*600*3+(int(sys.argv[3])*1100+int(sys.argv[2]))*3; print(d[i:i+3].hex())' "$dir/pic.ppm" "$1" "$2"; }
-theme() { echo "{\"theme_preset\": \"$1\"${2:-}}" > "$dir/conf/config.json"; sleep 2.4; }
+theme() { echo "{\"ui_style\": \"cells\", \"theme_preset\": \"$1\"${2:-}}" > "$dir/conf/config.json"; sleep 2.4; }
 keys() { wtype -s 200 "$@"; }
 theme fade; cd /tmp; "$t" window >"$dir/win.log" 2>&1 & win=$!
 sleep 2.2
