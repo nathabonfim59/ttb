@@ -32,6 +32,7 @@ struct Window {
     typed: str = ""
     cursor_keys: bool = false
     clip: Clipboard = Clipboard {}
+    ime: Composer = Composer {}
     serial: u32 = 0
     pointer: u32 = 0
     shapes: u32 = 0
@@ -65,6 +66,7 @@ fn Window.scale(w: Window) -> u64 {
 
 fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
     if w.clip.event(mut w.conn, mut m) { return }
+    if w.ime.event(mut w.conn, mut m, mut w.typed) { return }
     if w.buffers.contains(m.obj) {
         w.conn.send(m.obj, 0, args())
         let _ = w.buffers.remove(m.obj)
@@ -80,6 +82,7 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
             "zxdg_decoration_manager_v1" => w.decor = w.bind(name, iface, 1),
             "wl_seat" => if w.seat == 0 { w.seat = w.bind(name, iface, std.num.min(version, 4)) },
             "wl_data_device_manager" => w.clip.manager = w.bind(name, iface, 1),
+            "zwp_text_input_manager_v3" => w.ime.manager = w.bind(name, iface, 1),
             "wp_cursor_shape_manager_v1" => w.shapes = w.bind(name, iface, 1),
             "wl_output" => {
                 let o: u32 = w.bind(name, iface, std.num.min(version, 2))
@@ -108,6 +111,7 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
         let has: bool = caps & 2 != 0
         w.point(caps & 1 != 0)
         w.clip.start(mut w.conn, w.seat)
+        w.ime.start(mut w.conn, w.seat)
         if has && w.keyboard == 0 {
             w.keyboard = w.conn.new_id()
             w.conn.send(w.seat, 1, args().u32(w.keyboard))
@@ -376,6 +380,10 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         // A compositor that has not given buffers back is not showing us; wait for it.
         if w.buffers.len() < 3 {
             let (rows, cursor) = ttb59.client.compose(mut u)
+            if cursor is .Some(c) {
+                if c.0 < rows.len() && w.ime.text != "" { cursor = .Some((c.0, draw_composed(w.ime.text, mut rows[c.0], c.1))) }
+                w.ime.place(mut w.conn, (PAD + c.1 * f.cell_w) / scale, (PAD + c.0 * f.cell_h) / scale, f.cell_w / scale, f.cell_h / scale)
+            }
             let from: u64 = p.h
             let to: u64 = 0
             for r in 0..rows.len() {

@@ -4,7 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 blood check || exit 1
-blood test sys vt server cli client || exit 1
+blood test sys vt server cli client gui || exit 1
 rm -f bin/ttb59
 blood build --dev -o bin/ttb59 || exit 1
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT

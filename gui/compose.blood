@@ -1,0 +1,76 @@
+/// Input methods, through the compositor's `zwp_text_input_v3`: what is being composed is drawn at
+/// the cursor, and only what was settled on is typed.
+namespace ttb59.gui
+
+struct Composer {
+    pub manager: u32 = 0
+    id: u32 = 0
+    /// Shown at the cursor, not typed yet.
+    pub text: str = ""
+    next: str = ""
+    settled: str = ""
+    /// The cursor as last told, in the surface's own units.
+    at: Vec<u64> = []
+    on: bool = false
+}
+
+fn Composer.start(mut c: Composer, mut conn: Conn, seat: u32) {
+    if c.manager == 0 || c.id != 0 || seat == 0 { return }
+    c.id = conn.new_id()
+    conn.send(c.manager, 1, args().u32(c.id).u32(seat))
+}
+
+/// Takes the events meant for it; what was settled is added to `typed`.
+fn Composer.event(mut c: Composer, mut conn: Conn, mut m: Msg, mut typed: str) -> bool {
+    if c.id == 0 || m.obj != c.id { return false }
+    match m.op {
+        0 => {
+            c.on = true
+            c.at.clear()
+            conn.send(c.id, 1, args())
+            // 13 is a terminal.
+            conn.send(c.id, 5, args().u32(0).u32(13))
+            conn.send(c.id, 7, args())
+        },
+        1 => {
+            c.on = false
+            c.text = ""
+            c.next = ""
+            c.settled = ""
+            conn.send(c.id, 2, args())
+            conn.send(c.id, 7, args())
+        },
+        2 => c.next = m.text(),
+        3 => c.settled = m.text(),
+        5 => {
+            // Everything since the last of these counts at once.
+            typed.push(std.mem.replace(mut c.settled, ""))
+            c.text = std.mem.replace(mut c.next, "")
+        },
+        _ => {},
+    }
+    true
+}
+
+/// Says where the cursor is, so the candidates open beside it.
+fn Composer.place(mut c: Composer, mut conn: Conn, x: u64, y: u64, w: u64, h: u64) {
+    let at: Vec<u64> = [x, y, w, h]
+    if !c.on || at == c.at { return }
+    c.at = at
+    conn.send(c.id, 6, args().i32(x.to_i32()).i32(y.to_i32()).i32(w.to_i32()).i32(h.to_i32()))
+    conn.send(c.id, 7, args())
+}
+
+/// Draws the composed text over the row the cursor is on; answers the column after it.
+pub fn draw_composed(text: str, mut r: ttb59.vt.Row, col: u64) -> u64 {
+    let c: u64 = col
+    for ch in text.chars() {
+        let n: u32 = ch
+        let w: u64 = ttb59.vt.char_width(n).to_u64()
+        if n < 32 || w == 0 || c + w > r.cells.len() { continue }
+        r.cells[c] = ttb59.vt.Cell { ch: n, width: w.to_u8(), attr: ttb59.vt.UNDERLINE }
+        if w == 2 { r.cells[c + 1] = ttb59.vt.Cell { ch: 0, width: 0, attr: ttb59.vt.UNDERLINE } }
+        c += w
+    }
+    std.num.min(c, r.cells.len() - 1)
+}
