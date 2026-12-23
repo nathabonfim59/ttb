@@ -470,6 +470,7 @@ fn Ui.link_rows(mut u: Ui, mut l: Link, pane: u64, here: Spot, mut all: Vec<(str
     let found: Option<Hint> = u.find_path(mut l, pane, ways, broken)?
     let .Some(f) = found else { return }
     all.push(("Open", "OpenHint", "${f.kind}\n${f.path}\n${f.line}\n${f.col}"))
+    if !l.far && f.kind == "file" { all.push(("Open with Default App", "OpenOutside", f.path.clone())) }
     if !l.far && !f.kind.starts_with("far-") { all.push(("Show in File Manager", "OpenOutside", if f.kind == "dir" { f.path.clone() } else { std.path.parent(f.path) ?? "/" })) }
     all.push(("Copy Path", "CopyThis", f.path.clone()))
 }
@@ -507,7 +508,21 @@ fn Ui.go_to(mut u: Ui, mut l: Link, path: str, line: u64, column: u64) -> bool n
     if !l.far && u.open_outside(tidy, line, column) { return true }
     u.open_file(mut l, tidy, std.num.max(line, 1))?
     if column > 1 && u.doc.kind == "file" && u.doc.source.is_empty() { u.doc.to_column(column - 1) }
+    if u.panel.open && u.panel.tab == 1 { u.point_out(mut l, tidy)? }
     true
+}
+
+/// Has the tree of files show where a file is, unfolding what is above it.
+fn Ui.point_out(mut u: Ui, mut l: Link, path: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let root: str = u.root()
+    if !path.starts_with("${if root == "/" { "" } else { root }}/") { return }
+    let up: str = std.path.parent(path) ?? "/"
+    while up.len() > root.len() {
+        if !u.panel.unfolded.contains(up) { u.panel.unfolded.push(up.clone()) }
+        up = std.path.parent(up) ?? "/"
+    }
+    u.fill_panel(mut l)?
+    for i in 0..u.panel.rows.len() { if u.panel.rows[i].arg == path { u.panel.at = i } }
 }
 
 fn Ui.unfold_to(mut u: Ui, mut l: Link, path: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {

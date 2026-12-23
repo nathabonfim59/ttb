@@ -23,6 +23,7 @@ usage: ttb59 [-m MACHINE] [--json] [-q] <command>
   procs [%PANE]                         processes in a pane and the ports they listen on
   events                                print what happens, one JSON object per line
   doctor                                check that everything is in place
+  scope [%PANE]                         the workspace, group, tab and pane this runs in
   ws ls | tree [WS] | new [NAME] | rename WS NAME | rm WS | attach WS | detach WS
   tab ls [WS] | new [WS] [--cwd DIR] [--pane %PANE] [--group ID] | close @TAB | rename @TAB NAME | move @TAB INDEX | sleep @TAB [--force]
   pane ls [WS] [--all] | state %PANE | split ... | close %PANE... | close --orphans
@@ -210,7 +211,7 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             worktree(w, json)?
             return 0
         },
-        "" | "attach" | "window" | "ls" | "new" | "run" | "exec" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" => {},
+        "" | "attach" | "window" | "ls" | "scope" | "new" | "run" | "exec" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" => {},
         _ => fail usage("unknown command $verb"),
     }
     let l: ttb59.client.Link = ttb59.client.open(verb == "new" || verb == "run" || verb == "ls" || verb == "" || verb == "attach" || verb == "window")?
@@ -226,6 +227,23 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
                 let _ = l.call("ws.new", "{\"name\":\"main\",\"cwd\":${q(cwd)}}")?
             }
             if verb == "window" { ttb59.gui.run(mut l, w.word(1), w.value("--shown"))? } else { ttb59.client.attach(mut l, w.word(1))? }
+        },
+        // Where the caller is: its workspace, group, tab and pane.
+        "scope" => {
+            let pane: u64 = pane_of(w.word(1))?
+            for x in items(l.call("pane.list", "{}")?, "panes") {
+                if ttb59.server.num(x, "pane") != Option.Some(pane) { continue }
+                let (id, tab) = (ttb59.server.num(x, "workspace") ?? 0, ttb59.server.num(x, "tab") ?? 0)
+                let name: str = ""
+                for y in items(l.call("ws.list", "{}")?, "workspaces") { if ttb59.server.num(y, "id") == Option.Some(id) { name = ttb59.server.text(y, "name") } }
+                let view: std.json.Value = l.call("ws.view", "{\"ws\":\"$id\"}")?
+                let (group, title): (u64, str) = (0, "")
+                for t in items(view, "tabs") { if ttb59.server.num(t, "id") == Option.Some(tab) { group = ttb59.server.num(t, "group") ?? 0 } }
+                for g in items(view, "groups") { if ttb59.server.num(g, "id") == Option.Some(group) { title = ttb59.server.text(g, "name") } }
+                if json { say("{\"workspace\":$id,\"name\":${q(name)},\"group\":${if group == 0 { "null" } else { "{\"id\":$group,\"name\":${q(title)}}" }},\"tab\":$tab,\"pane\":$pane,\"cwd\":${q(ttb59.server.text(x, "cwd"))}}") } else { say("$name @$tab %$pane${if group == 0 { "" } else { "  group $group $title" }}") }
+                return 0
+            }
+            fail ttb59.client.Fail { msg: "no pane %$pane" }
         },
         "ls" => {
             let r: std.json.Value = l.call("ws.list", "{}")?

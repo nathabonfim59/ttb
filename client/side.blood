@@ -177,6 +177,9 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     let inside: Vec<u64> = []
     if u.badges == 1 { for g in u.tab_groups() { if g.1.contains(u.current()) { inside = g.1.clone() } } }
     if u.badges == 2 { for i in 0..std.num.min(u.side_top, u.side.len()) { if u.side[i].tab == 0 && !u.side[i].add { nth += 1 } } }
+    // With all tabs counted, agents while those are listed.
+    let counted: Vec<u64> = if u.badges == 3 && u.agents_seen().is_empty() { u.tabs_seen() } else { [] }
+    if u.badges == 3 && counted.is_empty() { for i in 0..std.num.min(u.side_top, u.side.len()) { if u.side[i].pane != 0 { nth += 1 } } }
     for i in 0..height {
         let .Some(x) = u.side_row(i) else { break }
         if x.tab == 0 {
@@ -197,22 +200,41 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
         for c in 0..w - 1 { rows[i].cells[c].attr = attr }
         let color: u32 = status_color(x.status)
         let news: bool = u.unread.contains(x.tab)
-        if x.status != "" { put(mut rows, i, 1, 1, "●", color, attr) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) }
+        if x.status != "" { put(mut rows, i, 1, 1, "●", color, if u.paler && x.status == "working" { attr | ttb59.vt.DIM } else { attr }) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) }
         // Which agent is in there, by its letter and color.
         let mark: bool = x.agent != "" && x.pane == 0 && w > 12
         if mark { put(mut rows, i, 3, 1, agent_letter(x.agent), agent_color(x.agent), ttb59.vt.INVERSE | ttb59.vt.BOLD) }
         let from: u64 = if mark { 5 } else { 3 }
         let used: u64 = (from - 3) + put(mut rows, i, from, w - 2 - from, x.label, 0, if news { attr | ttb59.vt.BOLD } else if x.asleep { attr | ttb59.vt.DIM } else { attr })
         if x.asleep && x.status == "" && !news { put(mut rows, i, 1, 1, "z", 0, attr | ttb59.vt.DIM) }
+        if u.badges == 3 && x.pane != 0 {
+            nth += 1
+            if nth < 10 { put(mut rows, i, 1, 1, "$nth", ACCENT, ttb59.vt.INVERSE) }
+        }
+        for k in 0..std.num.min(counted.len(), 9) { if counted[k] == x.tab { put(mut rows, i, 1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } }
         for k in 0..std.num.min(inside.len(), 9) { if inside[k] == x.tab { put(mut rows, i, 1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } }
         if x.branch != "" && used + 8 < w && shared_branch(u.side, i + u.side_top) == "" { put(mut rows, i, 4 + used, w - 6 - used, "${x.branch}${if x.counts == "" { "" } else { " ${x.counts}" }}", 0, if on { attr } else { ttb59.vt.DIM }) }
+        if x.pane == 0 && u.hides(x.tab) { put(mut rows, i, w - 3, 1, "▣", ACCENT, attr) }
     }
+}
+
+/// Whether an agent in one of the tabs here works.
+fn Ui.works(u: Ui) -> bool { u.names.keys_view().len() != 0 && u.side.any({ x => x.status == "working" }) }
+
+/// Whether a tab hides panes behind a zoomed one.
+fn Ui.hides(u: Ui, tab: u64) -> bool {
+    if !(if tab == u.current() { u.zoom } else { u.zoomed.contains(tab) }) { return false }
+    let .Some(root) = u.root_of(tab) else { return false }
+    let ids: Vec<u64> = []
+    root.panes(mut ids)
+    ids.len() > 1
 }
 
 /// Brings the sidebar up to date when something happened, at most twice a second.
 pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.room != u.doc_room() || u.laid != u.pane_area() { arrange(mut u, mut l)? }
     u.flash = std.sys.Clock.now() < u.flash_until
+    u.paler = u.works() && std.sys.Clock.now() / (600 * MS) % 2 == 1
     u.fade_bar(std.sys.Clock.now())
     u.animate()
     u.settle_copies(mut l)?

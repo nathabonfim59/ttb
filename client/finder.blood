@@ -121,15 +121,31 @@ pub fn Finder.filter(mut f: Finder) {
     f.hits.clear()
     let m: fuzzy.Matcher = fuzzy.Matcher.new(.Insensitive)
     let groups: Vec<Vec<Hit>> = [[], [], [], [], []]
+    // `name:12:5` is a file and a place in it.
+    let wanted: str = f.query.clone()
+    let (line, column): (u64, u64) = (0, 0)
+    if f.title == "Go to file" {
+        let p: (str, u64, u64) = place_in(f.query)
+        if p.1 != 0 {
+            wanted = p.0.clone()
+            line = p.1
+            column = p.2
+        } else if wanted.ends_with(":") { wanted = wanted[0..wanted.len() - 1].clone() }
+    }
     for h in f.all {
         if f.only != "" && !" ${f.only} ".contains(" ${h.act} ") { continue }
         // Workspaces first; their tabs once something is typed.
         if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
-        let s: i64 = scored(mut m, f.query, "${h.label} ${h.also} ${h.detail} ${h.keys}")
+        let s: i64 = scored(mut m, wanted, "${h.label} ${h.also} ${h.detail} ${h.keys}")
         if s < 0 && f.query.len() > 1 && h.others.contains(std.text.ascii_lower_str(f.query)) { s = 1 }
         if s < 0 { continue }
         let one: Hit = h.clone()
+        if line != 0 {
+            // The path stands behind the name of what opens it.
+            one.act = "OpenHint"
+            one.arg = "file\n${h.arg}\n$line\n$column"
+        }
         // What was typed in full, or its beginning, comes before what is used a lot.
         let typed: str = std.text.ascii_lower_str(f.query)
         let name: str = std.text.ascii_lower_str(if h.also != "" { h.also } else { h.label })
@@ -409,7 +425,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
                 if u.finder.mode == "theme" { u.theme = theme_named(u.theme_now()) }
             },
             .Enter => {
-                let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.secret { u.finder.query.clone() } else if u.finder.query.trim() == "" { "" } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
+                let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.secret { u.finder.query.clone() } else if u.finder.query.trim() == "" { if u.finder.act == "NewWorkspace" { "\t" } else { "" } } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
                 u.finder.open = false
                 if u.finder.mode == "" && act != "" && act != "GoTab" && act != "GoWorkspace" && act != "ResumeSession" && act != "LaunchAgent" { used("$act:${if count > 0 && u.finder.hits[u.finder.at].tab == 1 { "" } else { arg.clone() }}") }
                 if act != "" && (u.finder.mode != "ask" || arg != "") { if !u.act(mut l, act, arg)? { return false } }

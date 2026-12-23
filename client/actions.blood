@@ -18,6 +18,7 @@ MarkTabUnread|Mark Tab as Unread|Tabs & Panes|
 ClosePane|Close Pane|Tabs & Panes|ctrl-shift-w
 CloseTab|Close Tab|Tabs & Panes|
 ReopenClosedTab|Reopen Closed Tab|Tabs & Panes|alt-shift-t
+ClosedTabs|Recently Closed Tabs…|Tabs & Panes|
 CloseOtherTabs|Close Other Tabs|Tabs & Panes|
 CloseTabsToTheRight|Close Tabs Below|Tabs & Panes|
 CopyPaneAddress|Copy Pane Address|Tabs & Panes|
@@ -345,6 +346,33 @@ fn Ui.tabs_seen(u: Ui) -> Vec<u64> {
     ids
 }
 
+/// The rows of the list of agents while that is what the sidebar shows, else nothing.
+fn Ui.agents_seen(u: Ui) -> Vec<SideRow> {
+    let out: Vec<SideRow> = []
+    if u.side_agents && u.conf.agent_switch && u.side_width() != 0 && !u.inbox.open { for x in u.side { if x.pane != 0 { out.push(x.clone()) } } }
+    out
+}
+
+/// Shows an agent by itself, as a click on its row does.
+fn Ui.go_agent(mut u: Ui, mut l: Link, x: SideRow) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.go(mut l, x.tab)?
+    let _ = l.call("pane.focus", "{\"pane\":${x.pane}}")?
+    u.zoom = true
+}
+
+/// The tabs among which the one in front moves: those of its group in the sidebar, or all in the strip.
+fn Ui.tab_mates(u: Ui) -> Vec<u64> {
+    if u.conf.tabs_top || !u.conf.sidebar { return u.tab_ids() }
+    let ids: Vec<u64> = []
+    for x in rows_folded(u.space, false, u.conf.auto_groups, []) {
+        if x.tab == 0 {
+            if ids.contains(u.current()) { break }
+            ids.clear()
+        } else { ids.push(x.tab) }
+    }
+    ids
+}
+
 fn Ui.current(u: Ui) -> u64 { ttb59.server.num(u.space, "active_tab") ?? 0 }
 
 /// The pane next to the active one in a direction, 0 for none.
@@ -436,6 +464,11 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             if to != 0 { u.go(mut l, to)? }
             return true
         }
+        let rows: Vec<SideRow> = u.agents_seen()
+        if !rows.is_empty() {
+            if n >= 1 && n <= rows.len() { u.go_agent(mut l, rows[n - 1])? }
+            return true
+        }
         let ids: Vec<u64> = u.tabs_seen()
         if n >= 1 && n <= ids.len() { u.go(mut l, ids[n - 1])? }
         return true
@@ -448,7 +481,19 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
     match name {
         "Leave" => return false,
         "NewTab" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"next\":${u.conf.tab_after}}")? },
-        "ReopenClosedTab" => { let _ = l.call("tab.reopen", "{\"ws\":\"${u.ws}\"}")? },
+        "ReopenClosedTab" => { let _ = l.call("tab.reopen", "{\"ws\":\"${u.ws}\"${if arg == "" { "" } else { ",\"tab\":$arg" }}}")? },
+        "ClosedTabs" => {
+            let r: std.json.Value = l.call("tab.closed", "{\"ws\":\"${u.ws}\"}")?
+            let all: Vec<Hit> = []
+            for x in list_in(r, "tabs") {
+                let n: u64 = ttb59.server.num(x, "panes") ?? 1
+                all.push(Hit { label: ttb59.server.text(x, "label"), detail: "${ttb59.server.text(x, "cwd")}${if n > 1 { "  $n panes" } else { "" }}", act: "ReopenClosedTab", arg: "${ttb59.server.num(x, "tab") ?? 0}" })
+            }
+            if all.is_empty() { u.note = "no tab was closed here" } else {
+                u.finder = Finder { open: true, mode: "pick", title: "Closed tabs", all }
+                u.filter_hits()
+            }
+        },
         "ToggleAgentList" => {
             u.side_agents = !u.side_agents
             u.side_top = 0
@@ -493,6 +538,12 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
                     let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(f[1])},\"type\":${std.json.encode(if f.len() == 5 { f[3].clone() } else { "$line ${if agent == "codex" { "resume" } else { "--resume" }} ${f[0]}" })}}")?
                 }
             }
+        },
+        "TabThen" => {
+            let f: Vec<str> = arg.split(" ")
+            u.go(mut l, std.num.parse_u64(f[0]) ?? 0)?
+            let _ = refresh(mut u, mut l)?
+            return u.act(mut l, f[1], "")?
         },
         "OpenAddress" => u.open_address(mut l, arg)?,
         "BeDefaultTerminal" => u.be_default(),
@@ -593,6 +644,12 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             let argv: Vec<str> = [own_program(), "machine", "install", arg.clone(), "--stay"]
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
         },
+        "NextTab" | "PrevTab" if !u.agents_seen().is_empty() => {
+            let rows: Vec<SideRow> = u.agents_seen()
+            let i: u64 = 0
+            for k in 0..rows.len() { if rows[k].pane == active { i = if name == "NextTab" { k + 1 } else { k + rows.len() - 1 } } }
+            u.go_agent(mut l, rows[i % rows.len()])?
+        },
         "NextTab" | "PrevTab" => {
             let ids: Vec<u64> = u.tabs_seen()
             for i in 0..ids.len() {
@@ -608,11 +665,11 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         } else { let _ = u.act(mut l, "NextTab", "")? },
         "MoveTabLeft" | "MoveTabRight" => {
             // To the place of the one that is seen next to it.
-            let ids: Vec<u64> = u.tabs_seen()
+            let ids: Vec<u64> = u.tab_mates()
             let order: Vec<u64> = u.tab_ids()
             let to: Option<u64> = .None
             for i in 0..ids.len() { if ids[i] == u.current() {
-                let k: u64 = if name == "MoveTabLeft" { i.saturating_sub(1) } else { std.num.min(i + 1, ids.len() - 1) }
+                let k: u64 = (if name == "MoveTabLeft" { i + ids.len() - 1 } else { i + 1 }) % ids.len()
                 for j in 0..order.len() { if order[j] == ids[k] { to = .Some(j) } }
             } }
             if to is .Some(j) { let _ = l.call("tab.move", "{\"tab\":${u.current()},\"to\":$j}")? }
@@ -652,12 +709,12 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "RenameTab" | "RenameWorkspace" | "NewWorkspace" if arg == "" => u.ask(match name {
             "RenameTab" => "Tab name",
             "RenameWorkspace" => "Workspace name",
-            _ => "Name of the new workspace",
+            _ => "Name of the new workspace; without one it gets one",
         }, name),
         "RenameTab" => { let _ = l.call("tab.rename", "{\"tab\":${u.current()},\"name\":$q}")? },
         "RenameWorkspace" => { let _ = l.call("ws.rename", "{\"ws\":\"${u.ws}\",\"name\":$q}")? },
         "NewWorkspace" => {
-            let r: std.json.Value = l.call("ws.new", "{\"name\":$q}")?
+            let r: std.json.Value = l.call("ws.new", if arg.trim() == "" { "{\"invent\":true}" } else { "{\"name\":$q}" })?
             u.move_to(mut l, "${ttb59.server.num(r, "id") ?? 0}")?
         },
         "SearchEverywhere" => if u.finder.open { u.finder.open = false } else { u.search(mut l, 0)? },

@@ -85,6 +85,16 @@ fn call_off(mut d: Daemon, i: u64, now: u64) needs { ttb59.sys.Sys, ttb59.sys.Pt
     d.panes[i].agent = .Some(a)
 }
 
+/// Gives an agent that reports by itself the state that its screen shows.
+fn turn(mut d: Daemon, i: u64, to: Status, message: str, now: u64) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    let .Some(a) = d.panes[i].agent.clone() else { return }
+    a.status = to
+    a.message = message.clone()
+    a.since = now
+    broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[i].id},\"agent\":${std.json.encode(a.name)},\"status\":\"${to.name()}\",\"message\":${std.json.encode(message)}}")
+    d.panes[i].agent = .Some(a)
+}
+
 /// Notes that Escape or Ctrl-C was typed at an agent that works or asks.
 fn stopping(mut p: Pane, typed: [u8]) needs { std.sys.Clock } {
     let .Some(a) = p.agent else { return }
@@ -121,7 +131,33 @@ fn watch(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } 
             // It says so itself, except that this one has no way to say that it asks, and that few tell
             // when someone stops them in the middle.
             if !a.seen && name != "antigravity" {
-                if a.status != Status.Working && a.status != Status.Waiting { continue }
+                if a.status != Status.Working && a.status != Status.Waiting {
+                    d.panes[i].saw_ask = false
+                    continue
+                }
+                // A question on screen counts whatever was reported, and one that is gone was answered.
+                if d.panes[i].stopped_at == 0 {
+                    let there: Look = look(d.panes[i].term.command_text().split("\n"), d.panes[i].term.title)
+                    if there is .Waiting(q) {
+                        d.panes[i].saw_ask = true
+                        if a.status == Status.Working { turn(mut d, i, .Waiting, q, now) }
+                        continue
+                    }
+                    if d.panes[i].saw_ask && a.status == Status.Waiting {
+                        // Drawing it anew may take it away for a moment.
+                        if now < a.since + 1000 * MS || d.panes[i].quiet_at == 0 || now < d.panes[i].quiet_at + QUIET_FOR * MS {
+                            if d.panes[i].quiet_at == 0 { d.panes[i].quiet_at = now }
+                            d.panes[i].look_due = true
+                            continue
+                        }
+                        d.panes[i].quiet_at = 0
+                        d.panes[i].saw_ask = false
+                        if there is .Working { turn(mut d, i, .Working, "", now) } else { call_off(mut d, i, now) }
+                        continue
+                    }
+                    d.panes[i].quiet_at = 0
+                    d.panes[i].saw_ask = false
+                }
                 if d.panes[i].stopped_at == 0 {
                     if now > a.since + FORGET_AFTER * MS && look(d.panes[i].term.command_text().split("\n"), d.panes[i].term.title) is .Quiet { call_off(mut d, i, now) }
                     continue
