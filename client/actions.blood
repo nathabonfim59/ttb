@@ -53,6 +53,7 @@ ToggleFullscreen|Enter Full Screen|View|f11
 ToggleRightPanel|Toggle Right Panel|View|ctrl-shift-j
 ShowRightPanelInfo|Right Panel: Info|View|
 ShowRightPanelFiles|Right Panel: Files|View|ctrl-shift-e
+SshRemoteFiles|SSH: Remote Files|View|
 ShowRightPanelSearch|Right Panel: Search|View|
 ShowRightPanelChanges|Right Panel: Changes|View|ctrl-shift-g
 ShowRightPanelGitHub|Right Panel: GitHub|View|
@@ -195,6 +196,10 @@ fn Ui.pane_after(u: Ui, step: u64) -> u64 {
 pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.note = ""
     if u.finder.open && name != "SearchEverywhere" { u.finder.open = false }
+    if name.starts_with("Sftp") {
+        u.far_act(mut l, name, arg)?
+        return true
+    }
     if name.starts_with("Scm") && u.scm(mut l, name, arg)? { return true }
     let q: str = std.json.encode(arg)
     let active: u64 = u.active
@@ -229,6 +234,11 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         },
         "Connect" => {
             let argv: Vec<str> = ["ssh"]
+            // The Files tab and port forwarding use the same connection, so they don't log in again.
+            if !l.far {
+                argv.push("-oControlMaster=yes")
+                argv.push("-oControlPath=${std.path.parent(ttb59.server.socket_path()) ?? "/tmp"}/ssh-${std.sys.Clock.now() / 1000000}")
+            }
             let words: Vec<str> = arg.split(" ")
             words.retain { w => w != "" }
             if !words.is_empty() && words[0] == "ssh" { let _ = words.remove(0) catch { _ => "" } }
@@ -358,6 +368,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         },
         "ShowRightPanelInfo" => u.show_panel(mut l, 0)?,
         "ShowRightPanelFiles" => u.show_panel(mut l, 1)?,
+        "SshRemoteFiles" => if u.find_far(mut l)? { u.show_panel(mut l, 1)? } else { u.note = "this pane isn't on another machine" },
         "ShowRightPanelSearch" => u.show_panel(mut l, 2)?,
         "ShowRightPanelChanges" => u.show_panel(mut l, 3)?,
         "ShowRightPanelGitHub" => u.show_panel(mut l, 4)?,

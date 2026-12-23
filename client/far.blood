@@ -1,0 +1,337 @@
+/// The files of the machine a pane reached with `ssh`, through `sftp` on the same connection.
+namespace ttb59.client
+
+/// A listing is read again after this long.
+const FAR_FRESH: u64 = 15000
+/// What the editor takes from another machine.
+const FAR_EDIT: u64 = 4000000
+
+struct FarFile {
+    name: str
+    /// `d`, `l` or `-`, as `ls` says it.
+    kind: str
+    size: u64
+    mode: str
+}
+
+struct Far {
+    /// The arguments that make `sftp` reach it, or nothing when the pane is on this machine.
+    args: Vec<str> = []
+    host: str = ""
+    dir: str = ""
+    home: str = ""
+    files: Vec<FarFile> = []
+    problem: str = ""
+    /// The pane and folder `files` are of, and when they were read.
+    key: str = ""
+    at: u64 = 0
+    /// The folder each pane was left in.
+    left: Map<u64, str> = Map.new()
+}
+
+/// What `sftp` needs to go where this `ssh` command went.
+pub fn sftp_args(argv: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["-Sssh", "-oBatchMode=yes", "-oControlMaster=no"]
+    let i: u64 = 1
+    while i < argv.len() {
+        let a: str = argv[i].clone()
+        i += 1
+        if !a.starts_with("-") || a == "-" || a == "--" {
+            if a == "--" && i < argv.len() { a = argv[i].clone() }
+            // An IPv6 address would read as a host and a path.
+            let at: u64 = (a.find("@") catch { NotFound { .. } => return finished(mut out, "", a) }) + 1
+            return finished(mut out, a[0..at].clone(), a[at..a.len()].clone())
+        }
+        if a.len() < 2 { continue }
+        let k: str = a[1..2].clone()
+        if !"BbcDEeFIiJLlmOoPpQRSWw".contains(k) { continue }
+        let v: str = a[2..a.len()].clone()
+        if v == "" && i < argv.len() {
+            v = argv[i].clone()
+            i += 1
+        }
+        match k {
+            "p" => out.push("-oPort=$v"),
+            "l" => out.push("-oUser=$v"),
+            "S" => out.push("-oControlPath=$v"),
+            "J" => out.push("-oProxyJump=$v"),
+            "i" => out.push("-oIdentityFile=$v"),
+            "F" => out.push("-F$v"),
+            "o" => if !std.text.ascii_lower_str(v).starts_with("controlmaster") { out.push("-o$v") },
+            _ => {},
+        }
+    }
+    []
+}
+
+fn finished(mut out: Vec<str>, user: str, host: str) -> Vec<str> {
+    out.push("--")
+    out.push(if host.contains(":") && !host.starts_with("[") { "$user[$host]" } else { "$user$host" })
+    out.clone()
+}
+
+/// A path as `sftp` commands take it.
+pub fn far_quote(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// The folder and files in what `pwd` and `ls -lan` printed.
+pub fn far_listing(out: str) -> (str, Vec<FarFile>) {
+    let dir: str = ""
+    let all: Vec<FarFile> = []
+    for l in out.lines() {
+        if l.starts_with("sftp> ") { continue }
+        if l.starts_with("Remote working directory: ") {
+            dir = l[26..l.len()].clone()
+            continue
+        }
+        // Eight columns, then the name, which may have spaces itself.
+        let at: u64 = 0
+        let cols: Vec<str> = []
+        while cols.len() < 8 && at < l.len() {
+            while at < l.len() && l.byte(at) == ' ' { at += 1 }
+            let from: u64 = at
+            while at < l.len() && l.byte(at) != ' ' { at += 1 }
+            cols.push(l[from..at].clone())
+        }
+        if cols.len() < 8 || at + 1 >= l.len() || cols[0].len() < 10 { continue }
+        let name: str = l[at + 1..l.len()].clone()
+        if name == "." || name == ".." { continue }
+        all.push(FarFile { name, kind: cols[0][0..1].clone(), size: std.num.parse_u64(cols[4]) ?? 0, mode: octal(cols[0]) })
+    }
+    let sorted: Vec<FarFile> = []
+    all.sort_by { a, b => a.name.cmp(b.name) }
+    for f in all { if f.kind == "d" { sorted.push(f.clone()) } }
+    for f in all { if f.kind != "d" { sorted.push(f.clone()) } }
+    (dir, sorted)
+}
+
+/// `rwxr-x---` as 750.
+fn octal(mode: str) -> str {
+    let s: str = ""
+    for g in 0..3 {
+        let n: u64 = 0
+        for k in 0..3 {
+            let c: u8 = mode.byte(1 + g * 3 + k)
+            n = n * 2 + (if c == '-' || c == 'S' || c == 'T' { 0 } else { 1 })
+        }
+        std.text.push_u64(mut s, n)
+    }
+    s
+}
+
+fn sized(n: u64) -> str {
+    if n < 1024 { return "$n B" }
+    if n < 1048576 { return "${n / 1024} K" }
+    if n < 1073741824 { "${n / 1048576} M" } else { "${n / 1073741824} G" }
+}
+
+fn joined(dir: str, name: str) -> str { if name.starts_with("/") { name.clone() } else if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" } }
+
+fn last_part(path: str) -> str {
+    let p: Vec<str> = path.split("/")
+    p[p.len() - 1].clone()
+}
+
+fn Ui.sftp(u: Ui, mut l: Link, commands: str) -> ttb59.sys.Done needs { ttb59.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = ["/bin/sh", "-c", "c=$$1; shift; printf '%s\\n' \"$$c\" | LC_ALL=C sftp -q -b - \"$$@\"", "sh", commands.clone()]
+    for a in u.panel.far.args { argv.push(a.clone()) }
+    u.run(mut l, argv, "/")
+}
+
+fn why(r: ttb59.sys.Done) -> str {
+    for x in r.err.lines() { if x.trim() != "" { return x.trim() } }
+    "sftp failed"
+}
+
+/// Finds out whether the pane in front is on another machine; the Files tab shows that one then.
+fn Ui.find_far(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+    let argv: Vec<str> = []
+    if st.get_view("remote") is .Some(x) && !x.is_null() {
+        argv = ttb59.server.texts(x, "argv")
+        u.panel.far.host = ttb59.server.text(x, "target")
+    }
+    u.panel.far.args = if argv.is_empty() { [] } else { sftp_args(argv) }
+    !u.panel.far.args.is_empty()
+}
+
+fn Ui.far_rows(mut u: Ui, mut l: Link, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } {
+    let dir: str = u.panel.far.left.lookup(u.active) ?? ""
+    let key: str = "${u.active} ${u.panel.far.host} $dir"
+    let now: u64 = std.sys.Clock.now() / 1000000
+    if u.panel.far.key != key || now > u.panel.far.at + FAR_FRESH {
+        let r: ttb59.sys.Done = u.sftp(mut l, "${if dir == "" { "" } else { "cd ${far_quote(dir)}\n" }}pwd\nls -lan")
+        let (at, files) = far_listing(r.out)
+        u.panel.far.problem = if r.code == 0 { "" } else { why(r) }
+        u.panel.far.dir = if at != "" { at } else { dir.clone() }
+        if dir == "" { u.panel.far.home = u.panel.far.dir.clone() }
+        u.panel.far.files = files
+        u.panel.far.key = key
+        u.panel.far.at = now
+    }
+    rows.push(PanelRow { label: "${u.panel.far.host}:${u.panel.far.dir}", color: ACCENT })
+    if u.panel.far.problem != "" { rows.push(PanelRow { label: u.panel.far.problem.clone(), color: ttb59.vt.PALETTE + 1 }) }
+    if u.panel.far.dir != "/" && u.panel.far.dir != "" { rows.push(PanelRow { label: "▸ ..", act: "far-dir", arg: std.path.parent(u.panel.far.dir) ?? "/" }) }
+    for f in u.panel.far.files {
+        if f.name.starts_with(".") && !u.panel.hidden { continue }
+        let path: str = joined(u.panel.far.dir, f.name)
+        if f.kind == "d" { rows.push(PanelRow { label: "▸ ${f.name}", detail: f.mode.clone(), act: "far-dir", arg: path }) } else { rows.push(PanelRow { label: "${f.name}${if f.kind == "l" { " →" } else { "" }}", detail: "${sized(f.size)}  ${f.mode}", act: if f.kind == "l" { "far-link" } else { "far-file" }, arg: path }) }
+    }
+}
+
+fn Ui.far_go(mut u: Ui, mut l: Link, dir: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.panel.far.left.insert(u.active, dir.clone())
+    u.panel.far.key = ""
+    u.panel.at = 0
+    u.fill_panel(mut l)?
+}
+
+fn Ui.far_open(mut u: Ui, mut l: Link, act: str, path: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if act == "far-dir" {
+        u.far_go(mut l, path)?
+        return
+    }
+    // A link may lead to a folder.
+    if act == "far-link" && u.sftp(mut l, "cd ${far_quote(path)}").code == 0 {
+        u.far_go(mut l, path)?
+        return
+    }
+    for f in u.panel.far.files { if joined(u.panel.far.dir, f.name) == path && f.size > FAR_EDIT {
+        u.note = "${f.name} is too large to open here; d downloads it"
+        return
+    } }
+    if u.doc.open && u.doc.dirty {
+        u.note = "${u.doc.title} has unsaved changes"
+        return
+    }
+    let temp: str = u.run(mut l, ["mktemp", "-d"], "/").out.trim()
+    if temp == "" {
+        u.note = "can't make a temporary folder"
+        return
+    }
+    let near: str = "$temp/${last_part(path)}"
+    let r: ttb59.sys.Done = u.sftp(mut l, "get ${far_quote(path)} ${far_quote(near)}")
+    if r.code == 0 {
+        u.open_file(mut l, near, 1)?
+        if u.doc.open && u.doc.path == near {
+            u.doc.title = "${u.panel.far.host}:$path"
+            u.doc.far = u.panel.far.args.clone()
+            u.doc.path = path.clone()
+        }
+    } else { u.note = why(r) }
+    let _ = u.run(mut l, ["rm", "-rf", "--", temp], "/")
+}
+
+/// Writes the open file back where it came from; "" or what went wrong.
+fn Ui.far_save(u: Ui, mut l: Link, data: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let temp: str = u.run(mut l, ["mktemp", "-d"], "/").out.trim()
+    if temp == "" { return "can't make a temporary folder" }
+    let near: str = "$temp/file"
+    let failed: str = try { let _ = l.call("file.write", "{\"path\":${std.json.encode(near)},\"data\":\"$data\"}")?; "" } catch { Fail { msg, .. } => msg.clone() }
+    if failed == "" {
+        // Written in place, so its permissions and owner stay.
+        let argv: Vec<str> = ["/bin/sh", "-c", "c=$$1; shift; printf '%s\\n' \"$$c\" | LC_ALL=C sftp -q -b - \"$$@\"", "sh", "put ${far_quote(near)} ${far_quote(u.doc.path)}"]
+        for a in u.doc.far { argv.push(a.clone()) }
+        let r: ttb59.sys.Done = u.run(mut l, argv, "/")
+        if r.code != 0 { failed = why(r) }
+    }
+    let _ = u.run(mut l, ["rm", "-rf", "--", temp], "/")
+    failed
+}
+
+/// A copy runs in a tab of its own, where it shows how far it is and Ctrl-C ends it.
+fn Ui.far_copy(mut u: Ui, mut l: Link, up: bool, from: str, to: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let name: str = last_part(from)
+    let quoted: str = far_quote(name)
+    // $1 the source, $2 the name it gets first, $3 its real name, $4 the bare name, $5 that name inside quotes.
+    let lines: str = if up { "printf 'progress\\nput -rp %s %s\\nrename %s %s\\n' \"$$1\" \"$$2\" \"$$2\" \"$$3\"" } else { "d=$$HOME/Downloads; mkdir -p \"$$d\"; e=; i=0; while [ -e \"$$d/$$4$$e\" ]; do i=$$((i+1)); e=.$$i; done; echo \"to $$d/$$4$$e\" >&2; printf 'progress\\nget -rp %s \"%s/%s%s\"\\n' \"$$1\" \"$$d\" \"$$5\" \"$$e\"" }
+    let argv: Vec<str> = ["/bin/sh", "-c", "c=$$($lines); shift 5; printf '%s\\n' \"$$c\" | LC_ALL=C sftp -b - \"$$@\"; r=$$?; if [ $$r = 0 ]; then echo Done.; else echo \"It failed ($$r).\"; fi; printf 'Enter closes this tab. '; read -r _", "sh", far_quote(from), far_quote("$to.ttb59-part"), far_quote(to), name, quoted[1..quoted.len() - 1].clone()]
+    for a in u.panel.far.args { argv.push(a.clone()) }
+    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
+    u.panel.focus = false
+}
+
+fn Ui.far_letter(mut u: Ui, mut l: Link, s: str, act: str, path: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let there: bool = act.starts_with("far-") && u.panel.rows[u.panel.at].label != "▸ .."
+    let name: str = last_part(path)
+    match s {
+        "r" => {
+            u.panel.far.key = ""
+            u.fill_panel(mut l)?
+        },
+        "." => {
+            u.panel.hidden = !u.panel.hidden
+            u.fill_panel(mut l)?
+        },
+        "~" => u.far_go(mut l, "")?,
+        "u" => u.ask("Upload which file or folder?", "SftpUpload"),
+        "n" => u.ask("Name of the new file", "SftpTouch"),
+        "N" => u.ask("Name of the new folder", "SftpMkdir"),
+        "d" if there => u.far_copy(mut l, false, path, "")?,
+        "y" if there => u.to_copy = path.clone(),
+        "Y" if there => u.to_copy = "${u.panel.far.host}:$path",
+        "m" if there => {
+            u.ask("New name of $name", "SftpRename")
+            u.finder.query = name
+            u.finder.extra = "\t$path"
+        },
+        "o" if there => {
+            u.ask("Permissions of $name, like 644", "SftpChmod")
+            for f in u.panel.far.files { if f.name == name { u.finder.query = f.mode.clone() } }
+            u.finder.extra = "\t$path"
+        },
+        "x" if there => {
+            u.ask("Delete $name on ${u.panel.far.host}? Type yes", "SftpRemove")
+            u.finder.extra = "\t$act\t$path"
+        },
+        _ => {},
+    }
+}
+
+/// What was asked for in the Files tab, once answered.
+fn Ui.far_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = arg.split("\t")
+    if arg == "" || arg.contains("\n") || u.panel.far.args.is_empty() { return }
+    let to: str = joined(u.panel.far.dir, f[0])
+    let taken: bool = false
+    for x in u.panel.far.files { if x.name == f[0] { taken = true } }
+    let octal_mode: bool = f[0].len() <= 4 && (std.num.parse_u64_radix(f[0], 8) catch { _ => 9999 }) < 4096
+    let line: str = match name {
+        "SftpMkdir" => "mkdir ${far_quote(to)}",
+        "SftpRename" if f.len() == 2 && !taken => "rename ${far_quote(f[1])} ${far_quote(to)}",
+        "SftpChmod" if f.len() == 2 && octal_mode => "chmod ${f[0]} ${far_quote(f[1])}",
+        "SftpRemove" if f.len() == 3 && std.text.ascii_lower_str(f[0]) == "yes" => "${if f[1] == "far-dir" { "rmdir" } else { "rm" }} ${far_quote(f[2])}",
+        "SftpTouch" if !taken => {
+            let temp: str = u.run(mut l, ["mktemp"], "/").out.trim()
+            let r: ttb59.sys.Done = u.sftp(mut l, "put ${far_quote(temp)} ${far_quote(to)}\nchmod 644 ${far_quote(to)}")
+            let _ = u.run(mut l, ["rm", "-f", "--", temp], "/")
+            if r.code != 0 { u.note = why(r) }
+            ""
+        },
+        "SftpUpload" | "SftpReplace" => {
+            let sure: bool = name == "SftpReplace" && std.text.ascii_lower_str(f[0]) == "yes"
+            if name == "SftpReplace" && !sure { return }
+            let from: str = ttb59.server.home_path(if sure { f[1].clone() } else { f[0].clone() })
+            while from.len() > 1 && from.ends_with("/") { from = from[0..from.len() - 1].clone() }
+            if !from.starts_with("/") { from = joined(u.panel.cwd, from) }
+            let base: str = last_part(from)
+            for x in u.panel.far.files { if x.name == base && !sure {
+                u.ask("$base is already there. Type yes to replace it", "SftpReplace")
+                u.finder.extra = "\t$from"
+                return
+            } }
+            u.far_copy(mut l, true, from, joined(u.panel.far.dir, base))?
+            u.panel.far.key = ""
+            return
+        },
+        _ => {
+            u.note = if taken { "${f[0]} is already there" } else { "nothing was changed" }
+            return
+        },
+    }
+    if line != "" {
+        let r: ttb59.sys.Done = u.sftp(mut l, line)
+        if r.code != 0 { u.note = why(r) }
+    }
+    u.panel.far.key = ""
+    u.fill_panel(mut l)?
+}

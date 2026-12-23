@@ -25,6 +25,7 @@ struct Panel {
     unfolded: Vec<str> = []
     hidden: bool = false
     query: str = ""
+    far: Far = Far {}
     cwd: str = ""
     repo: str = ""
     gh_pulls: bool = false
@@ -106,7 +107,7 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     let rows: Vec<PanelRow> = []
     match u.panel.tab {
         0 => u.info_rows(mut l, branch, mut rows)?,
-        1 => u.file_rows(mut l, u.root(), 0, mut rows),
+        1 => if u.find_far(mut l)? { u.far_rows(mut l, mut rows) } else { u.file_rows(mut l, u.root(), 0, mut rows) },
         2 => rows = std.mem.replace(mut u.panel.rows, []),
         _ => u.change_rows(mut l, branch, mut rows),
     }
@@ -312,6 +313,7 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
             u.fill_panel(mut l)?
         },
         "file" => u.open_file(mut l, arg, 1)?,
+        "far-dir" | "far-link" | "far-file" => u.far_open(mut l, act, arg)?,
         "issue" | "pull" => u.open_github(mut l, act, arg),
         "hit" => {
             let at: u64 = arg.find(" ") catch { NotFound { .. } => return }
@@ -372,6 +374,10 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb59.sys.Sys, std.sy
         if s == "r" { u.fill_github(mut l, true) } else { u.github_letter(mut l, s, act, arg) }
         return
     }
+    if u.panel.tab == 1 && !u.panel.far.args.is_empty() {
+        u.far_letter(mut l, s, act, arg)?
+        return
+    }
     match s {
         "r" => u.fill_panel(mut l)?,
         "." if u.panel.tab == 1 => {
@@ -428,7 +434,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
     let c: u64 = x
     for i in 0..5 { c += put(mut rows, 0, c, u.cols - c, " ${PANELS[i]} ", ACCENT, if i == u.panel.tab { ttb59.vt.INVERSE } else { 0 }) }
     let hint: str = match u.panel.tab {
-        1 => "Enter open  . hidden files",
+        1 => if u.panel.far.args.is_empty() { "Enter open  . hidden files" } else { "d get u put m name o mode x delete n N new" },
         2 => "› ${u.panel.query}",
         3 => "s stage  x discard  c commit  p push",
         4 => "${if u.panel.gh_closed { "Closed" } else { "Open" }} ${if u.panel.gh_pulls { "pulls" } else { "issues" }}: i p switch  o ${if u.panel.gh_closed { "open" } else { "closed" }}  b web",

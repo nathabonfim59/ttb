@@ -60,4 +60,20 @@ key --key enter; sleep 0.3; check "and closes when told" "$(inner pane ls --json
 pre T; check "a closed tab comes back in its folder" "$(inner pane ls --json)" "$dir/repo/sub"
 pre G; check "issues are listed" "$(screen)" "#7 Broken thing"
 key --key enter; check "and open as a page" "$(screen)" "• step one"
+# Another machine: this one, through an ssh that starts the real sftp server or just waits.
+cat > "$dir/bin/ssh" <<'S'
+#!/bin/bash
+case "$*" in *" sftp") cd "$HOME" && exec /usr/lib/openssh/sftp-server ;; esac
+exec -a ssh python3 -c 'import time; time.sleep(60)' "${@: -1}"
+S
+chmod +x "$dir/bin/ssh"; far="$dir/home"; mkdir "$far/a dir"; echo far-text > "$far/notes.txt"; chmod 640 "$far/notes.txt"; echo up > "$dir/up.txt"
+key --key escape; key 'ssh me@box.test' --enter; sleep 0.3; pre e
+check "the files tab shows the far machine" "$(screen)" "me@box.test:$dir"; check "with sizes and permissions" "$(screen)" "640"
+key --key down --key down --key down; key --key enter; check "a far file opens" "$(screen)" "far-text"
+key 'new-'; key --key C-s; check "and saves back" "$(cat "$far/notes.txt") $(stat -c %a "$far/notes.txt")" "new-far-text 640"
+key --key escape; pre e; key N; key 'made here' --enter; check "makes a folder" "$(ls "$far")" "made here"
+key u; key "$dir/up.txt" --enter; sleep 0.6; check "uploads" "$(cat "$far/up.txt")" up; check "and says when it is done" "$(screen)" "Done."
+key --enter; sleep 0.3; pre e; key --key down --key down --key down --key down; key d; sleep 0.6; check "downloads" "$(cat "$far/Downloads/notes.txt")" new-far-text
+key --enter; rm -rf "$far/Downloads"; pre e; key r; key --key up --key up --key up --key up --key up; key --key down --key down --key down; key x; key yes --enter; check "deletes when told" "$(ls "$far" | grep -c 'made here')" 0
+[ $bad = 0 ] || screen
 exit $bad
