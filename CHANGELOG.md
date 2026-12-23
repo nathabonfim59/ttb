@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.1.0 (2026-12-23)
+
+The first release, for Linux.
+
+- Shells, tabs and splits that outlive the window, and a layout that survives a reboot.
+- A client for any terminal and a Wayland window, with kitty and sixel pictures and kitty's keyboard protocol.
+- Search Everywhere; a sidebar by repository; a panel with processes, files, search, git changes and GitHub.
+- A small editor with undo, diffs and rendered markdown.
+- Suggestions, colors and completion at the prompt in bash and zsh.
+- Commands for scripts and coding agents, live agent status, a skill, and a git worktree per task.
+- Other machines over `ssh`: saved machines, port forwarding, files over SFTP, and ttb59 on the far side.
+
+Not there yet: macOS, Windows and X11, reconnecting, languages other than English. The README has the list.

@@ -5,11 +5,18 @@ with the standard library, libc and some of Blood's own packages (terminal engin
 regular expressions, markdown, fuzzy search, syntax colors). It is one binary that needs only libc.
 
 > [!WARNING]
-> **Early.** Linux only. The daemon, the command line, the terminal client and a first Wayland window
-> work; the table below says what is still missing.
+> **Early.** Linux only for now; the table below says what is still missing.
 
 A background daemon owns every shell. Close the client and they keep running; scripts and agents can
 open panes, type into them, wait for commands and read the result.
+
+## Install
+
+Get the binary from the [releases](https://github.com/nathabonfim59/ttb59/releases); [Install](docs/install.md)
+has the steps.
+
+**Docs:** [Using it](docs/using.md) · [Settings](docs/settings.md) · [Agents and scripts](docs/agents.md) ·
+[Other machines](docs/remote.md) · [Changelog](CHANGELOG.md)
 
 ## Build
 
@@ -68,4 +75,4 @@ ttb59 follows the ideas and command line of [tty59](https://github.com/nathabonf
 [tty7](https://github.com/l0ng-ai/tty7) by l0ng-ai. It is a new implementation and shares no code with
 either.
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Notices for the Blood code in the binary are in [licenses](licenses).
