@@ -1,0 +1,90 @@
+/// What someone who clicks into printed text may mean: the same characters read in a few ways, the
+/// likeliest first. Whoever asks sees which of them exist.
+namespace ttb59.client
+
+const READINGS: u64 = 8
+const LONGEST: u64 = 260
+
+fn digits(s: str) -> bool {
+    if s == "" { return false }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}
+
+/// `a.ts(10,2)`, `a.ts(10)`, `a.md#L10-L20` and `a.py", line 10` with the place as `a.ts:10:2` has it.
+pub fn placed(s: str) -> str {
+    if s.ends_with(")") {
+        let at: u64 = 0
+        for i in 1..s.len() { if s.byte(i) == '(' { at = i } }
+        if at > 0 {
+            let within: str = s[at + 1..s.len() - 1].clone()
+            let n: Vec<str> = within.split(",")
+            if n.len() <= 2 && n.all({ x => digits(x.trim()) }) { return "${s[0..at]}:${n[0].trim()}${if n.len() == 2 { ":${n[1].trim()}" } else { "" }}" }
+        }
+    }
+    let hash: u64 = s.find("#L") catch { NotFound { .. } => return s.clone() }
+    let place: str = s[hash + 2..s.len()].clone()
+    let end: u64 = 0
+    while end < place.len() && place.byte(end) >= '0' && place.byte(end) <= '9' { end += 1 }
+    let rest: str = place[end..place.len()].clone()
+    if hash == 0 || end == 0 || !(rest == "" || rest.starts_with("-") || rest.starts_with("C")) { return s.clone() }
+    "${s[0..hash]}:${place[0..end]}"
+}
+
+/// What is between the quotes around `at`, spaces and all, with the line that Python says after it.
+fn quoted(c: Vec<u32>, at: u64) -> str {
+    let marks: Vec<u32> = ['"', '\'', '`']
+    for q in marks {
+        let mark: u32 = q
+        if at >= c.len() || c[at] == mark { continue }
+        // Quotes come in pairs, so the one that opens is odd.
+        let open: Option<u64> = .None
+        for i in 0..at { if c[i] == mark && !(mark == '\'' && i > 0 && open.is_none() && c[i - 1] > 32 && c[i - 1] != '(' && c[i - 1] != '=' && c[i - 1] != '[') { open = if open.is_none() { .Some(i) } else { .None } } }
+        let .Some(a) = open else { continue }
+        let b: u64 = at
+        while b < c.len() && c[b] != mark { b += 1 }
+        if b >= c.len() || b - a > LONGEST { continue }
+        let s: str = string_of(c, a + 1, b)
+        let after: str = string_of(c, b + 1, std.num.min(b + 20, c.len()))
+        if after.starts_with(", line ") {
+            let n: str = after[7..after.len()].clone()
+            let end: u64 = 0
+            while end < n.len() && n.byte(end) >= '0' && n.byte(end) <= '9' { end += 1 }
+            if end > 0 { return "$s:${n[0..end]}" }
+        }
+        return s
+    }
+    ""
+}
+
+/// The word around `at` where a backslash keeps the space after it in, without the backslashes.
+fn backslashed(c: Vec<u32>, at: u64) -> str {
+    let a: u64 = at
+    let b: u64 = at
+    while a > 0 && (!ends_link(c[a - 1]) || (c[a - 1] == 32 && a > 1 && c[a - 2] == '\\')) { a -= 1 }
+    while b < c.len() && (!ends_link(c[b]) || (c[b] == 32 && b > 0 && c[b - 1] == '\\')) { b += 1 }
+    let s: str = string_of(c, a, b)
+    if s.contains("\\ ") { s.replace("\\ ", " ") } else { "" }
+}
+
+pub fn readings(c: Vec<u32>, at: u64) -> Vec<str> {
+    if at >= c.len() { return [] }
+    let out: Vec<str> = []
+    let plain: str = link_text(c, at)
+    let all: Vec<str> = [plain.clone(), quoted(c, at), backslashed(c, at)]
+    // What `ls -F` and git put behind a name, and what stands in front of one.
+    let bare: str = plain.clone()
+    while bare.len() > 1 && (bare.ends_with("@") || bare.ends_with("*") || bare.ends_with("=")) { bare = bare[0..bare.len() - 1].clone() }
+    all.push(bare.clone())
+    for sign in ["=", ":", "("] {
+        let i: u64 = bare.find(sign) catch { NotFound { .. } => continue }
+        let rest: str = bare[i + 1..bare.len()].clone()
+        if rest.contains("/") || rest.contains(".") { all.push(rest) }
+    }
+    if bare.starts_with("@") || bare.starts_with("+") { all.push(bare[1..bare.len()].clone()) }
+    for x in all {
+        let s: str = placed(x.trim())
+        if s != "" && out.len() < READINGS && !out.contains(s) { out.push(s) }
+    }
+    out
+}

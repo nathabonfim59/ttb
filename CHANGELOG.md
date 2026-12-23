@@ -12,6 +12,10 @@
 - `font_thicken` draws heavier letters. On macOS a window that isn't opaque blurs what is behind it.
 - `ttb59 server restart` keeps every program in the panes running, on Linux and macOS: the server becomes the new version in place.
 - Fixed: after a full-screen program ended, the cursor of a window that was opened meanwhile was on the wrong line.
+- Paths are also found in quotes with spaces in them, behind `--option=` or `note:`, with `(10,2)`, `#L10` or `", line 10` after them, and with what `ls -F` adds.
+- A click with Ctrl on a path in an `ssh` pane opens it from that machine, or shows the folder there.
+- A right click on a path or address offers to open it, to show it in the file manager and to copy it.
+- An agent that was stopped with Escape or Ctrl-C in the middle no longer counts as working.
 - Ctrl and Shift with a click pick several tabs, to move them to a group or close them together, with one question about all their worktrees.
 - Closing what still runs has *Keep it open* as the first answer. A click on the `◆` of a group no longer deletes it.
 - Programs hear whether the theme is light or dark (DEC 2031), and its real colors when they ask.

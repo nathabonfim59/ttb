@@ -22,4 +22,14 @@ click src/one.txt; inner send $i "clear; echo term''inal-here" --enter; sleep 0.
 check "the file is beside the terminal" "$(grep -c in-deep <<<"$s") $(grep -c terminal-here <<<"$s")" "1 1"
 pre z; sleep 0.4; s=$(screen); check "ctrl-b z lets it fill the window" "$(grep -c in-deep <<<"$s") $(grep -c terminal-here <<<"$s")" "1 0"
 pre z; sleep 0.4; s=$(screen); check "and docks it again" "$(grep -c in-deep <<<"$s") $(grep -c terminal-here <<<"$s")" "1 1"
+# Names that aren't words of their own.
+key --key escape; echo "with-space" > "$dir/repo/sub/deep/my file.txt"; seq 1 90 | sed 's/^/line-/' > "$dir/repo/long.txt"
+printf '%s\n' '--file=sub/deep/src/one.txt' 'x "sub/deep/my file.txt" y' 'long.txt(52,1): bad' 'see https://e.test/x' > "$dir/repo/says"
+at() { inner send $i "clear; cat says" --enter; sleep 0.5; local n; n=$(screen | grep -n -- "$2" | head -1); local text=${n#*:}; local before=${text%%"$2"*}; outer send $p "$(printf '\e[<%d;%d;%dM\e[<%d;%d;%dm' "$1" $((${#before} + 3)) "${n%%:*}" "$1" $((${#before} + 3)) "${n%%:*}")"; sleep 0.9; }
+at 16 src/one.txt; check "one behind an option" "$(screen)" in-deep; key --key escape
+at 16 "file.txt"; check "one with a space, in quotes" "$(screen)" with-space; key --key escape
+at 16 "long.txt"; check "one with its line in brackets" "$(screen)" line-52; key --key escape
+at 2 "one.txt"; s=$(screen); check "a right click offers to open it" "$s" "Show in File Manager"; check "and to copy the whole path" "$s" "Copy Path"; key --key enter; sleep 0.5; check "enter opens it" "$(screen)" in-deep; key --key escape
+at 2 "e.test"; check "an address has its own" "$(screen)" "Copy Link"; key --key escape
+at 2 "bad"; check "other text has none" "$(screen | grep -c 'Copy Path\|Copy Link')" 0
 exit $bad

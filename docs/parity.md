@@ -12,9 +12,9 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [ ] Files over 16 MB as bytes; copying and saving pictures that are shown
 - [ ] GitHub: checks, reviews and whether a pull request can be merged; several `gh` accounts
 - [ ] Changes: a filter, a tree, a diff that stays current, folding files in it
-- [ ] Agents: a composer for long messages, the question itself beside *waiting*, noticing an interrupted turn, pasting pictures
-- [ ] `ssh` panes: opening printed paths there, completing paths there, files dropped on a pane
-- [ ] Paths with spaces or glued to other text, a menu for them, addresses wrapped in tables
+- [ ] Agents: a composer for long messages, the question itself beside *waiting*, pasting pictures
+- [ ] `ssh` panes: completing paths there, files dropped on a pane
+- [ ] Addresses wrapped in tables
 - [ ] Machines: *Test* in the form, updating from the menu, choosing from one machine, how far away it is
 - [ ] Underlines in their styles and colors, kitty pictures from files and shared memory
 - [ ] Info: processor and memory of each process

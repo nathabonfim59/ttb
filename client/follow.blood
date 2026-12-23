@@ -221,62 +221,194 @@ fn Ui.open_outside(mut u: Ui, path: str, line: u64, col: u64) -> bool needs { tt
     true
 }
 
+/// What someone may mean by the text at a spot: an address, or readings of a path and the ways to put
+/// a broken one together.
+fn Ui.under(u: Ui, pane: u64, here: Spot) -> (Vec<str>, Vec<str>) {
+    for v in u.views {
+        if v.id != pane { continue }
+        let s: str = v.term.link(here.line, here.col)
+        if s != "" { return ([if s.starts_with("file://") { ttb59.vt.file_url_path(s) } else { s.clone() }], []) }
+        let (line, _, i) = line_around(v.term, here)
+        return (readings(line, i), mended(v.term, here))
+    }
+    ([], [])
+}
+
+fn is_url(s: str) -> bool { s.starts_with("https://") || s.starts_with("http://") || s.starts_with("mailto:") }
+
+/// A path that was found, and what it is: `file`, `dir`, or `far-file`, `far-link`, `far-dir` on the
+/// machine that the pane is on.
+struct Hint {
+    path: str
+    kind: str
+    line: u64 = 0
+    col: u64 = 0
+}
+
+fn from_top(path: str) -> bool { ttb59.sys.rooted(path) || path.starts_with("~/") }
+
+/// The first of the readings that exists; a file before a folder.
+fn Ui.find_path(mut u: Ui, mut l: Link, pane: u64, ways: Vec<str>, broken: Vec<str>) -> Option<Hint> needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if pane != u.active {
+        u.active = pane
+        let _ = l.call("pane.focus", "{\"pane\":$pane}")?
+    }
+    if u.find_far(mut l)? { return u.find_there(mut l, ways) }
+    let cwd: str = ""
+    for x in list_in(l.call("pane.list", "{}")?, "panes") { if ttb59.server.num(x, "pane") == Option.Some(pane) { cwd = ttb59.server.text(x, "cwd") } }
+    let root: str = ""
+    if !ways.all({ w => from_top(w) }) || !broken.is_empty() {
+        let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], cwd)
+        if top.code == 0 { root = top.out.trim() }
+    }
+    let folder: Option<Hint> = .None
+    for way in ways {
+        let (path, line, col) = place_in(way)
+        let tries: Vec<str> = tries_for(path, cwd, root)
+        if !from_top(path) && path != "" && u.bases.lookup(pane) is .Some(b) { tries.push("$b/$path") }
+        for p in tries {
+            let kind: str = ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind")
+            if kind == "file" { return .Some(Hint { path: p.clone(), kind, line, col }) }
+            if kind == "dir" && folder.is_none() { folder = .Some(Hint { path: p.clone(), kind }) }
+        }
+    }
+    // A whole file is never joined to what is beside it, a folder may be the start of a longer path.
+    for whole in broken {
+        let (path, line, col) = place_in(whole)
+        for p in tries_for(path, cwd, root) {
+            let kind: str = ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind")
+            if kind != "none" { return .Some(Hint { path: p.clone(), kind, line, col }) }
+        }
+    }
+    if folder.is_some() { return folder }
+    // Agents name files from where they work, which needn't be the folder of the pane.
+    for way in ways {
+        let (path, line, col) = place_in(way)
+        if from_top(path) || !path.contains("/") { continue }
+        let base: str = ttb59.server.text(l.call("file.near", "{\"path\":${std.json.encode(path)},\"cwd\":${std.json.encode(cwd)},\"root\":${std.json.encode(root)}}")?, "base")
+        if base == "" { continue }
+        u.bases.insert(pane, base.clone())
+        let p: str = "${if base == "/" { "" } else { base }}/$path"
+        return .Some(Hint { path: p, kind: ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind"), line, col })
+    }
+    .None
+}
+
+/// The commands that show each of these paths, and what they printed for one that is there.
+pub fn far_found(out: str, paths: Vec<str>) -> (str, u64, u64) {
+    let i: u64 = 0
+    let dir: Option<u64> = .None
+    let first: (str, u64) = ("", 0)
+    let whole: bool = false
+    for l in out.lines() {
+        if l.starts_with("sftp> ") {
+            i += 1
+            first = ("", 0)
+            whole = false
+            continue
+        }
+        if i == 0 || i > paths.len() || l.len() < 11 { continue }
+        let k: str = l[0..1].clone()
+        // The folder itself is in what is shown of one.
+        if k == "d" && l.ends_with("/.") || k == "d" && l.ends_with(" .") { if dir.is_none() { dir = .Some(i - 1) } }
+        if (k == "-" || k == "l") && !whole && l.ends_with(" ${paths[i - 1]}") {
+            let cols: Vec<str> = l.split(" ")
+            cols.retain { x => x != "" }
+            return (if k == "l" { "far-link" } else { "far-file" }, i - 1, if cols.len() > 4 { std.num.parse_u64(cols[4]) ?? 0 } else { 0 })
+        }
+        whole = true
+    }
+    if dir is .Some(d) { ("far-dir", d, 0) } else { ("", 0, 0) }
+}
+
+/// The same on the machine that the pane in front is on: in the shell's folder and those above it.
+fn Ui.find_there(mut u: Ui, mut l: Link, ways: Vec<str>) -> Option<Hint> needs { ttb59.sys.Sys, std.sys.Host } {
+    let paths: Vec<str> = []
+    let places: Vec<(u64, u64)> = []
+    for way in ways {
+        let (path, line, col) = place_in(way)
+        if path == "" { continue }
+        let tries: Vec<str> = []
+        // It starts at home.
+        if path.starts_with("~/") { tries.push(path[2..path.len()].clone()) } else if path.starts_with("/") || u.panel.far.shell == "" { tries.push(path.clone()) } else {
+            let up: str = u.panel.far.shell.clone()
+            for _ in 0..6 {
+                tries.push(joined(up, path))
+                if up == "/" { break }
+                up = std.path.parent(up) catch { NotFound { .. } => break }
+            }
+            if path.starts_with("a/") || path.starts_with("b/") { tries.push(joined(u.panel.far.shell, path[2..path.len()].clone())) }
+        }
+        for p in tries { if paths.len() < 40 && !paths.contains(p) && !p.contains("\n") {
+            paths.push(p.clone())
+            places.push((line, col))
+        } }
+    }
+    if paths.is_empty() { return .None }
+    let commands: Vec<str> = []
+    for p in paths { commands.push("-ls -lan ${far_quote(p)}") }
+    let (kind, i, _) = far_found(u.sftp(mut l, std.text.join(commands, "\n")).out, paths)
+    if kind == "" { return .None }
+    .Some(Hint { path: paths[i].clone(), kind, line: places[i].0, col: places[i].1 })
+}
+
+/// Shows what was found.
+fn Ui.open_hint(mut u: Ui, mut l: Link, f: Hint) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if f.kind == "file" { return u.go_to(mut l, f.path, f.line, f.col)? }
+    if f.kind == "dir" { return u.unfold_to(mut l, f.path)? }
+    u.far_open(mut l, f.kind, f.path, std.num.max(f.line, 1))?
+    if f.kind == "far-dir" { u.show_panel(mut l, 1)? }
+    true
+}
+
 /// Opens what is under the pointer; false when there is nothing.
 pub fn Ui.follow(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let .Some(at) = pane_at(u, row, col) else { return false }
     if u.finder.open || (u.doc.open && u.doc_room() == 0) { return false }
     let here: Spot = spot(u, at.0, at.1, at.2)
-    let s: str = ""
-    let broken: Vec<str> = []
-    for v in u.views {
-        if v.id != at.0 { continue }
-        s = v.term.link(here.line, here.col)
-        if s == "" {
-            let (line, _, i) = line_around(v.term, here)
-            s = link_text(line, i)
-            broken = mended(v.term, here)
-        }
-    }
-    if s == "" { return false }
-    if s.starts_with("https://") || s.starts_with("http://") || s.starts_with("mailto:") {
-        let near: str = u.near_url(mut l, at.0, s)?
+    let (ways, broken) = u.under(at.0, here)
+    if ways.is_empty() { return false }
+    if is_url(ways[0]) {
+        let near: str = u.near_url(mut l, at.0, ways[0])?
         u.note = if open_url(near) { "opened $near" } else { near }
         return true
     }
-    let (path, line, column) = place_in(if s.starts_with("file://") { ttb59.vt.file_url_path(s) } else { s })
-    let cwd: str = ""
-    let r: std.json.Value = l.call("pane.list", "{}")?
-    if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(at.0) { cwd = ttb59.server.text(x, "cwd") } } }
-    let top: ttb59.sys.Done = if ttb59.sys.rooted(path) && broken.is_empty() { ttb59.sys.Done { code: 1, out: "", err: "" } } else { u.run(mut l, ["git", "rev-parse", "--show-toplevel"], cwd) }
-    let root: str = if top.code == 0 { top.out.trim() } else { "" }
-    let folder: str = ""
-    let tries: Vec<str> = tries_for(path, cwd, root)
-    if !ttb59.sys.rooted(path) && !path.starts_with("~/") && path != "" && u.bases.lookup(at.0) is .Some(b) { tries.push("$b/$path") }
-    for p in tries {
-        let kind: str = ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind")
-        if kind == "file" { return u.go_to(mut l, p, line, column)? }
-        if kind == "dir" && folder == "" { folder = p.clone() }
+    let found: Option<Hint> = u.find_path(mut l, at.0, ways, broken)?
+    if found is .Some(f) { return u.open_hint(mut l, f)? }
+    let named: str = place_in(ways[0]).0
+    if named.contains("/") && !from_top(named) || !u.panel.far.args.is_empty() { u.note = "can't find $named${if u.panel.far.args.is_empty() { "" } else { " on ${u.panel.far.host}" }}" }
+    false
+}
+
+/// What the menu of a pane offers for the address or path at a spot.
+fn Ui.link_rows(mut u: Ui, mut l: Link, pane: u64, here: Spot, mut all: Vec<(str, str, str)>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let (ways, broken) = u.under(pane, here)
+    if ways.is_empty() { return }
+    if is_url(ways[0]) {
+        all.push(("Open Link", "OpenLink", ways[0].clone()))
+        all.push(("Copy Link", "CopyThis", ways[0].clone()))
+        return
     }
-    // A whole file is never joined to what is beside it, a folder may be the start of a longer path.
-    for whole in broken {
-        let (longer, row_in, col_in) = place_in(whole)
-        for p in tries_for(longer, cwd, root) {
-            let kind: str = ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind")
-            if kind == "file" { return u.go_to(mut l, p, row_in, col_in)? }
-            if kind == "dir" { return u.unfold_to(mut l, p)? }
-        }
+    if !ways.any({ w => w.contains("/") || w.contains(".") }) { return }
+    let found: Option<Hint> = u.find_path(mut l, pane, ways, broken)?
+    let .Some(f) = found else { return }
+    all.push(("Open", "OpenHint", "${f.kind}\n${f.path}\n${f.line}\n${f.col}"))
+    if !l.far && !f.kind.starts_with("far-") { all.push(("Show in File Manager", "OpenOutside", if f.kind == "dir" { f.path.clone() } else { std.path.parent(f.path) ?? "/" })) }
+    all.push(("Copy Path", "CopyThis", f.path.clone()))
+}
+
+/// Carries out one of those rows.
+fn Ui.link_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    match name {
+        "OpenLink" => {
+            let near: str = u.near_url(mut l, u.active, arg)?
+            u.note = if open_url(near) { "opened $near" } else { near }
+        },
+        _ => {
+            let f: Vec<str> = arg.split("\n")
+            if f.len() == 4 { let _ = u.open_hint(mut l, Hint { kind: f[0].clone(), path: f[1].clone(), line: std.num.parse_u64(f[2]) ?? 0, col: std.num.parse_u64(f[3]) ?? 0 })? }
+        },
     }
-    if folder != "" { return u.unfold_to(mut l, folder)? }
-    if ttb59.sys.rooted(path) || path.starts_with("~/") || !path.contains("/") { return false }
-    // Agents name files from where they work, which needn't be the folder of the pane.
-    let base: str = ttb59.server.text(l.call("file.near", "{\"path\":${std.json.encode(path)},\"cwd\":${std.json.encode(cwd)},\"root\":${std.json.encode(root)}}")?, "base")
-    if base == "" {
-        u.note = "can't find $path"
-        return false
-    }
-    u.bases.insert(at.0, base.clone())
-    let p: str = "${if base == "/" { "" } else { base }}/$path"
-    if ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind") == "file" { u.go_to(mut l, p, line, column)? } else { u.unfold_to(mut l, p)? }
 }
 
 /// Where a path that something printed may be: in the pane's folder, or counted from the top of the
