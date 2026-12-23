@@ -1,0 +1,49 @@
+/// Small pictures beside names, as characters of their own that the window paints. A terminal never
+/// gets them.
+namespace ttb59.client
+
+pub const FOLDER: u32 = 0x10eee1
+pub const FOLDER_OPEN: u32 = 0x10eee2
+pub const PAGE: u32 = 0x10eee3
+
+/// The color for a kind of file, one of the theme's.
+pub fn page_color(name: str) -> u32 {
+    let low: str = std.text.ascii_lower_str(name)
+    let at: u64 = low.len()
+    for i in 0..low.len() { if low.byte(i) == '.' { at = i + 1 } }
+    let end: str = low[at..low.len()].clone()
+    ttb59.vt.PALETTE + match end {
+        "rs" | "blood" | "c" | "h" | "cpp" | "hpp" | "java" | "rb" | "swift" | "zig" => 1,
+        "sh" | "bash" | "zsh" | "fish" | "ps1" | "vue" | "csv" => 2,
+        "js" | "mjs" | "cjs" | "json" | "jsonc" | "toml" | "yaml" | "yml" | "ini" | "conf" | "lock" => 3,
+        "ts" | "tsx" | "jsx" | "py" | "go" | "css" | "scss" | "html" | "lua" | "sql" => 4,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "bmp" | "mp4" | "mp3" | "wav" => 5,
+        "md" | "txt" | "rst" | "pdf" | "adoc" => 6,
+        _ => 8,
+    }
+}
+
+/// Whether the window paints what is around the terminals.
+fn Ui.paints(u: Ui) -> bool { u.windowed && u.conf.painted }
+
+/// Whether what is open is only a menu beside the pointer.
+pub fn Ui.menu_there(u: Ui) -> bool { u.finder.open && u.finder.mode == "pick" && u.finder.beside.is_some() }
+
+/// A row of the files with its icon; what it is drawn as and the color of the icon, 0 for none.
+fn with_icon(x: PanelRow) -> (str, u32) {
+    let folder: bool = x.act == "folder" || x.act == "far-dir"
+    if !folder && x.act != "file" && x.act != "far-file" && x.act != "far-link" { return (x.label.clone(), 0) }
+    if !folder { return ("  ${std.text.from_scalar(PAGE)} ${x.label}", page_color(x.label)) }
+    let at: u64 = x.label.find(" ") catch { NotFound { .. } => return (x.label.clone(), 0) }
+    let icon: str = std.text.from_scalar(if x.label.starts_with("▾") { FOLDER_OPEN } else { FOLDER })
+    ("${x.label[0..at]} $icon${x.label[at..x.label.len()]}", ttb59.vt.PALETTE + 4)
+}
+
+test "rows of files get icons" {
+    let open: (str, u32) = with_icon(PanelRow { label: "▾ src", act: "folder" })
+    assert open.0 == "▾ ${std.text.from_scalar(FOLDER_OPEN)} src"
+    let page: (str, u32) = with_icon(PanelRow { label: "a.rs", act: "file" })
+    assert page.0 == "  ${std.text.from_scalar(PAGE)} a.rs" && page.1 == ttb59.vt.PALETTE + 1
+    assert with_icon(PanelRow { label: "Nothing changed" }).0 == "Nothing changed"
+    assert ttb59.vt.char_width(PAGE) == 1 && page_color("Makefile") == ttb59.vt.PALETTE + 8
+}

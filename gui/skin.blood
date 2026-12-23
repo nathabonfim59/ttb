@@ -90,25 +90,25 @@ pub fn Picture.round(mut p: Picture, x: i64, y: i64, w: u64, h: u64, r: f64, col
 }
 
 /// Lets everything step back.
-fn Picture.dim(mut p: Picture) {
+fn Picture.dim(mut p: Picture, part: u32) {
     let i: u64 = 0
     while i + 3 < p.px.len() {
-        p.px[i] = (p.px[i].to_u32() * 185 / 255).to_u8()
-        p.px[i + 1] = (p.px[i + 1].to_u32() * 185 / 255).to_u8()
-        p.px[i + 2] = (p.px[i + 2].to_u32() * 185 / 255).to_u8()
+        p.px[i] = (p.px[i].to_u32() * part / 255).to_u8()
+        p.px[i + 1] = (p.px[i + 1].to_u32() * part / 255).to_u8()
+        p.px[i + 2] = (p.px[i + 2].to_u32() * part / 255).to_u8()
         i += 4
     }
 }
 
 /// Darkens around a box, most near it.
-fn Picture.shadow(mut p: Picture, x: i64, y: i64, w: u64, h: u64, r: f64, reach: u64) {
+fn Picture.shadow(mut p: Picture, x: i64, y: i64, w: u64, h: u64, r: f64, reach: u64, most: f64) {
     let e: i64 = reach.to_i64()
     for j in 0..h + reach * 2 { for i in 0..w + reach * 2 {
         // The middle is covered by the box, which is higher up than its shadow.
-        if i > reach + 12 && i + reach + 12 < w + reach * 2 && j > reach / 2 + 12 && j + 12 < h + reach / 2 { continue }
+        if i > reach + 12 && i + reach + 12 < w + reach * 2 && j > reach * 3 / 4 + 12 && j + 12 < h + reach * 3 / 4 { continue }
         let d: f64 = beyond(i.to_f64() + 0.5, j.to_f64() + 0.5, reach.to_f64(), reach.to_f64(), w.to_f64(), h.to_f64(), r)
         let k: f64 = (1.0 - d.max(0.0) / reach.to_f64()).max(0.0)
-        p.dot(x - e + i.to_i64(), y - e / 2 + j.to_i64(), 0, (k * k * 110.0).to_u32())
+        p.dot(x - e + i.to_i64(), y - e * 3 / 4 + j.to_i64(), 0, (k * k * most).to_u32())
     } }
 }
 
@@ -166,7 +166,7 @@ fn Picture.strip(mut p: Picture, mut ui: Face, r: ttb59.vt.Row, from: u64, to: u
             if plain(r.cells[c]) && end - c > 2 && end - c < 30 && !plain(r.cells[c + 1]) && plain(r.cells[end - 1]) && !plain(r.cells[end - 2]) {
                 let text: f64 = 0.0
                 for k in c + 1..end - 1 { if r.cells[k].width != 0 { text += ui.wide(r.cells[k].base(), style_of(r.cells[k]) & 1) } }
-                long = std.num.min(text.ceil().to_u64() + cw * 2, (end - c) * cw)
+                long = std.num.min(text.ceil().to_u64() + cw * 2, (end - c) * cw + cw / 2)
                 inset = 0
             }
             p.round(left + (c * cw + inset).to_i64(), (y + unit).to_i64(), long, ch - unit * 2, corner, if picked { mixed(back, look.held, 55) } else { look.held }, 255)
@@ -232,6 +232,11 @@ fn Picture.strip(mut p: Picture, mut ui: Face, r: ttb59.vt.Row, from: u64, to: u
                 pen += w.max(cw.to_f64())
                 continue
             }
+            if x.base() == ttb59.client.FOLDER || x.base() == ttb59.client.FOLDER_OPEN || x.base() == ttb59.client.PAGE {
+                p.icon(x.base(), (at + (k - c).to_f64() * cw.to_f64()).round().to_i64(), mid, ch, color, back)
+                pen = at + (k + 1 - c).to_f64() * cw.to_f64() + cw.to_f64() * 0.7
+                continue
+            }
             if x.base() == 0x25c6 {
                 // A pinned group: a small tile.
                 let side: u64 = ch * 9 / 22
@@ -256,6 +261,26 @@ fn Picture.strip(mut p: Picture, mut ui: Face, r: ttb59.vt.Row, from: u64, to: u
         c = end
     }
     if caret is .Some(x) { p.block(std.num.max(x, 0).to_u64(), (y + ch / 6).to_i64(), unit * 2, ch - ch / 3, t.accent) }
+}
+
+/// A folder, an open one, or a page, whose left edge is at `x` and whose middle is at `mid`.
+fn Picture.icon(mut p: Picture, what: u32, x: i64, mid: i64, ch: u64, color: u32, back: u32) {
+    let h: u64 = ch * 11 / 22
+    let top: i64 = mid - (h / 2).to_i64()
+    let r: f64 = ch.to_f64() * 0.07
+    if what == ttb59.client.PAGE {
+        let w: u64 = ch * 10 / 22
+        let fold: u64 = w * 2 / 5
+        p.round(x + 1, top - 1, w, h + 2, r, color, 200)
+        // Its corner is folded over.
+        for j in 0..fold { for i in 0..fold { if i > j { p.dot(x + 1 + (w - fold + i).to_i64(), top - 1 + j.to_i64(), back, 255) } else { p.dot(x + 1 + (w - fold + i).to_i64(), top - 1 + j.to_i64(), 0xffffff, 90) } } }
+        return
+    }
+    let w: u64 = ch * 13 / 22
+    p.round(x, top - (h / 6).to_i64(), w * 9 / 20, h / 2, r, color, 255)
+    p.round(x, top, w, h, r, if what == ttb59.client.FOLDER_OPEN { mixed(back, color, 55) } else { color }, 255)
+    // An open one shows its front, a little lower.
+    if what == ttb59.client.FOLDER_OPEN { p.round(x + (w / 7).to_i64(), top + (h * 2 / 5).to_i64(), w, h * 3 / 5, r, color, 255) }
 }
 
 /// Paints one row of what is around, without what is under a card.
@@ -318,6 +343,9 @@ fn Picture.around(mut p: Picture, mut ui: Face, mut g: Face, mut u: ttb59.client
     }
 }
 
+/// Its last row is only its edge, and half as high.
+fn card_high(k: Card, ch: u64) -> u64 { k.rows * ch - ch / 2 }
+
 /// Paints a card with its edge; its shadow is there already.
 fn Picture.card(mut p: Picture, mut ui: Face, g: Face, rows: Vec<ttb59.vt.Row>, k: Card, cursor: Option<(u64, u64)>, t: ttb59.client.Theme) {
     let look: Tint = tint(t)
@@ -326,8 +354,9 @@ fn Picture.card(mut p: Picture, mut ui: Face, g: Face, rows: Vec<ttb59.vt.Row>, 
     let corner: f64 = ch.to_f64() * 0.5
     let x: i64 = (PAD + k.col * cw).to_i64()
     let y: i64 = (PAD + k.row * ch).to_i64()
-    p.round(x - unit.to_i64(), y - unit.to_i64(), k.cols * cw + unit * 2, k.rows * ch + unit * 2, corner + unit.to_f64(), mixed(t.back, t.front, 24), 255)
-    p.round(x, y, k.cols * cw, k.rows * ch, corner, look.card, 255)
+    let high: u64 = card_high(k, ch)
+    p.round(x - unit.to_i64(), y - unit.to_i64(), k.cols * cw + unit * 2, high + unit * 2, corner + unit.to_f64(), mixed(t.back, t.front, 24), 255)
+    p.round(x, y, k.cols * cw, high, corner, look.card, 255)
     for r in k.row..k.row + k.rows {
         let line: ttb59.vt.Row = rows[r].clone()
         // Its frame is the edge.
@@ -377,16 +406,20 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Fa
         cv.low = Layer {}
         cv.p.fill(0, 0, cv.p.w, cv.p.h, u.theme.back)
     }
+    let some: bool = !below.is_empty()
     let y: u64 = PAD + room.row * ch
     let peeks: Vec<ttb59.client.Peek> = u.peeks.clone()
     cv.p.clip_top = y
     cv.p.clip_end = y + below.len() * f.cell_h
-    let done: (u64, u64) = cv.p.lay(mut f, mut u, mut cv.low, move below, at, peeks, PAD + room.col * cw, y)
+    let done: (u64, u64) = cv.p.lay(mut f, mut u, mut cv.low, move below, at, peeks, PAD + room.col * cw + u.inset, y)
     cv.p.clip_top = 0
     cv.p.clip_end = 1000000
     // What a card covers isn't drawn below it: letters there have other widths and would stick out.
     let bare: Vec<ttb59.vt.Row> = rows.clone()
-    for k in cards { for r in k.row..k.row + k.rows { for c in k.col..k.col + k.cols { bare[r].cells[c] = ttb59.vt.Cell {} } } }
+    for k in cards { for r in k.row..k.row + k.rows { for c in k.col..k.col + k.cols {
+        let inside: bool = some && r >= room.row && r < room.row + room.rows && c >= room.col && c < room.col + room.cols
+        bare[r].cells[c] = if inside { ttb59.vt.Cell { ch: ttb59.client.SEE } } else { ttb59.vt.Cell {} }
+    } } }
     for r in 0..rows.len() { if moved || turned[r] {
         let here: Option<u64> = if cursor is .Some(c) && c.0 == r && !cards.any({ k => r >= k.row && r < k.row + k.rows }) { .Some(c.1) } else { .None }
         cv.p.around(mut s.ui, mut g, mut u, o, bare, r, here)
@@ -394,8 +427,10 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Fa
         done.1 = std.num.max(done.1, if r + 1 == rows.len() { cv.p.h } else { PAD + (r + 1) * ch })
     } }
     if !cards.is_empty() {
-        cv.p.dim()
-        for k in cards { cv.p.shadow((PAD + k.col * cw).to_i64(), (PAD + k.row * ch).to_i64(), k.cols * cw, k.rows * ch, ch.to_f64() * 0.5, ch * 3 / 2) }
+        // On a light theme less of it is enough, and a menu at the pointer leaves the rest as it is.
+        let bright: bool = (u.theme.back & 255) + ((u.theme.back >> 8) & 255) + ((u.theme.back >> 16) & 255) > 384
+        if !u.menu_there() { cv.p.dim(if bright { 225 } else { 185 }) }
+        for k in cards { cv.p.shadow((PAD + k.col * cw).to_i64(), (PAD + k.row * ch).to_i64(), k.cols * cw, card_high(k, ch), ch.to_f64() * 0.5, ch * 3 / 2, if bright { 60.0 } else { 110.0 }) }
         s.behind = cv.p.px.clone()
         for k in cards { cv.p.card(mut s.ui, g, rows, k, cursor, u.theme) }
     }
