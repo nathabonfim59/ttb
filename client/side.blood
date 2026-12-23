@@ -10,6 +10,8 @@ struct SideRow {
     branch: str = ""
     cwd: str = ""
     status: str = ""
+    /// Lines added and removed since the last commit.
+    counts: str = ""
 }
 
 /// Writes text into cells, cut at `width`; answers the columns used.
@@ -18,7 +20,7 @@ fn put(mut rows: Vec<ttb59.vt.Row>, row: u64, col: u64, width: u64, text: str, f
     let c: u64 = col
     for ch in text.chars() {
         let w: u64 = ttb59.vt.char_width(ch).to_u64()
-        if w == 0 || ch < 32 { continue }
+        if w == 0 || ch < 32 || (ch >= 127 && ch < 160) { continue }
         if c + w > col + width || c + w > rows[row].cells.len() { break }
         rows[row].cells[c] = ttb59.vt.Cell { ch, fg, bg: rows[row].cells[c].bg, attr, width: w.to_u8() }
         if w == 2 { rows[row].cells[c + 1] = ttb59.vt.Cell { ch: 0, width: 0, attr } }
@@ -75,12 +77,13 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
         }
         if x.status != "" { put(mut rows, i, 1, 1, "●", color, attr) }
         let used: u64 = put(mut rows, i, 3, w - 5, x.label, 0, attr)
-        if x.branch != "" && used + 8 < w { put(mut rows, i, 4 + used, w - 6 - used, x.branch, 0, if on { attr } else { ttb59.vt.DIM }) }
+        if x.branch != "" && used + 8 < w { put(mut rows, i, 4 + used, w - 6 - used, "${x.branch}${if x.counts == "" { "" } else { " ${x.counts}" }}", 0, if on { attr } else { ttb59.vt.DIM }) }
     }
 }
 
 /// Brings the sidebar up to date when something happened, at most twice a second.
 pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.room != u.doc_room() { arrange(mut u, mut l)? }
     if u.past_stale && u.conf.prompt_editor { u.read_past(mut l)? }
     let now: u64 = std.sys.Clock.now()
     if !u.side_stale || now - u.side_at < 500 * MS { return }
@@ -88,4 +91,26 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
     u.side_at = now
     if u.panel.open && !u.panel.focus { u.fill_panel(mut l)? }
     u.side = side_rows(l.call("ws.view", "{\"ws\":\"${u.ws}\"}") catch { Fail { .. } => return })
+    // One question per folder.
+    let seen: Map<str, str> = Map.new()
+    for i in 0..u.side.len() {
+        let x: SideRow = u.side[i].clone()
+        if x.branch == "" { continue }
+        if !seen.contains(x.cwd) {
+            let r: ttb59.sys.Done = u.run(mut l, ["git", "diff", "--shortstat", "HEAD"], x.cwd)
+            seen.insert(x.cwd.clone(), counts_of(r.out))
+        }
+        u.side[i].counts = seen.lookup(x.cwd) ?? ""
+    }
+}
+
+/// ` 2 files changed, 5 insertions(+), 1 deletion(-)` as `+5 −1`.
+pub fn counts_of(s: str) -> str {
+    let out: Vec<str> = []
+    for part in s.trim().split(", ") {
+        let n: str = part.split(" ")[0].clone()
+        if part.contains("insertion") { out.push("+$n") }
+        if part.contains("deletion") { out.push("−$n") }
+    }
+    std.text.join(out, " ")
 }

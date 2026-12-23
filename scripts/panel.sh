@@ -10,6 +10,16 @@ trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 printf 'PS1="> "\n' > "$dir/home/.bashrc"; printf 'echo old-one\necho needle-two\n' > "$dir/home/.bash_history"
+mkdir "$dir/bin"; export PATH="$dir/bin:$PATH"
+cat > "$dir/bin/gh" <<'G'
+#!/bin/sh
+# Stands in for the GitHub CLI.
+case "$2" in
+list) echo '[{"number":7,"title":"Broken thing","state":"OPEN","author":{"login":"someone"},"labels":[{"name":"bug"}]}]' ;;
+view) echo '{"title":"Broken thing","state":"OPEN","author":{"login":"someone"},"body":"- step **one**","comments":[]}' ;;
+esac
+G
+chmod +x "$dir/bin/gh"
 cd "$dir/repo"; git init -q -b main .; printf 'one\ntwo\n' > a.txt; mkdir sub; echo deep-word > sub/b.txt; git add -A; git commit -qm first
 echo three >> a.txt; echo new > c.txt
 SHELL=/bin/bash inner new "$dir/repo" --name w >/dev/null
@@ -33,6 +43,8 @@ key --key escape; pre g; key a; check "a stages everything" "$(git status --porc
 key c; key 'second' --enter; check "c commits" "$(git log --format=%s | head -1)" second
 pre e; pre e; pre e; key --key down --key enter; check "a file opens" "$(screen)" "1   one"
 key 'zero'; key --key C-s; check "the editor saves" "$(head -1 a.txt)" zeroone
+key --key C-z; check "ctrl-z takes it back" "$(screen)" "1   one"; key --key C-y
+key --key escape; printf '# Head\n\n- item\n' > r.md; pre e; key r; key --key down --key down --key down --key enter; key --key C-o; check "markdown has a rendered view" "$(screen)" "• item"
 key --key escape; pre f; key 'deep' --enter; check "finds in files" "$(screen)" "sub/b.txt"
 key --key escape; key --key C-r; check "ctrl-r shows the history" "$(screen)" "needle-two"
 key 'ndl' --enter; check "and runs a command from it" "$(inner capture %$(inner pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2))" "needle-two"
@@ -46,4 +58,6 @@ check "and shows as on" "$(screen)" "on"
 key --key escape; pre c; key 'cd sub' --enter; key 'sleep 30' --enter; pre x; check "closing asks when something runs" "$(screen)" "still running"
 key --key enter; sleep 0.3; check "and closes when told" "$(inner pane ls --json | grep -o '"pane":' | grep -c .)" 1
 pre T; check "a closed tab comes back in its folder" "$(inner pane ls --json)" "$dir/repo/sub"
+pre G; check "issues are listed" "$(screen)" "#7 Broken thing"
+key --key enter; check "and open as a page" "$(screen)" "• step one"
 exit $bad

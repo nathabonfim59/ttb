@@ -1,8 +1,8 @@
 /// The panel on the right: what the pane is, the files around it, finding in them, and git.
 namespace ttb59.client
 
-const PANEL_COLS: u64 = 38
-const PANELS: [str; 4] = ["Info", "Files", "Search", "Changes"]
+const PANEL_COLS: u64 = 44
+const PANELS: [str; 5] = ["Info", "Files", "Search", "Changes", "GitHub"]
 
 struct PanelRow {
     label: str
@@ -27,6 +27,11 @@ struct Panel {
     query: str = ""
     cwd: str = ""
     repo: str = ""
+    gh_pulls: bool = false
+    gh_closed: bool = false
+    /// What the GitHub rows are of, and when they were read.
+    gh_key: str = ""
+    gh_at: u64 = 0
 }
 
 fn Ui.panel_width(u: Ui) -> u64 { if u.panel.open && u.cols >= u.side_width() + PANEL_COLS + 30 { PANEL_COLS } else { 0 } }
@@ -90,9 +95,13 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     let branch: str = ""
     u.panel.repo = ""
     for x in u.side { if x.tab == u.current() { branch = x.branch.clone() } }
-    if branch != "" || u.panel.tab == 3 {
+    if branch != "" || u.panel.tab >= 3 {
         let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
         if top.code == 0 { u.panel.repo = top.out.trim() }
+    }
+    if u.panel.tab == 4 {
+        u.fill_github(mut l, false)
+        return
     }
     let rows: Vec<PanelRow> = []
     match u.panel.tab {
@@ -281,7 +290,7 @@ fn Ui.show_commit(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } 
         for b in std.bytes.of_str(w) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { hexy = false } }
         if !hexy { continue }
         let r: ttb59.sys.Done = u.run(mut l, ["git", "show", "--stat", "--patch", w.clone()], u.panel.repo)
-        if r.code == 0 { u.doc = text_doc("diff", w, "", r.out) } else { u.note = "git: ${r.err.trim()}" }
+        if r.code == 0 { u.open_diff(w, r.out) } else { u.note = "git: ${r.err.trim()}" }
         return
     }
 }
@@ -297,6 +306,7 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
             u.fill_panel(mut l)?
         },
         "file" => u.open_file(mut l, arg, 1)?,
+        "issue" | "pull" => u.open_github(mut l, act, arg),
         "hit" => {
             let at: u64 = arg.find(" ") catch { NotFound { .. } => return }
             u.open_file(mut l, arg[at + 1..arg.len()].clone(), std.num.parse_u64(arg[0..at]) catch { _ => 1 })?
@@ -308,7 +318,7 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
             argv.push("--")
             argv.push(arg.clone())
             let r: ttb59.sys.Done = u.run(mut l, argv, u.panel.repo)
-            if r.code == 0 { u.doc = text_doc("diff", arg, "", r.out) } else { u.note = "git: ${r.err.trim()}" }
+            if r.code == 0 { u.open_diff(arg, r.out) } else { u.note = "git: ${r.err.trim()}" }
             u.panel.focus = false
         },
         _ => {},
@@ -325,7 +335,7 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys
             .Up => u.panel.at = u.panel.at.saturating_sub(1),
             .Down => if u.panel.at + 1 < n { u.panel.at += 1 },
             .Tab | .BackTab => {
-                u.panel.tab = (u.panel.tab + (if k is .Tab { 1 } else { 3 })) % 4
+                u.panel.tab = (u.panel.tab + (if k is .Tab { 1 } else { 4 })) % 5
                 u.panel.at = 0
                 u.panel.rows.clear()
                 u.fill_panel(mut l)?
@@ -352,6 +362,10 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys
 
 fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let (act, arg) = if u.panel.at < u.panel.rows.len() { (u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) } else { ("", "") }
+    if u.panel.tab == 4 {
+        if s == "r" { u.fill_github(mut l, true) } else { u.github_letter(mut l, s, act, arg) }
+        return
+    }
     match s {
         "r" => u.fill_panel(mut l)?,
         "." if u.panel.tab == 1 => {
@@ -377,7 +391,7 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
     u.panel.focus = true
     if row == 0 {
         let x: u64 = 1
-        for i in 0..4 {
+        for i in 0..5 {
             let w: u64 = PANELS[i].len() + 2
             if col >= x && col < x + w {
                 u.panel.tab = i
@@ -406,11 +420,12 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
         for c in x..u.cols { rows[r].cells[c] = ttb59.vt.Cell {} }
     }
     let c: u64 = x
-    for i in 0..4 { c += put(mut rows, 0, c, u.cols - c, " ${PANELS[i]} ", ACCENT, if i == u.panel.tab { ttb59.vt.INVERSE } else { 0 }) }
+    for i in 0..5 { c += put(mut rows, 0, c, u.cols - c, " ${PANELS[i]} ", ACCENT, if i == u.panel.tab { ttb59.vt.INVERSE } else { 0 }) }
     let hint: str = match u.panel.tab {
         1 => "Enter open  . hidden files",
         2 => "› ${u.panel.query}",
         3 => "s stage  x discard  c commit  p push",
+        4 => "${if u.panel.gh_closed { "Closed" } else { "Open" }} ${if u.panel.gh_pulls { "pulls" } else { "issues" }}: i p switch  o ${if u.panel.gh_closed { "open" } else { "closed" }}  b web",
         _ => u.root(),
     }
     if h > 1 { put(mut rows, 1, x + 1, w - 3, hint, 0, if u.panel.tab == 2 { 0 } else { ttb59.vt.DIM }) }

@@ -1,0 +1,215 @@
+/// Other ways to look at a document: rendered markdown, bytes, and a diff in two columns.
+namespace ttb59.client
+
+/// Markdown as plain lines and a color for each. Everything is text; nothing is fetched.
+pub fn markdown(source: Vec<str>, width: u64) -> (Vec<str>, Vec<u32>) {
+    let out: Vec<str> = []
+    let tints: Vec<u32> = []
+    let code: bool = false
+    for l in source {
+        if l.trim().starts_with("```") {
+            code = !code
+            continue
+        }
+        if code {
+            out.push("    $l")
+            tints.push(ttb59.vt.PALETTE + 2)
+            continue
+        }
+        let level: u64 = 0
+        while level < l.len() && level < 6 && l.byte(level) == '#' { level += 1 }
+        if level > 0 && level < l.len() && l.byte(level) == ' ' {
+            let title: str = unmarked(l[level + 1..l.len()].clone())
+            out.push(title.clone())
+            tints.push(ttb59.vt.PALETTE + 4)
+            if level == 1 {
+                let line: str = ""
+                for _ in 0..std.num.min(std.text.char_count(title), width) { line.push("═") }
+                out.push(line)
+                tints.push(ttb59.vt.PALETTE + 4)
+            }
+            continue
+        }
+        let t: str = l.trim()
+        let pad: str = l[0..l.len() - l.trim_start().len()].clone()
+        let head: str = ""
+        let body: str = t.clone()
+        let tint: u32 = 0
+        if t.starts_with("> ") {
+            head = "│ "
+            body = t[2..t.len()].clone()
+            tint = ttb59.vt.PALETTE + 8
+        } else if t.starts_with("- [ ] ") || t.starts_with("- [x] ") {
+            head = if t.starts_with("- [ ] ") { "☐ " } else { "☑ " }
+            body = t[6..t.len()].clone()
+        } else if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
+            head = "• "
+            body = t[2..t.len()].clone()
+        } else if t == "---" || t == "***" {
+            body = "────────"
+            tint = ttb59.vt.PALETTE + 8
+        }
+        let gap: str = ""
+        for _ in 0..std.text.char_count(head) { gap.push(" ") }
+        let first: bool = true
+        for w in wrapped(if t.starts_with("|") { t } else { unmarked(body) }, std.num.max(width.saturating_sub(pad.len() + gap.len()), 10)) {
+            out.push("$pad${if first { head } else if t.starts_with("> ") { "│ " } else { gap }}$w")
+            tints.push(tint)
+            first = false
+        }
+    }
+    (out, tints)
+}
+
+/// Text without the marks for bold and code; a link keeps its address behind it.
+fn unmarked(s: str) -> str {
+    let t: str = s.replace("**", "").replace("__", "").replace("`", "")
+    let out: str = ""
+    let rest: str = t
+    loop {
+        let mid: u64 = rest.find("](") catch { NotFound { .. } => break }
+        let end: u64 = rest.find_from(")", mid) catch { NotFound { .. } => break }
+        let open: u64 = mid
+        for i in 0..mid { if rest.byte(i) == '[' { open = i } }
+        if open == mid { break }
+        let label: str = rest[open + 1..mid].clone()
+        let to: str = rest[mid + 2..end].clone()
+        out.push("${rest[0..open]}$label${if to == label || to.starts_with("#") { "" } else { " ($to)" }}")
+        rest = rest[end + 1..rest.len()].clone()
+    }
+    "$out$rest"
+}
+
+/// Breaks text at spaces; a word longer than the line stays whole.
+fn wrapped(s: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line: str = ""
+    let used: u64 = 0
+    for w in s.split(" ") {
+        let n: u64 = std.text.char_count(w)
+        if used > 0 && used + 1 + n > width {
+            out.push(std.mem.replace(mut line, ""))
+            used = 0
+        }
+        if used > 0 { line.push(" ") }
+        line.push(w)
+        used += n + 1
+    }
+    out.push(line)
+    out
+}
+
+/// Bytes as a hex dump, sixteen to a line.
+pub fn hex_lines(b: [u8]) -> Vec<str> {
+    let digits: str = "0123456789abcdef"
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let line: str = ""
+        for i in 0..8u64 {
+            let d: u64 = (at >> (28 - i * 4)) & 15
+            line.push(digits[d..d + 1])
+        }
+        line.push(" ")
+        let text: str = ""
+        for i in at..at + 16 {
+            if i % 8 == 0 { line.push(" ") }
+            if i < b.len() {
+                let x: u64 = b[i].to_u64()
+                line.push("${digits[x / 16..x / 16 + 1]}${digits[x % 16..x % 16 + 1]} ")
+                text.push(if x >= 32 && x < 127 { std.text.from_scalar(x.to_u32()) } else { "·" })
+            } else { line.push("   ") }
+        }
+        out.push("$line $text")
+        at += 16
+    }
+    if out.is_empty() { out.push("(empty)") }
+    out
+}
+
+/// `s` cut or padded to `w` columns, tabs as four spaces.
+fn fitted(s: str, w: u64) -> str {
+    let out: str = ""
+    let n: u64 = 0
+    for ch in s.replace("\t", "    ").chars() {
+        let c: u32 = ch
+        let k: u64 = ttb59.vt.char_width(c).to_u64()
+        if n + k > w { break }
+        out.push(std.text.from_scalar(c))
+        n += k
+    }
+    while n < w {
+        out.push(" ")
+        n += 1
+    }
+    out
+}
+
+/// A unified diff as lines of two columns of `half` each, removed beside added.
+pub fn side_by_side(lines: Vec<str>, half: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let old: Vec<str> = []
+    let new: Vec<str> = []
+    let inside: bool = false
+    for i in 0..lines.len() + 1 {
+        let l: str = if i < lines.len() { lines[i].clone() } else { "" }
+        if inside && i < lines.len() && l.starts_with("-") {
+            old.push(l)
+            continue
+        }
+        if inside && i < lines.len() && l.starts_with("+") {
+            new.push(l)
+            continue
+        }
+        for k in 0..std.num.max(old.len(), new.len()) { out.push("${fitted(if k < old.len() { old[k].clone() } else { "" }, half)}│${fitted(if k < new.len() { new[k].clone() } else { "" }, half)}") }
+        old.clear()
+        new.clear()
+        if i == lines.len() { break }
+        if l.starts_with("@@") { inside = true } else if l.starts_with("diff ") || l.starts_with("commit ") { inside = false }
+        if inside && l.starts_with(" ") { out.push("${fitted(l, half)}│${fitted(l, half)}") } else { out.push(l) }
+    }
+    out
+}
+
+/// Turns markdown to its rendered look and a diff to two columns, or back.
+fn Ui.other_view(mut u: Ui) {
+    let w: u64 = u.doc_cols().saturating_sub(3)
+    if u.doc.source.is_empty() {
+        let now: Vec<str> = u.doc.lines.clone()
+        if u.doc.kind == "diff" {
+            u.doc.lines = side_by_side(now, w.saturating_sub(1) / 2)
+            u.doc.kind = "split"
+        } else if u.doc.kind == "file" && (u.doc.path.ends_with(".md") || u.doc.path.ends_with(".markdown") || u.doc.path.ends_with(".mdx")) {
+            let (lines, tints) = markdown(now, w)
+            u.doc.lines = lines
+            u.doc.tints = tints
+            u.doc.kind = "page"
+        } else {
+            u.note = "this has no other view"
+            return
+        }
+        u.doc.source = now
+        u.doc.half = w.saturating_sub(1) / 2
+    } else {
+        u.doc.lines = std.mem.replace(mut u.doc.source, [])
+        u.doc.kind = if u.doc.kind == "split" { "diff" } else { "file" }
+    }
+    u.doc.row = 0
+    u.doc.col = 0
+    u.doc.top = 0
+    u.doc.left = 0
+}
+
+/// Opens a diff in the look the setting asks for, two columns only where they fit.
+fn Ui.open_diff(mut u: Ui, title: str, text: str) {
+    u.doc = text_doc("diff", title, "", text)
+    u.panel.focus = false
+    if u.conf.split_diff && u.doc_cols() >= 100 { u.other_view() }
+}
+
+/// Hands an address to the desktop.
+fn open_url(url: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    if !url.starts_with("https://") && !url.starts_with("http://") && !url.starts_with("mailto:") { return false }
+    // Given as an argument, so nothing in the address is read as a command.
+    ttb59.sys.finish(["/bin/sh", "-c", "command -v xdg-open >/dev/null || exit 1; setsid xdg-open \"$$1\" >/dev/null 2>&1 &", "sh", url.clone()], "/", [], 3000).code == 0
+}

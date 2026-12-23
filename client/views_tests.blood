@@ -1,0 +1,44 @@
+namespace ttb59.client
+
+test "renders markdown as text" {
+    let (l, t) = markdown(["# Title", "", "- one **two** [site](https://a.b)", "```", "x `y`", "```", "> said"], 40)
+    assert l[0] == "Title" && l[1] == "═════" && t[0] == ttb59.vt.PALETTE + 4
+    assert l[3] == "• one two site (https://a.b)" && l[4] == "    x `y`" && l[5] == "│ said"
+    assert l.len() == t.len()
+    let (w, _) = markdown(["- aaaa bbbb cccc"], 12)
+    assert w.len() == 2 && w[1] == "  cccc"
+}
+
+test "a diff in two columns pairs what changed" {
+    let l: Vec<str> = side_by_side(["diff --git a b", "--- a", "+++ b", "@@ -1 +1 @@", " same", "-old", "+new", "+more"], 6)
+    assert l.len() == 7 && l[4] == " same │ same " && l[5] == "-old  │+new  " && l[6] == "      │+more "
+}
+
+test "shows bytes" {
+    let l: Vec<str> = hex_lines([0, 65, 255])
+    assert l.len() == 1 && l[0].starts_with("00000000  00 41 ff ") && l[0].ends_with(" ·A·")
+}
+
+test "undo and redo, and finding in a file" {
+    let d: Doc = text_doc("file", "", "", "one\ntwo\none more")
+    d.keep(true)
+    d.insert("a")
+    d.keep(true)
+    d.insert("b")
+    d.undo()
+    assert d.text() == "one\ntwo\none more" && !d.dirty
+    d.redo()
+    assert d.dirty
+    assert d.text() == "abone\ntwo\none more"
+    d.keep(false)
+    d.back()
+    d.undo()
+    assert d.text() == "abone\ntwo\none more"
+    assert d.find("ONE") && d.row == 2 && d.find("one") && d.row == 0 && d.col == 2 && !d.find("zzz")
+}
+
+test "reads what gh lists" {
+    let r: Vec<PanelRow> = github_rows("[{\"number\":7,\"title\":\"T\",\"state\":\"OPEN\",\"author\":{\"login\":\"a\"},\"labels\":[{\"name\":\"bug\"}],\"isDraft\":false}]", true)
+    assert r.len() == 2 && r[0].label == "○ #7 T" && r[0].arg == "7" && r[1].label == "a  bug"
+    assert github_page("{\"title\":\"T\",\"state\":\"OPEN\",\"body\":\"b\",\"comments\":[{\"body\":\"c\",\"author\":{\"login\":\"z\"}}]}").contains("## z\n\nc")
+}

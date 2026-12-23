@@ -36,6 +36,8 @@ struct Ui {
     find: Find = Find {}
     panel: Panel = Panel {}
     doc: Doc = Doc {}
+    /// Columns the panes gave to the document when they were last laid out.
+    room: u64 = 0
     side: Vec<SideRow> = []
     side_stale: bool = true
     side_at: u64 = 0
@@ -159,6 +161,7 @@ fn drop_output(mut l: Link, pane: u64) {
 
 /// Gives every pane of the current tab its place and takes a fresh copy of each.
 fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.room = u.doc_room()
     let rects: Vec<ttb59.server.Rect> = []
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
     let active: u64 = 0
@@ -170,7 +173,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
             let .Some(root) = t.get_view("root") else { continue }
             let node: ttb59.server.Node = if u.zoom { .Leaf(active) } else { node_of(root) }
             let left: u64 = u.side_width()
-            ttb59.server.layout(node, 0, left, std.num.max(u.rows, 2) - 1, u.cols - left - u.panel_width(), mut rects)
+            ttb59.server.layout(node, 0, left, std.num.max(u.rows, 2) - 1, u.cols - left - u.panel_width() - u.doc_room(), mut rects)
         }
     }
     u.active = active
@@ -236,7 +239,7 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
 
 /// "block", "bar" or "underline": what the program asked for, or the setting.
 pub fn Ui.cursor_shape(u: Ui) -> str {
-    if !u.finder.open && !u.doc.open && !u.panel.focus {
+    if !u.finder.open && !(u.doc.open && u.doc.focus) && !u.panel.focus {
         for v in u.views { if v.id == u.active { match v.term.modes.shape {
             1 | 2 => return "block",
             3 | 4 => return "underline",
@@ -265,7 +268,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
             u.panel_keys(mut l, bytes)?
             return true
         }
-        if u.doc.open {
+        if u.doc.open && (u.doc.focus || u.doc_room() == 0) {
             u.doc_keys(mut l, bytes)?
             return true
         }
@@ -290,7 +293,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
                 let name: str = prefixed_action(bytes, mut at)
                 from = at
                 if name != "" && !u.act(mut l, name, "")? { return false }
-                if u.finder.open || u.find.open || u.panel.focus || u.doc.open {
+                if u.finder.open || u.find.open || u.panel.focus || (u.doc.open && u.doc.focus) {
                     // The rest is for what just opened.
                     return if from < bytes.len() { on_keys(mut u, mut l, bytes[from..bytes.len()])? } else { true }
                 }
@@ -342,6 +345,8 @@ fn prefixed_action(b: [u8], mut i: u64) -> str {
         'e' => "ShowRightPanelFiles",
         'f' => "ShowRightPanelSearch",
         'g' => "ShowRightPanelChanges",
+        'G' => "ShowRightPanelGitHub",
+        'E' => "FocusDocument",
         'w' => "SwitchWorkspace",
         'b' => "ToggleTabSidebar",
         '/' => "FindInTerminal",
@@ -404,7 +409,10 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
         }
     }
     u.draw_side(mut rows)
-    if u.doc.open { cursor = .Some(u.draw_doc(mut rows)) }
+    if u.doc.open {
+        let p: (u64, u64) = u.draw_doc(mut rows)
+        if u.doc.focus || u.doc_room() == 0 { cursor = .Some(p) }
+    }
     if u.panel.focus && u.panel_width() > 0 { cursor = .None }
     if u.draw_panel(mut rows) is .Some(p) { cursor = .Some(p) }
     rows[u.rows - 1] = status_row(u)

@@ -1,0 +1,92 @@
+/// Issues and pull requests of the repository, read through the GitHub CLI and its login.
+namespace ttb59.client
+
+const GH_FRESH: u64 = 120000
+
+/// `gh ... --json` rows as panel rows.
+pub fn github_rows(json: str, pulls: bool) -> Vec<PanelRow> {
+    let out: Vec<PanelRow> = []
+    let v: std.json.Value = std.json.Value.parse(json) catch { std.json.Bad { .. } => return out }
+    for i in 0..v.len() {
+        let .Some(x) = v.at_view(i) else { break }
+        let state: str = ttb59.server.text(x, "state")
+        let draft: bool = boolean(x, "isDraft", false)
+        let mark: str = if draft { "◌" } else if state == "OPEN" { "○" } else if state == "MERGED" { "●" } else { "✓" }
+        let color: u32 = if draft { ttb59.vt.PALETTE + 8 } else if state == "OPEN" { ttb59.vt.PALETTE + 2 } else { ttb59.vt.PALETTE + 5 }
+        let who: str = if x.get_view("author") is .Some(a) { ttb59.server.text(a, "login") } else { "" }
+        let labels: Vec<str> = []
+        if x.get_view("labels") is .Some(ls) { for k in 0..ls.len() { if ls.at_view(k) is .Some(n) { labels.push(ttb59.server.text(n, "name")) } } }
+        let n: u64 = ttb59.server.num(x, "number") ?? 0
+        out.push(PanelRow { label: "$mark #$n ${ttb59.server.text(x, "title")}", color, act: if pulls { "pull" } else { "issue" }, arg: "$n" })
+        out.push(PanelRow { label: "$who${if labels.is_empty() { "" } else { "  ${std.text.join(labels, ", ")}" }}", depth: 2, color: ttb59.vt.PALETTE + 8 })
+    }
+    out
+}
+
+fn Ui.fill_github(mut u: Ui, mut l: Link, again: bool) needs { ttb59.sys.Sys, std.sys.Host } {
+    let key: str = "${u.panel.repo} ${u.panel.gh_pulls} ${u.panel.gh_closed}"
+    let now: u64 = std.sys.Clock.now()
+    if !again && key == u.panel.gh_key && now - u.panel.gh_at < GH_FRESH * MS { return }
+    u.panel.gh_key = key
+    u.panel.gh_at = now
+    u.panel.rows.clear()
+    if u.panel.repo == "" {
+        u.panel.rows.push(PanelRow { label: "Not in a git repository" })
+        return
+    }
+    let argv: Vec<str> = ["gh", if u.panel.gh_pulls { "pr" } else { "issue" }, "list", "--limit", "50", "--state", if u.panel.gh_closed { "closed" } else { "open" }, "--json", if u.panel.gh_pulls { "number,title,state,author,labels,isDraft" } else { "number,title,state,author,labels" }]
+    let r: ttb59.sys.Done = u.run(mut l, argv, u.panel.repo)
+    if r.code != 0 {
+        u.panel.rows.push(PanelRow { label: if r.code == 127 { "The GitHub CLI, gh, isn't installed" } else { r.err.trim().replace("\n", " ") }, color: ttb59.vt.PALETTE + 1 })
+        return
+    }
+    u.panel.rows = github_rows(r.out, u.panel.gh_pulls)
+    if u.panel.rows.is_empty() { u.panel.rows.push(PanelRow { label: "None" }) }
+}
+
+/// One issue or pull request as a page.
+pub fn github_page(json: str) -> str {
+    let v: std.json.Value = std.json.Value.parse(json) catch { std.json.Bad { .. } => return "" }
+    let who: str = if v.get_view("author") is .Some(a) { ttb59.server.text(a, "login") } else { "" }
+    let s: str = "# ${ttb59.server.text(v, "title")}\n\n${ttb59.server.text(v, "state")} · $who"
+    if ttb59.server.text(v, "headRefName") != "" { s.push(" · ${ttb59.server.text(v, "headRefName")} → ${ttb59.server.text(v, "baseRefName")} · +${ttb59.server.num(v, "additions") ?? 0} −${ttb59.server.num(v, "deletions") ?? 0}") }
+    s.push("\n\n${ttb59.server.text(v, "body")}\n")
+    if v.get_view("comments") is .Some(cs) { for i in 0..cs.len() { if cs.at_view(i) is .Some(c) { s.push("\n## ${if c.get_view("author") is .Some(a) { ttb59.server.text(a, "login") } else { "" }}\n\n${ttb59.server.text(c, "body")}\n") } } }
+    s.replace("\r", "")
+}
+
+fn Ui.open_github(mut u: Ui, mut l: Link, act: str, n: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let pull: bool = act == "pull"
+    let r: ttb59.sys.Done = u.run(mut l, ["gh", if pull { "pr" } else { "issue" }, "view", n.clone(), "--json", if pull { "title,state,author,body,comments,headRefName,baseRefName,additions,deletions" } else { "title,state,author,body,comments" }], u.panel.repo)
+    if r.code != 0 {
+        u.note = "gh: ${r.err.trim().replace("\n", " ")}"
+        return
+    }
+    u.panel.focus = false
+    u.doc = text_doc("page", "#$n", "", github_page(r.out))
+    let (lines, tints) = markdown(u.doc.lines, u.doc_cols().saturating_sub(3))
+    u.doc.lines = lines
+    u.doc.tints = tints
+}
+
+/// The keys of the GitHub tab.
+fn Ui.github_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    match s {
+        "i" | "p" => u.panel.gh_pulls = s == "p",
+        "o" => u.panel.gh_closed = !u.panel.gh_closed,
+        "d" if act == "pull" => {
+            let r: ttb59.sys.Done = u.run(mut l, ["gh", "pr", "diff", arg.clone()], u.panel.repo)
+            if r.code == 0 { u.open_diff("#$arg", r.out) } else { u.note = "gh: ${r.err.trim()}" }
+            return
+        },
+        "b" if act == "pull" || act == "issue" => {
+            let r: ttb59.sys.Done = u.run(mut l, ["gh", if act == "pull" { "pr" } else { "issue" }, "view", arg.clone(), "--json", "url", "--jq", ".url"], u.panel.repo)
+            let url: str = r.out.trim()
+            u.note = if open_url(url) { "opened $url" } else { url }
+            return
+        },
+        _ => return,
+    }
+    u.panel.at = 0
+    u.fill_github(mut l, false)
+}
