@@ -4,8 +4,8 @@ A terminal workbench whose shells outlive its windows, written in [Blood](https:
 with nothing but the standard library and libc.
 
 > [!WARNING]
-> **Early.** Linux only. The daemon, the command line and the interactive terminal client work. The
-> window, agents, git and remote machines are still being written.
+> **Early.** Linux only. The daemon, the command line, the terminal client and a first Wayland window
+> work. Git, remote machines, settings and much of the window are still being written.
 
 A background daemon owns every shell. Close the client and they keep running; scripts and agents can
 open panes, type into them, wait for commands and read the result.
@@ -23,6 +23,7 @@ BLOOD_CC=clang-19 scripts/check.sh      # type check, unit tests and end-to-end 
 
 ```sh
 ttb59                           # open the workspace here; Ctrl-B d leaves it running
+ttb59 window                    # the same in a window of its own
 ttb59 new ~/code --name demo    # a workspace with a shell in it; starts the daemon
 ttb59 pane ls
 ttb59 split %3 --h              # a second pane to the right
@@ -40,10 +41,11 @@ ttb59 agents
 
 | Works | Not yet |
 |---|---|
-| Persistent shells, workspaces, tabs, split panes | A window of its own |
+| Persistent shells, workspaces, tabs, split panes | X11, macOS and Windows |
 | VT engine: colors, wide characters, alternate screen, scroll regions, scrollback | Text reflow on resize, images |
 | `run`, `split`, `send`, `capture`, `wait`, `events`, JSON output | Search, prompt editor |
-| Interactive client: tabs, splits, live redraw | Git panels, SSH and remote workspaces, settings and themes |
+| Terminal client and Wayland window: tabs, splits, live redraw | Mouse, selection, clipboard, scrolling back |
+| | Git panels, SSH and remote workspaces, settings and themes |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |
 | Agents: detection, live status, `wait --until done`, hooks for Claude Code | Hooks for the other agents |

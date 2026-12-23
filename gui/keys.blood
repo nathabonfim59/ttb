@@ -1,0 +1,79 @@
+/// The bytes a key press sends to a terminal program.
+namespace ttb59.gui
+
+/// 1 plus shift, alt and control, the way xterm counts them.
+fn Keyboard.modifier(k: Keyboard) -> u32 {
+    1 + (if k.mods & SHIFT != 0 { 1 } else { 0 }) + (if k.mods & ALT != 0 { 2 } else { 0 }) + (if k.mods & CONTROL != 0 { 4 } else { 0 })
+}
+
+/// "" for a key that types nothing on its own.
+pub fn Keyboard.bytes(mut k: Keyboard, code: u32, cursor_keys: bool) -> str {
+    let name: str = k.symbol(code)
+    let m: u32 = k.modifier()
+    let alt: str = if k.mods & ALT != 0 { "\x1b" } else { "" }
+    let letter: str = match name {
+        "Up" => "A",
+        "Down" => "B",
+        "Right" => "C",
+        "Left" => "D",
+        "Home" => "H",
+        "End" => "F",
+        _ => "",
+    }
+    if letter != "" { return if m > 1 { "\x1b[1;$m$letter" } else if cursor_keys { "\x1bO$letter" } else { "\x1b[$letter" } }
+    let number: u32 = match name {
+        "Insert" => 2,
+        "Delete" => 3,
+        "Prior" => 5,
+        "Next" => 6,
+        "F5" => 15,
+        "F6" => 17,
+        "F7" => 18,
+        "F8" => 19,
+        "F9" => 20,
+        "F10" => 21,
+        "F11" => 23,
+        "F12" => 24,
+        _ => 0,
+    }
+    if number != 0 { return if m > 1 { "\x1b[$number;$m~" } else { "\x1b[$number~" } }
+    match name {
+        "F1" => return "\x1bOP",
+        "F2" => return "\x1bOQ",
+        "F3" => return "\x1bOR",
+        "F4" => return "\x1bOS",
+        "Return" | "KP_Enter" => return "$alt\r",
+        "Escape" => {
+            k.accent = ""
+            return "\x1b"
+        },
+        "Tab" => return if k.mods & SHIFT != 0 { "\x1b[Z" } else { "\t" },
+        "ISO_Left_Tab" => return "\x1b[Z",
+        "BackSpace" => {
+            let waiting: bool = k.accent != ""
+            k.accent = ""
+            return if waiting { "" } else { "$alt\x7f" }
+        },
+        _ => {},
+    }
+    if k.mods & SUPER != 0 { return "" }
+    let waiting: Option<Accent> = accent_of(k.accent)
+    if name.starts_with("dead_") {
+        k.accent = if k.accent == name { "" } else { name.clone() }
+        return if waiting is .Some(a) { a.alone.clone() } else { "" }
+    }
+    let c: str = k.char_of(name)
+    if c == "" { return "" }
+    k.accent = ""
+    if k.mods & CONTROL != 0 { return "$alt${control(c)}" }
+    "$alt${if waiting is .Some(a) { k.join(a, c) } else { c }}"
+}
+
+fn control(c: str) -> str {
+    if c.len() != 1 { return "" }
+    let b: u8 = c.byte(0)
+    let up: u8 = if b >= 'a' && b <= 'z' { b - 32 } else { b }
+    if b == ' ' || b == '2' { return "\0" }
+    if b == '/' { return "\x1f" }
+    if up >= '@' && up <= '_' { std.text.from_scalar((up - 64).to_u32()) } else { "" }
+}

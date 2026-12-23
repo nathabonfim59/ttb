@@ -190,7 +190,7 @@ fn shortcut(u: Ui, mut l: Link, key: u8) -> bool needs { ttb59.sys.Sys, std.sys.
     true
 }
 
-fn status_line(u: Ui) -> str {
+fn status_row(u: Ui) -> ttb59.vt.Row {
     let s: str = " ${ttb59.server.text(u.space, "name")} "
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
     if u.prefix { s = HELP } else if u.space.get_view("tabs") is .Some(tabs) {
@@ -205,25 +205,33 @@ fn status_line(u: Ui) -> str {
     let t: ttb59.vt.Term = ttb59.vt.Term.new(1, u.cols)
     t.feed_str("\x1b[?7l$s")
     for c in mut t.grid[0].cells { c.attr = ttb59.vt.INVERSE }
-    t.grid[0].ansi()
+    t.grid[0].clone()
 }
 
-/// Draws the rows that differ from what the terminal already shows.
-fn draw(mut u: Ui) needs { ttb59.sys.Sys } {
+/// The whole picture as cells, and where the cursor is when it shows.
+pub fn compose(u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(u.rows, u.cols)
     // Every cell no pane covers is a divider.
     for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }
     for x in u.rects { if x.row > 0 { for c in x.col..(x.col + x.cols) { rows[x.row - 1].cells[c] = ttb59.vt.Cell { ch: 0x2500, attr: ttb59.vt.DIM } } } }
-    let cursor: str = "\x1b[?25l"
+    let cursor: Option<(u64, u64)> = .None
     for x in u.rects {
         for w in u.views {
             if w.id != x.pane { continue }
             for r in 0..std.num.min(x.rows, w.term.rows) {
                 for c in 0..std.num.min(x.cols, w.term.cols) { rows[x.row + r].cells[x.col + c] = w.term.grid[r].cells[c] }
             }
-            if x.pane == u.active && w.term.modes.cursor_visible { cursor = "\x1b[${x.row + w.term.cur.row + 1};${x.col + w.term.cur.col + 1}H\x1b[?25h" }
+            if x.pane == u.active && w.term.modes.cursor_visible { cursor = .Some((x.row + w.term.cur.row, x.col + w.term.cur.col)) }
         }
     }
+    rows[u.rows - 1] = status_row(u)
+    (rows, cursor)
+}
+
+/// Draws the rows that differ from what the terminal already shows.
+fn draw(mut u: Ui) needs { ttb59.sys.Sys } {
+    let (rows, at) = compose(u)
+    let cursor: str = if at is .Some(p) { "\x1b[${p.0 + 1};${p.1 + 1}H\x1b[?25h" } else { "\x1b[?25l" }
     let out: str = "\x1b[?2026h\x1b[?25l"
     if u.stale || u.shown.len() != u.rows {
         u.shown.clear()
@@ -232,7 +240,7 @@ fn draw(mut u: Ui) needs { ttb59.sys.Sys } {
         u.stale = false
     }
     for r in 0..u.rows {
-        let line: str = if r + 1 == u.rows { status_line(u) } else { rows[r].ansi() }
+        let line: str = rows[r].ansi()
         if line == u.shown[r] { continue }
         out.push("\x1b[${r + 1};1H\x1b[0m$line\x1b[0m")
         if r + 1 != u.rows { out.push("\x1b[K") }

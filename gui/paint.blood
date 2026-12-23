@@ -1,0 +1,145 @@
+/// Draws terminal cells into a window's pixels.
+namespace ttb59.gui
+
+const BACK: u32 = 0x15171c
+const FRONT: u32 = 0xd6dae2
+const CURSOR: u32 = 0x7fb4ca
+const COLORS: [u32; 16] = [
+    0x23262e, 0xe06b74, 0x8fbf7f, 0xd9b26a, 0x6ea3e0, 0xb58ad6, 0x5fb8b8, 0xc3c8d2,
+    0x5b6170, 0xf0868e, 0xa9d698, 0xebc886, 0x8dbbf0, 0xcaa5e6, 0x7fd0d0, 0xf1f3f7,
+]
+
+/// The font at one size, with every glyph drawn so far.
+pub struct Face {
+    fonts: Vec<Font>
+    size: f64
+    pub cell_w: u64
+    pub cell_h: u64
+    base: u64
+    drawn: Map<u32, Glyph>
+}
+
+pub fn face(move fonts: Vec<Font>, size: f64) -> Face {
+    let k: f64 = size / fonts[0].units
+    let w: f64 = fonts[0].advance(fonts[0].glyph_of(77), size)
+    let up: f64 = (fonts[0].ascent * k).ceil()
+    let down: f64 = (0.0 - fonts[0].descent * k).ceil()
+    Face { fonts, size, cell_w: std.num.max(w.round().to_u64(), 1), cell_h: std.num.max((up + down).to_u64(), 1), base: up.to_u64(), drawn: Map.new() }
+}
+
+/// Changes the size; the drawn glyphs are of the old one.
+pub fn Face.resize(mut f: Face, size: f64) {
+    if f.size == size { return }
+    let fonts: Vec<Font> = std.mem.replace(mut f.fonts, [])
+    f = face(move fonts, size)
+}
+
+fn Face.prepare(mut f: Face, c: u32) {
+    if f.drawn.contains(c) { return }
+    let g: Glyph = f.fonts[0].draw(0, f.size)
+    for one in f.fonts {
+        let id: u64 = one.glyph_of(c)
+        if id != 0 {
+            g = one.draw(id, f.size)
+            break
+        }
+    }
+    f.drawn.insert(c, g)
+}
+
+/// Opaque pixels, four bytes each: blue, green, red, unused.
+pub struct Picture {
+    pub w: u64
+    pub h: u64
+    pub px: Vec<u8>
+}
+
+pub fn picture(w: u64, h: u64) -> Picture {
+    let p: Picture = Picture { w, h, px: std.Vec.filled(w * h * 4, 255) }
+    p.fill(0, 0, w, h, BACK)
+    p
+}
+
+pub fn Picture.fill(mut p: Picture, x: u64, y: u64, w: u64, h: u64, color: u32) {
+    let b: u8 = (color & 255).to_u8()
+    let g: u8 = ((color >> 8) & 255).to_u8()
+    let r: u8 = ((color >> 16) & 255).to_u8()
+    for row in std.num.min(y, p.h)..std.num.min(y + h, p.h) {
+        let i: u64 = (row * p.w + std.num.min(x, p.w)) * 4
+        for _ in std.num.min(x, p.w)..std.num.min(x + w, p.w) {
+            p.px[i] = b
+            p.px[i + 1] = g
+            p.px[i + 2] = r
+            i += 4
+        }
+    }
+}
+
+fn blend(new: u32, old: u8, cover: u32) -> u8 { ((new * cover + old.to_u32() * (255 - cover) + 127) / 255).to_u8() }
+
+fn Picture.glyph(mut p: Picture, g: Glyph, x: i64, y: i64, color: u32) {
+    let (r, gr, b) = ((color >> 16) & 255, (color >> 8) & 255, color & 255)
+    for row in 0..g.h {
+        let py: i64 = y + g.top + row.to_i64()
+        if py < 0 || py >= p.h.to_i64() { continue }
+        for col in 0..g.w {
+            let cover: u32 = g.cover[row * g.w + col].to_u32()
+            let px: i64 = x + g.left + col.to_i64()
+            if cover == 0 || px < 0 || px >= p.w.to_i64() { continue }
+            let i: u64 = (py.to_u64() * p.w + px.to_u64()) * 4
+            p.px[i] = blend(b, p.px[i], cover)
+            p.px[i + 1] = blend(gr, p.px[i + 1], cover)
+            p.px[i + 2] = blend(r, p.px[i + 2], cover)
+        }
+    }
+}
+
+/// A cell color as 0xrrggbb.
+pub fn rgb_of(c: u32, other: u32) -> u32 {
+    if c >= ttb59.vt.RGB { return c & 0xffffff }
+    if c < ttb59.vt.PALETTE { return other }
+    let n: u32 = c & 255
+    if n < 16 { return COLORS[n.to_u64()] }
+    if n >= 232 { return (8 + (n - 232) * 10) * 0x010101 }
+    let v: u32 = n - 16
+    (step_of(v / 36) << 16) | (step_of(v / 6 % 6) << 8) | step_of(v % 6)
+}
+
+fn step_of(n: u32) -> u32 { if n == 0 { 0 } else { 55 + n * 40 } }
+
+fn halfway(a: u32, b: u32) -> u32 { ((a >> 1) & 0x7f7f7f) + ((b >> 1) & 0x7f7f7f) }
+
+/// Draws one row of cells at pixel row `y`; `cursor` is the column it stands on.
+pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb59.vt.Row, x0: u64, y: u64, cursor: Option<u64>) {
+    for i in 0..r.cells.len() {
+        let c: ttb59.vt.Cell = r.cells[i]
+        if c.width == 0 { continue }
+        let (front, back) = look(c, cursor == Option.Some(i))
+        p.fill(x0 + i * f.cell_w, y, f.cell_w * c.width.to_u64(), f.cell_h, back)
+        let _ = front
+    }
+    // Glyphs come after every background, because some reach into the next cell.
+    for i in 0..r.cells.len() {
+        let c: ttb59.vt.Cell = r.cells[i]
+        if c.width == 0 { continue }
+        let (front, _) = look(c, cursor == Option.Some(i))
+        let x: u64 = x0 + i * f.cell_w
+        let line: u64 = std.num.max(f.cell_h / 16, 1)
+        if c.attr & ttb59.vt.UNDERLINE != 0 { p.fill(x, y + f.base + line, f.cell_w * c.width.to_u64(), line, front) }
+        if c.attr & ttb59.vt.STRIKE != 0 { p.fill(x, y + f.base * 2 / 3, f.cell_w * c.width.to_u64(), line, front) }
+        if c.ch <= 32 || c.attr & ttb59.vt.HIDDEN != 0 { continue }
+        f.prepare(c.ch)
+        if f.drawn.get_view(c.ch) is .Some(g) {
+            p.glyph(g, x.to_i64(), (y + f.base).to_i64(), front)
+            if c.attr & ttb59.vt.BOLD != 0 { p.glyph(g, x.to_i64() + 1, (y + f.base).to_i64(), front) }
+        }
+    }
+}
+
+fn look(c: ttb59.vt.Cell, cursor: bool) -> (u32, u32) {
+    let front: u32 = rgb_of(c.fg, FRONT)
+    let back: u32 = rgb_of(c.bg, BACK)
+    if c.attr & ttb59.vt.DIM != 0 { front = halfway(front, back) }
+    if cursor { return (BACK, CURSOR) }
+    if c.attr & ttb59.vt.INVERSE != 0 { (back, front) } else { (front, back) }
+}

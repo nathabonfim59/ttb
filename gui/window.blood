@@ -1,0 +1,262 @@
+/// The window: a Wayland surface showing one workspace, drawn from the same cells as the
+/// terminal client.
+namespace ttb59.gui
+
+const FONT_SIZE: f64 = 15.0
+const PAD: u64 = 6
+
+struct Window {
+    conn: Conn
+    registry: u32 = 0
+    compositor: u32 = 0
+    shm: u32 = 0
+    base: u32 = 0
+    decor: u32 = 0
+    seat: u32 = 0
+    keyboard: u32 = 0
+    outputs: Map<u32, i32>
+    surface: u32 = 0
+    frame: u32 = 0
+    top: u32 = 0
+    buffers: Set<u32>
+    keys: Keyboard
+    held: Option<u32> = .None
+    again: u64 = 0
+    w: u64 = 960
+    h: u64 = 600
+    asked_w: i32 = 0
+    asked_h: i32 = 0
+    ready: bool = false
+    resized: bool = true
+    open: bool = true
+    typed: str = ""
+    cursor_keys: bool = false
+}
+
+fn Window.bind(mut w: Window, name: u32, iface: str, version: u32) -> u32 {
+    let id: u32 = w.conn.new_id()
+    w.conn.send(w.registry, 0, args().u32(name).text(iface).u32(version).u32(id))
+    id
+}
+
+fn Window.scale(w: Window) -> u64 {
+    let s: i32 = 1
+    for o in w.outputs.keys_view() { s = std.num.max(s, w.outputs.lookup(o) ?? 1) }
+    std.num.clamp(s, 1, 4).to_u64()
+}
+
+fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
+    if w.buffers.contains(m.obj) {
+        w.conn.send(m.obj, 0, args())
+        let _ = w.buffers.remove(m.obj)
+    } else if m.obj == w.registry {
+        if m.op != 0 { return }
+        let name: u32 = m.u32()
+        let iface: str = m.text()
+        let version: u32 = m.u32()
+        match iface {
+            "wl_compositor" => w.compositor = w.bind(name, iface, std.num.min(version, 4)),
+            "wl_shm" => w.shm = w.bind(name, iface, 1),
+            "xdg_wm_base" => w.base = w.bind(name, iface, 1),
+            "zxdg_decoration_manager_v1" => w.decor = w.bind(name, iface, 1),
+            "wl_seat" => if w.seat == 0 { w.seat = w.bind(name, iface, std.num.min(version, 4)) },
+            "wl_output" => {
+                let o: u32 = w.bind(name, iface, std.num.min(version, 2))
+                w.outputs.insert(o, 1)
+            },
+            _ => {},
+        }
+    } else if m.obj == w.base {
+        if m.op == 0 { w.conn.send(w.base, 3, args().u32(m.u32())) }
+    } else if m.obj == w.frame {
+        if m.op != 0 { return }
+        w.conn.send(w.frame, 4, args().u32(m.u32()))
+        if w.asked_w > 0 { w.w = std.num.clamp(w.asked_w, 160, 8000).to_u64() }
+        if w.asked_h > 0 { w.h = std.num.clamp(w.asked_h, 100, 8000).to_u64() }
+        w.ready = true
+        w.resized = true
+    } else if m.obj == w.top {
+        if m.op == 0 {
+            w.asked_w = m.i32()
+            w.asked_h = m.i32()
+        }
+        if m.op == 1 { w.open = false }
+    } else if m.obj == w.seat {
+        if m.op != 0 { return }
+        let has: bool = m.u32() & 2 != 0
+        if has && w.keyboard == 0 {
+            w.keyboard = w.conn.new_id()
+            w.conn.send(w.seat, 1, args().u32(w.keyboard))
+        }
+        if !has {
+            w.keyboard = 0
+            w.held = .None
+        }
+    } else if w.outputs.contains(m.obj) {
+        if m.op == 3 {
+            w.outputs.insert(m.obj, m.i32())
+            w.resized = true
+        }
+    } else if m.obj == w.keyboard { w.key(mut m, now) }
+}
+
+fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
+    match m.op {
+        0 => {
+            let _ = m.u32()
+            w.keys.read(w.conn.take_fd(), m.u32())
+        },
+        2 => w.held = .None,
+        3 => {
+            let _ = m.u32()
+            let _ = m.u32()
+            let code: u32 = m.u32()
+            if m.u32() == 1 {
+                let s: str = w.keys.bytes(code, w.cursor_keys)
+                if s != "" {
+                    w.typed.push(s)
+                    w.held = .Some(code)
+                    w.again = now + 400000000
+                }
+            } else if w.held == .Some(code) { w.held = .None }
+        },
+        4 => {
+            let _ = m.u32()
+            let mods: u32 = m.u32() | m.u32() | m.u32()
+            w.keys.modifiers(mods, m.u32())
+        },
+        _ => {},
+    }
+}
+
+fn Window.round(mut w: Window) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let id: u32 = w.conn.sync()
+    let end: u64 = std.sys.Clock.now() + 2000000000
+    loop {
+        let m: Msg = w.conn.wait(end)?
+        if m.obj == id { return }
+        w.event(mut m, std.sys.Clock.now())
+    }
+}
+
+fn Window.show(mut w: Window) {
+    w.surface = w.conn.new_id()
+    w.conn.send(w.compositor, 0, args().u32(w.surface))
+    w.frame = w.conn.new_id()
+    w.conn.send(w.base, 2, args().u32(w.frame).u32(w.surface))
+    w.top = w.conn.new_id()
+    w.conn.send(w.frame, 1, args().u32(w.top))
+    w.conn.send(w.top, 2, args().text("ttb59"))
+    w.conn.send(w.top, 3, args().text("ttb59"))
+    w.conn.send(w.top, 8, args().i32(320).i32(200))
+    if w.decor != 0 {
+        // The compositor draws the title bar where it has one.
+        let d: u32 = w.conn.new_id()
+        w.conn.send(w.decor, 1, args().u32(d).u32(w.top))
+        w.conn.send(d, 1, args().u32(2))
+    }
+    w.conn.send(w.surface, 6, args())
+}
+
+fn Window.present(mut w: Window, p: Picture, scale: u64, from: u64, to: u64) needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+    let size: u64 = p.px.len()
+    let fd: i32 = ttb59.sys.memfd("ttb59", size) catch { e => fail ttb59.client.Fail { msg: e.text() } }
+    defer ttb59.sys.close(fd)
+    ttb59.sys.pwrite_all(fd, p.px, 0) catch { e => fail ttb59.client.Fail { msg: e.text() } }
+    let pool: u32 = w.conn.new_id()
+    w.conn.send_fd(w.shm, 0, args().u32(pool).i32(size.to_i32()), fd)?
+    let buffer: u32 = w.conn.new_id()
+    w.conn.send(pool, 0, args().u32(buffer).i32(0).i32(p.w.to_i32()).i32(p.h.to_i32()).i32((p.w * 4).to_i32()).u32(1))
+    w.conn.send(pool, 1, args())
+    w.conn.send(w.surface, 8, args().i32(scale.to_i32()))
+    w.conn.send(w.surface, 1, args().u32(buffer).i32(0).i32(0))
+    w.conn.send(w.surface, 9, args().i32(0).i32(from.to_i32()).i32(p.w.to_i32()).i32((to - from).to_i32()))
+    w.conn.send(w.surface, 6, args())
+    let _ = w.buffers.insert(buffer)
+}
+
+/// Shows workspace `ws` in a window until it is closed or the last shell ends.
+pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    ttb59.sys.ignore_sigpipe()
+    let fonts: Vec<Font> = load()
+    if fonts.is_empty() { fail ttb59.client.Fail { msg: "no TrueType monospace font found (set TTB59_FONT to one)" } }
+    let language: str = std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LC_CTYPE") ?? std.sys.Env.var("LANG") ?? ""
+    let w: Window = Window { conn: dial()?, outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")) }
+    w.registry = w.conn.new_id()
+    w.conn.send(DISPLAY, 1, args().u32(w.registry))
+    w.round()?
+    w.round()?
+    if w.compositor == 0 || w.shm == 0 || w.base == 0 { fail ttb59.client.Fail { msg: "this compositor has no xdg-shell windows" } }
+    w.show()
+    while !w.ready { w.round()? }
+    let first: std.json.Value = l.call("attach", "{\"ws\":${std.json.encode(ws)}}")?
+    let u: ttb59.client.Ui = ttb59.client.Ui { ws: "${ttb59.server.num(first, "id") ?? 0}", rows: 24, cols: 80, space: first }
+    let f: Face = face(move fonts, FONT_SIZE)
+    let p: Picture = picture(1, 1)
+    let scale: u64 = 1
+    let shown: Vec<ttb59.vt.Row> = []
+    let cursor_was: Option<(u64, u64)> = .None
+    while w.open {
+        if w.resized {
+            w.resized = false
+            scale = w.scale()
+            f.resize(FONT_SIZE * scale.to_f64())
+            let rows: u64 = std.num.max((w.h * scale - 2 * PAD) / f.cell_h, 2)
+            let cols: u64 = std.num.max((w.w * scale - 2 * PAD) / f.cell_w, 4)
+            if p.w != w.w * scale || p.h != w.h * scale || rows != u.rows || cols != u.cols || shown.is_empty() {
+                p = picture(w.w * scale, w.h * scale)
+                shown.clear()
+                u.rows = rows
+                u.cols = cols
+                ttb59.client.arrange(mut u, mut l)?
+            }
+        }
+        let relayout: bool = false
+        for v in std.mem.replace(mut l.events, []) { if ttb59.client.on_event(mut u, v) { relayout = true } }
+        if relayout && !ttb59.client.refresh(mut u, mut l)? { break }
+        // A compositor that has not given buffers back is not showing us; wait for it.
+        if w.buffers.len() < 3 {
+            let (rows, cursor) = ttb59.client.compose(u)
+            let from: u64 = p.h
+            let to: u64 = 0
+            for r in 0..rows.len() {
+                let here: Option<u64> = if cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
+                let was: Option<u64> = if cursor_was is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
+                if r < shown.len() && here == was && shown[r].cells == rows[r].cells { continue }
+                let y: u64 = PAD + r * f.cell_h
+                p.row(mut f, rows[r], PAD, y, here)
+                from = std.num.min(from, y)
+                to = std.num.min(y + f.cell_h, p.h)
+            }
+            if from < to {
+                if shown.is_empty() { w.present(p, scale, 0, p.h)? } else { w.present(p, scale, from, to)? }
+            }
+            shown = rows
+            cursor_was = cursor
+        }
+        w.conn.flush()?
+        let fds: Vec<ttb59.sys.PollFd> = [
+            ttb59.sys.PollFd { fd: w.conn.fd, events: ttb59.sys.POLLIN, revents: 0 },
+            ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
+        ]
+        if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, if w.held is .Some(_) { 20 } else { 1000 }) }
+        let now: u64 = std.sys.Clock.now()
+        for v in u.views { if v.id == u.active { w.cursor_keys = v.term.modes.cursor_keys } }
+        let _ = w.conn.fill(0)
+        while w.conn.next() is .Some(m) {
+            let e: Msg = m.clone()
+            w.event(mut e, now)
+        }
+        w.conn.check()?
+        if w.held is .Some(code) && now >= w.again {
+            w.again = now + 33000000
+            w.typed.push(w.keys.bytes(code, w.cursor_keys))
+        }
+        if w.typed != "" {
+            let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
+            if !ttb59.client.on_keys(mut u, mut l, bytes)? { break }
+        }
+        while l.next(0)? is .Some(v) { l.events.push(v) }
+    }
+    w.conn.close()
+}

@@ -143,3 +143,22 @@ pub fn Child.close_pipes(mut c: Child) needs { Sys } {
 
 /// Broken pipes are reported by `write`, never by a signal.
 pub fn ignore_sigpipe() needs { Sys } { let _ = Sys.signal(SIGPIPE, 1) }
+
+/// What a short helper program prints, "" when it fails to start. Waits up to three seconds.
+pub fn output(argv: Vec<str>) -> str needs { Sys, std.sys.Env } {
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    let c: Child = spawn(Spawn { argv: argv.clone(), env, cwd: "/" }) catch { SysError { .. } => return "" }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for _ in 0..60 {
+        let _ = wait_one(c.stdout, POLLIN, 50)
+        if read_some(c.stdout, mut out, 65536) is .Closed { break }
+    }
+    let _ = c.kill_group()
+    c.close_pipes()
+    for _ in 0..50 {
+        if c.try_wait() != .Running { break }
+        pause(2)
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
