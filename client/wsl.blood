@@ -32,3 +32,34 @@ fn wsl_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fai
     let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
     Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), ask: "quiet", pid: c.pid, io: ttb59.sys.lines(MAX_LINE) }
 }
+
+/// A path of Windows as Linux inside it has it: `C:\\a b` is `/mnt/c/a b`. Others stay as they are.
+pub fn linux_path(p: str) -> str {
+    if p.len() < 3 || p.byte(1) != ':' || (p.byte(2) != '/' && p.byte(2) != '\\') || !letter(p.byte(0)) {
+        // \\wsl.localhost\Ubuntu\home is that system's own.
+        let s: str = p.replace("\\", "/")
+        for start in ["//wsl.localhost/", "//wsl$$/"] { if std.text.ascii_lower_str(s).starts_with(start) {
+            let at: u64 = s.find_from("/", start.len()) catch { NotFound { .. } => return "/" }
+            return s[at..s.len()].clone()
+        } }
+        return p.clone()
+    }
+    let drive: str = p[0..1].clone()
+    let after: str = p[3..p.len()].clone()
+    let rest: str = after.replace("\\", "/")
+    "/mnt/${std.text.ascii_lower_str(drive)}/$rest"
+}
+
+/// The other way: a path that Linux inside Windows named, for programs outside it.
+pub fn windows_path(p: str, name: str) -> str {
+    if p.starts_with("/mnt/") && p.len() >= 6 && letter(p.byte(5)) && (p.len() == 6 || p.byte(6) == '/') { return "${p[5..6]}:${if p.len() == 6 { "/" } else { p[6..p.len()].clone() }}" }
+    if p.starts_with("/") && !p.starts_with("//") && name != "" { "//wsl.localhost/$name$p" } else { p.clone() }
+}
+
+fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+test "paths between Windows and the Linux in it" {
+    assert linux_path("C:\\Users\\a b\\x.txt") == "/mnt/c/Users/a b/x.txt" && linux_path("d:/x") == "/mnt/d/x" && linux_path("/home/x") == "/home/x" && linux_path("a:b") == "a:b"
+    assert linux_path("\\\\wsl.localhost\\Ubuntu\\home\\x") == "/home/x"
+    assert windows_path("/mnt/c/a/b", "") == "c:/a/b" && windows_path("/mnt/c", "") == "c:/" && windows_path("/mnt/data/x", "") == "/mnt/data/x" && windows_path("/home/x", "Ubuntu") == "//wsl.localhost/Ubuntu/home/x"
+}

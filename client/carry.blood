@@ -11,6 +11,10 @@ struct Job {
     child: ttb59.sys.Child
     out: std.bytes.Bytes
     done: str
+    /// For files on their way to a program on another machine: their folder, names there, and its pane.
+    staged: str = ""
+    names: Vec<str> = []
+    pane: u64 = 0
 }
 
 struct Carry {
@@ -103,7 +107,7 @@ pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col:
     let paths: Vec<str> = if files { dropped_files(text) } else { [] }
     if files && paths.is_empty() { return }
     if u.finder.open && u.finder.mode == "write" {
-        if !files { u.write_in(text) } else if l.far { u.note = "Those files are on this computer: drop them on the Files tab to copy them" } else if u.find_far(mut l)? { u.drop_over(mut l, paths)? } else { u.hand_paths(mut l, paths)? }
+        if !files { u.write_in(text) } else if l.far && in_wsl(l.host) == "" { u.note = "Those files are on this computer: drop them on the Files tab to copy them" } else if u.find_far(mut l)? { u.drop_over(mut l, paths)? } else { u.hand_paths(mut l, paths)? }
         return
     }
     if u.finder.open || u.inbox.open { return }
@@ -141,7 +145,7 @@ pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col:
         return
     }
     let there: bool = u.find_far(mut l)?
-    if there && !l.far { u.drop_over(mut l, paths)? } else if l.far { u.note = "Those files are on this computer: drop them on the Files tab to copy them" } else { u.hand_paths(mut l, paths)? }
+    if there && !l.far { u.drop_over(mut l, paths)? } else if l.far && in_wsl(l.host) == "" { u.note = "Those files are on this computer: drop them on the Files tab to copy them" } else { u.hand_paths(mut l, paths)? }
 }
 
 /// Copies what was dropped into a folder here or in the far workspace; asks when names are taken.
@@ -223,6 +227,10 @@ fn Ui.watch_jobs(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
         j.child.close_pipes()
         ttb59.sys.end_child(j.child.pid)
         let said: str = std.text.from_utf8_lossy(j.out.view_of()).trim()
+        if j.staged != "" {
+            u.staged_in(mut l, j, said)?
+            continue
+        }
         for m in mut u.moves { if m.job == j.id && j.id != 0 && m.ended == "" { m.ended = if said == "ok" { "done" } else if said == "" { "it ended early" } else { said.replace("\n", " ") } } }
         u.note = if said == "ok" { j.done.clone() } else if said == "" { "the copy ended early" } else { said.replace("\n", " ") }
         u.side_stale = true

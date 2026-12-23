@@ -209,15 +209,57 @@ fn spots_text(t: ttb59.vt.Term, all: Vec<Spot>) -> str {
 }
 
 /// Underlines what a click with Ctrl would open.
-fn Ui.mark_link(mut u: Ui, row: u64, col: u64, ctrl: bool) {
+fn Ui.mark_link(mut u: Ui, row: u64, col: u64, ctrl: bool) needs { std.sys.Clock } {
+    if !ctrl && u.marked_faint && u.marked_in != 0 && pane_at(u, row, col) is .Some(p) && p.0 == u.marked_in && u.marked.contains(spot(u, p.0, p.1, p.2)) { return }
     u.marked = []
     u.marked_in = 0
+    u.marked_faint = false
+    u.rests = .None
+    if !ctrl && u.conf.link_url && !u.covered() && pane_at(u, row, col) is .Some(p) {
+        u.rests = .Some((p.0, spot(u, p.0, p.1, p.2)))
+        u.rests_at = std.sys.Clock.now()
+    }
     if !ctrl || !u.conf.link_url || u.finder.open || (u.doc.open && u.doc_room() == 0) { return }
     let .Some(at) = pane_at(u, row, col) else { return }
-    let here: Spot = spot(u, at.0, at.1, at.2)
+    u.mark_at(at.0, spot(u, at.0, at.1, at.2))
+}
+
+/// Marks a link that the pointer rests on once it is known to lead somewhere.
+fn Ui.mark_resting(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    let .Some(at) = u.rests else { return }
+    if std.sys.Clock.now() < u.rests_at + 120 * MS { return }
+    u.rests = .None
+    // Another machine would have to be asked for every word.
+    if u.covered() || l.far { return }
+    let (ways, _) = u.under(at.0, at.1)
+    if ways.is_empty() { return }
+    let there: bool = is_url(ways[0])
+    if !there {
+        let st: std.json.Value = l.call("pane.state", "{\"pane\":${at.0}}") catch { Fail { .. } => return }
+        if st.get_view("remote") is .Some(x) && !x.is_null() { return }
+        let cwd: str = ""
+        for x in list_in(l.call("pane.list", "{}") catch { Fail { .. } => return }, "panes") { if ttb59.server.num(x, "pane") == Option.Some(at.0) { cwd = ttb59.server.text(x, "cwd") } }
+        for way in ways {
+            let (path, _, _) = place_in(way)
+            // Every word could be the name of something.
+            if !path.contains("/") && !path.contains(".") || path == "." || path == "/" { continue }
+            for p in tries_for(path, cwd, u.bases.lookup(at.0) ?? "") {
+                let r: std.json.Value = l.call("file.stat", "{\"path\":${std.json.encode(p)}}") catch { Fail { .. } => return }
+                if ttb59.server.text(r, "kind") != "none" { there = true }
+            }
+            if there { break }
+        }
+    }
+    if !there { return }
+    u.mark_at(at.0, at.1)
+    u.marked_faint = u.marked_in != 0
+    if u.marked_faint { u.stale = true }
+}
+
+fn Ui.mark_at(mut u: Ui, pane: u64, here: Spot) {
     let found: Vec<Spot> = []
     for v in u.views {
-        if v.id != at.0 { continue }
+        if v.id != pane { continue }
         let (line, spots, i) = line_around(v.term, here)
         let given: str = v.term.link(here.line, here.col)
         let (a, b) = link_range(line, i)
@@ -232,7 +274,7 @@ fn Ui.mark_link(mut u: Ui, row: u64, col: u64, ctrl: bool) {
     }
     if found.is_empty() { return }
     u.marked = found
-    u.marked_in = at.0
+    u.marked_in = pane
 }
 
 /// `src/a.rs:12:5` as its path, line and column, 0 for what it doesn't say.
@@ -323,6 +365,11 @@ fn Ui.find_path(mut u: Ui, mut l: Link, pane: u64, ways: Vec<str>, broken: Vec<s
         let _ = l.call("pane.focus", "{\"pane\":$pane}")?
     }
     if u.find_far(mut l)? { return u.find_there(mut l, ways) }
+    // In the Linux inside Windows both kinds of path are said.
+    let given: Vec<str> = ways.clone()
+    let ways: Vec<str> = []
+    let linux: bool = u.in_linux(mut l)
+    for w in given { ways.push(if !linux { w.clone() } else if l.far { linux_path(w) } else { windows_path(w, "") }) }
     let cwd: str = ""
     for x in list_in(l.call("pane.list", "{}")?, "panes") { if ttb59.server.num(x, "pane") == Option.Some(pane) { cwd = ttb59.server.text(x, "cwd") } }
     let root: str = ""

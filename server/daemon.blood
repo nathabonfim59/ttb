@@ -472,6 +472,31 @@ fn starting(cwd: str) -> str needs { std.sys.Host } {
     }
 }
 
+/// Lets programs in a pane find `ttb59` by name, after whatever else is called so.
+fn with_us(mut env: Vec<str>, near: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let own: str = ttb59.client.own_program()
+    let dir: str = std.path.parent(ttb59.sys.slashes(own)) ?? ""
+    if !std.os.windows() {
+        // Under its own name, whatever the file is called.
+        if near == "" || !ttb59.sys.rooted(own) { return }
+        dir = "$near/bin"
+        if (std.sys.Fs.read_link("$dir/ttb59") catch { _ => "" }) != own {
+            std.sys.Fs.make_dir_all(dir) catch { _ => return }
+            std.sys.Fs.remove("$dir/ttb59") catch { _ => {} }
+            std.sys.Fs.symlink(own, "$dir/ttb59") catch { _ => return }
+        }
+    } else if std.text.ascii_lower_str(own).ends_with("ttb59.exe") { dir = dir.replace("/", "\\") } else { return }
+    let mark: str = if std.os.windows() { ";" } else { ":" }
+    for i in 0..env.len() {
+        let at: u64 = env[i].find("=") catch { NotFound { .. } => continue }
+        let name: str = env[i][0..at].clone()
+        if name != "PATH" && !(std.os.windows() && std.text.ascii_lower_str(name) == "path") { continue }
+        let all: str = env[i][at + 1..env[i].len()].clone()
+        if !all.split(mark).contains(dir) { env[i] = "${env[i]}$mark$dir" }
+        return
+    }
+}
+
 fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: u64) -> u64 needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     d.seq += 1
     let id: u64 = d.seq
@@ -498,6 +523,7 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
             env.push("$k=${text(e, k)}")
         }
     }
+    if flag_or(conf, "install_cli_on_path", true) { with_us(mut env, std.path.parent(d.path) ?? "") }
     // A folder may be gone, or on the machine an `ssh` went to.
     let dir: str = if cwd != "" && (std.sys.Fs.exists(cwd) ?? false) { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
     if !flag_or(conf, "prompt_editor", true) { env.push("TTB59_PLAIN_PROMPT=1") }
@@ -1101,7 +1127,9 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
             // It was taught to say when it waits and never did.
             let silent: bool = d.panes[at].hooked && d.panes[at].at_prompt.is_none() && !early && front == d.panes[at].pty.pid
-            "{\"free\":$free,\"silent\":$silent,\"history\":${std.json.encode(own_history(d, d.panes[at].id))},\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
+            let line: Vec<str> = if std.os.windows() { ttb59.sys.command_line(front) } else { [] }
+            let linux: bool = !line.is_empty() && std.text.ascii_lower_str(line[0]).replace(".exe", "").ends_with("wsl")
+            "{\"wsl\":$linux,\"free\":$free,\"silent\":$silent,\"history\":${std.json.encode(own_history(d, d.panes[at].id))},\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
         },
         // One command on its own terminal, its output streamed to whoever asked.
         "run" => {
