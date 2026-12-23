@@ -68,7 +68,9 @@ pub fn resume_line(a: Agent, fork: bool) -> str {
     if fork {
         return match a.name {
             "claude" | "grok" => "${a.name}$flags --resume $id --fork-session",
-            "codex" => "codex$flags fork $id",
+            "codex" | "traecli" => "${a.name}$flags fork $id",
+            "qodercli" | "qoderclicn" => "${agent_program(a.name)}$flags --resume $id --fork-session",
+            "omp" | "prime-agent" => "${a.name}$flags --fork $id",
             "opencode" => "opencode$flags --session $id --fork",
             _ => "",
         }
@@ -82,15 +84,73 @@ pub fn resume_line(a: Agent, fork: bool) -> str {
     }
 }
 
+/// Agents and the programs they are, the first one being what starts them.
+const AGENTS: str = """
+claude claude claude-code
+codex codex codex-cli
+traecli traecli traex
+gemini gemini gemini-cli
+copilot copilot
+cursor cursor-agent
+amp amp
+opencode opencode
+aider aider aider-chat
+goose goose
+droid droid
+grok grok
+qwen qwen qwen-code
+kimi kimi kimi-code
+qodercli qodercli qoder
+qoderclicn qodercn qoderclicn qoder-cn
+crush crush
+codebuddy codebuddy codebuddy-code cbc
+auggie auggie
+hermes hermes
+vibe vibe vibe-acp
+antigravity agy antigravity
+pi pi
+omp omp
+prime-agent prime-agent
+empryo empryo
+muse muse
+jcode jcode
+"""
+
 /// The agent a program name belongs to, or "".
 pub fn agent_named(program: str) -> str {
-    match program {
-        "claude" | "codex" | "gemini" | "opencode" | "goose" | "aider" | "amp" | "crush" | "droid" | "qwen" | "grok" | "kimi" | "auggie" | "hermes" | "vibe" | "pi" | "jcode" => program.clone(),
-        "copilot" => "copilot",
-        "cursor-agent" => "cursor",
-        "agy" => "antigravity",
-        _ => "",
+    if program.starts_with("muse-bin-") { return "muse" }
+    for l in AGENTS.trim().lines() {
+        let w: Vec<str> = l.split(" ")
+        for i in 1..w.len() { if w[i] == program { return w[0].clone() } }
     }
+    ""
+}
+
+/// What starts an agent.
+pub fn agent_program(name: str) -> str {
+    for l in AGENTS.trim().lines() {
+        let w: Vec<str> = l.split(" ")
+        if w[0] == name { return w[1].clone() }
+    }
+    name.clone()
+}
+
+/// The agent behind a command line, also under a name `agent_commands` or `agent_launch` gives it.
+pub fn agent_behind(argv: Vec<str>) -> str needs { std.sys.Host } {
+    let known: str = agent_in(argv)
+    if known != "" || argv.is_empty() { return known }
+    let names: Vec<str> = [leaf(argv[0])]
+    // A script runs as its interpreter.
+    if argv.len() > 1 && !argv[1].starts_with("-") { names.push(leaf(argv[1])) }
+    let .Some(c) = read_config() else { return "" }
+    for n in names {
+        let own: str = if c.get_view("agent_commands") is .Some(m) { text(m, n) } else { "" }
+        if own != "" { return own }
+        if c.get_view("agent_launch") is .Some(m) && m is .Object { keys, .. } {
+            for i in 0..keys.len() { if leaf(text(m, keys.get(i)).split(" ")[0]) == n { return keys.get(i).clone() } }
+        }
+    }
+    ""
 }
 
 pub fn leaf(path: str) -> str {

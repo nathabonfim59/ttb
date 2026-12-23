@@ -321,6 +321,41 @@ fn find_space(d: Daemon, key: str) -> u64 fails { Fail } {
     fail Fail { msg: if key == "" { "there is no workspace yet" } else { "no workspace $key" } }
 }
 
+/// The shell of a new pane: the one in the settings, with its own arguments left as they are, or the
+/// user's.
+fn shell_of(conf: std.json.Value, near: str, mut env: Vec<str>) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+    let program: str = std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh"
+    if conf.get_view("shell") is .Some(s) && text(s, "program") != "" {
+        program = home_path(text(s, "program"))
+        if !program.contains("/") { for d in (std.sys.Env.var("PATH") ?? "").split(":") { if std.sys.Fs.exists("$d/$program") ?? false {
+            program = "$d/$program"
+            break
+        } } }
+        let args: Vec<str> = texts(s, "args")
+        // A shell that isn't there would leave no way in to fix the setting.
+        if !(std.sys.Fs.exists(program) ?? false) { program = "/bin/sh" } else if !args.is_empty() {
+            let all: Vec<str> = [program]
+            for a in args { all.push(a.clone()) }
+            return all
+        }
+    }
+    hooked(program, near, mut env)
+}
+
+/// Where a tab starts that was opened from one in `cwd`.
+fn starting(cwd: str) -> str needs { std.sys.Host } {
+    let c: std.json.Value = read_config() ?? .Null
+    let .Some(w) = c.get_view("working_directory") else { return cwd.clone() }
+    match text(w, "strategy") {
+        "home" => std.sys.Env.var("HOME") ?? "/",
+        "custom" if text(w, "path") != "" => {
+            let p: str = home_path(text(w, "path"))
+            if std.sys.Fs.exists(p) ?? false { p } else { cwd.clone() }
+        },
+        _ => cwd.clone(),
+    }
+}
+
 fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: u64) -> u64 needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     d.seq += 1
     let id: u64 = d.seq
@@ -335,13 +370,22 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     env.push("TTB59_PANE=$id")
     env.push("TTB59_WS=$ws")
     env.push("TTB59_SOCKET=${d.path}")
+    let conf: std.json.Value = read_config() ?? .Null
+    if conf.get_view("env") is .Some(e) && e is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let k: str = keys.get(i).clone()
+            if k == "" || k.contains("=") || k.starts_with("TTB59_") { continue }
+            env.retain { x => !x.starts_with("$k=") }
+            env.push("$k=${text(e, k)}")
+        }
+    }
     let dir: str = if cwd != "" { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
     let near: str = std.path.parent(d.path) ?? "/tmp"
-    let cmd: Vec<str> = if argv.is_empty() { hooked(std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh", near, mut env) } else { argv.clone() }
+    let cmd: Vec<str> = if argv.is_empty() { shell_of(conf, near, mut env) } else { argv.clone() }
     let size: ttb59.sys.WinSize = win_size(rows, cols)
     let pty: ttb59.sys.Pty = ttb59.sys.open_pty(cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
     let kept: u64 = 10000
-    if read_config() is .Some(c) && num(c, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
+    if num(conf, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
     let term: ttb59.vt.Term = ttb59.vt.Term.keeping(rows, cols, kept)
     d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new() })
     id
@@ -401,7 +445,7 @@ fn pane_json(d: Daemon, p: Pane) -> str {
 /// What runs in the pane as an agent: what it reported, or at least that it is there.
 fn agent_json(p: Pane) -> str needs { ttb59.sys.PtySys, std.sys.Host } {
     let front: i32 = p.pty.foreground()
-    let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_in(command_line(front)) }
+    let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_behind(command_line(front)) }
     if p.agent is .Some(a) {
         // Back at the shell, whatever the agent said last is over.
         if front != p.pty.pid || !p.at_prompt.is_some() {
@@ -516,6 +560,8 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let cwd: str = text(v, "cwd")
             // A new tab starts where the one it was opened from is.
             if num(v, "from") is .Some(from) { for p in d.panes { if p.id == from && cwd == "" { cwd = p.cwd.clone() } } }
+            // Unless tabs are to start somewhere else.
+            if text(v, "cwd") == "" { cwd = starting(cwd) }
             let pane: u64 = open_pane(mut d, id, texts(v, "argv"), cwd, rows, cols)?
             let last: u64 = d.panes.len() - 1
             d.panes[last].first_line = text(v, "type")
@@ -719,7 +765,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                         tree(all, d.panes[at].pty.pid, 0, mut order)
                         for (i, _) in order { if argv.is_empty() {
                             let words: Vec<str> = command_line(all[i].pid)
-                            if agent_in(words) == name { argv = words }
+                            if agent_behind(words) == name { argv = words }
                         } }
                     }
                     d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), session: text(v, "session"), since, argv })

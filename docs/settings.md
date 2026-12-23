@@ -9,6 +9,22 @@ at once.
 | `theme_preset` | `"dark"` | a built-in theme, or the name of your own |
 | `font_family`, `font_size` | automatic, `15` | the window's font |
 | `cursor_style` | `"block"` | or `bar`, `underline` |
+| `prompt_cursor_style` | `"follow"` | the cursor at the shell prompt: `block`, `bar`, `underline`, or as elsewhere |
+| `shell` | your login shell | `{"program": "fish", "args": ["-l"]}`; with `args` it starts exactly as written, without the shell integration |
+| `working_directory` | `{"strategy": "inherit"}` | where a new tab starts: `inherit`, `home`, or `custom` with a `path` |
+| `env` | `{}` | extra environment for every pane |
+| `focus_follows_mouse` | `false` | in the window |
+| `mouse_reporting` | `true` | off: programs in a pane get neither clicks nor the wheel |
+| `mouse_hide_while_typing` | `true` | in the window |
+| `mouse_zoom_modifier` | `"none"` | the key that makes the wheel change the font size: `ctrl`, `alt`, or `platform` (Ctrl) |
+| `smart_select` | `true` | a double click takes a whole address, path, or what is between two brackets or quotes |
+| `word_separators` | brackets, quotes, space, tab, and `,` `:` `\|` `│` | where a word ends with `smart_select` off |
+| `clipboard_trim_trailing_spaces` | `false` | on copy |
+| `theme_legible_palette` | `true` | moves bright colors that would vanish in the background |
+| `startup_mode` | `"normal"` | or `maximized`, `fullscreen` |
+| `remember_window_size` | `true` | |
+| `ssh_warn_on_close` | `false` | ask before closing a pane that is in `ssh` |
+| `agent_commands` | `{}` | your own names for agents: `{"cc": "claude"}` |
 | `cursor_blink` | `true` | unless the program in the pane says otherwise |
 | `line_height` | the font's own | times the font size, 0.5 to 4 |
 | `window_opacity` | `1` | 0.2 to 1 |

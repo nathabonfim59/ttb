@@ -69,6 +69,8 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Layout, folders and screens come back after a crash or reboot | |
 | Agents: detection, live status, `wait --until done`, resume after a restart, fork, hooks for Claude Code, Codex, Gemini, Qwen, Droid and Cursor | Hooks for the other agents |
 
+The full list of what is missing is in [docs/parity.md](docs/parity.md).
+
 ## Credits
 
 ttb59 follows the ideas and command line of [tty59](https://github.com/nathabonfim59/tty59), a fork of

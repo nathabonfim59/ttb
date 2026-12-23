@@ -11,7 +11,12 @@
 - Tabs can be dragged in the sidebar, and one where something happened while you were elsewhere is marked.
 - Pinned groups in the sidebar, by name or for a folder. Groups fold, and tabs and groups have a menu on right click.
 - The sidebar can list the running agents instead of the tabs, and puts `ssh` tabs under their machine.
-- New settings: line height, window opacity, blinking cursor and bell. Edits to `config.json` apply at once.
+- Every agent tty59 knows is recognized, and your own names for them with `agent_commands`.
+- A menu on right click in a pane. A double click takes whole addresses, paths and what is between brackets; Shift-click
+  extends a selection; a double click on a tab names it.
+- Copy, paste, font size and full screen work from Search Everywhere in the window too.
+- New settings: shell, starting folder and environment of new panes, the pointer and the wheel, readable bright colors,
+  the window at startup, line height, window opacity, blinking cursor and bell. Edits to `config.json` apply at once.
 - Go to Workspace 1 to 9, for keys of your own.
 - `hooks install all` says so when it finds no agents.
 

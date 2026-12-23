@@ -43,6 +43,9 @@ struct Window {
     pointer: u32 = 0
     shapes: u32 = 0
     shape: u32 = 0
+    /// Of the pointer's last entry, which changing its picture needs.
+    entry: u32 = 0
+    hidden: bool = false
     x: f64 = 0.0
     y: f64 = 0.0
     left: bool = false
@@ -56,7 +59,7 @@ struct Window {
 }
 
 @derive(Copy)
-enum Act { Press(u32), Release, Move, Wheel(f64) }
+enum Act { Press(u32), Release, Move, Hover, Wheel(f64) }
 
 fn Window.bind(mut w: Window, name: u32, iface: str, version: u32) -> u32 {
     let id: u32 = w.conn.new_id()
@@ -149,6 +152,19 @@ fn Window.point(mut w: Window, has: bool) {
     }
 }
 
+/// Shows the pointer; 9 is the text cursor.
+fn Window.unhide(mut w: Window) {
+    w.hidden = false
+    if w.shape != 0 && w.entry != 0 { w.conn.send(w.shape, 1, args().u32(w.entry).u32(9)) }
+}
+
+/// Without a way to show it again it stays.
+fn Window.hide(mut w: Window) {
+    if w.hidden || w.shape == 0 || w.entry == 0 { return }
+    w.hidden = true
+    w.conn.send(w.pointer, 0, args().u32(w.entry).u32(0).i32(0).i32(0))
+}
+
 fn Window.pointed(mut w: Window, mut m: Msg) {
     match m.op {
         0 => {
@@ -156,14 +172,15 @@ fn Window.pointed(mut w: Window, mut m: Msg) {
             let _ = m.u32()
             w.x = m.fixed()
             w.y = m.fixed()
-            // 9 is the text cursor.
-            if w.shape != 0 { w.conn.send(w.shape, 1, args().u32(serial).u32(9)) }
+            w.entry = serial
+            w.unhide()
         },
         2 => {
             let _ = m.u32()
             w.x = m.fixed()
             w.y = m.fixed()
-            if w.left { w.acts.push(.Move) }
+            w.unhide()
+            w.acts.push(if w.left { .Move } else { .Hover })
         },
         3 => {
             w.serial = m.u32()
@@ -200,6 +217,7 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
                 if b != 0 || !w.keys.controlled() || !u.conf.link_url || !u.follow(mut l, row, col)? { u.press(mut l, b, row, col, clicks.3, w.keys.shifted())? }
             },
             .Move => u.drag(mut l, row, col)?,
+            .Hover => u.hover(mut l, row, col)?,
             .Release => {
                 u.release(mut l, row, col)?
                 if u.conf.copy_on_select { w.clip.offer_text(mut w.conn, u.selected(), w.serial) }
@@ -207,7 +225,11 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
             .Wheel(by) => {
                 w.wheel += by
                 let rows: u64 = (w.wheel.abs() * u.conf.scroll / 5.0).to_u64()
-                if rows > 0 {
+                let zooms: bool = match u.conf.zoom_key { "none" => false, "alt" => w.keys.alted(), _ => w.keys.controlled() }
+                if rows > 0 && zooms {
+                    w.todo.push(if w.wheel < 0.0 { "FontSizeUp" } else { "FontSizeDown" })
+                    w.wheel = 0.0
+                } else if rows > 0 {
                     u.wheel(mut l, row, col, w.wheel < 0.0, rows)?
                     w.wheel = 0.0
                 }
@@ -338,11 +360,24 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
     w.round()?
     w.round()?
     if w.compositor == 0 || w.shm == 0 || w.base == 0 { fail ttb59.client.Fail { msg: "this compositor has no xdg-shell windows" } }
+    if conf.keep_size && saved_size() is .Some(s) {
+        w.w = s.0
+        w.h = s.1
+    }
     w.show()
+    match conf.startup {
+        "maximized" => w.conn.send(w.top, 9, args()),
+        "fullscreen" => {
+            w.full = true
+            w.conn.send(w.top, 11, args().u32(0))
+        },
+        _ => {},
+    }
     while !w.ready { w.round()? }
     let first: std.json.Value = l.call("attach", "{\"ws\":${std.json.encode(ws)}}")?
     let u: ttb59.client.Ui = ttb59.client.ui(first, 24, 80)
     u.prefixed = conf.preset == "tmux"
+    u.windowed = true
     let f: Face = face(move fonts, conf.font_size)
     let cv: Canvas = Canvas { p: picture(1, 1, u.theme.back), painted: u.theme.id.clone(), family: conf.font_family.clone(), clicks: (0, 0, 0, 0) }
     let fresh: bool = true
@@ -373,7 +408,16 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
             w.held = .None
         }
     }
+    if u.conf.keep_size && !w.full { let _ = ttb59.server.write_private(size_file(), "${w.w} ${w.h}\n") }
     w.conn.close()
+}
+
+fn size_file() -> str needs { std.sys.Host } { "${ttb59.server.config_dir()}/window-size" }
+
+fn saved_size() -> Option<(u64, u64)> needs { std.sys.Host } {
+    let f: Vec<str> = (std.sys.Fs.read_text(size_file()) catch { _ => return .None }).trim().split(" ")
+    if f.len() != 2 { return .None }
+    .Some((std.num.clamp(std.num.parse_u64(f[0]) ?? 960, 160, 8000), std.num.clamp(std.num.parse_u64(f[1]) ?? 600, 100, 8000)))
 }
 
 
@@ -503,11 +547,13 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         } } } }
         if !stay { break }
         if u.to_copy != "" { w.clip.offer_text(mut w.conn, std.mem.replace(mut u.to_copy, ""), w.serial) }
+        for n in std.mem.replace(mut u.asked, []) { w.todo.push(n.clone()) }
         for n in std.mem.replace(mut u.notices, []) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
         for p in std.mem.replace(mut w.presses, []) {
             for v in u.views { if v.id == u.active { w.typed.push(w.keys.kitty(p.0, v.term.e, p.1)) } }
         }
         if w.typed != "" {
+            if u.conf.hide_mouse { w.hide() }
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
             stay = ttb59.client.on_keys(mut u, mut l, bytes) catch { e => {
                 u.survive(e)?

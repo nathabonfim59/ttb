@@ -255,7 +255,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "KeepOpen" => {},
         "LaunchAgent" => {
             let line: str = ttb59.server.text(u.conf.launch, arg)
-            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"type\":${std.json.encode(if line == "" { arg.clone() } else { line })}}")?
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"type\":${std.json.encode(if line == "" { ttb59.server.agent_program(arg) } else { line })}}")?
         },
         "ResumeSession" => {
             let f: Vec<str> = arg.split("\t")
@@ -451,6 +451,8 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             if !found { u.note = "no agent needs you" }
         },
         "SendSelection" | "SendDiff" => u.to_agent(mut l, name == "SendDiff")?,
+        "CopyText" => u.to_copy = u.selected(),
+        "PasteText" | "FontSizeUp" | "FontSizeDown" | "FontSizeReset" | "ToggleFullscreen" if u.windowed => u.asked.push(name.clone()),
         _ => u.note = "$name can't be done here",
     }
     true
@@ -504,7 +506,7 @@ fn Ui.to_agent(mut u: Ui, mut l: Link, diff: bool) needs { ttb59.sys.Sys, std.sy
 
 /// Asks before closing something that still runs; false when it can go ahead.
 fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if u.conf.confirm == "never" { return false }
+    if u.conf.confirm == "never" && !u.conf.warn_ssh { return false }
     let tabs: Vec<u64> = u.tab_ids()
     let here: u64 = 0
     for i in 0..tabs.len() { if tabs[i] == u.current() { here = i } }
@@ -521,9 +523,12 @@ fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb59.sys.Sy
             "CloseTabsToTheRight" => tabs.slice(here + 1, tabs.len()).contains(tab),
             _ => "${ttb59.server.num(x, "workspace") ?? 0}" == u.ws,
         }
-        if goes && !ttb59.server.flag(l.call("pane.state", "{\"pane\":$id}")?, "free") { busy += 1 }
+        if !goes { continue }
+        let st: std.json.Value = l.call("pane.state", "{\"pane\":$id}")?
+        if ttb59.server.flag(st, "free") { continue }
+        if u.conf.confirm != "never" || (st.get_view("remote") is .Some(r) && r.is_object()) { busy += 1 }
     } }
-    if busy == 0 && u.conf.confirm != "always" && name != "DeleteWorkspace" { return false }
+    if busy == 0 && (u.conf.confirm == "never" || (u.conf.confirm != "always" && name != "DeleteWorkspace")) { return false }
     let title: str = if busy == 0 { "Close it?" } else if busy == 1 { "Something is still running there" } else { "$busy programs are still running there" }
     u.finder = Finder { open: true, mode: "pick", title, all: [Hit { label: "Close anyway", act: name.clone(), arg: "yes" }, Hit { label: "Keep it open", act: "KeepOpen" }] }
     u.finder.filter()
