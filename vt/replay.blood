@@ -1,0 +1,84 @@
+/// Turns a grid back into bytes that draw it, for a client that attaches after the fact.
+namespace ttb59.vt
+
+/// The SGR sequence that selects a cell's look from scratch.
+pub fn Cell.sgr(c: Cell) -> str {
+    let s: str = "\x1b[0"
+    let codes: [str; 8] = ["1", "2", "3", "4", "5", "7", "8", "9"]
+    for i in 0..8u64 {
+        if c.attr & (1u16 << i.to_u16()) != 0 {
+            s.push(";")
+            s.push(codes[i])
+        }
+    }
+    color(mut s, c.fg, 38)
+    color(mut s, c.bg, 48)
+    s.push("m")
+    s
+}
+
+fn color(mut s: str, c: u32, base: u32) {
+    if c >= RGB { s.push(";$base;2;${(c >> 16) & 255};${(c >> 8) & 255};${c & 255}") }
+    else if c >= PALETTE { s.push(";$base;5;${c & 255}") }
+}
+
+fn same_look(a: Cell, b: Cell) -> bool { a.fg == b.fg && a.bg == b.bg && a.attr == b.attr }
+
+fn plain_blank(c: Cell) -> bool {
+    let blank: Cell = Cell {}
+    c == blank
+}
+
+/// A row with its colors. Plain blanks at the end are left out.
+pub fn Row.ansi(r: Row) -> str {
+    let end: u64 = r.cells.len()
+    if !r.wrapped { while end > 0 && plain_blank(r.cells[end - 1]) { end -= 1 } }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let pen: Cell = Cell {}
+    for i in 0..end {
+        let c: Cell = r.cells[i]
+        if c.width == 0 { continue }
+        if !same_look(c, pen) {
+            out.push_str(c.sgr())
+            pen = c
+        }
+        push_utf8(mut out, c.ch)
+    }
+    let default: Cell = Cell {}
+    if !same_look(pen, default) { out.push_str("\x1b[0m") }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Everything a new terminal of the same size needs to look and behave like this one.
+pub fn Term.replay(t: Term) -> str {
+    let s: str = "\x1bc"
+    let main: view Vec<Row> = if t.modes.alternate { t.other } else { t.grid }
+    for r in t.history {
+        s.push(r.ansi())
+        if !r.wrapped { s.push("\r\n") }
+    }
+    rows_ansi(main, mut s)
+    if t.modes.alternate {
+        s.push("\x1b[?1049h\x1b[H")
+        rows_ansi(t.grid, mut s)
+    }
+    if t.top != 0 || t.bottom != t.rows - 1 { s.push("\x1b[${t.top + 1};${t.bottom + 1}r") }
+    s.push("\x1b[${t.cur.row + 1};${t.cur.col + 1}H")
+    s.push(t.cur.pen.sgr())
+    if t.modes.cursor_keys { s.push("\x1b[?1h") }
+    if !t.modes.autowrap { s.push("\x1b[?7l") }
+    if !t.modes.cursor_visible { s.push("\x1b[?25l") }
+    if t.modes.bracketed_paste { s.push("\x1b[?2004h") }
+    if t.modes.focus { s.push("\x1b[?1004h") }
+    if t.modes.mouse != 0 { s.push("\x1b[?${t.modes.mouse}h") }
+    if t.modes.mouse_sgr { s.push("\x1b[?1006h") }
+    if t.title != "" { s.push("\x1b]2;${t.title}\x07") }
+    s
+}
+
+fn rows_ansi(rows: Vec<Row>, mut s: str) {
+    for i in 0..rows.len() {
+        s.push(rows[i].ansi())
+        if i + 1 < rows.len() && !rows[i].wrapped { s.push("\r\n") }
+    }
+}

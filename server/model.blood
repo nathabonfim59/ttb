@@ -1,0 +1,102 @@
+/// What the daemon keeps: workspaces of tabs, each tab a tree of split panes.
+namespace ttb59.server
+
+pub enum Node {
+    Leaf(u64)
+    /// `down` puts `b` below `a`, otherwise to its right. `ratio` is the share `a` keeps.
+    Split { down: bool, ratio: f64, a: Node, b: Node }
+}
+
+pub struct Tab {
+    pub id: u64
+    pub name: str = ""
+    pub root: Node
+    /// The pane with the keyboard.
+    pub active: u64
+}
+
+pub struct Workspace {
+    pub id: u64
+    pub name: str
+    pub tabs: Vec<Tab> = []
+    pub active: u64 = 0
+}
+
+/// Where a pane is drawn, in cells.
+@derive(Copy, Eq)
+pub struct Rect {
+    pub pane: u64
+    pub row: u64
+    pub col: u64
+    pub rows: u64
+    pub cols: u64
+}
+
+pub fn Node.panes(n: Node, mut out: Vec<u64>) {
+    match n {
+        .Leaf(p) => out.push(p),
+        .Split { a, b, .. } => {
+            a.panes(mut out)
+            b.panes(mut out)
+        },
+    }
+}
+
+/// The tree with `target` split in two; a tree without it comes back unchanged.
+pub fn split(n: Node, target: u64, fresh: u64, down: bool, ratio: f64) -> Node {
+    match n {
+        .Leaf(p) => if p == target { Node.Split { down, ratio, a: Node.Leaf(p), b: Node.Leaf(fresh) } } else { Node.Leaf(p) },
+        .Split { down: d, ratio: r, a, b } => Node.Split { down: d, ratio: r, a: split(a, target, fresh, down, ratio), b: split(b, target, fresh, down, ratio) },
+    }
+}
+
+/// The tree without `target`: its sibling takes the space. `.None` when nothing is left.
+pub fn without(n: Node, target: u64) -> Option<Node> {
+    match n {
+        .Leaf(p) => if p == target { .None } else { .Some(Node.Leaf(p)) },
+        .Split { down, ratio, a, b } => {
+            let x: Option<Node> = without(a, target)
+            let y: Option<Node> = without(b, target)
+            match move x {
+                .Some(l) => match move y {
+                    .Some(r) => .Some(Node.Split { down, ratio, a: l, b: r }),
+                    .None => .Some(l),
+                },
+                .None => y,
+            }
+        },
+    }
+}
+
+/// Lays the tree out with a one-cell line between neighbours.
+pub fn layout(n: Node, row: u64, col: u64, rows: u64, cols: u64, mut out: Vec<Rect>) {
+    match n {
+        .Leaf(pane) => out.push(Rect { pane, row, col, rows, cols }),
+        .Split { down, ratio, a, b } => {
+            let whole: u64 = if down { rows } else { cols }
+            if whole < 3 {
+                layout(a, row, col, rows, cols, mut out)
+                return
+            }
+            let first: u64 = std.num.clamp(((whole - 1).to_f64() * ratio).round().to_u64(), 1, whole - 2)
+            let rest: u64 = whole - 1 - first
+            if down {
+                layout(a, row, col, first, cols, mut out)
+                layout(b, row + first + 1, col, rest, cols, mut out)
+            } else {
+                layout(a, row, col, rows, first, mut out)
+                layout(b, row, col + first + 1, rows, rest, mut out)
+            }
+        },
+    }
+}
+
+pub fn Node.json(n: Node) -> str {
+    match n {
+        .Leaf(p) => "{\"Leaf\":{\"pane\":$p}}",
+        .Split { down, ratio, a, b } => {
+            let axis: str = if down { "Vertical" } else { "Horizontal" }
+            "{\"Split\":{\"axis\":\"$axis\",\"ratio\":$ratio,\"a\":${a.json()},\"b\":${b.json()}}}"
+        },
+    }
+}
