@@ -40,6 +40,8 @@ pub struct Term {
     /// Answers to queries, to be written to the program.
     pub replies: std.bytes.Bytes
     pub events: Vec<Event>
+    /// Row, counted from the oldest kept, and column where the text at a prompt starts.
+    pub input_at: Option<(u64, u64)> = .None
     /// What the `link` of a cell means, counted from 1.
     pub links: Vec<str> = []
     state: State = .Ground
@@ -274,7 +276,11 @@ fn scroll_up(mut t: Term, n: u64) {
         if t.top == 0 && !t.modes.alternate {
             t.history.push(move row)
             // Dropping a batch at a time keeps this cheap.
-            if t.history.len() > t.max_history + 512 { t.history = t.history.slice(t.history.len() - t.max_history, t.history.len()) }
+            if t.history.len() > t.max_history + 512 {
+                let gone: u64 = t.history.len() - t.max_history
+                t.history = t.history.slice(gone, t.history.len())
+                if t.input_at is .Some(p) { t.input_at = if p.0 >= gone { .Some((p.0 - gone, p.1)) } else { .None } }
+            }
         }
         let _ = try t.grid.insert(t.bottom, blank_row(t.cols, t.cur.pen))
     }
@@ -563,6 +569,7 @@ fn erase_line(mut t: Term, how: u64) {
 fn erase_display(mut t: Term, how: u64) {
     if how == 3 {
         t.history.clear()
+        t.input_at = .None
         return
     }
     if how < 2 { erase_line(mut t, how) }
@@ -709,6 +716,7 @@ fn osc_done(mut t: Term) {
             t.events.push(.Clipboard(rest[from + 1..rest.len()].clone()))
         },
         "133" => {
+            if rest.starts_with("B") { t.input_at = .Some((t.history.len() + t.cur.row, t.cur.col)) } else { t.input_at = .None }
             if rest.starts_with("A") { t.events.push(.PromptStart) }
             if rest.starts_with("C") { t.events.push(.CommandStart) }
             if rest.starts_with("D") {

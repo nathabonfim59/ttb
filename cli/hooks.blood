@@ -1,50 +1,77 @@
 /// Agents report their status by running `ttb59 hook AGENT` from their own hook settings.
 namespace ttb59.cli
 
-const MARK: str = "ttb59 hook claude"
-
-/// Claude Code's events, each with the status it means.
-fn claude_status(event: str) -> str {
+/// Every agent's events, each with the status it means.
+fn event_status(event: str) -> str {
     match event {
-        "SessionStart" => "idle",
-        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => "working",
-        "Notification" => "waiting",
-        "Stop" => "done",
-        "SessionEnd" => "gone",
+        "SessionStart" | "sessionStart" => "idle",
+        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "BeforeAgent" | "BeforeTool" | "AfterTool" | "beforeSubmitPrompt" | "preToolUse" => "working",
+        "Notification" | "PermissionRequest" => "waiting",
+        "Stop" | "AfterAgent" | "stop" => "done",
+        "SessionEnd" | "sessionEnd" => "gone",
         _ => "",
     }
 }
 
-const CLAUDE_EVENTS: [str; 7] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "SessionEnd"]
+/// Where an agent keeps its hooks and which events to ask it for.
+struct Hooked {
+    name: str
+    /// Set to use another folder than the one in the home folder.
+    env: str
+    home: str
+    file: str
+    events: str
+    /// Entries are bare commands, and the file has a version.
+    bare: bool = false
+}
+
+fn hooked_agents() -> Vec<Hooked> {
+    [
+        Hooked { name: "claude", env: "CLAUDE_CONFIG_DIR", home: ".claude", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop SessionEnd" },
+        Hooked { name: "codex", env: "CODEX_HOME", home: ".codex", file: "hooks.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest Stop SessionEnd" },
+        Hooked { name: "gemini", env: "", home: ".gemini", file: "settings.json", events: "SessionStart BeforeAgent BeforeTool AfterTool Notification AfterAgent SessionEnd" },
+        Hooked { name: "qwen", env: "", home: ".qwen", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop SessionEnd" },
+        Hooked { name: "droid", env: "", home: ".factory", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop SessionEnd" },
+        Hooked { name: "cursor", env: "", home: ".cursor", file: "hooks.json", events: "sessionStart beforeSubmitPrompt preToolUse stop sessionEnd", bare: true },
+    ]
+}
 
 /// The report a hook's input stands for, as request parameters, or "" when there is nothing to say.
 pub fn report(agent: str, pane: u64, input: str) -> str {
     let v: std.json.Value = std.json.Value.parse(input) catch { std.json.Bad { .. } => return "" }
-    let status: str = claude_status(ttb59.server.text(v, "hook_event_name"))
+    let status: str = event_status(ttb59.server.text(v, "hook_event_name"))
     // An idle reminder after a finished turn is not a question.
     if ttb59.server.text(v, "notification_type") == "idle_prompt" { return "" }
     if status == "" { return "" }
-    "{\"pane\":$pane,\"agent\":${q(agent)},\"status\":\"$status\",\"message\":${q(ttb59.server.text(v, "message"))},\"session\":${q(ttb59.server.text(v, "session_id"))}}"
+    "{\"pane\":$pane,\"agent\":${q(agent)},\"status\":\"$status\",\"message\":${q(ttb59.server.text(v, "message"))},\"session\":${q(if ttb59.server.text(v, "session_id") == "" { ttb59.server.text(v, "conversation_id") } else { ttb59.server.text(v, "session_id") })}}"
 }
 
-fn ours(entry: std.json.Value) -> bool { entry.encode().contains(MARK) }
+fn Hooked.mark(a: Hooked) -> str { "ttb59 hook ${a.name}" }
 
-/// Claude Code's settings with our hooks added, or taken out. Everything else stays as it was.
-pub fn claude_settings(old: std.json.Value, add: bool) -> std.json.Value {
+fn Hooked.entry(a: Hooked) -> str { if a.bare { "{\"command\":\"${a.mark()}\"}" } else { "{\"hooks\":[{\"type\":\"command\",\"command\":\"${a.mark()}\"}]}" } }
+
+/// An agent's settings with our hooks added, or taken out. Everything else stays as it was.
+pub fn Hooked.settings(a: Hooked, old: std.json.Value, add: bool) -> std.json.Value {
     let hooks: std.json.ObjectBuilder = std.json.object()
+    let events: Vec<str> = a.events.split(" ")
     let seen: Vec<str> = []
     if old.get_view("hooks") is .Some(h) && h is .Object { keys, values } {
         for i in 0..keys.len() {
             let name: str = keys.get(i).clone()
-            let kept: Vec<str> = []
             let list: view std.json.Value = values.get(i)
-            for j in 0..list.len() { if list.at_view(j) is .Some(e) && !ours(e) { kept.push(e.encode()) } }
-            if add && claude_status(name) != "" { kept.push(claude_entry()) }
+            // Something other than a list of hooks is not ours to touch.
+            if !list.is_array() {
+                hooks.push(name, list.clone())
+                continue
+            }
+            let kept: Vec<str> = []
+            for j in 0..list.len() { if list.at_view(j) is .Some(e) && !e.encode().contains(a.mark()) { kept.push(e.encode()) } }
+            if add && events.contains(name) { kept.push(a.entry()) }
             seen.push(name.clone())
-            if !kept.is_empty() { hooks.push(name, std.json.Value.parse("[${std.text.join(kept, ",")}]") ?? .Null) }
+            if !kept.is_empty() || list.len() == 0 { hooks.push(name, std.json.Value.parse("[${std.text.join(kept, ",")}]") ?? .Null) }
         }
     }
-    if add { for name in CLAUDE_EVENTS { if !seen.contains(name) { hooks.push(name, std.json.Value.parse("[${claude_entry()}]") ?? .Null) } } }
+    if add { for name in events { if !seen.contains(name) { hooks.push(name, std.json.Value.parse("[${a.entry()}]") ?? .Null) } } }
     let out: std.json.ObjectBuilder = std.json.object()
     let done: std.json.Value = std.json.ObjectBuilder.finish(move hooks)
     let placed: bool = false
@@ -56,30 +83,52 @@ pub fn claude_settings(old: std.json.Value, add: bool) -> std.json.Value {
             } else { out.push(keys.get(i), values.get(i).clone()) }
         }
     }
+    if add && a.bare && old.get_view("version").is_none() { out.push("version", std.json.Value.parse("1") ?? .Null) }
     if !placed && done.len() > 0 { out.push("hooks", done) }
     std.json.ObjectBuilder.finish(move out)
 }
 
-fn claude_entry() -> str { "{\"hooks\":[{\"type\":\"command\",\"command\":\"$MARK\"}]}" }
+fn Hooked.dir(a: Hooked) -> str needs { std.sys.Host } {
+    if a.env != "" { if std.sys.Env.var_non_empty(a.env) is .Some(d) { return d } }
+    "${std.sys.Env.var("HOME") ?? ""}/${a.home}"
+}
 
-pub fn hooks(add: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let dir: str = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.claude"
-    let path: str = "$dir/settings.json"
+/// For one agent, or "all" of those that have a folder here.
+pub fn hooks(add: bool, which: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let any: bool = false
+    for a in hooked_agents() {
+        if a.name != which && !(which == "all" && present(a.dir())) { continue }
+        any = true
+        change_hooks(a, add)?
+    }
+    if !any { fail ttb59.client.Fail { msg: "no hooks for `$which`; there are for claude, codex, gemini, qwen, droid and cursor" } }
+}
+
+fn change_hooks(a: Hooked, add: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let path: str = "${a.dir()}/${a.file}"
     let there: bool = std.sys.Fs.exists(path) ?? false
+    if !there && !add { return }
+    // Droid reads this file instead when it is there.
+    if a.name == "droid" && present("${a.dir()}/hooks.json") { fail ttb59.client.Fail { msg: "droid keeps its hooks in ${a.dir()}/hooks.json here: add `${a.mark()}` with its /hooks command" } }
     let raw: str = if there { std.sys.Fs.read_text(path) catch { _ => fail ttb59.client.Fail { msg: "can't read $path" } } } else { "{}" }
-    let old: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "$path is not valid JSON, so I left it alone" } }
+    let old: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "$path is not plain JSON, so I left it alone" } }
     if !old.is_object() { fail ttb59.client.Fail { msg: "$path is not a JSON object, so I left it alone" } }
-    let next: str = std.json.format_pretty(claude_settings(old, add).encode()) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "can't write the new settings" } }
+    let next: str = std.json.format_pretty(a.settings(old, add).encode()) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "can't write the new settings" } }
     if there && !ttb59.server.write_private("$path.before-ttb59", raw) { fail ttb59.client.Fail { msg: "can't save a copy of $path" } }
     if !ttb59.server.write_private(path, "$next\n") { fail ttb59.client.Fail { msg: "can't write $path" } }
     say("${if add { "added to" } else { "removed from" }} $path${if there { " (the old one is $path.before-ttb59)" } else { "" }}")
+    if add && a.name == "codex" { say("codex runs new hooks once you accept them with its /hooks command") }
 }
 
 fn present(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-/// Whether Claude Code's settings hold our hooks.
-fn hooks_present() -> bool needs { std.sys.Host } {
-    let dir: str = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.claude"
-    let raw: str = std.sys.Fs.read_text("$dir/settings.json") catch { _ => "" }
-    raw.contains(MARK)
+/// The agents that have a folder here, and whether their settings hold our hooks.
+fn hooks_state() -> Vec<(str, bool)> needs { std.sys.Host } {
+    let out: Vec<(str, bool)> = []
+    for a in hooked_agents() {
+        if !present(a.dir()) { continue }
+        let raw: str = std.sys.Fs.read_text("${a.dir()}/${a.file}") catch { _ => "" }
+        out.push((a.name.clone(), raw.contains(a.mark())))
+    }
+    out
 }

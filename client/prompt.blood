@@ -1,0 +1,297 @@
+/// What ttb59 adds at a shell prompt: the rest of the line from the history, colors, and a menu of
+/// completions. The shell keeps editing the line; this only reads it off the screen.
+namespace ttb59.client
+
+pub struct Typed {
+    pub text: str
+    /// Where it starts.
+    line: u64
+    col: u64
+    /// Nothing follows the cursor.
+    end: bool
+}
+
+/// The line being typed, when the shell said where its prompt ends.
+pub fn typed_in(t: ttb59.vt.Term) -> Option<Typed> {
+    if t.modes.alternate { return .None }
+    let .Some(p) = t.input_at else { return .None }
+    let here: u64 = t.history.len() + t.cur.row
+    if here < p.0 || here - p.0 > 16 || (here == p.0 && t.cur.col < p.1) { return .None }
+    let s: str = ""
+    for line in p.0..here + 1 {
+        let .Some(row) = row_at(t, line) else { return .None }
+        let a: u64 = if line == p.0 { p.1 } else { 0 }
+        let b: u64 = if line == here { t.cur.col + (if t.cur.pending { 1 } else { 0 }) } else { row.cells.len() }
+        // A second prompt line is not text that was typed.
+        if line != here && !row.wrapped { return .None }
+        if a < b { s.push(ttb59.vt.Row { cells: row.cells.slice(a, b), wrapped: true }.text()) }
+    }
+    let end: bool = !t.grid[t.cur.row].wrapped
+    for c in t.cur.col + (if t.cur.pending { 1 } else { 0 })..t.cols { if t.grid[t.cur.row].cells[c].ch > 32 { end = false } }
+    .Some(Typed { text: s, line: p.0, col: p.1, end })
+}
+
+/// What the newest command that starts like this goes on with.
+pub fn ghost(past: Vec<str>, text: str) -> str {
+    if text.trim() == "" { return "" }
+    for c in past { if c.len() > text.len() && c.starts_with(text) && !c.contains("\n") { return c[text.len()..c.len()].clone() } }
+    ""
+}
+
+/// A color for each character of a command line.
+pub fn shell_colors(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let first: bool = true
+    let quote: u32 = 0
+    let word: str = ""
+    let from: u64 = 0
+    let n: u64 = 0
+    for ch in "$text ".chars() {
+        let c: u32 = ch
+        let ends: bool = quote == 0 && (c == ' ' || c == '|' || c == '&' || c == ';' || c == '>' || c == '<')
+        if ends {
+            let color: u32 = if word == "" || word.starts_with("'") || word.starts_with("\"") { 0 } else if word.starts_with("#") { ttb59.vt.PALETTE + 8 } else if first && word.contains("=") { ttb59.vt.PALETTE + 6 } else if first { ttb59.vt.PALETTE + 2 } else if word.starts_with("-") { ttb59.vt.PALETTE + 6 } else if word.contains("/") { ttb59.vt.PALETTE + 4 } else { 0 }
+            for i in from..n { if out[i] == 0 { out[i] = color } }
+            if word != "" && !word.contains("=") { first = false }
+            if c == '|' || c == '&' || c == ';' { first = true }
+            word = ""
+            from = n + 1
+            out.push(if c == ' ' { 0 } else { ttb59.vt.PALETTE + 5 })
+        } else {
+            if quote == 0 && (c == '"' || c == '\'') {
+                quote = c
+                out.push(ttb59.vt.PALETTE + 3)
+            } else if quote != 0 {
+                out.push(ttb59.vt.PALETTE + 3)
+                if c == quote { quote = 0 }
+            } else { out.push(0) }
+            word.push(std.text.from_scalar(c))
+        }
+        n += 1
+    }
+    let _ = try out.pop()
+    out
+}
+
+/// Colors the line and draws the suggestion after it.
+fn Ui.draw_typed(u: Ui, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>, x: ttb59.server.Rect) {
+    if !u.conf.prompt_editor { return }
+    let .Some(l) = typed_in(t) else { return }
+    if l.line < t.history.len() { return }
+    let colors: Vec<u32> = shell_colors(l.text)
+    let r: u64 = l.line - t.history.len()
+    let c: u64 = l.col
+    let i: u64 = 0
+    while i < colors.len() && r < x.rows {
+        if c >= x.cols {
+            c = 0
+            r += 1
+            continue
+        }
+        let cell: ttb59.vt.Cell = rows[x.row + r].cells[x.col + c]
+        if cell.fg == 0 && cell.width != 0 { rows[x.row + r].cells[x.col + c].fg = colors[i] }
+        if cell.width != 0 && cell.ch != 0 { i += 1 }
+        c += 1
+    }
+    if !l.end || t.cur.pending { return }
+    c = t.cur.col
+    for ch in ghost(u.old_lines, l.text).chars() {
+        let w: u64 = ttb59.vt.char_width(ch).to_u64()
+        if w != 1 || c >= x.cols { break }
+        rows[x.row + t.cur.row].cells[x.col + c] = ttb59.vt.Cell { ch, attr: ttb59.vt.DIM }
+        c += 1
+    }
+}
+
+/// Reads the shell's history again after a command.
+fn Ui.read_past(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.past_stale = false
+    let (_, all) = u.past_of(mut l)?
+    if !all.is_empty() { u.old_lines = all }
+}
+
+/// Handles a key at the prompt; false leaves it to the shell.
+fn Ui.prompt_key(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.conf.prompt_editor { return false }
+    let found: Option<Typed> = .None
+    for v in u.views { if v.id == u.active { found = typed_in(v.term) } }
+    let .Some(t) = found else { return false }
+    let enter: bool = false
+    for x in b { if x == 13 { enter = true } }
+    if enter && t.text.trim() != "" {
+        // Known at once, even to shells that write their history when they end.
+        u.old_lines.insert(0, t.text.clone()) catch { _ => {} }
+        return false
+    }
+    if !t.end { return false }
+    let key: str = std.text.from_utf8_lossy(b)
+    if key == "\x1b[C" || key == "\x1bOC" || key == "\x1b[F" || key == "\x1bOF" {
+        let rest: str = ghost(u.old_lines, t.text)
+        if rest == "" { return false }
+        send_keys(u, mut l, std.bytes.of_str(rest))?
+        return true
+    }
+    if key == "\t" && u.conf.tab_completion { return u.complete(mut l, t.text)? }
+    false
+}
+
+/// The word being typed, and the words of its command before it.
+pub fn words_of(text: str) -> (Vec<str>, str) {
+    let from: u64 = 0
+    for i in 0..text.len() { if text.byte(i) == '|' || text.byte(i) == ';' || text.byte(i) == '&' || text.byte(i) == '(' { from = i + 1 } }
+    let w: Vec<str> = text[from..text.len()].clone().split(" ")
+    let last: str = w.pop() catch { _ => "" }
+    w.retain { x => x != "" && !x.contains("=") }
+    if !w.is_empty() && w[0] == "sudo" { let _ = try w.remove(0) }
+    (w, last)
+}
+
+fn Ui.complete(mut u: Ui, mut l: Link, text: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let (before, word) = words_of(text)
+    // Quoting is the shell's business.
+    if word.contains("\"") || word.contains("'") || word.contains("$$") || word.contains("\\") || word.contains("`") { return false }
+    let all: Vec<Hit> = []
+    if before.is_empty() && !word.contains("/") {
+        if word == "" { return false }
+        for c in u.run(mut l, ["bash", "-c", "compgen -c -- \"$$1\" | sort -u | head -300", "_", word.clone()], "/").out.lines() { if c != "" { all.push(Hit { label: c.clone(), act: "Complete", arg: "${c[word.len()..c.len()]} " }) } }
+    } else {
+        for s in known(before, word) { if s.0.starts_with(word) { all.push(Hit { label: s.0.clone(), detail: s.1.clone(), act: "Complete", arg: "${s.0[word.len()..s.0.len()]} " }) } }
+        if !word.starts_with("-") {
+            let cwd: str = ""
+            let r: std.json.Value = l.call("pane.list", "{}")?
+            if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(u.active) { cwd = ttb59.server.text(x, "cwd") } } }
+            let cut: u64 = 0
+            for i in 0..word.len() { if word.byte(i) == '/' { cut = i + 1 } }
+            let head: str = word[0..cut].clone()
+            let leaf: str = word[cut..word.len()].clone()
+            let dir: str = if head.starts_with("/") || head.starts_with("~/") { head.clone() } else { "$cwd/$head" }
+            let only: bool = !before.is_empty() && (before[0] == "cd" || before[0] == "pushd" || before[0] == "rmdir")
+            let ls: std.json.Value = l.call("file.list", "{\"path\":${std.json.encode(dir)}}") catch { Fail { .. } => .Null }
+            for kind in ["dirs", "files"] {
+                if only && kind == "files" { continue }
+                let .Some(xs) = ls.get_view(kind) else { continue }
+                for i in 0..xs.len() {
+                    let name: str = if xs.at_view(i) is .Some(x) { x.as_str() ?? "" } else { "" }
+                    if !name.starts_with(leaf) || (name.starts_with(".") && leaf == "") { continue }
+                    let end: str = if kind == "dirs" { "/" } else { " " }
+                    all.push(Hit { label: "$head$name${if kind == "dirs" { "/" } else { "" }}", act: "Complete", arg: "${escaped(name[leaf.len()..name.len()])}$end" })
+                }
+            }
+        }
+    }
+    if all.is_empty() { return false }
+    if all.len() == 1 {
+        send_keys(u, mut l, std.bytes.of_str(all[0].arg))?
+        return true
+    }
+    u.finder = Finder { open: true, mode: "pick", title: "Complete ${if word == "" { "here" } else { word }}", all }
+    u.finder.filter()
+    true
+}
+
+/// A piece of a file name as a shell reads it back.
+fn escaped(s: str) -> str {
+    let out: str = ""
+    for ch in s.chars() {
+        let c: u32 = ch
+        // A control character would act as a key.
+        if c < 32 || c == 127 { continue }
+        let plain: bool = c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c == '.' || c == '/' || c == '+' || c == ',' || c == ':' || c == '@' || c == '%'
+        if !plain { out.push("\\") }
+        out.push(std.text.from_scalar(c))
+    }
+    out
+}
+
+/// Subcommands and flags of common programs: `program [subcommand] | name=what it does, …`.
+const KNOWN: str = """
+git|add=stage files,branch=list or make branches,checkout=switch branch or restore files,cherry-pick=apply a commit here,clone=copy a repository,commit=record what is staged,diff=show changes,fetch=get from a remote,init=start a repository,log=show history,merge=join another branch,mv=move a file,pull=fetch and merge,push=send to a remote,rebase=replay commits elsewhere,remote=manage remotes,reset=move the branch or unstage,restore=restore files,revert=undo a commit with another,rm=remove files,show=show a commit,stash=put changes aside,status=what changed,switch=switch branch,tag=name a commit,worktree=several checkouts,bisect=find the commit that broke it,blame=who changed each line,clean=remove untracked files
+git commit|-m=message,-a=stage changed files,--amend=replace the last commit,--no-edit=keep the message,--no-verify=skip hooks,-v=show the diff,--fixup=fix an earlier commit
+git push|-u=remember the remote branch,--force-with-lease=overwrite if nobody else pushed,--tags=send tags,--delete=delete the remote branch,--dry-run=only show
+git log|--oneline=one line each,--graph=draw branches,--all=every branch,-n=how many,-p=with diffs,--stat=with counts,--author=by author,--since=after a date
+git diff|--cached=what is staged,--stat=only counts,--name-only=only names,-w=ignore spaces
+git checkout|-b=make a new branch,--ours=our side of a conflict,--theirs=their side of a conflict
+git switch|-c=make a new branch,--detach=look at a commit
+git rebase|-i=choose what to do with each,--continue=go on,--abort=give up,--skip=leave this one out,--onto=another base
+git stash|push=put aside,pop=take back,apply=take a copy back,list=what is there,drop=throw one away,show=show one
+git reset|--soft=keep everything staged,--mixed=keep the files,--hard=throw changes away
+git worktree|add=make one,list=show them,remove=delete one,prune=forget missing ones
+cargo|build=compile,check=only check,test=run tests,run=build and run,clippy=lint,fmt=format,add=add a dependency,remove=remove a dependency,update=update the lock file,doc=build docs,bench=run benchmarks,clean=remove the build,install=install a program,publish=upload a crate,new=make a package,init=make a package here,tree=show dependencies
+cargo build|--release=optimized,--workspace=every package,-p=one package,--features=turn features on,--all-features=all of them,--target=for another platform
+cargo test|--release=optimized,--workspace=every package,-p=one package,--no-fail-fast=run them all,--lib=only the library
+cargo run|--release=optimized,-p=one package,--bin=one program,--example=an example
+npm|install=install packages,ci=install from the lock file,run=run a script,test=run the tests,start=run start,publish=upload,update=update packages,uninstall=remove a package,init=make a package,outdated=what is old,audit=known problems,exec=run a package's program
+npm install|--save-dev=for development,--global=for the user,--save-exact=exactly this version
+pnpm|install=install packages,add=add a package,run=run a script,remove=remove one,update=update,test=run the tests,exec=run a program,dlx=fetch and run
+yarn|install=install packages,add=add a package,run=run a script,remove=remove one,upgrade=update,test=run the tests
+bun|install=install packages,add=add a package,run=run a file or script,test=run the tests,build=bundle,remove=remove one,x=fetch and run
+docker|build=make an image,run=start a container,ps=list containers,images=list images,exec=run inside one,logs=show output,stop=stop one,rm=remove containers,rmi=remove images,pull=get an image,push=send an image,compose=several together,inspect=details,volume=manage volumes,network=manage networks,system=disk use and cleaning
+docker run|-it=with a terminal,--rm=remove it afterwards,-d=in the background,-p=publish a port,-v=mount a folder,-e=set a variable,--name=name it,--network=join a network
+docker ps|-a=stopped ones too,-q=only ids
+docker compose|up=start,down=stop and remove,build=build images,logs=show output,ps=list,exec=run inside one,restart=restart,pull=get images
+docker logs|-f=follow,--tail=only the last lines
+kubectl|get=list things,describe=details of one,apply=create or change from a file,delete=delete things,logs=show output,exec=run inside a pod,port-forward=reach a port,rollout=manage a rollout,scale=how many,config=contexts,create=create,edit=edit one,explain=explain a field,top=resource use
+kubectl get|pods=pods,services=services,deployments=deployments,nodes=nodes,namespaces=namespaces,ingress=ingress,-n=namespace,-A=all namespaces,-o=output format,-w=watch
+systemctl|status=how it is,start=start,stop=stop,restart=restart,reload=read its settings again,enable=start at boot,disable=not at boot,daemon-reload=read unit files again,list-units=list them,--user=the user's own,cat=show the unit file
+journalctl|-u=one unit,-f=follow,-n=how many lines,-b=this boot,-e=go to the end,--since=after a time,-p=how serious,--user=the user's own
+go|build=compile,run=compile and run,test=run tests,mod=manage modules,get=add a dependency,fmt=format,vet=look for mistakes,install=install a program,generate=run generators
+go mod|init=start a module,tidy=add and remove what is needed,download=get modules,vendor=copy them here
+python3|-m=run a module,-c=run this text,-V=version,-i=stay interactive
+pip|install=install packages,uninstall=remove one,list=what is installed,freeze=as requirements,show=details of one
+pip install|-r=from a file,-e=editable,-U=update,--user=for the user
+uv|run=run a command,add=add a dependency,sync=match the lock file,pip=like pip,venv=make an environment,lock=write the lock file,tool=run tools,init=make a project
+make|-j=how many at once,-n=only show,-C=in a folder,-f=another file,-B=make everything
+tar|-xzf=unpack a .tar.gz,-czf=make a .tar.gz,-xJf=unpack a .tar.xz,-tf=list,-C=in a folder,-v=name each file
+ssh|-i=key file,-p=port,-L=bring a port here,-R=take a port there,-N=no command,-J=through another host,-A=forward the agent,-v=explain
+scp|-r=folders too,-P=port,-i=key file
+rsync|-a=keep everything,-v=name each file,-z=compress,-n=only show,--delete=remove what is gone,--progress=show progress,-e=how to connect
+curl|-L=follow redirects,-o=write to a file,-O=keep the name,-s=quiet,-S=still show errors,-X=method,-H=header,-d=send data,-I=only headers,-f=fail on errors,-v=explain
+wget|-O=write to a file,-q=quiet,-c=continue,-r=follow links
+gh|pr=pull requests,issue=issues,repo=repositories,run=workflow runs,release=releases,api=call the API,auth=sign in,browse=open in a browser,workflow=workflows
+gh pr|create=open one,list=list them,view=show one,checkout=switch to one,checks=show its checks,merge=merge one,diff=show its changes,review=review one,status=yours
+gh issue|create=open one,list=list them,view=show one,close=close one,comment=comment on one
+gh run|list=list them,view=show one,watch=wait for one,rerun=run it again,cancel=stop one
+pacman|-S=install,-Syu=update everything,-Ss=search,-Q=what is installed,-Qi=details,-R=remove,-Rns=remove with leftovers,-Ql=its files,-Qo=who owns a file
+apt|install=install,remove=remove,update=refresh the lists,upgrade=update everything,search=search,show=details,autoremove=remove leftovers,purge=remove with settings
+dnf|install=install,remove=remove,upgrade=update everything,search=search,info=details
+brew|install=install,uninstall=remove,update=refresh,upgrade=update everything,search=search,list=what is installed,info=details,services=background services
+tmux|new=new session,attach=go back to one,ls=list sessions,kill-session=end one
+ls|-l=details,-a=hidden ones too,-h=readable sizes,-t=newest first,-S=biggest first,-R=folders inside too
+grep|-r=folders too,-i=any case,-n=line numbers,-l=only names,-v=lines without,-E=extended patterns,-F=plain text,-w=whole words,-A=lines after,-B=lines before,-C=lines around
+rg|-i=any case,-n=line numbers,-l=only names,-F=plain text,-w=whole words,-g=only these files,-t=only this type,--hidden=hidden files too,-A=lines after,-B=lines before,-C=lines around
+find|-name=by name,-iname=by name in any case,-type=files or folders,-size=by size,-mtime=by age,-maxdepth=how deep,-exec=run for each,-delete=delete them
+ps|aux=every process,-ef=every process,-p=one process
+df|-h=readable sizes,-T=with types,-i=inodes
+du|-h=readable sizes,-s=only the sum,-d=how deep
+chmod|+x=let it run,-R=folders too
+cp|-r=folders too,-a=keep everything,-i=ask first,-n=never overwrite,-v=name each file
+mv|-i=ask first,-n=never overwrite,-v=name each file
+rm|-r=folders too,-f=never ask,-i=ask first,-v=name each file
+mkdir|-p=parents too
+ln|-s=symbolic
+blood|test=run tests,check=type check,build=compile,run=build and run,lint=look for mistakes,guide=read the manual,new=make a package,map=show signatures,show=show definitions
+terraform|init=get ready,plan=what would change,apply=change it,destroy=remove everything,fmt=format,validate=check,output=show outputs,state=manage state
+claude|-p=answer once,-c=go on with the last session,--resume=go on with a session,--model=which model,--permission-mode=what it may do,mcp=manage servers
+codex|resume=go on with a session,exec=answer once,--model=which model,login=sign in
+ttb59|new=new workspace,attach=open one,ls=list them,run=run and wait,split=split a pane,send=type into a pane,capture=read a pane,wait=wait for a pane,agents=list agents,worktree=a branch in its own folder,machine=other machines,hooks=let agents report,skill=teach agents,window=open a window,doctor=what is wrong,server=the daemon
+"""
+
+/// What is known to follow these words: the subcommand's own words, then the program's.
+pub fn known(before: Vec<str>, word: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if before.is_empty() { return out }
+    let program: str = ttb59.server.leaf(before[0])
+    let sub: str = ""
+    for i in 1..before.len() { if sub == "" && !before[i].starts_with("-") { sub = before[i].clone() } }
+    let want: str = if sub == "" { program } else { "$program $sub" }
+    for l in KNOWN.trim().lines() {
+        let at: u64 = l.find("|") catch { NotFound { .. } => continue }
+        if l[0..at] != want { continue }
+        for x in l[at + 1..l.len()].clone().split(",") {
+            let eq: u64 = x.find("=") catch { NotFound { .. } => continue }
+            if x.starts_with("-") && word == "" { continue }
+            out.push((x[0..eq].clone(), x[eq + 1..x.len()].clone()))
+        }
+    }
+    out
+}

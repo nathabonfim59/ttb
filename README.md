@@ -5,7 +5,7 @@ with nothing but the standard library and libc.
 
 > [!WARNING]
 > **Early.** Linux only. The daemon, the command line, the terminal client and a first Wayland window
-> work. The prompt editor, images and other systems are still being written.
+> work. Images, input methods and other systems are still being written.
 
 A background daemon owns every shell. Close the client and they keep running; scripts and agents can
 open panes, type into them, wait for commands and read the result.
@@ -44,7 +44,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 |---|---|
 | Persistent shells, workspaces, tabs, split panes | X11, macOS and Windows |
 | VT engine: colors, wide characters, alternate screen, scroll regions, scrollback, reflow on resize, accents, links | Images |
-| Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | Prompt editor |
+| Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | |
 | Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | |
 | A skill for coding agents: `ttb59 skill install` | |
 | Terminal client and Wayland window: tabs, splits, zoom, resize, swap | Pinned groups, drag and drop |
@@ -52,13 +52,13 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Sidebar by repository with branch and agent status; find in the scrollback | |
 | Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history) | Pull requests and issues |
 | A small editor with colors, and diffs | Hex view, markdown preview |
-| History search with Ctrl-R | |
+| At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search | Fish and other shells |
 | Themes (12, or your own YAML), `config.json`, settings and shortcut pages | Languages other than English |
 | Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications | Input methods, tray icon |
 | Other machines over `ssh`: `machine install`, `-m HOST` on any command, `machine forward` | SFTP browser, saved profiles, reconnecting |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |
-| Agents: detection, live status, `wait --until done`, resume after a restart, fork, hooks for Claude Code | Hooks for the other agents |
+| Agents: detection, live status, `wait --until done`, resume after a restart, fork, hooks for Claude Code, Codex, Gemini, Qwen, Droid and Cursor | Hooks for the other agents |
 
 ## Credits
 

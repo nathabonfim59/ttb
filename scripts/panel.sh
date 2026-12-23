@@ -36,6 +36,11 @@ key 'zero'; key --key C-s; check "the editor saves" "$(head -1 a.txt)" zeroone
 key --key escape; pre f; key 'deep' --enter; check "finds in files" "$(screen)" "sub/b.txt"
 key --key escape; key --key C-r; check "ctrl-r shows the history" "$(screen)" "needle-two"
 key 'ndl' --enter; check "and runs a command from it" "$(inner capture %$(inner pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2))" "needle-two"
+key 'echo old'; check "the history finishes the line" "$(screen)" "echo old-one"
+key --key right; key --enter; check "and right takes it" "$(screen)" "old-one"
+key 'git sta'; key --key tab; check "tab offers what git knows" "$(screen)" "put changes aside"
+key 'tus'; key --key enter; key --enter; check "and puts it in" "$(screen)" "On branch main"
+key 'cat su'; key --key tab; key 'b'; key --key tab; check "one match goes in by itself" "$(screen)" "cat sub/b.txt"; key --key C-u
 pre s; key 'copy on'; key --key enter; check "a setting is a switch" "$(cat "$dir/conf/config.json")" '"copy_on_select": true'
 check "and shows as on" "$(screen)" "on"
 key --key escape; pre c; key 'cd sub' --enter; key 'sleep 30' --enter; pre x; check "closing asks when something runs" "$(screen)" "still running"

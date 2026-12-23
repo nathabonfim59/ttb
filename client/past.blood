@@ -39,22 +39,29 @@ pub fn past_commands(shell: str, text: str) -> Vec<str> {
     out
 }
 
-/// Opens the search when the pane waits at a prompt; false hands the key to the program.
-fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if !u.conf.history_search { return false }
-    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+/// The shell in the pane waits at a prompt, and what its history file holds.
+fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => return (false, []) }
     let shell: str = ttb59.server.leaf(ttb59.server.text(st, "shell"))
-    if !ttb59.server.flag(st, "at_prompt") || !ttb59.server.flag(st, "free") { return false }
     let path: str = match shell {
         "bash" => "~/.bash_history",
         "zsh" => "~/.zsh_history",
         "fish" => "~/.local/share/fish/fish_history",
-        _ => return false,
+        _ => return (false, []),
     }
-    let r: std.json.Value = l.call("file.read", "{\"path\":\"$path\"}") catch { Fail { .. } => return false }
+    let ready: bool = ttb59.server.flag(st, "at_prompt") && ttb59.server.flag(st, "free")
+    let r: std.json.Value = l.call("file.read", "{\"path\":\"$path\"}") catch { Fail { .. } => return (ready, []) }
     let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
+    (ready, past_commands(shell, std.text.from_utf8_lossy(raw)))
+}
+
+/// Opens the search when the pane waits at a prompt; false hands the key to the program.
+fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.conf.history_search { return false }
+    let (ready, lines) = u.past_of(mut l)?
+    if !ready { return false }
     let all: Vec<Hit> = []
-    for c in past_commands(shell, std.text.from_utf8_lossy(raw)) { all.push(Hit { label: c.replace("\n", " "), act: "RunPast", arg: c.clone() }) }
+    for c in lines { all.push(Hit { label: c.replace("\n", " "), act: "RunPast", arg: c.clone() }) }
     if all.is_empty() { return false }
     u.finder = Finder { open: true, mode: "past", title: "History: Enter runs, Tab edits first", all }
     u.finder.filter()

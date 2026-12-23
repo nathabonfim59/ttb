@@ -1,14 +1,15 @@
 namespace ttb59.cli
 
 test "installing keeps other settings, repeats cleanly and comes out again" {
+    let c: Hooked = hooked_agents()[0].clone()
     let raw: str = "{\"model\":\"x\",\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"mine\"}]}]},\"z\":[1]}"
     let old: std.json.Value = std.json.Value.parse(raw)?
-    let once: std.json.Value = claude_settings(old, true)
-    assert once.encode().contains("mine") && once.encode().contains(MARK)
-    assert claude_settings(once, true).encode() == once.encode()
-    assert claude_settings(once, false).encode() == raw
+    let once: std.json.Value = c.settings(old, true)
+    assert once.encode().contains("mine") && once.encode().contains(c.mark())
+    assert c.settings(once, true).encode() == once.encode()
+    assert c.settings(once, false).encode() == raw
     let empty: std.json.Value = std.json.Value.parse("{}")?
-    assert claude_settings(claude_settings(empty, true), false).encode() == "{}"
+    assert c.settings(c.settings(empty, true), false).encode() == "{}"
 }
 
 test "hook input becomes a status" {
@@ -16,4 +17,15 @@ test "hook input becomes a status" {
     assert r.contains("\"waiting\"") && r.contains("may I?") && r.contains("\"pane\":4")
     assert report("claude", 4, "{\"hook_event_name\":\"Notification\",\"notification_type\":\"idle_prompt\"}") == ""
     assert report("claude", 4, "nonsense") == ""
+}
+
+test "each agent gets the shape it reads" {
+    let empty: std.json.Value = std.json.Value.parse("{}")?
+    for a in hooked_agents() {
+        let s: str = a.settings(empty, true).encode()
+        assert s.contains(a.mark()) && s.contains("\"version\":1") == a.bare
+        for e in a.events.split(" ") { assert event_status(e) != "" }
+    }
+    assert report("cursor", 1, "{\"hook_event_name\":\"stop\",\"conversation_id\":\"c-1\"}").contains("c-1")
+    assert report("gemini", 1, "{\"hook_event_name\":\"AfterAgent\",\"session_id\":\"g\"}").contains("done")
 }

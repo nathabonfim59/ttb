@@ -46,6 +46,9 @@ struct Ui {
     note: str = ""
     /// Whether Ctrl-B starts a command.
     prefixed: bool = true
+    /// The shell's history, newest first.
+    old_lines: Vec<str> = []
+    past_stale: bool = true
     /// Goes up when `config.json` was read again.
     conf_seen: u64 = 0
     /// For whoever holds the clipboard.
@@ -209,6 +212,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
     }
     u.notice(kind, v)
     if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" { u.side_stale = true }
+    if kind == "command_end" { u.past_stale = true }
     if kind == "detached" { u.gone = true }
     kind == "layout" || kind == "detached"
 }
@@ -265,6 +269,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
             u.doc_keys(mut l, bytes)?
             return true
         }
+        if u.prompt_key(mut l, bytes)? { return true }
         if bytes.len() == 1 && bytes[0] == 18 && u.past(mut l)? { return true }
     }
     // Typing goes to the live screen.
@@ -394,6 +399,7 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
                 }
             }
             u.draw_hits(mut rows, x, w.term.history.len() - std.num.min(w.scroll, w.term.history.len()))
+            if x.pane == u.active && w.scroll == 0 { u.draw_typed(w.term, mut rows, x) }
             if x.pane == u.active && w.term.modes.cursor_visible && w.scroll == 0 { cursor = .Some((x.row + w.term.cur.row, x.col + w.term.cur.col)) }
         }
     }
