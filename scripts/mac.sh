@@ -97,10 +97,10 @@ if [ -n "$dist" ]; then
     open -a "$dir/ttb59.app" "x-man-page://3/printf"; sleep 3; check "a page of the manual" "$(all)" "PRINTF(3)"
     n=$(panes | wc -l); open -a "$dir/ttb59.app" "ssh://-oProxyCommand=touch"; sleep 2; check "an address that is no machine opens nothing" "$(panes | wc -l)" "$n"
     open -a "$dir/ttb59.app" "ssh://nobody@localhost:1"; sleep 1; seen=$(ps -axo command | grep '[s]sh.*-p 1 nobody@localhost'; "$t" tab ls --json; all); check "a machine" "$seen" "localhost"
-    events 'keystroke "p" using command down'; sleep 0.6; text 'default terminal'; sleep 0.6; events 'key code 36'; sleep 2
+    events 'keystroke "p" using command down'; sleep 0.6; text 'default terminal'; sleep 0.6; events 'key code 36'; sleep 1; shot default; sleep 1
     check "it can be the default terminal" "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("ssh://box")).path.js' 2>&1)" "ttb59.app"
     # A notification of a tab that isn't in front, and a click on it.
-    first=$(panes | head -1); "$t" focus "%$first" >/dev/null 2>&1; sleep 0.5; last=$(panes | tail -1); "$t" send "%$last" "printf '\\033]777;notify;ttb59;look here\\007'" --enter; sleep 2.5; shot notice
+    first=$(panes | head -1); "$t" send "%$first" "printf '\\033]777;notify;ttb59;look here\\007'" --enter; sleep 2.5; shot notice
     osascript -e 'tell application "System Events" to tell process "NotificationCenter" to get entire contents of windows' 2>&1 | cut -c1-900
     cat "$dir/app.log"; ps -axo pid,ppid,stat,command | grep '[t]tb59' | cut -c1-200
     [ -n "$app" ] || { timeout 8 "$dir/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
