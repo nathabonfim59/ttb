@@ -47,6 +47,21 @@ pub fn picture_in(path: str, bytes: [u8]) -> image.Image {
     image.decode(bytes, image.Caps.default()) catch { _ => nothing() }
 }
 
+/// A picture as large as the window, cut where its shape is another, four bytes each: red, green,
+/// blue, cover. Nothing when it can't be read.
+pub fn wall(path: str, w: u64, h: u64) -> Vec<u8> needs { std.sys.Host } {
+    let at: str = if path.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}/${path[2..path.len()]}" } else { path.clone() }
+    let raw: Vec<u8> = std.sys.Fs.read(at) catch { std.sys.IoError { .. } => return [] }
+    let im: image.Image = picture_in(at, raw)
+    let (iw, ih) = (im.w.to_u64(), im.h.to_u64())
+    if iw == 0 || ih == 0 || w == 0 || h == 0 { return [] }
+    let (cw, ch) = if iw * h > ih * w { (std.num.max(ih * w / h, 1), ih) } else { (iw, std.num.max(iw * h / w, 1)) }
+    let part: image.Image = cut(im, (iw - cw) / 2, (ih - ch) / 2, cw, ch)
+    let out: image.Image = image.resize(part, w.to_u32(), h.to_u32()) catch { _ => return [] }
+    if out.pixels.len() < w * h * 4 { return [] }
+    out.pixels.clone()
+}
+
 /// Where the largest picture in an icon file is, when it is a PNG.
 fn largest_icon(b: [u8]) -> Option<(u64, u64)> {
     if b.len() < 6 { return .None }

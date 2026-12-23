@@ -13,6 +13,8 @@ pub struct Hit {
     pub act: str
     pub arg: str = ""
     score: i64 = 0
+    /// Shown as a patch before the detail.
+    color: Option<u32> = .None
 }
 
 pub struct Finder {
@@ -125,7 +127,11 @@ fn Ui.ask(mut u: Ui, title: str, act: str) { u.finder = Finder { open: true, mod
 
 fn Ui.pick_theme(mut u: Ui) needs { std.sys.Host } {
     let all: Vec<Hit> = []
-    for t in themes() { all.push(Hit { label: t.name.clone(), act: "ChangeTheme", arg: t.id.clone() }) }
+    let (good, bad) = all_themes()
+    for t in good { all.push(Hit { label: t.name.clone(), act: "ChangeTheme", arg: t.id.clone() }) }
+    all.push(Hit { label: "Edit colors…", detail: "of the theme in use; a built-in one is copied first", act: "EditTheme" })
+    // The files that aren't themes, with the reason.
+    for b in bad { all.push(Hit { label: "Not loaded: $b", act: "KeepOpen" }) }
     u.finder = Finder { open: true, mode: "theme", title: "Theme", all }
     u.finder.filter()
     for i in 0..u.finder.hits.len() { if u.finder.hits[i].arg == u.conf.theme { u.finder.at = i } }
@@ -302,7 +308,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             },
             _ => {},
         }
-        if u.finder.open && u.finder.mode == "theme" && u.finder.at < u.finder.hits.len() { u.theme = theme_named(u.finder.hits[u.finder.at].arg) }
+        if u.finder.open && u.finder.mode == "theme" && u.finder.at < u.finder.hits.len() && u.finder.hits[u.finder.at].act == "ChangeTheme" { u.theme = theme_named(u.finder.hits[u.finder.at].arg) }
     }
     true
 }
@@ -347,6 +353,7 @@ fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         let attr: u16 = if i == f.at { ttb59.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
         let used: u64 = put(mut rows, at, x + 2, w - 4, f.hits[i].label, 0, attr)
+        if f.hits[i].color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb59.vt.RGB | c, 0) + 1 }
         if used + 6 < w { let _ = put(mut rows, at, x + 4 + used, w - 6 - used, f.hits[i].detail, 0, if i == f.at { attr } else { ttb59.vt.DIM }) }
     }
     if list > 0 && f.hits.is_empty() { put(mut rows, y + 2, x + 2, w - 4, "Nothing matches", 0, ttb59.vt.DIM) }

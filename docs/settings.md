@@ -31,7 +31,7 @@ at once.
 | `font_family_bold`, `font_family_italic` | the family's own | |
 | `font_fallbacks` | `[]` | fonts to try, in order, for characters the first one lacks; after them any installed font that has the character |
 | `line_height` | the font's own | times the font size, 0.5 to 4 |
-| `window_opacity` | `1` | 0.2 to 1 |
+| `window_opacity` | | 0.2 to 1; the theme decides when it is not set |
 | `bell` | `"visual"` | or `none`, `audible`, `both` |
 | `dim_inactive_panes` | `false` | |
 | `sidebar_auto_grouping` | `true` | off: tabs that are in no pinned group make one flat list |
@@ -82,9 +82,25 @@ background: "#101418"
 foreground: "#d8dee9"
 accent: "#88c0d0"
 cursor: "#88c0d0"
-normal: ["#2e3440", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
-bright: ["#4c566a", "#d08770", "#b5d19c", "#f0d99b", "#93b3d3", "#c6a0bf", "#9ad2e2", "#eceff4"]
+ansi:
+  normal: ["#2e3440", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
+  bright: ["#4c566a", "#d08770", "#b5d19c", "#f0d99b", "#93b3d3", "#c6a0bf", "#9ad2e2", "#eceff4"]
 ```
+
+These are optional:
+
+```yaml
+background: { top: "#0d1117", bottom: "#161b22" }   # or left and right
+selection: "#264f78"
+opacity: 0.95
+background_image:
+  path: "~/Pictures/wall.jpg"
+  opacity: 0.25
+```
+
+*Edit Theme Colors…* changes a theme color by color and writes the file. It copies a built-in theme first.
+An `.itermcolors` file in the folder is a theme too. Files that can't be used are at the end of the theme list, with
+the reason. Gradients, pictures and the selection color show in the window, not in a terminal.
 
 ## Variables
 

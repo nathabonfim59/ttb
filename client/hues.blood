@@ -1,0 +1,177 @@
+/// Changing a theme color by color, and reading the ones of iTerm2.
+namespace ttb59.client
+
+const ANSI: str = "Black Red Green Yellow Blue Magenta Cyan White"
+
+/// A color of an iTerm2 file: the numbers after `key`, each 0 to 1.
+fn iterm_color(text: str, key: str) -> Option<u32> {
+    let at: u64 = text.find("<key>$key</key>") catch { NotFound { .. } => return .None }
+    let end: u64 = text.find_from("</dict>", at) catch { NotFound { .. } => return .None }
+    let out: u32 = 0
+    for part in ["Red", "Green", "Blue"] {
+        let p: u64 = text.find_from("<key>$part Component</key>", at) catch { NotFound { .. } => return .None }
+        let from: u64 = text.find_from("<real>", p) catch { NotFound { .. } => return .None }
+        let to: u64 = text.find_from("</real>", from) catch { NotFound { .. } => return .None }
+        if to > end { return .None }
+        let n: f64 = std.num.parse_f64(text[from + 6..to].trim()) catch { _ => return .None }
+        out = (out << 8) | (std.num.clamp(n, 0.0, 1.0) * 255.0 + 0.5).to_u32()
+    }
+    .Some(out)
+}
+
+/// An `.itermcolors` file as a theme.
+pub fn theme_from_iterm(id: str, text: str) -> Result<Theme, str> {
+    let ansi: Vec<u32> = []
+    for i in 0..16 {
+        let .Some(c) = iterm_color(text, "Ansi $i Color") else { return .Err("Ansi $i Color is missing") }
+        ansi.push(c)
+    }
+    let .Some(back) = iterm_color(text, "Background Color") else { return .Err("Background Color is missing") }
+    let .Some(front) = iterm_color(text, "Foreground Color") else { return .Err("Foreground Color is missing") }
+    // They have no accent; blue is what most use for it.
+    .Ok(Theme { id: id.clone(), name: id.clone(), back, front, accent: ansi[4], cursor: iterm_color(text, "Cursor Color") ?? front, ansi, select: iterm_color(text, "Selection Color") })
+}
+
+pub fn hex_of(c: u32) -> str {
+    let digits: str = "0123456789abcdef"
+    let out: str = "#"
+    for s in [20u32, 16, 12, 8, 4, 0] {
+        let d: u64 = ((c >> s) & 15).to_u64()
+        out.push(digits[d..d + 1])
+    }
+    out
+}
+
+/// A theme as the file that gives it again.
+pub fn Theme.yaml(t: Theme) -> str {
+    let back: str = "\"${hex_of(t.back)}\""
+    if t.back2 is .Some(c) { back = if t.sideways { "{ left: $back, right: \"${hex_of(c)}\" }" } else { "{ top: $back, bottom: \"${hex_of(c)}\" }" } }
+    let out: str = "name: ${std.json.encode(t.name)}\nbackground: $back\nforeground: \"${hex_of(t.front)}\"\naccent: \"${hex_of(t.accent)}\"\ncursor: \"${hex_of(t.cursor)}\"\n"
+    if t.select is .Some(c) { out.push("selection: \"${hex_of(c)}\"\n") }
+    if t.opacity is .Some(o) { out.push("opacity: $o\n") }
+    if t.image != "" { out.push("background_image:\n  path: ${std.json.encode(t.image)}\n  opacity: ${t.image_opacity}\n") }
+    out.push("ansi:\n")
+    for k in 0..2u64 {
+        let row: Vec<str> = []
+        for c in t.ansi.slice(k * 8, k * 8 + 8) { row.push("\"${hex_of(c)}\"") }
+        out.push("  ${if k == 0 { "normal" } else { "bright" }}: [${std.text.join(row, ", ")}]\n")
+    }
+    out
+}
+
+/// What can be changed, by key and name.
+fn parts() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("name", "Name"), ("back", "Background"), ("back2", "Background, second color"), ("sideways", "Gradient from left to right"), ("image", "Background picture"), ("image_opacity", "Picture opacity, 0 to 1"), ("opacity", "Window opacity, 0.2 to 1"), ("front", "Text"), ("accent", "Accent"), ("cursor", "Cursor"), ("select", "Selection")]
+    let names: Vec<str> = ANSI.split(" ")
+    for i in 0..16u64 { out.push(("$i", if i < 8 { names[i].clone() } else { "Bright ${std.text.ascii_lower_str(names[i - 8])}" })) }
+    out
+}
+
+fn color_shown(c: Option<u32>) -> str { if c is .Some(x) { hex_of(x) } else { "none" } }
+
+/// What a part is now.
+pub fn Theme.part(t: Theme, key: str) -> str {
+    match key {
+        "name" => t.name.clone(),
+        "back" => hex_of(t.back),
+        "back2" => color_shown(t.back2),
+        "sideways" => if t.sideways { "on" } else { "off" },
+        "image" => if t.image == "" { "none" } else { t.image.clone() },
+        "image_opacity" => "${t.image_opacity}",
+        "opacity" => if t.opacity is .Some(o) { "$o" } else { "none" },
+        "front" => hex_of(t.front),
+        "accent" => hex_of(t.accent),
+        "cursor" => hex_of(t.cursor),
+        "select" => color_shown(t.select),
+        _ => hex_of(t.ansi[std.num.parse_u64(key) ?? 0]),
+    }
+}
+
+/// The theme with one part changed, or what is wrong with the value.
+pub fn Theme.with(t: Theme, key: str, value: str) -> Result<Theme, str> {
+    let out: Theme = t.clone()
+    let v: str = value.trim().clone()
+    let none: bool = v == "none" || v == ""
+    match key {
+        "name" => out.name = v.replace("\"", ""),
+        "sideways" => out.sideways = !t.sideways,
+        "image" => out.image = if none { "" } else { v.replace("\"", "") },
+        "image_opacity" | "opacity" => {
+            if none && key == "opacity" { out.opacity = .None } else {
+                let n: f64 = std.num.parse_f64(v) catch { _ => return .Err("$v is not a number") }
+                if key == "opacity" { out.opacity = .Some(std.num.clamp(n, 0.2, 1.0)) } else { out.image_opacity = std.num.clamp(n, 0.0, 1.0) }
+            }
+        },
+        "back2" if none => out.back2 = .None,
+        "select" if none => out.select = .None,
+        _ => {
+            let .Some(c) = hex(v) else { return .Err("$v is not a color like #1a2b3c") }
+            match key {
+                "back" => out.back = c,
+                "back2" => out.back2 = .Some(c),
+                "front" => out.front = c,
+                "accent" => out.accent = c,
+                "cursor" => out.cursor = c,
+                "select" => out.select = .Some(c),
+                _ => out.ansi[std.num.parse_u64(key) ?? 0] = c,
+            }
+        },
+    }
+    .Ok(out)
+}
+
+fn themes_dir() -> str needs { std.sys.Host } { "${config_dir()}/themes" }
+
+/// The colors of the theme in use, to change one by one. A built-in one, or one of another program,
+/// is copied first.
+fn Ui.edit_theme(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let id: str = u.theme_now()
+    let path: str = "${themes_dir()}/$id.yaml"
+    if !(std.sys.Fs.exists(path) ?? false) {
+        let t: Theme = theme_as_written(id)
+        t.name = "My ${t.name}"
+        id = "my_${id.replace(" ", "_")}"
+        path = "${themes_dir()}/$id.yaml"
+        if !(std.sys.Fs.exists(path) ?? false) && !ttb59.server.write_private(path, t.yaml()) {
+            u.note = "couldn't write $path"
+            return
+        }
+        let key: str = if !u.conf.follow_system || u.system_dark.is_none() { "theme_preset" } else if u.system_dark == Option.Some(true) { "theme_preset_dark" } else { "theme_preset_light" }
+        if !save_setting(key, json_of(id)) { u.note = "couldn't write ${config_dir()}/config.json" }
+        u.reload()
+    }
+    let now: Theme = theme_as_written(id)
+    if arg != "" {
+        let given: Vec<str> = arg.split("\t")
+        let key: str = given[given.len() - 1].clone()
+        if given.len() < 2 && key != "sideways" {
+            let label: str = ""
+            for p in parts() { if p.0 == key { label = p.1.clone() } }
+            u.ask("$label (now ${now.part(key)})", "EditTheme")
+            u.finder.extra = "\t$key"
+            return
+        }
+        match now.with(key, given[0]) {
+            .Err(why) => u.note = why.clone(),
+            .Ok(next) => {
+                if !ttb59.server.write_private(path, next.yaml()) { u.note = "couldn't write $path" }
+                now = next.clone()
+                u.reload()
+            },
+        }
+        u.colors_page(now, key)
+        return
+    }
+    u.colors_page(now, "")
+}
+
+fn Ui.colors_page(mut u: Ui, now: Theme, at: str) {
+    let all: Vec<Hit> = []
+    for p in parts() {
+        let shown: str = now.part(p.0)
+        all.push(Hit { label: p.1.clone(), detail: shown, act: "EditTheme", arg: p.0.clone(), color: if shown.starts_with("#") { hex(shown) } else { .None } })
+    }
+    u.finder = Finder { open: true, mode: "pick", title: "Colors of ${now.name}", all }
+    u.finder.filter()
+    for i in 0..u.finder.hits.len() { if u.finder.hits[i].arg == at { u.finder.at = i } }
+}

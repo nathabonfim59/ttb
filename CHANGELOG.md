@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Themes can have a gradient or a picture as background, a selection color and an opacity. `.itermcolors` files work as
+  themes, and Edit Theme Colors changes one color by color.
 - An inbox with the agents that need you and their live terminals (Ctrl-Shift-Y), and a board (Ctrl-Alt-Shift-Y).
 - Hooks for eleven more agents, among them OpenCode, Crush, Goose, Grok, Qoder and Pi, and resuming their sessions.
 - The status of agents without hooks is read from what they show.

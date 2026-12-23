@@ -38,7 +38,7 @@ test "reads hosts, sessions and themes" {
     assert ssh_hosts("Host box dev\n  HostName 10.0.0.1\nHost *\n  User me\n").len() == 2
     let s: Option<Hit> = session_of("id-1", "{\"type\":\"user\",\"cwd\":\"/w\",\"message\":{\"role\":\"user\",\"content\":\"fix it\"}}\n{\"cut")
     assert s is .Some(h) && h.label == "fix it" && h.arg == "id-1\t/w"
-    assert built_in().len() == 12
+    assert built_in().len() == 13
     for t in built_in() { assert t.ansi.len() == 16 }
     let y: str = "name: \"Mine\"\nbackground: { top: \"#010203\", bottom: \"#ffffff\" }\nforeground: \"#ffffff\"\naccent: \"#00ff00\"\nansi:\n  normal: [\"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000001\"]\n  bright: [\"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000002\"]\n"
     assert theme_from("m", y) is .Ok(t) && t.back == 0x010203 && t.name == "Mine" && t.ansi[15] == 2 && t.cursor == 0x00ff00
@@ -100,4 +100,26 @@ fn line_of(s: str) -> ttb59.vt.Row {
     let t: ttb59.vt.Term = ttb59.vt.Term.keeping(2, 100, 100)
     t.feed_str(s)
     t.row(0) ?? ttb59.vt.Row { cells: [], wrapped: false }
+}
+
+test "a theme file keeps everything it says" {
+    let t: Theme = theme_named_in("name: \"M\" # mine\nbackground: { left: \"#0d1117\", right: \"#161b22\" }\nforeground: '#c9d1d9'\naccent: \"#3fdd8c\"\nselection: \"#264f78\"\nopacity: 0.95\nbackground_image:\n  path: \"/a b.jpg\"\n  opacity: 0.4\nansi:\n  normal: [\"#000000\", \"#000001\", \"#000002\", \"#000003\", \"#000004\", \"#000005\", \"#000006\", \"#000007\"]\n  bright: [\"#000008\", \"#000009\", \"#00000a\", \"#00000b\", \"#00000c\", \"#00000d\", \"#00000e\", \"#00000f\"]\n")
+    assert t.name == "M" && t.back2 == Option.Some(0x161b22) && t.sideways && t.select == Option.Some(0x264f78)
+    assert t.opacity == Option.Some(0.95) && t.image == "/a b.jpg" && t.image_opacity == 0.4 && t.ansi[15] == 15
+    let again: Theme = theme_named_in(t.yaml())
+    assert again.yaml() == t.yaml() && again.image == t.image
+    assert t.with("3", "#ff0000") is .Ok(x) && x.ansi[3] == 0xff0000
+    assert t.with("front", "red") is .Err(_)
+    assert t.with("back2", "none") is .Ok(y) && y.back2.is_none()
+}
+
+fn theme_named_in(text: str) -> Theme { if theme_from("t", text) is .Ok(t) { t.clone() } else { Theme { id: "", name: "", back: 0, front: 0, accent: 0, cursor: 0, ansi: [] } } }
+
+test "a theme of iTerm2 is read" {
+    let color: str = "<dict><key>Blue Component</key><real>1</real><key>Color Space</key><string>sRGB</string><key>Green Component</key><real>0.5</real><key>Red Component</key><real>0.0</real></dict>"
+    let all: str = "<plist><dict>"
+    for i in 0..16 { all.push("<key>Ansi $i Color</key>$color") }
+    assert theme_from_iterm("x", all) is .Err(why) && why == "Background Color is missing"
+    all.push("<key>Background Color</key>$color<key>Foreground Color</key>$color")
+    assert theme_from_iterm("x", all) is .Ok(t) && t.ansi[0] == 0x0080ff && t.back == 0x0080ff && t.cursor == t.front
 }

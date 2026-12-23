@@ -99,11 +99,39 @@ pub struct Picture {
     pub px: Vec<u8>
     back: u32 = 0
     pub alpha: u32 = 255
+    /// What the background is when it isn't one color: every pixel of it.
+    floor: Vec<u8> = []
 }
 
 pub fn picture(w: u64, h: u64, back: u32) -> Picture {
     let p: Picture = Picture { w, h, px: std.Vec.filled(w * h * 4, 255) }
     p.fill(0, 0, w, h, back)
+    p
+}
+
+/// A background that is a gradient or a picture, `alpha` of 255 opaque.
+pub fn scene(w: u64, h: u64, t: ttb59.client.Theme, alpha: u32) -> Picture needs { std.sys.Host } {
+    let p: Picture = sheer(w, h, t.back, alpha)
+    let over: Vec<u8> = if t.image == "" { [] } else { ttb59.client.wall(t.image, w, h) }
+    let seen: u32 = (t.image_opacity * 255.0).to_u32()
+    if t.back2.is_none() && over.is_empty() { return p }
+    let to: u32 = t.back2 ?? t.back
+    let floor: Vec<u8> = std.Vec.filled(w * h * 4, alpha.to_u8())
+    for y in 0..h { for x in 0..w {
+        let (k, of) = if t.sideways { (x.to_u32(), std.num.max(w, 2).to_u32() - 1) } else { (y.to_u32(), std.num.max(h, 2).to_u32() - 1) }
+        let i: u64 = (y * w + x) * 4
+        for c in 0..3u64 {
+            let s: u32 = c.to_u32() * 8
+            let v: u32 = (((t.back >> s) & 255) * (of - k) + ((to >> s) & 255) * k) / of
+            if !over.is_empty() {
+                let cover: u32 = over[i + 3].to_u32() * seen / 255
+                v = (v * (255 - cover) + over[i + 2 - c].to_u32() * cover) / 255
+            }
+            floor[i + c] = (v * alpha / 255).to_u8()
+        }
+    } }
+    p.floor = floor
+    p.fill(0, 0, w, h, t.back)
     p
 }
 
@@ -119,6 +147,12 @@ pub fn Picture.fill(mut p: Picture, x: u64, y: u64, w: u64, h: u64, color: u32) 
     let b: u8 = ((color & 255) * a / 255).to_u8()
     let g: u8 = (((color >> 8) & 255) * a / 255).to_u8()
     let r: u8 = (((color >> 16) & 255) * a / 255).to_u8()
+    if color == p.back && !p.floor.is_empty() {
+        for row in std.num.min(y, p.h)..std.num.min(y + h, p.h) {
+            for i in (row * p.w + std.num.min(x, p.w)) * 4..(row * p.w + std.num.min(x + w, p.w)) * 4 { p.px[i] = p.floor[i] }
+        }
+        return
+    }
     for row in std.num.min(y, p.h)..std.num.min(y + h, p.h) {
         let i: u64 = (row * p.w + std.num.min(x, p.w)) * 4
         for _ in std.num.min(x, p.w)..std.num.min(x + w, p.w) {
