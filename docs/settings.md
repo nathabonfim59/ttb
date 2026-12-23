@@ -114,4 +114,5 @@ the reason. Gradients, pictures and the selection color show in the window, not 
 |---|---|
 | `TTB59_CONFIG_DIR` | another folder for the settings |
 | `TTB59_SOCKET` | another server; its saved state goes beside the socket |
+| `TTB59_UPDATE_URL` | another place for releases, laid out like GitHub's API |
 | `TTB59_STATE` | another folder for layout and saved screens |

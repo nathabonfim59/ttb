@@ -23,6 +23,7 @@ sleep 0.8; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d
 screen() { "$t" capture $p; }
 check "it is named" "$(xprop -id "$id" _NET_WM_NAME WM_CLASS)" '"ttb59"'
 xdotool type --delay 12 'echo "Shift: AbC ~ {} $((40+2))"'; xdotool key Return; sleep 0.4
+check "and has an icon" "$(xprop -id "$id" -notype 32c _NET_WM_ICON | head -c 60)" "64, 64"
 check "typed keys arrive" "$(screen)" 'Shift: AbC ~ {} 42'
 xdotool type --delay 30 'echo caf'; xdotool type --delay 60 'é ñ'; xdotool key Return; sleep 0.4; check "also those of another layout" "$(screen)" 'café ñ'
 xdotool key --delay 20 a b c BackSpace BackSpace BackSpace; xdotool type 'echo held'; xdotool keydown x; sleep 0.8; xdotool keyup x; xdotool key Return; sleep 0.3; check "a held key repeats" "$(screen)" heldxxx

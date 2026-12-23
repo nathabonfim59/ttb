@@ -12,6 +12,13 @@ install -Dm755 ttb59-$v/ttb59 ~/.local/bin/ttb59
 ttb59 doctor
 ```
 
+That is version 0.1.0, a tarball. Later releases also come as packages, with an entry in the desktop's menu:
+
+```sh
+sudo apt install ./ttb59_*_amd64.deb              # Debian, Ubuntu
+sudo pacman -U ttb59-*-x86_64.pkg.tar.zst         # Arch
+```
+
 To build it yourself, see the [README](https://github.com/nathabonfim59/ttb59#build).
 
 ## Programs it uses when they are there
@@ -22,6 +29,7 @@ To build it yourself, see the [README](https://github.com/nathabonfim59/ttb59#bu
 | `git` | changes, branches and worktrees |
 | `ssh`, `sftp` | other machines |
 | `gh` | the GitHub tab |
+| `curl`, `tar` | updates |
 | `notify-send` | notifications from the window |
 
 The window runs on Wayland, or on X11 when there is no Wayland session. To have it use X11 (or XWayland) in a
@@ -31,8 +39,33 @@ on Wayland only.
 
 ## Update
 
-Put the new binary in place, then run `ttb59 server restart`. Layout, folders and screens come back,
-but **programs running in the panes end**: a pane gets a fresh shell.
+The version after 0.1.0 updates itself; from 0.1.0, put the new binary in place by hand once.
+
+ttb59 looks for a new version when it starts and every six hours, fetches it in the background and compares it with
+its checksum. Nothing is installed until you say so: *Install Update and Restart Window* in the palette, or
+*Version* at the end of the settings. The window opens again as the new version and **your shells keep running**. If
+the new version doesn't open its window, the old one is put back.
+
+In a terminal:
+
+```sh
+ttb59 update --check   # only look
+ttb59 update           # fetch, check and install
+```
+
+The server goes on as the old version until you choose *Restart the Server…* or run `ttb59 server restart`. Layout,
+folders and screens come back then, but **programs running in the panes end**: a pane gets a fresh shell. There is no
+hurry; pick a quiet moment.
+
+| Setting | |
+|---|---|
+| `check_for_updates` | `false` never looks by itself |
+| `auto_download_updates` | `false` only tells you, for metered connections |
+| `update_channel` | `stable`, or `nightly` for builds of the latest code when there are any. They are not tested like a release |
+| `http_proxy` | like `http://127.0.0.1:7890` or `socks5://127.0.0.1:1080`, for updates only. Without it `HTTPS_PROXY` and `ALL_PROXY` count |
+
+Looking asks GitHub for the latest release, and sends nothing else. It needs `curl`. A ttb59 from a system package is
+never replaced: it tells you about the new version, and your package manager brings it.
 
 ## Remove
 

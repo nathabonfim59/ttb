@@ -3,6 +3,10 @@
 ## Unreleased
 
 - The window runs on X11 too.
+- ttb59 updates itself: it finds, fetches and checks a new version, and installs it when you say so. Shells keep running. `ttb59 update` does it in a terminal.
+- *Restart the Server…* in the palette, for the server to follow an update.
+- Packages for Debian and Arch, and an entry in the desktop's menu.
+- Fixed: a server couldn't be started from a window whose program had been replaced.
 - Fixed: the window ended when the pointer was on the very first row while scrolling by pixels.
 - The switcher shows the workspaces of other machines and goes there in the same window.
 - Passwords for `ssh` can be kept in the keychain of the desktop; `ttb59 machine forget NAME` takes them out.

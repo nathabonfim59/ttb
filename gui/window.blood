@@ -6,6 +6,8 @@ const PAD: u64 = 6
 
 struct Window {
     conn: Conn
+    /// A file to write once something was painted.
+    shown: str = ""
     /// What an X server needs to know, when this is one of its windows.
     x11: Vec<X11> = []
     registry: u32 = 0
@@ -504,7 +506,8 @@ fn Window.open_wayland(mut w: Window, startup: str) needs { ttb59.sys.Sys, std.s
 }
 
 /// Shows workspace `ws` in a window until it is closed or the last shell ends.
-pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+/// It writes the file `shown` once it can be seen.
+pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     ttb59.sys.ignore_sigpipe()
     let conf: ttb59.client.Settings = ttb59.client.load_settings()
     let fonts: Vec<Font> = load(conf.font_family)
@@ -533,6 +536,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
     let u: ttb59.client.Ui = ttb59.client.ui(first, 24, 80)
     u.prefixed = conf.preset == "tmux"
     u.windowed = true
+    w.shown = shown.clone()
     u.host = l.host.clone()
     let f: Face = face(move fonts, conf.font_size)
     f.complete(conf)
@@ -760,6 +764,12 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         let glides: bool = u.glides()
         w.paint(mut u, mut f, mut cv)?
         w.conn.flush()?
+        if w.shown != "" { let _ = ttb59.server.write_private(std.mem.replace(mut w.shown, ""), "") }
+        if u.relaunch {
+            u.relaunch = false
+            if ttb59.client.start_again(u.ws) { break }
+            u.note = "The new version didn't open its window, so the old one is back"
+        }
         let fds: Vec<ttb59.sys.PollFd> = [
             ttb59.sys.PollFd { fd: w.conn.fd, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },

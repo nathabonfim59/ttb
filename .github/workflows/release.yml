@@ -1,0 +1,49 @@
+# Builds the packages. A tag like v0.2.0 makes a draft release, to be looked over and published by
+# hand. Started by hand on main, it renews the `nightly` prerelease that the nightly channel reads;
+# nothing starts it on a schedule.
+name: release
+on:
+  push: { tags: ["v*"] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { BLOOD_CC: clang-19, GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          set -eu
+          v=0.0.19; a=blood-$v-linux-x86_64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
+          mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
+          curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
+          grep "  $a\$" SHA256SUMS.txt | sha256sum -c -
+          tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
+          sudo apt-get update -q; sudo apt-get install -qy clang-19 lld-19 zstd
+      - name: Version
+        run: |
+          set -eu
+          v=$(sed -n 's/^pub const VERSION: str = "\(.*\)"/\1/p' main.blood)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "main.blood says $v"; exit 1; }
+          else
+            # On the way to the version after the last one.
+            v="${v%.*}.$((${v##*.} + 1))-nightly.$(date -u +%Y%m%d)"
+            sed -i "s/^pub const VERSION: str = .*/pub const VERSION: str = \"$v\"/" main.blood
+          fi
+          echo "V=$v" >> "$GITHUB_ENV"
+      - run: blood pkg fetch
+      - run: blood build -o bin/ttb59
+      - run: scripts/package.sh bin/ttb59 dist
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        run: |
+          awk -v v="$V" '/^## /{on = index($0, "## " v) == 1; next} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "ttb59 $V" --notes-file notes.md dist/*
+      - name: Nightly
+        if: github.ref_type == 'branch' && github.ref_name == 'main'
+        run: |
+          gh release delete nightly --cleanup-tag --yes || true
+          gh release create nightly --prerelease --target "$GITHUB_SHA" --title "ttb59 $V" --notes "Built from $GITHUB_SHA. Newer than the last release and not tested like one." dist/*
