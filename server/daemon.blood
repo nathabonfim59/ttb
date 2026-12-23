@@ -38,6 +38,8 @@ struct Pane {
     /// Typed at the first prompt, or after a while if none is announced.
     first_line: str = ""
     born: u64 = 0
+    /// Its shell says when it is at a prompt.
+    hooked: bool = false
 }
 
 struct Conn {
@@ -119,6 +121,7 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
     let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now() }
     d.log = std.sys.Fs.read_text("${d.state}/server.log") catch { _ => "" }
     note(mut d, "started ${ttb59.VERSION} on ${d.path}")
+    merge_histories(d)
     restore(mut d)
     while !d.stopping {
         let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: d.listener, events: ttb59.sys.POLLIN, revents: 0 }]
@@ -229,7 +232,7 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys } {
 }
 
 /// Collects panes whose shell ended, and takes them out of their tabs.
-fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
     let now: u64 = std.sys.Clock.now()
     for p in mut d.panes { if p.first_line != "" && now - p.born > 3000 * MS { type_first(mut p) } }
     let gone: Vec<u64> = []
@@ -248,6 +251,7 @@ fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Clock } {
         let code: i32 = 0
         for p in d.panes { if p.id == id { code = p.exit ?? 1 } }
         note(mut d, "pane %$id ended with $code")
+        merge_history("${histories(d)}/$id.from")
         let line: str = "{\"event\":\"exit\",\"pane\":$id,\"code\":$code}"
         for c in mut d.conns { if c.pane == id && !c.events && c.ws == 0 { c.io.put(line) } }
         broadcast(mut d, line)
@@ -391,13 +395,14 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     }
     let dir: str = if cwd != "" { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
     let near: str = std.path.parent(d.path) ?? "/tmp"
+    if argv.is_empty() && flag(conf, "per_pane_history") { env.push("TTB59_HISTORY=${histories(d)}/$id") }
     let cmd: Vec<str> = if argv.is_empty() { shell_of(conf, near, mut env) } else { argv.clone() }
     let size: ttb59.sys.WinSize = win_size(rows, cols)
     let pty: ttb59.sys.Pty = ttb59.sys.open_pty(cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
     let kept: u64 = 10000
     if num(conf, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
     let term: ttb59.vt.Term = ttb59.vt.Term.keeping(rows, cols, kept)
-    d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new() })
+    d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new(), hooked: cmd.len() > 1 && argv.is_empty() && cmd.any({ c => c.starts_with("$near/shell/") || c.contains("'$near/shell/") }) })
     id
 }
 
@@ -466,6 +471,12 @@ fn agent_json(p: Pane, exited: bool) -> str needs { ttb59.sys.PtySys, std.sys.Ho
     }
     if running == "" { return "null" }
     "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"handled\":false,$rest,\"session_id\":\"\",\"for_secs\":0}"
+}
+
+/// The history file a pane has for itself, or "".
+fn own_history(d: Daemon, pane: u64) -> str needs { std.sys.Host } {
+    let f: Vec<str> = (std.sys.Fs.read_text("${histories(d)}/$pane.from") catch { _ => return "" }).lines()
+    if f.len() == 3 { f[2].clone() } else { "" }
 }
 
 /// Where the pane's front program really runs, as the inside of a JSON object.
@@ -861,9 +872,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let host: str = remote(command_line(front))
             // With ssh in front, only marks from the far shell say whether it waits for input.
             let blind: bool = host != "" && d.panes[at].prompt_front != front
-            let free: bool = !blind && (d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid))
+            // A shell that will say so is not there yet before its first prompt.
+            let early: bool = d.panes[at].hooked && d.panes[at].at_prompt.is_none() && std.sys.Clock.now() < d.panes[at].born + 5000 * MS
+            let free: bool = !blind && !early && (d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid))
             let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
-            "{\"free\":$free,\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
+            "{\"free\":$free,\"history\":${std.json.encode(own_history(d, d.panes[at].id))},\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
         },
         // One command on its own terminal, its output streamed to whoever asked.
         "run" => {

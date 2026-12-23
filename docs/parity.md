@@ -21,8 +21,8 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 ## Terminal
 
-- [ ] Several lines at the prompt, a history for each pane
-- [ ] PowerShell and nushell
+- [x] Several lines at the prompt, a history for each pane
+- [x] PowerShell and nushell
 - [ ] Images from programs on an `ssh` host to the clipboard (OSC 5522)
 - [ ] Pictures placed by characters, and moving ones (kitty)
 

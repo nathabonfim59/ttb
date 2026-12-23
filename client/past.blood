@@ -12,6 +12,17 @@ pub fn past_commands(shell: str, text: str) -> Vec<str> {
             s = l[7..l.len()].clone().replace("\\n", "\n").clone()
         }
         if shell == "bash" && l.starts_with("#") && l.len() == 11 { continue }
+        if shell == "pwsh" && more && !all.is_empty() {
+            let last: u64 = all.len() - 1
+            more = s.ends_with("`")
+            if more { s = s[0..s.len() - 1].clone() }
+            all[last].push("\n$s")
+            continue
+        }
+        if shell == "pwsh" && s.ends_with("`") {
+            more = true
+            s = s[0..s.len() - 1].clone()
+        }
         if shell == "zsh" {
             // A command of several lines has a backslash at the end of each but the last.
             let joined: bool = more
@@ -47,10 +58,13 @@ fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>) needs { ttb59.sys.Sys, std
         "bash" => "~/.bash_history",
         "zsh" => "~/.zsh_history",
         "fish" => "~/.local/share/fish/fish_history",
+        "nu" => "~/.config/nushell/history.txt",
+        "pwsh" => "~/.local/share/powershell/PSReadLine/ConsoleHost_history.txt",
         _ => return (false, []),
     }
+    if ttb59.server.text(st, "history") != "" { path = ttb59.server.text(st, "history") }
     let ready: bool = ttb59.server.flag(st, "at_prompt") && ttb59.server.flag(st, "free")
-    let r: std.json.Value = l.call("file.read", "{\"path\":\"$path\"}") catch { Fail { .. } => return (ready, []) }
+    let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return (ready, []) }
     let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
     (ready, past_commands(shell, std.text.from_utf8_lossy(raw)))
 }

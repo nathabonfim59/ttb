@@ -77,8 +77,9 @@ same ones.
 
 ## At the prompt
 
-In bash and zsh, a gray suggestion from your history follows what you type: Right takes it. Tab offers
+In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab offers
 completions with descriptions and Ctrl-R searches the history. Each can be switched off in the settings.
+Shift-Enter or Alt-Enter starts another line instead of running the first (Alt-Enter in a terminal), and Enter runs them all.
 
 ## The panel
 

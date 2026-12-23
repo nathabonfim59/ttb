@@ -5,6 +5,14 @@ namespace ttb59.server
 const BASH: str = """
 [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
 [ -r ~/.bashrc ] && . ~/.bashrc
+# A history of its own: a copy to begin with, and ttb59 adds what is new to the real one at the end.
+if [ -n "$$TTB59_HISTORY" ] && [ -n "$$HISTFILE" ]; then
+    (umask 077; mkdir -p "$${TTB59_HISTORY%/*}"; cat "$$HISTFILE" > "$$TTB59_HISTORY" 2>/dev/null
+    printf '%s\n' "$$HISTFILE" $$(($$(wc -c < "$$TTB59_HISTORY"))) "$$TTB59_HISTORY" > "$$TTB59_HISTORY.from")
+    HISTFILE=$$TTB59_HISTORY
+    HISTFILESIZE=-1
+    shopt -s histappend
+fi
 __ttb59_prompt() {
     local code=$$?
     history -a
@@ -19,6 +27,14 @@ PS0='\\[\\033]133;C\\007\\]'"$$PS0"
 const ZSH: str = """
 ZDOTDIR=$${TTB59_ZDOTDIR:-$$HOME}
 [[ -r $$ZDOTDIR/.zshrc ]] && . $$ZDOTDIR/.zshrc
+# A history of its own: a copy to begin with, and ttb59 adds what is new to the real one at the end.
+if [ -n "$$TTB59_HISTORY" ] && [ -n "$$HISTFILE" ]; then
+    (umask 077; mkdir -p "$${TTB59_HISTORY%/*}"; cat "$$HISTFILE" > "$$TTB59_HISTORY" 2>/dev/null
+    printf '%s\n' "$$HISTFILE" $$(($$(wc -c < "$$TTB59_HISTORY"))) "$$TTB59_HISTORY" > "$$TTB59_HISTORY.from")
+    HISTFILE=$$TTB59_HISTORY
+    SAVEHIST=1000000
+    setopt INC_APPEND_HISTORY
+fi
 __ttb59_precmd() {
     local code=$$?
     printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' $$code $$HOST $$PWD
@@ -43,6 +59,49 @@ end
 function __ttb59_after --on-event fish_postexec
     printf '\\033]133;D;%s\\007' $$status
 end
+if set -q TTB59_HISTORY
+    set -l dir ~/.local/share/fish
+    set -q XDG_DATA_HOME; and set dir $$XDG_DATA_HOME/fish
+    set -g fish_history ttb59_$$TTB59_PANE
+    mkdir -p (dirname $$TTB59_HISTORY) $$dir
+    cat $$dir/fish_history 2>/dev/null >$$dir/ttb59_"$$TTB59_PANE"_history
+    printf '%s\\n' $$dir/fish_history (math (wc -c <$$dir/ttb59_"$$TTB59_PANE"_history)) $$dir/ttb59_"$$TTB59_PANE"_history >$$TTB59_HISTORY.from
+end
+"""
+
+/// Nushell says all of it by itself, when that is on.
+const NU: str = """
+$$env.config.shell_integration.osc7 = true
+$$env.config.shell_integration.osc133 = true
+"""
+
+const POWERSHELL: str = """
+Import-Module PSReadLine -ErrorAction SilentlyContinue
+$$global:__ttb59_own = $$function:prompt
+$$global:__ttb59_read = $$function:PSConsoleHostReadLine
+$$global:__ttb59_ran = $$false
+function global:prompt {
+    $$ok = $$?
+    $$last = $$global:LASTEXITCODE
+    $$e = [char]27; $$b = [char]7
+    $$code = if ($$ok) { 0 } elseif ($$last) { $$last } else { 1 }
+    $$out = if ($$global:__ttb59_ran) { "$$e]133;D;$$code$$b" } else { "" }
+    $$global:__ttb59_ran = $$false
+    $$here = $$executionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+    $$out += "$$e]7;file://$$([Environment]::MachineName)$$here$$b$$e]0;$$(Split-Path -Leaf $$here)$$b$$e]133;A$$b"
+    $$out += & $$global:__ttb59_own
+    $$global:LASTEXITCODE = $$last
+    "$$out$$e]133;B$$b"
+}
+if ($$global:__ttb59_read) {
+    function global:PSConsoleHostReadLine {
+        $$line = & $$global:__ttb59_read
+        $$global:__ttb59_ran = $$true
+        [Console]::Write("$$([char]27)]133;C$$([char]7)")
+        $$line
+    }
+    Set-PSReadLineKeyHandler -Chord Alt+Enter -Function AddLine
+}
 """
 
 pub fn write_private(path: str, text: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
@@ -76,5 +135,39 @@ pub fn hooked(shell: str, dir: str, mut env: Vec<str>) -> Vec<str> needs { ttb59
         let rc: str = "$dir/shell/hooks.fish"
         return if write_private(rc, FISH) { [shell.clone(), "-C", "source '$rc'"] } else { plain }
     }
+    if shell.ends_with("/nu") {
+        let home: str = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.config"
+        let own: str = "$home/nushell/config.nu"
+        // A missing file would be an error, so it is only named when it is there.
+        let first: str = if std.sys.Fs.exists(own) ?? false { "source ${std.json.encode(own)}\n" } else { "" }
+        let rc: str = "$dir/shell/config.nu"
+        return if write_private(rc, "$first$NU") { [shell.clone(), "--config", rc] } else { plain }
+    }
+    if shell.ends_with("/pwsh") {
+        let rc: str = "$dir/shell/hooks.ps1"
+        return if write_private(rc, POWERSHELL) { [shell.clone(), "-NoLogo", "-NoExit", "-Command", ". '${rc.replace("'", "''")}'"] } else { plain }
+    }
     plain
 }
+
+/// Adds what a pane's own history gained to the real one. `from` names the real file, how much of
+/// the copy came from it, and the copy.
+fn merge_history(from: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let f: Vec<str> = (std.sys.Fs.read_text(from) catch { _ => return }).lines()
+    if f.len() == 3 && whole_number(f[1]) is .Some(n) {
+        let all: Vec<u8> = std.sys.Fs.read(f[2]) catch { std.sys.IoError { .. } => [] }
+        if all.len() > n && !ttb59.sys.append(f[0], all.view_of()[n..all.len()]) { return }
+        std.sys.Fs.remove(f[2]) catch { std.sys.IoError { .. } => {} }
+    }
+    std.sys.Fs.remove(from) catch { std.sys.IoError { .. } => {} }
+}
+
+fn histories(d: Daemon) -> str { "${std.path.parent(d.path) ?? "/tmp"}/shell/history" }
+
+/// What a server that didn't end well left behind.
+fn merge_histories(d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
+    let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list(histories(d)) catch { std.sys.IoError { .. } => return }
+    for e in inside { if e.name.ends_with(".from") { merge_history("${histories(d)}/${e.name}") } }
+}
+
+fn whole_number(s: str) -> Option<u64> { .Some(std.num.parse_u64(s) catch { _ => return .None }) }

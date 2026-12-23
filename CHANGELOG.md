@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Shift-Enter or Alt-Enter breaks the line at the prompt, and Enter runs all of it.
+- `per_pane_history` gives each pane a history of its own, which goes back to the real one when the pane closes.
+- Nushell and PowerShell report their folder, prompt and exit codes.
+- Fixed: `wait --until free` could return before a new shell was ready.
 - The interface in Chinese, Japanese and Russian (`gui_language`). Search finds the names in both languages.
 - Themes can have a gradient or a picture as background, a selection color and an opacity. `.itermcolors` files work as
   themes, and Edit Theme Colors changes one color by color.

@@ -12,7 +12,10 @@ pub struct Typed {
 }
 
 /// The line being typed, when the shell said where its prompt ends.
-pub fn typed_in(t: ttb59.vt.Term) -> Option<Typed> {
+pub fn typed_in(t: ttb59.vt.Term) -> Option<Typed> { typed(t, false) }
+
+/// With `many`, the line may go on over lines of its own.
+fn typed(t: ttb59.vt.Term, many: bool) -> Option<Typed> {
     if t.modes().alternate { return .None }
     let .Some(p) = t.input_at() else { return .None }
     let here: u64 = t.old() + t.cur().row
@@ -23,12 +26,39 @@ pub fn typed_in(t: ttb59.vt.Term) -> Option<Typed> {
         let a: u64 = if line == p.0 { p.1 } else { 0 }
         let b: u64 = if line == here { t.cur().col + (if t.cur().pending { 1 } else { 0 }) } else { row.cells.len() }
         // A second prompt line is not text that was typed.
-        if line != here && !row.wrapped { return .None }
-        if a < b { s.push(ttb59.vt.Row { cells: row.cells.slice(a, b), wrapped: true }.text()) }
+        let breaks: bool = line != here && !row.wrapped
+        if breaks && !many { return .None }
+        if a < b { s.push(ttb59.vt.Row { cells: row.cells.slice(a, b), wrapped: !breaks }.text()) }
+        if breaks { s = "${line_end(s)}\n" }
     }
     let end: bool = !t.line(t.cur().row).wrapped
     for c in t.cur().col + (if t.cur().pending { 1 } else { 0 })..t.cols { if t.line(t.cur().row).cells[c].ch > 32 { end = false } }
+    if many && t.cur().row + 1 < t.rows { for c in t.line(t.cur().row + 1).cells { if c.ch > 32 { end = false } } }
     .Some(Typed { text: s, line: p.0, col: p.1, end })
+}
+
+fn line_end(s: str) -> str {
+    let n: u64 = s.len()
+    while n > 0 && (s.byte(n - 1) == ' ' || s.byte(n - 1) == '\n') { n -= 1 }
+    s[0..n].clone()
+}
+
+/// The line being typed in a pane.
+fn Ui.typing(u: Ui, pane: u64, t: ttb59.vt.Term) -> Option<Typed> { typed(t, u.many == pane) }
+
+/// Whether the pane in front waits for a line at a prompt.
+pub fn Ui.at_line(u: Ui) -> bool {
+    if !u.conf.prompt_editor || u.covered() { return false }
+    for v in u.views { if v.id == u.active { return u.typing(v.id, v.term).is_some() } }
+    false
+}
+
+/// Breaks the line without sending it, each shell in its own way.
+fn Ui.insert_newline(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+    let shell: str = ttb59.server.leaf(ttb59.server.text(st, "shell"))
+    u.many = u.active
+    send_keys(u, mut l, std.bytes.of_str(if shell == "bash" || shell == "zsh" { "\x16\n" } else { "\x1b\r" }))?
 }
 
 /// What the newest command that starts like this goes on with.
@@ -48,15 +78,15 @@ pub fn shell_colors(text: str) -> Vec<u32> {
     let n: u64 = 0
     for ch in "$text ".chars() {
         let c: u32 = ch
-        let ends: bool = quote == 0 && (c == ' ' || c == '|' || c == '&' || c == ';' || c == '>' || c == '<')
+        let ends: bool = quote == 0 && (c == ' ' || c == '|' || c == '&' || c == ';' || c == '>' || c == '<' || c == '\n')
         if ends {
             let color: u32 = if word == "" || word.starts_with("'") || word.starts_with("\"") { 0 } else if word.starts_with("#") { ttb59.vt.PALETTE + 8 } else if first && word.contains("=") { ttb59.vt.PALETTE + 6 } else if first { ttb59.vt.PALETTE + 2 } else if word.starts_with("-") { ttb59.vt.PALETTE + 6 } else if word.contains("/") { ttb59.vt.PALETTE + 4 } else { 0 }
             for i in from..n { if out[i] == 0 { out[i] = color } }
             if word != "" && !word.contains("=") { first = false }
-            if c == '|' || c == '&' || c == ';' { first = true }
+            if c == '|' || c == '&' || c == ';' || c == '\n' { first = true }
             word = ""
             from = n + 1
-            out.push(if c == ' ' { 0 } else { ttb59.vt.PALETTE + 5 })
+            out.push(if c == ' ' || c == '\n' { 0 } else { ttb59.vt.PALETTE + 5 })
         } else {
             if quote == 0 && (c == '"' || c == '\'') {
                 quote = c
@@ -74,15 +104,26 @@ pub fn shell_colors(text: str) -> Vec<u32> {
 }
 
 /// Colors the line and draws the suggestion after it.
-fn Ui.draw_typed(u: Ui, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>, x: ttb59.server.Rect) {
+fn Ui.draw_typed(u: Ui, pane: u64, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>, x: ttb59.server.Rect) {
     if !u.conf.prompt_editor { return }
-    let .Some(l) = typed_in(t) else { return }
+    let .Some(l) = u.typing(pane, t) else { return }
     if l.line < t.old() { return }
     let colors: Vec<u32> = shell_colors(l.text)
     let r: u64 = l.line - t.old()
     let c: u64 = l.col
     let i: u64 = 0
+    let said: Vec<u32> = []
+    for ch in l.text.chars() {
+        let one: u32 = ch
+        said.push(one)
+    }
     while i < colors.len() && r < x.rows {
+        if i < said.len() && said[i] == '\n' {
+            c = 0
+            r += 1
+            i += 1
+            continue
+        }
         if c >= x.cols {
             c = 0
             r += 1
@@ -114,8 +155,13 @@ fn Ui.read_past(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fa
 fn Ui.prompt_key(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.conf.prompt_editor { return false }
     let found: Option<Typed> = .None
-    for v in u.views { if v.id == u.active { found = typed_in(v.term) } }
+    for v in u.views { if v.id == u.active { found = u.typing(v.id, v.term) } }
     let .Some(t) = found else { return false }
+    if std.text.from_utf8_lossy(b) == "\x1b\r" {
+        u.insert_newline(mut l)?
+        return true
+    }
+    for x in b { if x == 13 || x == 3 { u.many = 0 } }
     let enter: bool = false
     for x in b { if x == 13 { enter = true } }
     if enter && t.text.trim() != "" {

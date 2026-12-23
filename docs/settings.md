@@ -49,6 +49,7 @@ at once.
 | `mouse_scroll_multiplier` | `1` | |
 | `smooth_scroll` | `true` | in the window: a turn of the wheel goes over a few moments |
 | `prompt_editor` | `true` | suggestions and colors at the prompt |
+| `per_pane_history` | `false` | bash, zsh and fish: each new pane begins with a copy of your history, and what is new in it goes back when the pane closes |
 | `tab_completion`, `history_search` | `true` | the menus on Tab and Ctrl-R |
 | `link_url` | `true` | Ctrl-click opens links |
 | `link_file_open` | `"internal"` | what Ctrl-click opens a file with: `internal`, `system` or `command` |
