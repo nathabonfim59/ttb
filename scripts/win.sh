@@ -25,6 +25,9 @@ check "a shell's prompt" "$(shows "$p" 'work>')" 'work>'
 r send "%$p" 'echo "id=$env:TTB59_PANE" ("a"*3 + "b")' --enter
 check "typed lines run" "$(shows "$p" aaab)" "id=$p"
 check "the prompt's folder" "$(r send "%$p" 'cd C:\Windows' --enter; sleep 2; r pane ls --json)" '"cwd":"C:/Windows"'
+use=$(r procs "%$p" --json); mem=$(grep -o '"rss_kb":[0-9]*' <<<"$use" | head -1 | cut -d: -f2); ms=$(grep -o '"cpu_ms":[0-9]*' <<<"$use" | head -1 | cut -d: -f2)
+# A PowerShell takes tens of megabytes and has worked a moment.
+check "what its programs take" "$([ "${mem:-0}" -gt 10000 ] && [ "$mem" -lt 4000000 ] && [ "${ms:-0}" -gt 20 ] && [ "$ms" -lt 600000 ] && echo sane || echo "$use")" sane
 q=$(r split "%$p" --h); check "split" "$q" %
 check "split shows in the tree" "$(r ls --json)" '"Split"'
 check "run streams output" "$(r run -- cmd /c 'echo hi& exit 7')" hi

@@ -38,7 +38,7 @@ xdotool key --delay 20 a b c BackSpace BackSpace BackSpace; xdotool type 'echo h
 tap() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.15; xdotool click "$3"; sleep 0.5; }
 tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 105 1; tap 120 83 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
 check "a group is made with the pointer alone" "$("$t" tab ls --json)" '"name":"Pointed"'
-tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 479 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
+tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 501 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
 check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
@@ -72,7 +72,7 @@ convert -size 40x30 xc:red "$dir/red.png"; xclip -selection clipboard -t image/p
 xdotool key ctrl+shift+v; sleep 0.6; xdotool key ctrl+shift+i; sleep 0.3; xdotool type 'see '; xdotool key ctrl+shift+v; sleep 0.5; xdotool key Return; sleep 0.6; xdotool key ctrl+d; sleep 0.3
 read -r first _ second < "$dir/said2"; check "a picture is pasted as a file" "$(identify "$first" 2>&1)" "PNG 40x30"; check "also into a message" "$([ "$first" != "$second" ] && identify "$second" 2>&1)" "PNG 40x30"; rm -rf "$(dirname "${first:-/none/x}")" "$(dirname "${second:-/none/x}")" 2>/dev/null
 "$t" send $p 'clear; ssh me@box.test' --enter; sleep 0.6; xdotool key ctrl+shift+v; sleep 1.2; xdotool key Return; sleep 0.4; f=$(tr -d ' \n' < "$dir/over")
-check "over ssh it is copied there" "$f $(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "/tmp/ttb59-tmp."; check "for its user alone" "$(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "sRGB"; check "in a folder of its own" "$(stat -c %a "$(dirname "$f")")" 700; case "$f" in /tmp/ttb59-*) rm -rf "$(dirname "$f")" ;; esac
+check "over ssh it is copied there" "$f $(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "/tmp/ttb59-"; check "for its user alone" "$(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "sRGB"; check "in a folder of its own" "$(stat -c %a "$(dirname "$f")")" 700; case "$f" in /tmp/ttb59-*) rm -rf "$(dirname "$f")" ;; esac
 check "a message of two lines, kept while the box was away" "$(tr '\n' '|' < "$dir/said")" "one|two three|"; says SessionEnd
 # The sidebar's edge stays under the pointer, also where that is over a terminal; programs hear of the new size once.
 xdotool windowsize --sync "$id" 1000 600; sleep 0.8; mkdir -p "$dir/bin"; "$t" send $p "clear; trap 'echo sized' WINCH" --enter; sleep 0.4
@@ -89,6 +89,10 @@ echo '{"tab_bar_position": "top"}' > "$dir/conf/config.json"; sleep 2.2; check "
 echo '{"program_clipboard": true}' > "$dir/conf/config.json"; sleep 2.4
 "$t" send $p "clear; awk 'BEGIN { for (i = 0; i < 300000; i++) printf \"k\" }' | base64 -w0 | (printf '\\033]52;c;'; cat; printf '\\007')" --enter; sleep 1.2
 check "copying in many pieces" "$(timeout 5 xclip -o -selection clipboard | wc -c)" 300000
+palette() { xdotool key ctrl+shift+p; sleep 0.4; xdotool type --delay 15 "$1"; sleep 0.5; xdotool key Return; sleep 0.6; }
+mkdir "$dir/w"; git init -q "$dir/w"; cp "$pics/menu.png" "$dir/w/pic.png"; "$t" send $p "cd $dir/w; clear" --enter; sleep 0.6; palette 'go to file'; xdotool type --delay 15 'pic.png'; sleep 0.8; xdotool key Return; sleep 1.2
+palette 'copy the picture'; check "a picture that is shown is copied" "$(timeout 5 xclip -o -selection clipboard -t image/png | file -)" "PNG image data"
+mkdir "$dir/one" "$dir/two"; "$t" "$dir/one" "$dir/two" >/dev/null; check "several places at once" "$("$t" tab ls --json | grep -o '"label":"\(one\|two\)"' | sort -u | tr '\n' ' ')" '"label":"one" "label":"two"'
 xdotool windowclose "$id" 2>/dev/null || true; sleep 0.1; "$t" window >"$dir/win.log" 2>&1 & win=$!; sleep 1.5
 id=$(xdotool search --class ttb59 | tail -1); wmctl() { xprop -id "$id" WM_PROTOCOLS; }
 check "it can be asked to close" "$(wmctl)" WM_DELETE_WINDOW

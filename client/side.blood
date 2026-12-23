@@ -132,6 +132,23 @@ fn rows_folded(view_of: std.json.Value, agents: bool, auto: bool, folded: Vec<st
     out
 }
 
+/// The branch and its changes that all tabs of a group are on, for its head; "" when they differ or
+/// there is only one. `i` is the head or any row below it.
+fn shared_branch(all: Vec<SideRow>, i: u64) -> str {
+    let head: u64 = i
+    while head > 0 && all[head].tab != 0 { head -= 1 }
+    let (said, cwd, n) = ("", "", 0u64)
+    for k in head + 1..all.len() {
+        let x: view SideRow = all[k]
+        if x.tab == 0 { break }
+        let it: str = "${x.branch}${if x.counts == "" { "" } else { " ${x.counts}" }}"
+        if x.branch == "" || (n > 0 && it != said) { return "" }
+        said = it
+        n += 1
+    }
+    if n < 2 { "" } else { said }
+}
+
 /// The row of the sidebar at a line of the screen; the last line is the switch between its lists.
 fn Ui.side_row(u: Ui, row: u64) -> Option<SideRow> {
     if u.conf.agent_switch && row + 2 >= u.rows { return .None }
@@ -160,12 +177,18 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     let inside: Vec<u64> = []
     if u.badges == 1 { for g in u.tab_groups() { if g.1.contains(u.current()) { inside = g.1.clone() } } }
     if u.badges == 2 { for i in 0..std.num.min(u.side_top, u.side.len()) { if u.side[i].tab == 0 && !u.side[i].add { nth += 1 } } }
+    // With all tabs counted, agents while those are listed.
+    let counted: Vec<u64> = if u.badges == 3 && u.agents_seen().is_empty() { u.tabs_seen() } else { [] }
+    if u.badges == 3 && counted.is_empty() { for i in 0..std.num.min(u.side_top, u.side.len()) { if u.side[i].pane != 0 { nth += 1 } } }
     for i in 0..height {
         let .Some(x) = u.side_row(i) else { break }
         if x.tab == 0 {
             if x.add { put(mut rows, i, 3, w - 5, u.say(x.label), 0, ttb59.vt.DIM) } else {
                 let mark: str = "${if x.group != 0 { "◆ " } else { "" }}${if x.folded { "▸ " } else { "" }}"
                 put(mut rows, i, 1, w - 5, "$mark${x.label}", 0, if x.group != 0 { ttb59.vt.BOLD } else { ttb59.vt.DIM | ttb59.vt.BOLD })
+                let on: str = if x.folded { "" } else { shared_branch(u.side, i + u.side_top) }
+                let used: u64 = breadth("$mark${x.label}")
+                if on != "" && used + 8 < w { put(mut rows, i, 2 + used, w - 6 - used, on, 0, ttb59.vt.DIM) }
                 nth += 1
                 if u.badges == 2 && nth < 10 { put(mut rows, i, w - 3, 1, "$nth", ACCENT, ttb59.vt.INVERSE) } else { put(mut rows, i, w - 3, 1, "+", 0, ttb59.vt.DIM) }
             }
@@ -177,25 +200,46 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
         for c in 0..w - 1 { rows[i].cells[c].attr = attr }
         let color: u32 = status_color(x.status)
         let news: bool = u.unread.contains(x.tab)
-        if x.status != "" { put(mut rows, i, 1, 1, "●", color, attr) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) }
+        if x.status != "" { put(mut rows, i, 1, 1, "●", color, if u.paler && x.status == "working" { attr | ttb59.vt.DIM } else { attr }) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) }
         // Which agent is in there, by its letter and color.
         let mark: bool = x.agent != "" && x.pane == 0 && w > 12
         if mark { put(mut rows, i, 3, 1, agent_letter(x.agent), agent_color(x.agent), ttb59.vt.INVERSE | ttb59.vt.BOLD) }
         let from: u64 = if mark { 5 } else { 3 }
-        let used: u64 = (from - 3) + put(mut rows, i, from, w - 2 - from, x.label, 0, if news { attr | ttb59.vt.BOLD } else if x.asleep { attr | ttb59.vt.DIM } else { attr })
+        let used: u64 = (from - 3) + put(mut rows, i, from, w - 2 - from, elided(x.label, w - 2 - from), 0, if news { attr | ttb59.vt.BOLD } else if x.asleep { attr | ttb59.vt.DIM } else { attr })
         if x.asleep && x.status == "" && !news { put(mut rows, i, 1, 1, "z", 0, attr | ttb59.vt.DIM) }
+        if u.badges == 3 && x.pane != 0 {
+            nth += 1
+            if nth < 10 { put(mut rows, i, 1, 1, "$nth", ACCENT, ttb59.vt.INVERSE) }
+        }
+        for k in 0..std.num.min(counted.len(), 9) { if counted[k] == x.tab { put(mut rows, i, 1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } }
         for k in 0..std.num.min(inside.len(), 9) { if inside[k] == x.tab { put(mut rows, i, 1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } }
-        if x.branch != "" && used + 8 < w { put(mut rows, i, 4 + used, w - 6 - used, "${x.branch}${if x.counts == "" { "" } else { " ${x.counts}" }}", 0, if on { attr } else { ttb59.vt.DIM }) }
+        if x.branch != "" && used + 8 < w && shared_branch(u.side, i + u.side_top) == "" { put(mut rows, i, 4 + used, w - 6 - used, "${x.branch}${if x.counts == "" { "" } else { " ${x.counts}" }}", 0, if on { attr } else { ttb59.vt.DIM }) }
+        if x.pane == 0 && u.hides(x.tab) { put(mut rows, i, w - 3, 1, "▣", ACCENT, attr) }
     }
+}
+
+/// Whether an agent in one of the tabs here works.
+fn Ui.works(u: Ui) -> bool { u.names.keys_view().len() != 0 && u.side.any({ x => x.status == "working" }) }
+
+/// Whether a tab hides panes behind a zoomed one.
+fn Ui.hides(u: Ui, tab: u64) -> bool {
+    if !(if tab == u.current() { u.zoom } else { u.zoomed.contains(tab) }) { return false }
+    let .Some(root) = u.root_of(tab) else { return false }
+    let ids: Vec<u64> = []
+    root.panes(mut ids)
+    ids.len() > 1
 }
 
 /// Brings the sidebar up to date when something happened, at most twice a second.
 pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.room != u.doc_room() || u.laid != u.pane_area() { arrange(mut u, mut l)? }
     u.flash = std.sys.Clock.now() < u.flash_until
+    u.paler = u.works() && std.sys.Clock.now() / (600 * MS) % 2 == 1
     u.fade_bar(std.sys.Clock.now())
     u.animate()
     u.settle_copies(mut l)?
+    u.mark_resting(mut l)
+    u.tell_row()
     // The prefix alone is for the program after a moment.
     if u.windowed && u.prefix && std.sys.Clock.now() > u.prefix_at + 1000 * MS {
         u.prefix = false
@@ -221,11 +265,20 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
         // An older server on another machine doesn't know this.
         let _ = l.call("theme.show", "{\"colors\":${std.json.encode(all)}}") catch { Fail { .. } => .Null }
     }
+    if u.lent && !u.covered() {
+        u.lent = false
+        u.panel.other = ""
+        if u.panel.open { u.fill_panel(mut l)? }
+    }
+    u.bring_files(mut l)?
+    u.keep_files(mut l)
     u.settle_recording()
     u.watch_doc(mut l)?
     u.settle_others()
+    u.settle_opencode()
     u.settle_trial()
     u.watch_tongues(mut l)?
+    u.turn_pages(mut l)
     u.going_on(mut l)?
     u.watch_updates(mut l)?
     u.watch_github(mut l)

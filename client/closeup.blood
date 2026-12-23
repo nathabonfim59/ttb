@@ -1,0 +1,162 @@
+/// A diagram of a rendered file by itself: it fills the document, is moved over and zoomed into. What
+/// it is made of keeps being drawn as sharp as the screen is.
+namespace ttb59.client
+
+const LEAST_CLOSE: u64 = 20
+const MOST_CLOSE: u64 = 400
+
+/// A diagram on a page: its first row there, how many it has, and what it is made from.
+struct Charted { row: u64, rows: u64, source: str }
+
+/// What was there before a diagram was looked at by itself.
+struct Closeup {
+    /// All of the diagram, and which cell of it is at the top left.
+    rows: Vec<ttb59.vt.Row>
+    left: f64 = 0.0
+    top: f64 = 0.0
+    /// The size of its cells in percent, 0 before it was fitted.
+    zoom: u64 = 0
+    page: Vec<ttb59.vt.Row>
+    pics: Vec<Shown>
+    lines: Vec<str>
+    kind: str
+    row: u64
+    page_top: u64
+    fill: Option<bool>
+    /// The room it was laid out for.
+    room: (u64, u64)
+}
+
+pub fn Ui.close_up(u: Ui) -> bool { u.doc.open && !u.doc.close.is_empty() }
+
+/// The size of the document's text in percent.
+pub fn Ui.text_zoom(u: Ui) -> u64 { if u.close_up() && u.doc.close[0].zoom != 0 { u.doc.close[0].zoom } else { u.conf.doc_zoom } }
+
+/// The diagram at a row of the page, or the first one that shows, or any.
+fn Doc.chart_near(d: Doc, row: u64) -> Option<str> {
+    for c in d.charts { if row >= c.row && row < c.row + c.rows { return .Some(c.source.clone()) } }
+    for c in d.charts { if c.row + c.rows > d.top { return .Some(c.source.clone()) } }
+    if d.charts.is_empty() { .None } else { .Some(d.charts[0].source.clone()) }
+}
+
+/// Shows a diagram by itself, fitted.
+fn Ui.look_closer(mut u: Ui, source: str) {
+    if u.close_up() { return }
+    u.pic_gen = (u.pic_gen + 1) % 0x7fffff
+    let gen: u32 = u.pic_gen << 8
+    // As wide as it likes to be.
+    let .Some(got) = diagram(source, 400, gen, u.theme) else { return }
+    if got.0.is_empty() { return }
+    let was: Doc = u.doc.clone()
+    u.doc.close = [Closeup { rows: got.0.clone(), page: was.page, pics: was.pics, lines: was.lines, kind: was.kind, row: was.row, page_top: was.top, fill: u.fill, room: (0, 0) }]
+    u.doc.pics = [got.1.clone()]
+    u.doc.gen = gen
+    u.doc.kind = "picture"
+    u.fill = .Some(true)
+    u.fit_close()
+}
+
+/// Goes back to the page, at the place it was at.
+fn Ui.look_away(mut u: Ui) {
+    if !u.close_up() { return }
+    let c: Closeup = u.doc.close[0].clone()
+    u.doc.close.clear()
+    u.doc.page = c.page
+    u.doc.pics = c.pics
+    u.doc.lines = c.lines
+    u.doc.kind = c.kind
+    u.doc.top = c.page_top
+    u.doc.row = std.num.min(c.row, u.doc.lines.len().saturating_sub(1))
+    u.fill = c.fill
+    u.pic_gen = (u.pic_gen + 1) % 0x7fffff
+    // The pieces on the page say which pictures they are of.
+    let gen: u32 = 0
+    for r in u.doc.page { for x in r.cells { if x.ch == PIECE && gen == 0 { gen = (x.fg & 0xffffff) >> 8 << 8 } } }
+    if gen != 0 { u.doc.gen = gen }
+}
+
+/// Room for it at 100 percent, in cells.
+fn Ui.close_room(u: Ui) -> (u64, u64) { (std.num.max(u.doc_place().1.saturating_sub(3), 1), std.num.max(u.rows.saturating_sub(2), 1)) }
+
+/// As large as fits, though never larger than twice its size.
+fn Ui.fit_close(mut u: Ui) {
+    if !u.close_up() { return }
+    let (w, h) = u.close_room()
+    let (cols, rows) = (std.num.max(u.doc.close[0].rows[0].cells.len(), 1), std.num.max(u.doc.close[0].rows.len(), 1))
+    u.doc.close[0].zoom = if u.sizes.is_none() || !u.conf.painted { 100 } else { std.num.clamp(std.num.min(w * 100 / cols, h * 100 / rows), LEAST_CLOSE, 200) }
+    u.doc.close[0].left = 0.0
+    u.doc.close[0].top = 0.0
+    u.lay_close()
+}
+
+/// Another size, with the place under the pointer staying there; without one the middle does.
+pub fn Ui.zoom_close(mut u: Ui, closer: bool, at: Option<(u64, u64)>) {
+    if !u.close_up() || u.sizes.is_none() || !u.conf.painted { return }
+    let was: u64 = u.doc.close[0].zoom
+    let to: u64 = std.num.clamp(if closer { was * 5 / 4 + 1 } else { was * 4 / 5 }, LEAST_CLOSE, MOST_CLOSE)
+    let (w, h) = u.doc_room_cells()
+    // How far from the top left corner that place is, in cells as they are now.
+    let (x, y): (f64, f64) = if at is .Some(p) { (p.1.to_f64(), p.0.to_f64()) } else { (w.to_f64() / 2.0, h.to_f64() / 2.0) }
+    let k: f64 = 1.0 - was.to_f64() / to.to_f64()
+    u.doc.close[0].left += x * k
+    u.doc.close[0].top += y * k
+    u.doc.close[0].zoom = to
+    u.lay_close()
+}
+
+/// The columns and rows of the document's own cells.
+fn Ui.doc_room_cells(u: Ui) -> (u64, u64) { (u.doc_box().1.saturating_sub(2), u.doc_tall()) }
+
+pub fn Ui.pan_close(mut u: Ui, right: f64, down: f64) {
+    if !u.close_up() { return }
+    u.doc.close[0].left += right
+    u.doc.close[0].top += down
+    u.lay_close()
+}
+
+/// Puts the part of it that shows on the page.
+fn Ui.lay_close(mut u: Ui) {
+    if !u.close_up() { return }
+    let (w, h) = u.doc_room_cells()
+    let (cols, rows) = (u.doc.close[0].rows[0].cells.len(), u.doc.close[0].rows.len())
+    u.doc.close[0].room = (w, h)
+    let left: u64 = std.f64.clamp(u.doc.close[0].left, 0.0, cols.saturating_sub(w).to_f64()).round().to_u64()
+    let top: u64 = std.f64.clamp(u.doc.close[0].top, 0.0, rows.saturating_sub(h).to_f64()).round().to_u64()
+    if u.doc.close[0].left < 0.0 || left == cols.saturating_sub(w) { u.doc.close[0].left = left.to_f64() }
+    if u.doc.close[0].top < 0.0 || top == rows.saturating_sub(h) { u.doc.close[0].top = top.to_f64() }
+    // In the middle when there is room around it.
+    let (px, py) = (w.saturating_sub(cols) / 2, h.saturating_sub(rows) / 2)
+    let page: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(std.num.max(h, 1), std.num.max(w, 1))
+    for r in 0..std.num.min(h, rows - top) { for c in 0..std.num.min(w, cols - left) { page[py + r].cells[px + c] = u.doc.close[0].rows[top + r].cells[left + c] } }
+    u.doc.page = page
+    u.doc.lines.clear()
+    for _ in 0..u.doc.page.len() { u.doc.lines.push("") }
+    u.doc.row = 0
+    u.doc.top = 0
+    u.doc.left = 0
+}
+
+/// A key while a diagram is looked at.
+fn Ui.close_key(mut u: Ui, k: Key) {
+    match k {
+        .Left => u.pan_close(-6.0, 0.0),
+        .Right => u.pan_close(6.0, 0.0),
+        .Up => u.pan_close(0.0, -3.0),
+        .Down => u.pan_close(0.0, 3.0),
+        .Text(s) => match s {
+            "+" | "=" => u.zoom_close(true, .None),
+            "-" => u.zoom_close(false, .None),
+            "0" => u.fit_close(),
+            "q" => u.look_away(),
+            _ => {},
+        },
+        .Escape => u.look_away(),
+        _ => {},
+    }
+}
+
+/// Where the pointer is on it, in the document's own cells from its top left corner.
+pub fn Ui.close_spot(u: Ui, row: u64, col: u64) -> (u64, u64) {
+    let (r, c) = if u.glass.is_some() { u.doc_spot(row, col) } else { (row, col.saturating_sub(u.doc_place().0)) }
+    (r.saturating_sub(1), c.saturating_sub(1))
+}

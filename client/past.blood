@@ -50,14 +50,41 @@ pub fn past_commands(shell: str, text: str) -> Vec<str> {
     out
 }
 
+/// When the commands in a history file ran last, in seconds since 1970, where the shell wrote it down.
+pub fn past_times(shell: str, text: str) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    let at: u64 = 0
+    let last: str = ""
+    for l in text.lines() {
+        if shell == "bash" {
+            if l.starts_with("#") && l.len() == 11 { at = std.num.parse_u64(l[1..11]) catch { _ => 0 } } else {
+                if at != 0 { out.insert(l.clone(), at) }
+                at = 0
+            }
+        } else if shell == "zsh" && l.starts_with(": ") {
+            let f: Vec<str> = l.split(":")
+            let k: u64 = l.find(";") catch { NotFound { .. } => continue }
+            if f.len() > 2 { out.insert(l[k + 1..l.len()].clone(), std.num.parse_u64(f[1].trim()) catch { _ => continue }) }
+        } else if shell == "fish" {
+            if l.starts_with("- cmd: ") { last = l[7..l.len()].clone().replace("\\n", "\n") } else if l.starts_with("  when: ") && last != "" { out.insert(last.clone(), std.num.parse_u64(l[8..l.len()]) catch { _ => continue }) }
+        }
+    }
+    out
+}
+
+test "when commands ran, from the shell's own file" {
+    assert past_times("bash", "#1700000000\nls -l\npwd").lookup("ls -l") == Option.Some(1700000000) && past_times("bash", "ls").len() == 0
+    assert past_times("zsh", ": 1700000001:0;git log; ls").lookup("git log; ls") == Option.Some(1700000001) && past_times("fish", "- cmd: a b\n  when: 17\n").lookup("a b") == Option.Some(17)
+}
+
 /// How long ago, in the largest unit that fits.
 pub fn ago(secs: u64) -> str {
     if secs < 60 { "now" } else if secs < 3600 { "${secs / 60} min" } else if secs < 86400 { "${secs / 3600} h" } else if secs < 86400 * 60 { "${secs / 86400} d" } else { "${secs / (86400 * 30)} mo" }
 }
 
-/// The shell in the pane waits at a prompt, and what its history file holds.
-fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => return (false, []) }
+/// The shell in the pane waits at a prompt, what its history file holds, when that ran, and which file.
+fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>, Map<str, u64>, str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => return (false, [], Map.new(), "") }
     let shell: str = ttb59.server.leaf(ttb59.server.text(st, "shell"))
     let path: str = match shell {
         "bash" => "~/.bash_history",
@@ -66,19 +93,20 @@ fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>) needs { ttb59.sys.Sys, std
         "nu" => "~/.config/nushell/history.txt",
         "pwsh" | "powershell" if std.os.windows() => "${ttb59.sys.slashes(std.sys.Env.var("APPDATA") ?? "")}/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
         "pwsh" => "~/.local/share/powershell/PSReadLine/ConsoleHost_history.txt",
-        _ => return (false, []),
+        _ => return (false, [], Map.new(), ""),
     }
     if ttb59.server.text(st, "history") != "" { path = ttb59.server.text(st, "history") }
     let ready: bool = ttb59.server.flag(st, "at_prompt") && ttb59.server.flag(st, "free")
-    let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return (ready, []) }
+    let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return (ready, [], Map.new(), path) }
     let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
-    (ready, past_commands(if shell == "powershell" { "pwsh" } else { shell }, std.text.from_utf8_lossy(raw)))
+    let said: str = std.text.from_utf8_lossy(raw)
+    (ready, past_commands(if shell == "powershell" { "pwsh" } else { shell }, said), past_times(shell, said), path)
 }
 
 /// Opens the search when the pane waits at a prompt; false hands the key to the program.
 fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.conf.history_search { return false }
-    let (ready, lines) = u.past_of(mut l)?
+    let (ready, lines, times, file) = u.past_of(mut l)?
     if !ready { return false }
     let all: Vec<Hit> = []
     let cwd: str = ""
@@ -98,10 +126,13 @@ fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host }
             // What runs often counts, and more what runs here.
             h.often += std.num.min(ttb59.server.num(x, "count") ?? 1, 20).to_f64() / 20.0
             if ttb59.server.flag(x, "here") { h.often += 1.0 }
-        }
+        } else if times.lookup(c) is .Some(at) && now >= at { h.detail = ago(now - at) }
         all.push(h)
     }
-    if all.is_empty() { return false }
+    if all.is_empty() {
+        u.note = if (std.sys.Fs.exists(file) ?? true) || u.host != "" { "nothing is in this shell's history yet ($file)" } else { "this shell keeps no history that I can read ($file)" }
+        return false
+    }
     u.finder = Finder { open: true, mode: "past", title: "History: Enter takes it, Alt-Enter runs it", all }
     u.filter_hits()
     true

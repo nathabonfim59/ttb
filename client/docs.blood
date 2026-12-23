@@ -100,12 +100,10 @@ fn Ui.draw_files(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) -> u64 
     c
 }
 
-/// How the file in front is written, where that isn't the usual way.
+/// How the file in front is written: its indents, its encoding and its line ends.
 fn Doc.manner_text(d: Doc) -> str {
-    let s: str = ""
-    if d.manner.code != "utf-8" { s.push("  ${d.manner.code}") }
-    if d.crlf { s.push("  CRLF") }
-    s
+    let one: str = d.one_indent()
+    "${if one == "\t" { "Tabs" } else { "Spaces: ${one.len()}" }}  ${d.manner.code}  ${if d.crlf { "CRLF" } else { "LF" }}"
 }
 
 /// Shows the other cursors.
@@ -349,7 +347,9 @@ fn Ui.doc_menu(mut u: Ui) {
     if u.doc.path != "" {
         all.push(("Give to Agent", "DocumentToAgent", ""))
         if u.doc.far.is_empty() { all.push(("Show in Files", "DocumentInTree", "")) }
+        if u.doc.kind == "picture" { all.push(("Copy the Picture", "DocumentCopyPicture", "")) }
         all.push(("Copy Path", "CopyThis", u.doc.path.clone()))
+        all.push(("Save to Downloads", "DocumentKeep", ""))
         if edit { for x in [("Save As…", "DocumentSaveAs"), ("Encoding…", "DocumentEncoding"), ("Line Ends: LF or CRLF", "DocumentEnding")] { all.push((x.0.clone(), x.1.clone(), "")) } }
         all.push(("Document: Bytes or Text", "ToggleDocumentBytes", ""))
     }
@@ -405,6 +405,14 @@ pub fn Ui.doc_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys
         u.note = "no file is open"
         return
     }
+    if name == "DocumentCopyPicture" {
+        u.copy_picture()
+        return
+    }
+    if name == "DocumentKeep" {
+        u.keep_file(l)
+        return
+    }
     if name == "DocumentToAgent" {
         let place: str = ""
         if u.doc.kind == "file" && u.doc.ends().is_some() {
@@ -431,7 +439,18 @@ pub fn Ui.doc_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys
     }
     if name == "DocumentInTree" {
         let path: str = u.doc.path.clone()
+        u.find_repo(mut l)?
         let root: str = u.root()
+        if !path.starts_with("${if root == "/" { "" } else { root }}/") {
+            // From another project: the tree shows that one for now.
+            let dir: str = std.path.parent(path) ?? "/"
+            let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], dir)
+            root = if top.code == 0 { top.out.trim() } else { dir }
+            u.panel.other = root.clone()
+            u.panel.other_for = u.active
+            u.panel.repo = root.clone()
+            u.lent = true
+        }
         let up: str = std.path.parent(path) ?? "/"
         while up.starts_with(root) && up != root {
             if !u.panel.unfolded.contains(up) { u.panel.unfolded.push(up.clone()) }
@@ -489,6 +508,8 @@ pub fn Ui.doc_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys
                 all.push(("$s${x.2}", "DocumentToLine", "${x.0 + 1}"))
             }
             if all.is_empty() { u.note = "no names were found in this file" } else {
+                u.peeked = [u.doc.row, u.doc.col, u.doc.top]
+                u.asked_name = ""
                 u.menu("Go to name", all)
                 // The one the cursor is in is where it begins.
                 for i in 0..u.finder.hits.len() { if (std.num.parse_u64(u.finder.hits[i].arg) ?? 0) <= u.doc.row + 1 { u.finder.at = i } }

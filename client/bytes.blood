@@ -2,7 +2,8 @@
 /// The cursor is on a hex digit or, after Tab, on the text beside them.
 namespace ttb59.client
 
-/// Only this much is shown; a longer file is still saved whole.
+/// Only this much of a file is here at a time. One on another machine is saved whole and shows its
+/// beginning.
 const HEX_SHOWN: u64 = 1048576
 const HEX_AT: u64 = 10
 const TEXT_AT: u64 = 60
@@ -47,31 +48,46 @@ fn text_col(line: str, i: u64) -> u64 {
 
 fn Doc.row_bytes(d: Doc) -> u64 { std.num.min(std.num.min(d.bytes.len(), HEX_SHOWN).saturating_sub(d.row * 16), 16) }
 
+/// The bytes that can be gone to, and the one the cursor is on.
+fn Doc.extent(d: Doc) -> u64 { if d.size > 0 { d.size } else { std.num.min(d.bytes.len(), HEX_SHOWN) } }
+
+fn Doc.here(d: Doc) -> u64 { d.start + d.row * 16 + d.spot().i }
+
 fn Doc.spot(d: Doc) -> Spotted { hex_spot(d.lines[d.row], d.col, d.row_bytes()) }
 
 fn Doc.put_at(mut d: Doc, s: Spotted) { d.col = if s.text { text_col(d.lines[d.row], s.i) } else { hex_col(s.i) + (if s.low { 1 } else { 0 }) } }
 
 /// Puts the cursor on a byte of the file.
 fn Doc.to_byte(mut d: Doc, at: u64, low: bool, text: bool) {
-    let end: u64 = std.num.min(d.bytes.len(), HEX_SHOWN)
+    let end: u64 = d.extent()
     if end == 0 { return }
     let to: u64 = std.num.min(at, end - 1)
+    if to < d.start || to - d.start >= d.bytes.len() {
+        d.goal = .Some(to)
+        return
+    }
+    to -= d.start
     d.row = to / 16
     d.put_at(Spotted { i: to % 16, low, text })
 }
 
-fn Doc.set_byte(mut d: Doc, at: u64, to: u8) {
-    d.bytes[at] = to
-    let from: u64 = at / 16 * 16
-    d.lines[at / 16] = hex_line(d.bytes[from..std.num.min(from + 16, d.bytes.len())], from)
+fn Doc.set_byte(mut d: Doc, at: u64, was: u8, to: u8) {
+    if !d.seen.contains(at) { d.seen.insert(at, was) }
+    d.now.insert(at, to)
+    if at < d.start || at - d.start >= std.num.min(d.bytes.len(), HEX_SHOWN) { return }
+    let i: u64 = at - d.start
+    d.bytes[i] = to
+    let from: u64 = i / 16 * 16
+    d.lines[i / 16] = hex_line(d.bytes[from..std.num.min(from + 16, d.bytes.len())], d.start + from)
 }
 
 fn Doc.change_byte(mut d: Doc, at: u64, to: u8) {
-    let old: u8 = d.bytes[at]
+    if at < d.start || at - d.start >= d.bytes.len() { return }
+    let old: u8 = d.bytes[at - d.start]
     if old == to { return }
     d.changes.push(ByteChange { at, old, new: to })
     d.unchanged.clear()
-    d.set_byte(at, to)
+    d.set_byte(at, old, to)
     d.dirty = true
 }
 
@@ -79,7 +95,7 @@ fn Doc.change_byte(mut d: Doc, at: u64, to: u8) {
 pub fn Doc.step_byte(mut d: Doc, back: bool) {
     let c: ByteChange = (if back { try d.changes.pop() } else { try d.unchanged.pop() }).ok() ?? ByteChange { at: 0, old: 0, new: 0 }
     if c.old == c.new { return }
-    d.set_byte(c.at, if back { c.old } else { c.new })
+    d.set_byte(c.at, if back { c.new } else { c.old }, if back { c.old } else { c.new })
     let text: bool = d.spot().text
     d.to_byte(c.at, false, text)
     if back { d.unchanged.push(c) } else { d.changes.push(c) }
@@ -91,15 +107,15 @@ pub fn Doc.type_bytes(mut d: Doc, s: str) {
     if d.row_bytes() == 0 { return }
     for b in std.bytes.of_str(s) {
         let on: Spotted = d.spot()
-        let at: u64 = d.row * 16 + on.i
+        let at: u64 = d.here()
         if on.text {
             d.change_byte(at, b)
             d.to_byte(at + 1, false, true)
             continue
         }
         let n: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { continue }
-        d.change_byte(at, if on.low { (d.bytes[at] & 0xf0) | n } else { (d.bytes[at] & 0x0f) | (n << 4) })
-        if !on.low { d.to_byte(at, true, false) } else if at + 1 < std.num.min(d.bytes.len(), HEX_SHOWN) { d.to_byte(at + 1, false, false) }
+        d.change_byte(at, if on.low { (d.bytes[at - d.start] & 0xf0) | n } else { (d.bytes[at - d.start] & 0x0f) | (n << 4) })
+        if !on.low { d.to_byte(at, true, false) } else if at + 1 < d.extent() { d.to_byte(at + 1, false, false) }
     }
 }
 
@@ -107,8 +123,8 @@ pub fn Doc.type_bytes(mut d: Doc, s: str) {
 fn Doc.along_bytes(mut d: Doc, right: bool) {
     if d.row_bytes() == 0 { return }
     let on: Spotted = d.spot()
-    let at: u64 = d.row * 16 + on.i
-    if on.text { d.to_byte(if right { at + 1 } else { at.saturating_sub(1) }, false, true) } else if right { if on.low { if at + 1 < std.num.min(d.bytes.len(), HEX_SHOWN) { d.to_byte(at + 1, false, false) } } else { d.to_byte(at, true, false) } } else if on.low { d.to_byte(at, false, false) } else if at > 0 { d.to_byte(at - 1, true, false) }
+    let at: u64 = d.here()
+    if on.text { d.to_byte(if right { at + 1 } else { at.saturating_sub(1) }, false, true) } else if right { if on.low { if at + 1 < d.extent() { d.to_byte(at + 1, false, false) } } else { d.to_byte(at, true, false) } } else if on.low { d.to_byte(at, false, false) } else if at > 0 { d.to_byte(at - 1, true, false) }
 }
 
 fn Doc.other_side(mut d: Doc) {
@@ -117,9 +133,20 @@ fn Doc.other_side(mut d: Doc) {
     d.put_at(Spotted { i: on.i, low: false, text: !on.text })
 }
 
-/// `x1f 8b` looks for bytes, `@1f0` goes to an offset, anything else is text.
+/// The bytes that somebody looks for: `x1f 8b` as digits, anything else as text.
+fn wanted_bytes(want: str) -> Vec<u8> {
+    let digits: str = if want.starts_with("x") { want[1..want.len()].clone().replace(" ", "") } else { "" }
+    if digits.len() >= 2 && digits.len() % 2 == 0 {
+        let all: Vec<u8> = []
+        for i in 0..digits.len() / 2 { all.push((std.num.parse_u64_radix(digits[i * 2..i * 2 + 2], 16) catch { _ => break }).to_u8()) }
+        if all.len() == digits.len() / 2 { return all }
+    }
+    std.bytes.of_str(want)
+}
+
+/// Goes to the next place with these bytes; `@1f0` goes to an offset.
 pub fn Doc.find_bytes(mut d: Doc, want: str) -> bool {
-    let end: u64 = std.num.min(d.bytes.len(), HEX_SHOWN)
+    let end: u64 = d.extent()
     if end == 0 { return false }
     let on: Spotted = d.spot()
     if want.starts_with("@") {
@@ -128,14 +155,14 @@ pub fn Doc.find_bytes(mut d: Doc, want: str) -> bool {
         d.to_byte(to, false, on.text)
         return true
     }
-    let w: Vec<u8> = std.bytes.of_str(want)
-    let digits: str = if want.starts_with("x") { want[1..want.len()].clone().replace(" ", "") } else { "" }
-    if digits.len() >= 2 && digits.len() % 2 == 0 {
-        let all: Vec<u8> = []
-        for i in 0..digits.len() / 2 { all.push((std.num.parse_u64_radix(digits[i * 2..i * 2 + 2], 16) catch { _ => break }).to_u8()) }
-        if all.len() == digits.len() / 2 { w = all }
-    }
+    let w: Vec<u8> = wanted_bytes(want)
     if w.is_empty() || w.len() > end { return false }
+    if d.size > 0 {
+        d.hunt = w
+        d.hunt_at = d.here() + 1
+        d.hunt_left = d.size + d.hunt.len()
+        return true
+    }
     let here: u64 = d.row * 16 + on.i
     for k in 1..end + 1 {
         let at: u64 = (here + k) % end
@@ -146,6 +173,20 @@ pub fn Doc.find_bytes(mut d: Doc, want: str) -> bool {
         }
     }
     false
+}
+
+/// What the bytes from the cursor on are as numbers, low byte first.
+pub fn Doc.worth(d: Doc) -> str {
+    if d.row_bytes() == 0 { return "" }
+    let i: u64 = d.here() - d.start
+    let b: [u8] = d.bytes[i..std.num.min(i + 8, d.bytes.len())]
+    let n: u64 = 0
+    for k in 0..b.len() { n |= b[k].to_u64() << (k * 8) }
+    let s: str = "0x${hex_line([], d.start + i)[0..8]}  8 bit: ${b[0]}"
+    if b.len() >= 2 { s.push("  16: ${n & 0xffff}") }
+    if b.len() >= 4 { s.push("  32: ${n & 0xffffffff}") }
+    if b.len() >= 8 { s.push("  64: $n") }
+    s
 }
 
 /// Shows the same byte in the other half too.
@@ -161,6 +202,91 @@ fn byte_doc(path: str, bytes: Vec<u8>) -> Doc {
     d.bytes = bytes.clone()
     d.to_byte(0, false, false)
     d
+}
+
+/// Opens a file that isn't read whole, as bytes. False when that can't be.
+fn Ui.open_long(mut u: Ui, mut l: Link, path: str, here: bool = false) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let r: std.json.Value = l.call("file.part", "{\"path\":${std.json.encode(path)},\"at\":0,\"len\":$HEX_SHOWN}") catch { Fail { .. } => return false }
+    let size: u64 = ttb59.server.num(r, "size") ?? 0
+    if size <= HEX_SHOWN || size > 0xffff_ffff { return false }
+    let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => return false }
+    if !here && u.doc.path != path { u.put_by_doc() }
+    u.doc = byte_doc(path, bytes)
+    u.doc.size = size
+    u.doc.title = "$path ($size bytes)"
+    u.doc.stamp = stamp_of(mut l, path)
+    u.panel.focus = false
+    true
+}
+
+/// Brings the part of a long file that is needed next, and goes on with a search.
+fn Ui.turn_pages(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    if !u.doc.open || u.doc.kind != "hex" || u.doc.size == 0 { return }
+    let path: str = std.json.encode(u.doc.path)
+    if !u.doc.hunt.is_empty() {
+        let at: u64 = if u.doc.hunt_at >= u.doc.size { 0 } else { u.doc.hunt_at }
+        let r: std.json.Value = l.call("file.find", "{\"path\":$path,\"at\":$at,\"want\":\"${std.enc.base64_str(u.doc.hunt, .Standard)}\"}") catch { Fail { msg, .. } => {
+            u.note = msg.clone()
+            u.doc.hunt.clear()
+            return
+        } }
+        u.stale = true
+        if ttb59.server.num(r, "at") is .Some(to) {
+            u.doc.hunt.clear()
+            u.note = ""
+            let text: bool = u.doc.spot().text
+            u.doc.to_byte(to, false, text)
+        } else {
+            let next: u64 = ttb59.server.num(r, "next") ?? u.doc.size
+            let done: u64 = std.num.max(next.saturating_sub(at), 1)
+            u.doc.hunt_left = u.doc.hunt_left.saturating_sub(done)
+            u.doc.hunt_at = next
+            u.note = "looking… ${100 - std.num.min(u.doc.hunt_left * 100 / u.doc.size, 100)} %"
+            if u.doc.hunt_left == 0 {
+                u.doc.hunt.clear()
+                u.note = "${u.doc.sought} isn't in this file"
+            }
+        }
+    }
+    let end: u64 = u.doc.start + u.doc.bytes.len()
+    let edge: bool = (u.doc.row < 512 && u.doc.start > 0) || (u.doc.row + 512 >= u.doc.lines.len() && end < u.doc.size)
+    if u.doc.goal.is_none() && !edge { return }
+    let on: Spotted = u.doc.spot()
+    let to: u64 = u.doc.goal ?? u.doc.here()
+    let above: u64 = if u.doc.goal.is_some() { u.doc_tall() / 3 } else { u.doc.row.saturating_sub(u.doc.top) }
+    let far_end: u64 = (u.doc.size - std.num.min(HEX_SHOWN, u.doc.size) + 15) / 16 * 16
+    let base: u64 = std.num.min((to / 16 * 16).saturating_sub(HEX_SHOWN / 2), far_end)
+    u.doc.goal = .None
+    if base != u.doc.start || to >= end || to < u.doc.start {
+        let r: std.json.Value = l.call("file.part", "{\"path\":$path,\"at\":$base,\"len\":$HEX_SHOWN}") catch { Fail { msg, .. } => {
+            u.note = msg.clone()
+            return
+        } }
+        let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
+        if to < base || to - base >= bytes.len() {
+            u.note = "the file is shorter now"
+            return
+        }
+        for at in u.doc.now.keys_view() { if at >= base && at - base < bytes.len() { bytes[at - base] = u.doc.now.lookup(at) ?? 0 } }
+        u.doc.start = base
+        u.doc.lines = hex_lines(bytes, base)
+        u.doc.bytes = bytes
+        u.doc.row = 0
+    }
+    u.doc.to_byte(to, on.low, on.text)
+    u.doc.top = u.doc.row.saturating_sub(above)
+    u.stale = true
+}
+
+/// Writes the bytes that were changed, and no others; answers what went wrong.
+fn Ui.save_bytes(mut u: Ui, mut l: Link) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let all: Vec<str> = []
+    for at in u.doc.now.keys_view() {
+        let (was, is_now) = (u.doc.seen.lookup(at) ?? 0, u.doc.now.lookup(at) ?? 0)
+        if was != is_now { all.push("$at:$was:$is_now") }
+    }
+    if all.is_empty() { return "" }
+    try { let _ = l.call("file.patch", "{\"path\":${std.json.encode(u.doc.path)},\"changes\":${std.json.encode(all)}}")?; "" } catch { Fail { msg, .. } => msg.clone() }
 }
 
 /// From the text of a file to its bytes, or back. The file is read again, so nothing gets lost.

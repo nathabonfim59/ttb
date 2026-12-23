@@ -9,7 +9,7 @@ fn Ui.side_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs 
     }
     let .Some(x) = u.side_row(row) else {
         // Below the tabs there is what makes more of them.
-        if button == 2 { u.menu("Tabs", [("New Tab", "NewTab", ""), ("New Group…", "GroupNew", ""), ("Open Folder as Group…", "GroupFolder", "")]) }
+        if button == 2 { u.menu("Tabs", [("New Tab", "NewTab", ""), ("New Tab With…", "NewTabMenu", ""), ("New Group…", "GroupNew", ""), ("Open Folder as Group…", "GroupFolder", "")]) }
         return
     }
     if button == 2 {
@@ -122,6 +122,27 @@ fn Ui.group_drop(mut u: Ui, mut l: Link, from: SideRow, to: SideRow) needs { ttb
         let _ = l.call("group.fold", "{\"ws\":\"${u.ws}\",\"key\":${std.json.encode(from.key)}}")?
         return
     }
+    if to.group == 0 && from.group == 0 && from.key != "" && to.key != "" {
+        // Those that aren't pinned stand where their first tab does, so all of its tabs move.
+        let mine: Vec<u64> = []
+        let theirs: Vec<u64> = []
+        let head: str = ""
+        for x in rows_folded(u.space, false, u.conf.auto_groups, []) { if x.tab == 0 { head = x.key.clone() } else if head == from.key { mine.push(x.tab) } else if head == to.key { theirs.push(x.tab) } }
+        let order: Vec<u64> = u.tab_ids()
+        let first: u64 = order.len()
+        let last: u64 = 0
+        let own: u64 = order.len()
+        for i in 0..order.len() {
+            if theirs.contains(order[i]) {
+                first = std.num.min(first, i)
+                last = i
+            }
+            if mine.contains(order[i]) { own = std.num.min(own, i) }
+        }
+        if theirs.is_empty() || mine.is_empty() { return }
+        for k in 0..mine.len() { let _ = l.call("tab.move", "{\"tab\":${mine[k]},\"to\":${if own < first { last } else { first + k }}}")? }
+        return
+    }
     if to.group == 0 || to.group == from.group { return }
     let id: u64 = if from.group != 0 { from.group } else { u.pin(mut l, from)? }
     let order: Vec<u64> = []
@@ -159,9 +180,19 @@ fn Ui.side_menu(mut u: Ui, x: SideRow) {
         if x.cwd != "" { all.push(("Copy Working Directory", "GroupCopy", x.cwd.clone())) }
         if x.asleep { all.push(("Wake Tab", "GroupWake", t.clone())) } else if x.tab != u.current() { all.push(("Hibernate Tab", "HibernateTab", t.clone())) }
         if x.host && x.tab == u.current() { all.push(("Edit or Save This SSH Machine…", "EditThisHost", "")) }
+        all.push(("Split Right", "TabThen", "$t SplitRight"))
+        all.push(("Split Down", "TabThen", "$t SplitDown"))
+        if x.agent != "" {
+            all.push(("Fork Agent Session", "TabThen", "$t ForkAgentSession"))
+            all.push(("Copy Session ID", "TabThen", "$t CopyAgentSessionId"))
+        }
         all.push(("New Worktree Tab…", "NewWorktreeTab", ""))
         all.push((if u.unread.contains(x.tab) { "Mark as Read" } else { "Mark as Unread" }, "GroupUnread", t.clone()))
-        all.push(("Close Tab", "GroupTabClose", t))
+        all.push(("Close Tab", "GroupTabClose", t.clone()))
+        if u.tab_ids().len() > 1 {
+            all.push(("Close Other Tabs", "TabThen", "$t CloseOtherTabs"))
+            all.push(("Close Tabs Below", "TabThen", "$t CloseTabsToTheRight"))
+        }
         u.menu(x.label, all)
     } else if x.group != 0 {
         let all: Vec<(str, str, str)> = [("New Tab", "GroupTab", id.clone()), ("Rename…", "GroupName", id.clone()), ("Set Folder…", "GroupSetFolder", id.clone()), ("Use Current Tab's Folder", "GroupHere", id.clone())]

@@ -22,7 +22,7 @@ In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts 
 | Next, previous pane | `o`, `;` | Ctrl-Shift-], Ctrl-Shift-[ |
 | Zoom a pane | `z` | Ctrl-Shift-Enter |
 | Resize a pane | `H` `J` `K` `L`, or Ctrl and an arrow | |
-| Switch workspace, also to [another machine](remote.md#workspaces-over-there) | `w` | Ctrl-Shift-O |
+| Switch workspace, also to [another machine](remote.md#workspaces-over-there); Alt-1 to Alt-9 take one by its number | `w` | Ctrl-Shift-O |
 | Find in the scrollback | `/` | Ctrl-Shift-F |
 | Panel: files, changes | `e`, `g` | Ctrl-Shift-E, Ctrl-Shift-G |
 | Panel: info, search, GitHub | `i`, `f`, `G` | |
@@ -46,6 +46,10 @@ closes a tab, a double click names it and a right click has the rest.
 
 A scrollbar shows at a pane's right edge while you scroll; drag it to go anywhere in the scrollback. A zoomed pane
 says so in its corner, and a click there brings the others back.
+
+**New Tab With…**, on a right click on the `+` or below the tabs, offers your other shells, saved machines and the agents
+you used last. **Recently Closed Tabs…** lists what can be reopened. With Alt held, the tabs show their numbers. A new
+workspace gets a name of two words, which you can change.
 
 **Hibernate Tab** in Search Everywhere or a tab's menu ends the programs of a tab and keeps its place, folder and what it
 showed. The sidebar marks it `z`; opening it, or typing into it with `ttb59 send`, starts its shells again, and an agent
@@ -82,6 +86,7 @@ Closing the last tab in such a checkout offers to remove it. What wasn't committ
 
 Tabs are listed under the repository they are in, and `ssh` tabs under their machine. Tabs outside any repository come
 last. A `•` marks a tab where something happened while you were elsewhere.
+Where a row had to shorten a name, a card beside the pointer says it in full.
 Ctrl and a click pick more tabs, Shift and a click all up to there; a right click on them moves or closes them together.
 A tab with an agent has the first letter of its name in front, always in the same color for the same agent.
 
@@ -112,12 +117,14 @@ same ones.
 
 Underlines are drawn as programs ask for them: double, curly, dotted or dashed, and in a color of their own.
 
-In the window, hold Ctrl over an address or a path to see it underlined, and click to open it. A path that a program
+In the window, a path or address that leads somewhere gets faint dots below it when the pointer rests on it. Hold Ctrl to
+see it underlined, and click to open it. A path that a program
 broke over several lines opens too, if the joined path exists. `file:12:5` opens at that line and column.
 
 A path is counted from the folder of the pane and from the top of its repository. Agents often work elsewhere, so one
 with a folder in it that is in neither is looked for: in the folders above, then inside the folder and the repository,
-then in the folders beside the repository. Where it was found is remembered for the pane.
+then in the folders beside the repository. Where it was found is remembered for the pane. In WSL, `/mnt/c/…` and
+`C:\…` are taken for the same place.
 
 ## Copy and paste
 
@@ -126,6 +133,9 @@ the key; `{"keybindings": {"AlternatePaste": ""}}` gives it to the shell as well
 puts paragraphs together that it broke at the edge of the pane, and Ctrl-Alt-C copies them as shown.
 
 ## At the prompt
+
+With something typed, Up or Ctrl-P goes through the commands that begin like it, and Down comes back to what you typed.
+On an empty line they do what your shell does.
 
 A click places the caret in the line you type. Select part of the line and type to replace it, or delete it with
 Backspace or cut it with Ctrl-X. Ctrl-Z takes back the last change. This works in bash, zsh and fish, where ttb59 also
@@ -150,13 +160,15 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   redo, Ctrl-F finds, Alt-Z wraps long lines. Shift with the arrows, a drag or a double click selects, with Ctrl by
   words, and Ctrl-A everything; Ctrl-C copies, Ctrl-X cuts and typing replaces it. The line and column are in the title.
   When another program changes the file it is read again; if you had typed something, you are told, and saving asks
-  first. Each tab has its own open file, and fills or docks it by itself (*Document: Fill Window or Dock*). Ctrl-O renders Markdown and Mermaid files, and goes back.
+  first. Each tab has its own open files, which come back after a restart, and fills or docks them by itself (*Document: Fill Window or Dock*). Ctrl-O renders Markdown and Mermaid files, and goes back.
   - *Several files:* a tab keeps the files you open; their names are at the top, `●` marks unsaved ones. Click one, or
     use Alt-PageUp and Alt-PageDown. Escape closes the one in front.
   - *Several cursors:* Ctrl-D selects the word, then the same again with each press; Ctrl-Alt-Up and Ctrl-Alt-Down add a
     cursor above or below. Typing, deleting and pasting happen at all of them. Escape leaves one.
-  - *Going somewhere:* Ctrl-G to a line or `line:column`, Ctrl-T to a function, type or heading by name (found by how
-    lines look, not by a language server), Ctrl-] to the matching bracket. F3 and Shift-F3 find the next and the previous.
+  - *Size:* in the window, Ctrl-+, Ctrl-- and Ctrl-0 change the text of the editor alone while the cursor is in it, and
+    Ctrl with the wheel the one below the pointer, from 50 to 300 %. It is kept as `editor_zoom`.
+  - *Going somewhere:* the title says which function or type you are in. Go to File takes `name:12` and `name:12:5` too. Ctrl-G to a line or `line:column`, Ctrl-T to a function, type or heading by name (found by how
+    lines look, not by a language server; the place shows while you choose), Ctrl-] to the matching bracket. F3 and Shift-F3 find the next and the previous.
   - *Changing:* Ctrl-R replaces the next, all, or what is in the selection. Ctrl-/ comments lines, Alt-Up and Alt-Down
     move them, Alt-Shift-Down doubles them, Ctrl-K deletes them, Tab and Shift-Tab indent them. Joining, sorting, upper
     and lower case and removing spaces at line ends are in Search Everywhere.
@@ -190,13 +202,17 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   - A right click has the most used of these, *Show in Files*, and *Give to Agent*, which types `@file#L3-9` for the
     agent in the tab.
 
-  Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines. Other kinds stay code. A picture on a line of its own is shown there too; in issues and pull requests only when GitHub hosts it, so nobody else learns that you read them. Pictures (PNG, JPEG, GIF, WebP,
+  Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines. Other kinds stay code. `d` or a double click shows a diagram by itself:
+  `+`, `-` or Ctrl and the wheel change its size in the window, the arrows, the wheel or a drag move it, `0` or a double
+  click fits it, and Escape goes back. A picture on a line of its own is shown there too; in issues and pull requests only when GitHub hosts it, so nobody else learns that you read them. Pictures (PNG, JPEG, GIF, WebP,
   BMP, ICO, SVG) open as pictures, whatever they are called, in a terminal as colored blocks. Ctrl and the wheel, or `+`
   and `-`, look closer; the wheel, a drag or the arrows move around. `0` fits the picture and `1` shows it at its own
   size, as do the words in the title and a double click.
   Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or
   press Tab to type over the text beside them. There, Ctrl-F takes text, `x1f 8b` for bytes and `@1f0` for an
-  offset.
+  offset. The last row says what the bytes at the cursor are as numbers. Files of up to 4 GiB open this way, a part at a
+  time, and saving writes only the bytes you changed; on another machine reached with ssh alone the limit is 16 MB.
+  *Save to Downloads* and *Copy the Picture* (in the window) are in the right-click menu.
 - **Info:** the shell, folder, branch, changes, processes and ports of the pane, with the processor and memory each process takes. Enter copies a branch or host, opens
   the changes, or offers what can be done with the folder.
 - **Search:** searches as you type, in the repositories of every pane, this one's first. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as

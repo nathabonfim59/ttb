@@ -32,6 +32,8 @@ struct Pane {
     looked_at: u64 = 0
     /// Since when an agent that worked shows nothing of it.
     quiet_at: u64 = 0
+    /// The screen of its agent showed a question.
+    saw_ask: bool = false
     /// When someone last tried to stop it, until that is settled.
     stopped_at: u64 = 0
     /// The program that was in front then, and the agent it is.
@@ -470,6 +472,35 @@ fn starting(cwd: str) -> str needs { std.sys.Host } {
     }
 }
 
+/// Lets programs in a pane find `ttb59` by name, after whatever else is called so.
+fn with_us(mut env: Vec<str>, near: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let own: str = ttb59.client.own_program()
+    let dir: str = std.path.parent(ttb59.sys.slashes(own)) ?? ""
+    if !std.os.windows() {
+        // Under its own name, whatever the file is called.
+        if near == "" || !ttb59.sys.rooted(own) { return }
+        dir = "$near/bin"
+        let link: str = "$dir/ttb59"
+        let to: str = std.sys.Fs.read_link(link) catch { _ => "" }
+        // Only a link is ever replaced: a file of that name is somebody's program, maybe this one.
+        let real: bool = to == "" && (try std.sys.Fs.lstat(link)).is_ok()
+        if to != own && !real {
+            std.sys.Fs.make_dir_all(dir) catch { _ => return }
+            if to != "" { std.sys.Fs.remove(link) catch { _ => return } }
+            std.sys.Fs.symlink(own, link) catch { _ => return }
+        }
+    } else if std.text.ascii_lower_str(own).ends_with("ttb59.exe") { dir = dir.replace("/", "\\") } else { return }
+    let mark: str = if std.os.windows() { ";" } else { ":" }
+    for i in 0..env.len() {
+        let at: u64 = env[i].find("=") catch { NotFound { .. } => continue }
+        let name: str = env[i][0..at].clone()
+        if name != "PATH" && !(std.os.windows() && std.text.ascii_lower_str(name) == "path") { continue }
+        let all: str = env[i][at + 1..env[i].len()].clone()
+        if !all.split(mark).contains(dir) { env[i] = "${env[i]}$mark$dir" }
+        return
+    }
+}
+
 fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: u64) -> u64 needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     d.seq += 1
     let id: u64 = d.seq
@@ -496,6 +527,7 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
             env.push("$k=${text(e, k)}")
         }
     }
+    if flag_or(conf, "install_cli_on_path", true) { with_us(mut env, std.path.parent(d.path) ?? "") }
     // A folder may be gone, or on the machine an `ssh` went to.
     let dir: str = if cwd != "" && (std.sys.Fs.exists(cwd) ?? false) { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
     if !flag_or(conf, "prompt_editor", true) { env.push("TTB59_PLAIN_PROMPT=1") }
@@ -548,7 +580,7 @@ fn size_of(v: std.json.Value) -> (u64, u64) {
     (std.num.clamp(num(v, "rows") ?? 24, 1, 1000), std.num.clamp(num(v, "cols") ?? 80, 2, 1000))
 }
 
-fn tab_json(d: Daemon, t: Tab) -> str { "{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"group\":${t.group},\"out\":${t.out},\"asleep\":${d.sleeps(t)},\"root\":${t.root.json()}}" }
+fn tab_json(d: Daemon, t: Tab) -> str { "{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"group\":${t.group},\"out\":${t.out},\"asleep\":${d.sleeps(t)}${if t.files == "" { "" } else { ",\"files\":${std.json.encode(t.files)}" }},\"root\":${t.root.json()}}" }
 
 fn space_json(d: Daemon, w: Workspace) -> str {
     let tabs: Vec<str> = []
@@ -644,9 +676,10 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let id: u64 = d.seq
             let name: str = text(v, "name")
             for w in d.spaces { if name != "" && w.name == name { fail Fail { msg: "there is already a workspace $name" } } }
+            let invented_one: str = if flag(v, "invent") { fresh_name(d.spaces, std.sys.Clock.now() / 1000) } else { "" }
             let empty: bool = flag(v, "empty")
             let pane: u64 = if empty { 0 } else { open_pane(mut d, id, texts(v, "argv"), text(v, "cwd"), rows, cols)? }
-            d.spaces.push(Workspace { id, name: if name == "" { "ws$id" } else { name } })
+            d.spaces.push(Workspace { id, name: if name != "" { name } else if invented_one != "" { invented_one } else { "ws$id" } })
             let space: u64 = d.spaces.len() - 1
             let tab: u64 = if empty { 0 } else { add_tab(mut d, space, pane) }
             broadcast(mut d, "{\"event\":\"layout\"}")
@@ -740,11 +773,29 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             broadcast(mut d, "{\"event\":\"layout\"}")
             "{\"tab\":$tab,\"pane\":$pane}"
         },
+        "tab.files" => {
+            for w in mut d.spaces { for t in mut w.tabs { if t.id == (num(v, "tab") ?? 0) { t.files = text(v, "files") } } }
+            "true"
+        },
+        "tab.closed" => {
+            let s: u64 = find_space(d, text(v, "ws"))?
+            let id: u64 = d.spaces[s].id
+            let all: Vec<str> = []
+            let i: u64 = d.closed.len()
+            while i > 0 {
+                i -= 1
+                if d.closed[i].ws != id { continue }
+                let cwd: str = if d.closed[i].dirs.is_empty() { "" } else { d.closed[i].dirs[0].1.clone() }
+                let name: str = d.closed[i].tab.name.clone()
+                all.push("{\"tab\":${d.closed[i].tab.id},\"label\":${std.json.encode(if name != "" { name } else { leaf(cwd) })},\"cwd\":${std.json.encode(cwd)},\"panes\":${d.closed[i].dirs.len()}}")
+            }
+            "{\"tabs\":[${std.text.join(all, ",")}]}"
+        },
         "tab.reopen" => {
             let s: u64 = find_space(d, text(v, "ws"))?
             let id: u64 = d.spaces[s].id
             let at: Option<u64> = .None
-            for i in 0..d.closed.len() { if d.closed[i].ws == id { at = .Some(i) } }
+            for i in 0..d.closed.len() { if d.closed[i].ws == id && (num(v, "tab") ?? d.closed[i].tab.id) == d.closed[i].tab.id { at = .Some(i) } }
             let .Some(i) = at else { fail Fail { msg: "no tab was closed here" } }
             let c: Closed = d.closed.remove(i) catch { _ => fail Fail { msg: "no tab was closed here" } }
             let root: Node = c.tab.root.clone()
@@ -762,6 +813,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let last: u64 = d.spaces[s].tabs.len() - 1
             d.spaces[s].tabs[last].root = root
             d.spaces[s].tabs[last].name = c.tab.name.clone()
+            d.spaces[s].tabs[last].files = c.tab.files.clone()
             broadcast(mut d, "{\"event\":\"layout\"}")
             "{\"tab\":$tab,\"pane\":$first}"
         },
@@ -1077,7 +1129,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let early: bool = d.panes[at].hooked && d.panes[at].at_prompt.is_none() && std.sys.Clock.now() < d.panes[at].born + patience(d.panes[at].argv, 5000) * MS
             let free: bool = !blind && !early && (d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid))
             let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
-            "{\"free\":$free,\"history\":${std.json.encode(own_history(d, d.panes[at].id))},\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
+            // It was taught to say when it waits and never did.
+            let silent: bool = d.panes[at].hooked && d.panes[at].at_prompt.is_none() && !early && front == d.panes[at].pty.pid
+            let line: Vec<str> = if std.os.windows() { ttb59.sys.command_line(front) } else { [] }
+            let linux: bool = !line.is_empty() && std.text.ascii_lower_str(line[0]).replace(".exe", "").ends_with("wsl")
+            "{\"wsl\":$linux,\"free\":$free,\"silent\":$silent,\"history\":${std.json.encode(own_history(d, d.panes[at].id))},\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
         },
         // One command on its own terminal, its output streamed to whoever asked.
         "run" => {
@@ -1089,7 +1145,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             d.conns[conn].pane = pane
             "{\"pane\":$pane}"
         },
-        "file.list" | "file.stat" | "file.near" | "file.read" | "file.write" | "exec" => files(method, v)?,
+        "file.list" | "file.stat" | "file.near" | "file.read" | "file.write" | "file.part" | "file.find" | "file.patch" | "exec" => files(method, v)?,
         "pane.clipped" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let how: str = text(v, "status")

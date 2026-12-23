@@ -315,6 +315,7 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
         w.x = a.1
         w.y = a.2
         let (row, col) = w.spot(u, f, cv)
+        u.finger = .Some(((w.x.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD), (w.y.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD)))
         match a.0 {
             .Press(b) => {
                 let now: u64 = std.sys.Clock.now()
@@ -346,8 +347,13 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
                 if rows > 0 && w.keys.chief() && u.over_picture(row, col) {
                     u.wheel_look(w.wheel < 0.0, row, col)
                     w.wheel = 0.0
+                } else if rows > 0 && w.keys.chief() && u.close_up() && u.over_text(row, col) {
+                    u.zoom_close(w.wheel < 0.0, .Some(u.close_spot(row, col)))
+                    w.wheel = 0.0
                 } else if rows > 0 && w.zooms(u) {
-                    w.todo.push(if w.wheel < 0.0 { "FontSizeUp" } else { "FontSizeDown" })
+                    // What the pointer is on gets the new size.
+                    let which: str = if w.wheel < 0.0 { "FontSizeUp" } else { "FontSizeDown" }
+                    if !cv.skin.is_empty() && u.over_text(row, col) { u.zoom_doc(which) } else { w.todo.push("Terminal$which") }
                     w.wheel = 0.0
                 } else if rows > 0 {
                     u.wheel(mut l, row, col, w.wheel < 0.0, rows)?
@@ -373,10 +379,11 @@ fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, na
                 let pic: Vec<u8> = w.picture()?
                 if !pic.is_empty() { u.paste_picture(mut l, pic)? }
             }
-            if text != "" { if u.writes() { u.write_in(text) } else if u.finder.open || u.find.open { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str(text.replace("\n", " ")))? } else if u.doc.open && u.doc.focus { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str("\x1b[200~$text\x1b[201~"))? } else { u.paste(mut l, text)? } }
+            if text != "" { if u.writes() { u.paste_any(mut l, text)? } else if u.finder.open || u.find.open { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str(text.replace("\n", " ")))? } else if u.doc.open && u.doc.focus { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str("\x1b[200~$text\x1b[201~"))? } else { u.paste_any(mut l, text)? } }
         },
-        "FontSizeUp" | "FontSizeDown" | "FontSizeReset" => {
-            u.zoomed_by = if name == "FontSizeReset" { 0.0 } else { u.text_size() + (if name == "FontSizeUp" { 1.0 } else { -1.0 }) - u.conf.font_size }
+        "FontSizeUp" | "FontSizeDown" | "FontSizeReset" if u.has_doc_keys() && u.conf.painted => u.zoom_doc(name),
+        "FontSizeUp" | "FontSizeDown" | "FontSizeReset" | "TerminalFontSizeUp" | "TerminalFontSizeDown" => {
+            u.zoomed_by = if name == "FontSizeReset" { 0.0 } else { u.text_size() + (if name.ends_with("Up") { 1.0 } else { -1.0 }) - u.conf.font_size }
             w.resized = true
         },
         "ZoomWindow" => {
@@ -709,6 +716,9 @@ struct Canvas {
     /// What is around them, in a font of its own.
     top: Layer = Layer {}
     around: Vec<Face> = []
+    /// The letters of a document in a size of its own, and that size.
+    glass: Vec<Face> = []
+    zoomed: u64 = 100
     /// How that is painted, unless it is set in cells.
     skin: Vec<Skin> = []
     /// Something of that was drawn over the terminals.
@@ -719,6 +729,8 @@ struct Canvas {
 /// Gets the fonts for what is around the terminals.
 fn Canvas.dress(mut cv: Canvas, given: ttb59.client.Settings) needs { ttb59.sys.Sys, std.sys.Host } {
     cv.around.clear()
+    cv.glass.clear()
+    cv.zoomed = 100
     cv.skin = if given.painted { skin(given) } else { [] }
     if given.ui_font_family == "" && given.ui_font_size <= 0.0 && cv.skin.is_empty() { return }
     let conf: ttb59.client.Settings = given.clone()
@@ -796,10 +808,16 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
             }
             if !u.lit { below.cursor = .None }
             let skins: Vec<Skin> = std.mem.replace(mut cv.skin, [])
-            if skins.is_empty() { changed = cv.both(mut u, mut f, mut g[0], move below, move rows, cursor) } else { changed = cv.skinned(mut skins[0], mut u, mut f, mut g[0], move below, move rows, cursor) }
+            let glass: Vec<Face> = std.mem.replace(mut cv.glass, [])
+            if skins.is_empty() { changed = cv.both(mut u, mut f, mut g[0], move below, move rows, cursor) } else { changed = cv.skinned(mut skins[0], mut u, mut f, mut g[0], mut glass, move below, move rows, cursor) }
             let gaps: bool = !skins.is_empty() && !skins[0].ui.missing.is_empty()
             if gaps { skins[0].ui.fill_gaps() }
             cv.skin = skins
+            for one in mut glass { if !one.missing.is_empty() {
+                one.fill_gaps()
+                cv.again()
+            } }
+            cv.glass = glass
             if gaps { cv.again() }
             if !g[0].missing.is_empty() {
                 g[0].fill_gaps()
@@ -839,6 +857,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             cv.again()
             w.resized = true
         }
+        if u.text_zoom() != cv.zoomed { w.resized = true }
         let look: str = "${u.theme.id} ${u.conf.backdrop}"
         if w.on_win() && w.win[0].dressed != look {
             w.win[0].dressed = look.clone()
@@ -873,6 +892,28 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
                 ch = g.cell_h
                 u.sizes = .Some((cw, ch, f.cell_w, f.cell_h))
                 if !cv.skin.is_empty() { u.inset = cw * 3 / 4 }
+            }
+            u.glass = .None
+            if !cv.skin.is_empty() && !cv.around.is_empty() && u.text_zoom() != 100 {
+                if cv.glass.is_empty() {
+                    let fonts: Vec<Font> = load(u.conf.font_family)
+                    if !fonts.is_empty() {
+                        let g: Face = face(move fonts, u.conf.font_size)
+                        g.complete(u.conf)
+                        cv.glass.push(move g)
+                    }
+                }
+                for g in mut cv.glass {
+                    let size: f64 = (if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else { u.text_size() * 0.88 }) * u.text_zoom().to_f64() / 100.0
+                    g.resize(size * cv.scale.to_f64() * w.density())
+                    g.spread(u.conf.line_height.max(1.72))
+                    u.glass = .Some((cw, ch, g.cell_w, g.cell_h))
+                }
+            }
+            if u.text_zoom() != cv.zoomed {
+                cv.zoomed = u.text_zoom()
+                cv.again()
+                u.lay_page()
             }
             u.cell_px = f.cell_h
             let rows: u64 = std.num.max((w.h * cv.scale - 2 * PAD) / ch, 2)
@@ -967,12 +1008,14 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         } } } }
         if !stay { break }
         if !w.keys.held_down() { u.pick_recent(mut l) catch { e => u.survive(e)? } }
-        u.badges = if !u.conf.group_keys || !w.keys.numbers() { 0 } else if w.keys.shifted() { 2 } else { 1 }
+        u.badges = if !w.keys.numbers() { 0 } else if !u.conf.group_keys { if w.keys.shifted() { 0 } else { 3 } } else if w.keys.shifted() { 2 } else { 1 }
         if u.to_copy != "" { w.give(std.mem.replace(mut u.to_copy, ""))? }
         if std.mem.replace(mut u.image_to_copy, .None) is .Some(im) { w.give_as(im.1.view_of(), [im.0.clone()])? }
         for n in std.mem.replace(mut u.asked, []) { w.todo.push(n.clone()) }
         for v in std.mem.replace(mut u.notice_panes, []) {
             let n: str = u.notices.remove(0) catch { _ => break }
+            // The time makes each one new; the same name would replace the last.
+            if w.on_mac() && bundled() && ttb59.sys.tell_user(n, "$v $now") { continue }
             if w.on_mac() { let _ = ttb59.sys.finish(["osascript", "-e", "on run a", "-e", "display notification (item 1 of a) with title \"ttb59\"", "-e", "end run", n.clone()], "/", [], 3000) } else if w.on_win() { w.note_win(n, v) } else if !w.desk.notify(n, v) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
         }
         if std.mem.replace(mut u.to_front, false) { w.raise()? }

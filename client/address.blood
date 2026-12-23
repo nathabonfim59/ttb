@@ -1,0 +1,101 @@
+/// Addresses that the system hands over, as the default terminal of a Mac gets them: folders, scripts,
+/// machines and pages of the manual.
+namespace ttb59.client
+
+/// What such an address asks for: a folder to be in, a machine as words for `ssh`, or a line to run.
+pub struct Wish {
+    pub cwd: str = ""
+    pub ssh: str = ""
+    pub line: str = ""
+}
+
+/// Only what names of users, machines and pages are made of; a web page may have written it.
+fn harmless(s: str) -> bool {
+    if s == "" || s.starts_with("-") { return false }
+    for b in std.bytes.of_str(s) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_' || b == '.' || b == '+') { return false } }
+    true
+}
+
+fn harmless_host(s: str) -> bool { if s.starts_with("[") && s.ends_with("]") && s.len() > 4 { harmless(s[1..s.len() - 1].clone().replace(":", ".")) } else { harmless(s) } }
+
+pub fn wish_of(address: str) -> Option<Wish> {
+    if address.starts_with("ssh://") {
+        let after: str = address[6..address.len()].clone()
+        let place: str = after.split("/")[0].clone()
+        let rest: str = place.split("?")[0].clone()
+        let user: str = ""
+        if rest.contains("@") {
+            let f: Vec<str> = rest.split("@")
+            if f.len() != 2 || !harmless(f[0]) { return .None }
+            user = f[0].clone()
+            rest = f[1].clone()
+        }
+        let port: str = ""
+        if !rest.ends_with("]") && rest.contains(":") {
+            let f: Vec<str> = rest.split(":")
+            port = f[f.len() - 1].clone()
+            let n: u64 = std.num.parse_u64(port) catch { _ => return .None }
+            if n == 0 || n > 65535 { return .None }
+            port = "$n"
+            rest = rest[0..rest.len() - f[f.len() - 1].len() - 1].clone()
+        }
+        if !harmless_host(rest) { return .None }
+        let host: str = rest.replace("[", "").replace("]", "")
+        return .Some(Wish { ssh: "${if port == "" { "" } else { "-p $port " }}${if user == "" { "" } else { "$user@" }}$host" })
+    }
+    if address.starts_with("x-man-page://") {
+        let after: str = address[13..address.len()].clone()
+        let page: str = after.split(";")[0].clone()
+        let words: Vec<str> = []
+        for w in page.split("/") { if w != "" { words.push(w.clone()) } }
+        if words.is_empty() || words.len() > 2 || words.any({ w => !harmless(w) }) { return .None }
+        return .Some(Wish { line: "man ${std.text.join(words, " ")}" })
+    }
+    .None
+}
+
+/// Does what an address asks for in a tab of its own.
+fn Ui.open_address(mut u: Ui, mut l: Link, address: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let w: Wish = wish_of(address) ?? Wish {}
+    if address.starts_with("file://") {
+        let path: str = ttb59.vt.file_url_path(address)
+        while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+        if (try std.sys.Fs.list(path)).is_ok() { w.cwd = path } else {
+            // Somebody opened this file with us, which for a script means to run it.
+            w.cwd = std.path.parent(path) ?? "/"
+            w.line = ttb59.server.quoted(path)
+        }
+    }
+    if w.ssh != "" {
+        let _ = u.act(mut l, "Connect", w.ssh)?
+        return
+    }
+    if w.cwd == "" && w.line == "" {
+        u.note = "$address can't be opened here"
+        return
+    }
+    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(w.cwd)}${if w.line == "" { "" } else { ",\"type\":${std.json.encode(w.line)}" }}}")?
+}
+
+/// Asks macOS to open scripts, machines and pages of the manual with this program.
+fn Ui.be_default(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    if !std.os.macos() {
+        u.note = "that is chosen in the settings of your desktop"
+        return
+    }
+    if !ttb59.sys.own_program().contains(".app/Contents/MacOS/") {
+        u.note = "only ttb59.app can be the default terminal, not the program alone"
+        return
+    }
+    let r: i32 = ttb59.sys.be_default(["ssh", "x-man-page"], ["public.unix-executable", "com.apple.terminal.shell-script"])
+    u.note = if r == 0 { "ttb59 opens scripts, ssh: addresses and pages of the manual now" } else { "macOS refused ($r)" }
+}
+
+fn ssh_asked(s: str) -> str { (wish_of(s) ?? Wish {}).ssh }
+
+test "addresses and what they ask for" {
+    assert ssh_asked("ssh://me@box.example:2222/") == "-p 2222 me@box.example" && ssh_asked("ssh://box") == "box" && ssh_asked("ssh://[::1]:22") == "-p 22 ::1"
+    for bad in ["ssh://-oProxyCommand=x", "ssh://a b", "ssh://me@-x", "ssh://-l@box", "ssh://box:x", "ssh://box:99999", "ssh://$$(id)", "ssh://", "ssh://a@b@c", "http://x"] { assert wish_of(bad).is_none() }
+    assert (wish_of("x-man-page://3/printf") ?? Wish {}).line == "man 3 printf" && (wish_of("x-man-page://ls;type=a") ?? Wish {}).line == "man ls"
+    assert (wish_of("x-man-page://a;b/x") ?? Wish {}).line == "man a" && wish_of("x-man-page://-P/id").is_none() && wish_of("x-man-page://a%20b").is_none()
+}

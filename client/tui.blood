@@ -28,6 +28,7 @@ struct Ui {
     offers: Offers = Offers {}
     /// Where the list of names or the card is.
     pub float: Option<(u64, u64)> = .None
+    way_out: Option<str> = .None
     /// What was said about the thing at the cursor.
     card: Vec<str> = []
     /// Actions a server offered, and the places come from and gone back from.
@@ -55,6 +56,17 @@ struct Ui {
     /// The address or path under the pointer while Ctrl is down: its pane and cells.
     marked: Vec<Spot> = []
     marked_in: u64 = 0
+    /// They are marked without Ctrl held, for something that is known to be there; and since when the
+    /// pointer rests where.
+    marked_faint: bool = false
+    rests: Option<(u64, Spot)> = .None
+    rests_at: u64 = 0
+    /// The row of the sidebar that the pointer is on, since when, and what its card says.
+    side_on: Option<u64> = .None
+    /// OpenCode, while it says which sessions it had.
+    opencode: Vec<Other> = []
+    side_on_at: u64 = 0
+    told: Vec<str> = []
     /// What the font size keys added to the configured size.
     pub zoomed_by: f64 = 0.0
     anchor: Spot = Spot { line: 0, col: 0 }
@@ -103,6 +115,29 @@ struct Ui {
     pub image_to_copy: Option<(str, std.bytes.Bytes)> = .None
     /// The shell's history, newest first.
     old_lines: Vec<str> = []
+    /// Going back with Up among those that begin like what was typed: that beginning, how far, and
+    /// the line that shows now. Without a beginning the shell goes back itself.
+    recall_from: str = ""
+    recall_at: u64 = 0
+    recall_line: str = ""
+    shell_recalls: bool = false
+    /// What the server was told about the files of each tab, and when that was looked at.
+    files_kept: Map<u64, str> = Map.new()
+    files_at: u64 = 0
+    /// Where the document was before the list of names opened, and what the project was asked for.
+    peeked: Vec<u64> = [0, 0, 0]
+    asked_name: str = ""
+    /// The files show the project of a file instead of the shell's, until a terminal has the keys.
+    lent: bool = false
+    /// The cells of a document that has a size of its own: a cell around it, then one of its text, in
+    /// pixels; and where the pointer is in them.
+    pub glass: Option<(u64, u64, u64, u64)> = .None
+    pub finger: Option<(u64, u64)> = .None
+    /// That text as it is drawn, and its cursor.
+    pub glass_rows: Vec<ttb59.vt.Row> = []
+    pub glass_cursor: Option<(u64, u64)> = .None
+    /// The dots of agents that work are paler every other moment.
+    paler: bool = false
     /// Those to suggest, the best first.
     good_lines: Vec<str> = []
     /// The processor time of each process when the panel was last filled, and when that was.
@@ -744,11 +779,17 @@ fn Ui.status_tabs(u: Ui) -> Vec<(u64, str)> {
 fn status_row(u: Ui) -> ttb59.vt.Row {
     let s: str = " ${ttb59.server.text(u.space, "name")} ${if u.host == "" { "" } else { "· ${u.host} " }}"
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
-    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.fault_text() != "" { s = " ${u.fault_text()}" } else if u.strip() == 0 { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
+    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.doc.open && u.doc.focus && u.doc.kind == "hex" && u.note == "" { s = " ${u.doc.worth()}" } else if u.fault_text() != "" { s = " ${u.fault_text()}" } else if u.strip() == 0 { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(1, u.cols)
     for c in mut rows[0].cells { c.attr = ttb59.vt.INVERSE }
     put(mut rows, 0, 0, u.cols, s, 0, ttb59.vt.INVERSE)
     let need: str = u.needy_text()
+    if u.doc.open && u.doc.focus && u.doc.kind == "file" {
+        // How the file is written, before the agents that wait.
+        let how: str = "${if u.glass is .Some(_) { "${u.text_zoom()} %  " } else { "" }}${u.doc.manner_text()} "
+        let end: u64 = u.cols - (if need == "" { 0 } else { std.num.min(breadth(need) + 1, u.cols) })
+        if breadth(s) + breadth(how) + 2 < end { put(mut rows, 0, end - breadth(how), breadth(how), how, 0, ttb59.vt.INVERSE) }
+    }
     if need != "" && breadth(s) + breadth(need) + 2 < u.cols { put(mut rows, 0, u.cols - breadth(need), breadth(need), need, 0, ttb59.vt.INVERSE | ttb59.vt.BOLD) }
     rows[0].clone()
 }
@@ -776,6 +817,8 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
     u.few_pictures()
     u.peeks.clear()
     u.under.clear()
+    u.glass_rows.clear()
+    u.glass_cursor = .None
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(u.rows, u.cols)
     let cursor: Option<(u64, u64)> = .None
     if u.apart() {
@@ -837,7 +880,7 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing
                 for c in 0..x.cols {
                     let cell: ttb59.vt.Cell = if c < row.cells.len() { row.cells[c] } else { ttb59.vt.Cell {} }
                     if cell.ch != ttb59.vt.HOLE && u.selection is .Some(s) && s.pane == x.pane && s.holds(Spot { line, col: c }) { if u.windowed && u.theme.select is .Some(tint) { cell.bg = ttb59.vt.RGB | tint } else { cell.attr ^= ttb59.vt.INVERSE } }
-                    if u.marked_in == x.pane && u.marked.contains(Spot { line, col: c }) { cell.attr |= ttb59.vt.UNDERLINE }
+                    if u.marked_in == x.pane && u.marked.contains(Spot { line, col: c }) { cell.attr = if u.marked_faint { (cell.attr & 0xf0ff) | ttb59.vt.UNDERLINE | 0x300 } else { cell.attr | ttb59.vt.UNDERLINE } }
                     if dim { cell.attr |= ttb59.vt.DIM }
                     rows[x.row + r].cells[x.col + c] = cell
                 }
@@ -874,12 +917,17 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, at: Option<(u64, u64)>
     if u.doc.open {
         let p: (u64, u64) = u.draw_doc(mut rows)
         u.draw_offers(mut rows, p)
-        if u.doc.focus || u.doc_room() == 0 { cursor = .Some(p) }
+        if u.doc.kind == "picture" {
+            // Nothing is written there.
+            u.glass_cursor = .None
+            if u.doc.focus || u.doc_room() == 0 { cursor = .None }
+        } else if u.doc.focus || u.doc_room() == 0 { cursor = .Some(p) }
     }
     if u.panel.focus && u.panel_width() > 0 { cursor = .None }
     if u.draw_panel(mut rows) is .Some(p) { cursor = .Some(p) }
     rows[u.rows - 1] = status_row(u)
     if u.flash { for c in mut rows[u.rows - 1].cells { c.attr ^= ttb59.vt.INVERSE } }
+    u.draw_told(mut rows)
     if u.finder.open { cursor = .Some(u.draw_finder(mut rows)) }
     if !u.switching.is_empty() {
         u.draw_switcher(mut rows)

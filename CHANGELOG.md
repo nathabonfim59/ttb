@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- The editor's text has a size of its own in the window: Ctrl-+, Ctrl-- and Ctrl-0 while the cursor is in it, or Ctrl and the wheel over it. `editor_zoom`.
+- `d` or a double click on a Mermaid diagram shows it by itself, to zoom into and move around.
+- Files that a tab had open come back after a restart. The title says which function you are in, a name shows its place while you choose it, and Go to File takes `name:12:5`.
+- Search Everywhere finds past sessions of Gemini, Qwen, Qoder, CodeBuddy, Droid, Copilot, Kimi, Pi, Oh My Pi, Cursor and OpenCode, without hooks too.
+- The form of a machine has its password and the passphrase of its key, hidden and kept in the keychain, and offers the keys in `~/.ssh`.
+- The switcher can look at one machine at a time. *Open Workspace on Machine…*.
+- Folders and files of any size can be dropped on or pasted into a pane in `ssh`.
+- *New Tab With…* and *Recently Closed Tabs…*. New workspaces get a name. A card says in full what the sidebar shortened.
+- Up at the prompt goes through the commands that begin with what you typed.
+- A path or address that leads somewhere has faint dots below it when the pointer rests on it.
+- `ttb59` can be called by name in every pane (`install_cli_on_path`). `ttb59 scope` says where one is.
+- `editor_git_gutter` switches off the marks for changed lines.
+- macOS: ttb59.app can be the default terminal, and a click on a notification goes to its pane.
 - The window has a graphical interface: the sidebar, tabs, panels, menus, forms and Search Everywhere are painted with your system's interface font, on surfaces of their own, with rounded selections, input fields and shadows. `"ui_style": "cells"` brings the old look back.
 - What panels, open files and forms do with a key can be clicked as well: buttons in the window, the hints themselves in a terminal.
 - Right-click menus open at the pointer and are as big as they need to be.
@@ -169,6 +182,12 @@
 - `hooks install all` says so when it finds no agents.
 - The editor speaks with language servers that are installed (rust-analyzer, TypeScript, pyright, gopls, clangd and others): errors and warnings, completion, definitions, uses, renaming in the whole project, remedies, formatting and what something is. `editor_lsp` turns it off.
 - Ctrl-\ shows the editor in two halves, with one file or two; files in GB18030, GBK and GB2312 are read and written.
+- Files of up to 4 GiB open as bytes, a part at a time; searching goes through all of it, and only the bytes you changed are written. The last row says what the bytes at the cursor are as numbers.
+- A picture that is shown can be copied, and a file in front saved to the downloads.
+- Links that programs write have a faint dotted line before the pointer is there.
+- A branch that all tabs of a repository are on is said once, in its head. Workspaces in the switcher have numbers, and Alt-1 to Alt-9 take them.
+- `ttb59 DIR DIR…` opens a tab for each folder. Updates and the GitHub page go through the proxy that macOS or Windows is set to.
+- Info says when a shell's integration didn't start. Pi started with `--no-session` isn't resumed.
 
 ## 0.1.0 (2026-12-23)
 

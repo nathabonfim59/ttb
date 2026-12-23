@@ -52,4 +52,12 @@ in the terminal instead.
 - The tray icon is an entry in the menu bar, and a waiting agent also puts a mark on the icon in the Dock.
 - Passwords go to the login keychain.
 - Without a font in the settings it uses Menlo. Characters no font has, and emoji, are drawn by the system.
-- Notifications come from *Script Editor*, and clicking one doesn't go to the pane.
+
+## The default terminal
+
+*Make ttb59 the Default Terminal* in Search Everywhere has macOS open scripts (`.command`), `ssh:` addresses and
+`x-man-page:` addresses with ttb59.app, each in a tab of its own. *Open With* in the Finder works without that, also for
+folders. An address only opens when it is a plain name of a machine or page.
+
+A click on a notification of ttb59.app brings the pane it is about to the front. The program alone, outside the app,
+shows its notifications through *Script Editor*, and a click on those does nothing here.

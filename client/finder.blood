@@ -34,10 +34,17 @@ pub struct Finder {
     tab: u64 = 0
     /// Only rows of these actions, when set.
     only: str = ""
+    /// The machines of the switcher, the one it looks at, and the one the window is on.
+    places: Vec<Place> = []
+    place: str = ANYWHERE
+    here: str = ""
     /// Where the click was that asked for this menu, in cells.
     beside: Option<(u64, u64)> = .None
     /// What is typed doesn't show.
     secret: bool = false
+    /// What the keychain had for the machine in the form, and whether it is shown.
+    kept: Vec<(str, str)> = []
+    bare: bool = false
     /// Follows the typed text of an "ask".
     extra: str = ""
     pub query: str = ""
@@ -121,15 +128,33 @@ pub fn Finder.filter(mut f: Finder) {
     f.hits.clear()
     let m: fuzzy.Matcher = fuzzy.Matcher.new(.Insensitive)
     let groups: Vec<Vec<Hit>> = [[], [], [], [], []]
+    // `name:12:5` is a file and a place in it.
+    let wanted: str = f.query.clone()
+    let (line, column): (u64, u64) = (0, 0)
+    if f.title == "Go to file" {
+        let p: (str, u64, u64) = place_in(f.query)
+        if p.1 != 0 {
+            wanted = p.0.clone()
+            line = p.1
+            column = p.2
+        } else if wanted.ends_with(":") { wanted = wanted[0..wanted.len() - 1].clone() }
+    }
+    let first: Vec<Hit> = f.place_rows()
     for h in f.all {
+        if f.switches() && (f.query.starts_with("@") || (f.place != ANYWHERE && h.place(f.here) != Option.Some(f.place.clone()))) { continue }
         if f.only != "" && !" ${f.only} ".contains(" ${h.act} ") { continue }
         // Workspaces first; their tabs once something is typed.
         if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
-        let s: i64 = scored(mut m, f.query, "${h.label} ${h.also} ${h.detail} ${h.keys}")
+        let s: i64 = scored(mut m, wanted, "${h.label} ${h.also} ${h.detail} ${h.keys}")
         if s < 0 && f.query.len() > 1 && h.others.contains(std.text.ascii_lower_str(f.query)) { s = 1 }
         if s < 0 { continue }
         let one: Hit = h.clone()
+        if line != 0 {
+            // The path stands behind the name of what opens it.
+            one.act = "OpenHint"
+            one.arg = "file\n${h.arg}\n$line\n$column"
+        }
         // What was typed in full, or its beginning, comes before what is used a lot.
         let typed: str = std.text.ascii_lower_str(f.query)
         let name: str = std.text.ascii_lower_str(if h.also != "" { h.also } else { h.label })
@@ -150,6 +175,11 @@ pub fn Finder.filter(mut f: Finder) {
             if f.tab == 0 && f.mode == "" && i >= PER_TAB { break }
             f.hits.push(groups[g][i].clone())
         }
+    }
+    let i: u64 = first.len()
+    while i > 0 {
+        i -= 1
+        f.hits.insert(0, first[i].clone()) catch { _ => {} }
     }
 }
 
@@ -227,6 +257,7 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Ho
     }
     all.retain { h => h.act != "" }
     u.finder = Finder { open: true, title: "Search Everywhere", tab, all }
+    u.ask_opencode(l, here)
     u.filter_hits()
 }
 
@@ -285,18 +316,6 @@ pub fn codex_session_of(head: str) -> Option<Hit> {
     .Some(Hit { label: title, detail: "codex  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd\tcodex" })
 }
 
-/// Files under `dir` ending in `.jsonl`, with when they were written.
-fn session_files(dir: str, depth: u64, mut out: Vec<(i64, str)>) needs { std.sys.Host } {
-    let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
-    for f in inside {
-        let path: str = "$dir/${f.name}"
-        if f.name.ends_with(".jsonl") {
-            let st: std.sys.Stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
-            out.push((st.modified.ns, path))
-        } else if depth > 0 && !f.name.contains(".") { session_files(path, depth - 1, mut out) }
-    }
-}
-
 /// The branch a session file names first, "" when it has none.
 pub fn branch_in(text: str) -> str {
     for k in ["\"gitBranch\":\"", "\"branch\":\""] {
@@ -321,39 +340,10 @@ fn Ui.past_sessions(mut u: Ui, mut l: Link, here: str) -> Vec<Hit> needs { ttb59
     all
 }
 
-/// Past sessions of Claude Code and Codex, newest first, those of this folder before the others.
-pub fn agent_sessions(here: str) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
-    let home: str = std.sys.Env.var("HOME") ?? ""
-    let files: Vec<(i64, str)> = []
-    let claude: str = "${std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"}/projects"
-    let dirs: Vec<std.sys.DirEntry> = std.sys.Fs.list(claude) catch { std.sys.IoError { .. } => [] }
-    for d in dirs { session_files("$claude/${d.name}", 0, mut files) }
-    let codex: str = "${std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"}/sessions"
-    // By year, month and day.
-    session_files(codex, 3, mut files)
-    files.sort_by { a, b => b.0.cmp(a.0) }
-    let mine: Vec<Hit> = []
-    let rest: Vec<Hit> = []
-    for i in 0..std.num.min(files.len(), 60) {
-        let path: str = files[i].1.clone()
-        let fd: i32 = ttb59.sys.open_input(path)
-        if fd < 0 { continue }
-        let head: std.bytes.Bytes = std.bytes.Bytes.new()
-        let _ = ttb59.sys.read_some(fd, mut head, 65536)
-        ttb59.sys.close(fd)
-        let text: str = std.text.from_utf8_lossy(head.view_of())
-        let name: str = last_part(path)
-        let .Some(h) = (if path.starts_with("$codex/") { codex_session_of(text) } else { session_of(name[0..name.len() - 6], text) }) else { continue }
-        let f: Vec<str> = h.detail.split("  ")
-        let branch: str = branch_in(text)
-        h.detail = "${f[0]}  ${ago((std.sys.Clock.wall().ns - files[i].0).to_u64() / 1000000000)}${if branch == "" { "" } else { "  $branch" }}  ${h.arg.split("\t")[1]}"
-        if here != "" && h.arg.split("\t")[1] == here { mine.push(h.clone()) } else { rest.push(h.clone()) }
-    }
-    for h in rest { mine.push(h.clone()) }
-    mine
-}
-
 /// Keys while the finder is open; false when what it ran means leaving.
+/// The switcher, whose first rows have numbers.
+fn Finder.numbered(f: Finder) -> bool { f.only.starts_with("GoWorkspace") }
+
 fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.finder.mode == "write" {
         u.write_keys(mut l, b)?
@@ -367,6 +357,16 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             u.row_menu()
             continue
         }
+        // Alt and a number: that row of the switcher.
+        if b[i] == 27 && i + 1 < b.len() && b[i + 1] >= '1' && b[i + 1] <= '9' && u.finder.numbered() {
+            let n: u64 = (b[i + 1] - '1').to_u64()
+            i += 2
+            if n < u.finder.hits.len() {
+                u.finder.at = n
+                return u.finder_keys(mut l, [13u8])?
+            }
+            continue
+        }
         // Alt-Enter, or Ctrl-Enter in the window: runs the command instead of only taking it.
         if u.finder.mode == "past" && b.len() - i == 2 && b[i] == 27 && b[i + 1] == 13 {
             u.finder.open = false
@@ -377,6 +377,11 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
         if b[i] == 20 && u.finder.mode == "form" && u.finder.act == "HostSave" {
             i += 1
             u.try_host()
+            continue
+        }
+        if b[i] == 18 && u.finder.mode == "form" {
+            i += 1
+            u.finder.bare = !u.finder.bare
             continue
         }
         let k: Key = next_key(b, mut i)
@@ -394,9 +399,10 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             .Escape => {
                 u.finder.open = false
                 if u.finder.mode == "theme" { u.theme = theme_named(u.theme_now()) }
+                u.unpeek()
             },
             .Enter => {
-                let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.secret { u.finder.query.clone() } else if u.finder.query.trim() == "" { "" } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
+                let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.secret { u.finder.query.clone() } else if u.finder.query.trim() == "" { if u.finder.act == "NewWorkspace" { "\t" } else { "" } } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
                 u.finder.open = false
                 if u.finder.mode == "" && act != "" && act != "GoTab" && act != "GoWorkspace" && act != "ResumeSession" && act != "LaunchAgent" { used("$act:${if count > 0 && u.finder.hits[u.finder.at].tab == 1 { "" } else { arg.clone() }}") }
                 if act != "" && (u.finder.mode != "ask" || arg != "") { if !u.act(mut l, act, arg)? { return false } }
@@ -412,6 +418,8 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
                 u.finder.tab = (u.finder.tab + (if k is .Tab { 1 } else { 4 })) % 5
                 u.filter_hits()
             },
+            .Left | .Right if u.finder.heads() > 0 => u.step_place(k is .Right),
+            .Backspace if u.finder.query == "" && u.finder.switches() => u.look_at(ANYWHERE),
             .Backspace => {
                 let q: str = u.finder.query.clone()
                 if q != "" { u.finder.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
@@ -423,10 +431,11 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             },
             .Text(s) => {
                 u.finder.query.push(s)
-                u.filter_hits()
+                if !u.named_place() { u.filter_hits() }
             },
             _ => {},
         }
+        u.peek_name(mut l)
         if u.finder.open && u.finder.mode == "theme" && u.finder.at < u.finder.hits.len() && u.finder.hits[u.finder.at].act == "ChangeTheme" { u.theme = theme_named(u.finder.hits[u.finder.at].arg) }
     }
     true
@@ -470,14 +479,18 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     }
     put(mut rows, y + 1, x + 2, w - 4, if f.mode == "record" && q == "" { u.say("Press the keys…") } else { "› $q" }, 0, 0)
     if f.mode == "record" && h > 3 { put(mut rows, y + 2, x + 2, w - 4, u.say("Esc keeps the old ones, Backspace takes one back or leaves none"), 0, ttb59.vt.DIM) }
+    let heads: u64 = f.heads()
+    if heads > 0 { u.draw_places(mut rows, y + 2) }
     let from: u64 = if f.at >= list && list > 0 { f.at - list + 1 } else { 0 }
     for r in 0..list {
         let i: u64 = from + r
         if i >= f.hits.len() { break }
-        let at: u64 = y + 2 + r
+        let at: u64 = y + 2 + heads + r
         let attr: u16 = if i == f.at { ttb59.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
-        let used: u64 = put(mut rows, at, x + 2, w - 4, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
+        let nth: u64 = if f.numbered() && w > 20 { 2 } else { 0 }
+        if nth > 0 && i < 9 { put(mut rows, at, x + 2, 1, "${i + 1}", 0, attr | ttb59.vt.DIM) }
+        let used: u64 = nth + put(mut rows, at, x + 2 + nth, w - 4 - nth, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" || f.hits[i].act == "MachineLook" || f.hits[i].act == "LookAt" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
         if f.hits[i].color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb59.vt.RGB | c, 0) + 1 }
         if used + 6 < w {
             let detail: str = u.words.exact(f.hits[i].detail)
@@ -487,6 +500,6 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
             let _ = put(mut rows, at, c, long, detail, 0, if i == f.at { attr } else { ttb59.vt.DIM })
         }
     }
-    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2, x + 2, w - 4, u.say("Nothing matches"), 0, ttb59.vt.DIM) }
+    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2 + heads, x + 2, w - 4, u.say("Nothing matches"), 0, ttb59.vt.DIM) }
     (y + 1, std.num.min(x + 4 + std.text.char_count(q), x + w - 2))
 }

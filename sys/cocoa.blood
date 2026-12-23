@@ -302,6 +302,9 @@ pub const NO_TEXT: u64 = 4
 pub const DROPPED: u64 = 5
 pub const HELD: u64 = 6
 pub const CHOSEN: u64 = 7
+/// What the application keeps in the same way: addresses to open, and what a clicked notification is about.
+pub const OPENED: u64 = 8
+pub const ABOUT: u64 = 9
 
 /// Takes what the view kept.
 pub fn taken(view: u64, key: u64) -> str needs { Sys } {
@@ -413,6 +416,75 @@ pub fn view_chose(view: u64, cmd: u64, item: u64) { provide { Sys } {
 
 @c_fn("ttb_source")
 pub fn view_source(view: u64, cmd: u64, session: u64, context: u64) -> u64 { 1 }
+
+/// Files and addresses that the system hands over; the application keeps them until they are taken.
+@c_fn("ttb_opened")
+pub fn app_opened(own: u64, cmd: u64, app: u64, urls: u64) { provide { Sys } {
+    let s: str = said(kept(app, OPENED))
+    for i in 0..msg(urls, "count") { s.push("${said(msg(msg1(urls, "objectAtIndex:", i), "absoluteString"))}\n") }
+    keep(app, OPENED, words(s))
+    wake()
+} }
+
+/// A notification was clicked.
+@c_fn("ttb_about")
+pub fn app_about(own: u64, cmd: u64, center: u64, note: u64) { provide { Sys } {
+    keep(msg(klass("NSApplication"), "sharedApplication"), ABOUT, msg(note, "identifier"))
+    wake()
+} }
+
+/// Makes something of ours answer for the application: for what it is to open and for clicks on
+/// notifications.
+pub fn answer_for(app: u64) needs { Sys } {
+    if std.os.target() is .MacOs {
+        let c: u64 = Sys.new_class(klass("NSObject"), cstr("TTB59App"), 0)
+        if c == 0 { return }
+        let on: [(str, u64, str); 3] = [
+            ("application:openURLs:", Sys.opened_cb().raw(), "v@:@@"),
+            ("userNotificationCenter:didActivateNotification:", Sys.about_cb().raw(), "v@:@@"),
+            ("userNotificationCenter:shouldPresentNotification:", Sys.source_cb().raw(), "B@:@@"),
+        ]
+        for m in on { let _ = Sys.add_method(c, Sys.selector(cstr(m.0)), m.1, cstr(m.2)) }
+        Sys.end_class(c)
+        let one: u64 = msg(msg(c, "alloc"), "init")
+        let _ = msg1(app, "setDelegate:", one)
+        let center: u64 = msg(klass("NSUserNotificationCenter"), "defaultUserNotificationCenter")
+        if center != 0 { let _ = msg1(center, "setDelegate:", one) }
+    }
+}
+
+/// Shows a notification of this application; false when it can't have any.
+pub fn tell_user(text: str, about: str) -> bool needs { Sys } {
+    let center: u64 = msg(klass("NSUserNotificationCenter"), "defaultUserNotificationCenter")
+    if center == 0 { return false }
+    let n: u64 = msg(msg(klass("NSUserNotification"), "alloc"), "init")
+    if n == 0 { return false }
+    let _ = msg1(n, "setTitle:", words("ttb59"))
+    let _ = msg1(n, "setInformativeText:", words(text))
+    let _ = msg1(n, "setIdentifier:", words(about))
+    let _ = msg1(center, "deliverNotification:", n)
+    let _ = msg(n, "release")
+    true
+}
+
+/// Has the system open kinds of addresses and files with this application. The answer is 0, or the
+/// number the system gave for what went wrong.
+pub fn be_default(schemes: Vec<str>, kinds: Vec<str>) -> i32 needs { Sys } {
+    let out: i32 = 0
+    if std.os.target() is .MacOs {
+        let id: u64 = msg(msg(klass("NSBundle"), "mainBundle"), "bundleIdentifier")
+        if id == 0 { return -1 }
+        for s in schemes {
+            let r: i32 = Sys.ls_scheme(words(s), id)
+            if r != 0 { out = r }
+        }
+        for k in kinds {
+            let r: i32 = Sys.ls_kind(words(k), 0xffffffff, id)
+            if r != 0 { out = r }
+        }
+    }
+    out
+}
 
 /// The class of the window's view, which takes text from input methods, files and menu choices.
 pub fn view_class() -> u64 needs { Sys } {

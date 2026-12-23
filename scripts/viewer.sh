@@ -37,6 +37,8 @@ check "a diagram is drawn between the text" "$(screen)" "Start here"
 check "its edges are named" "$(screen)" "yes"
 check "the text around it stays" "$(screen)" "After it."
 check "no code of the drawn one is left" "$(screen | grep -c 'graph LR')" 0
+key d; s=$(screen); check "d shows a diagram by itself" "$s" "fit  + larger"; for _ in 1 2 3 4 5 6; do key --key right; done; check "that is moved over with the arrows" "$(screen)" "Ship it"; check "without the text around it" "$(echo "$s" | grep -c 'After it')" 0
+key --key escape; s=$(screen); check "Escape goes back to the page" "$s" "After it."; check "with the diagram in it" "$s" "Start here"
 open 2; check "a drawing opens as a picture" "$(screen)" "▀▀▀▀▀▀"
 key --key C-o; check "with its text behind it" "$(screen)" '<svg xmlns'
 open 3; check "a broken picture is shown as bytes" "$(screen)" "50 4e 47 20 62 72"

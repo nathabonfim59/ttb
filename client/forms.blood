@@ -6,6 +6,10 @@ pub struct Field {
     pub value: str = ""
     /// Left and Right go through these, when there are any.
     pub choices: Vec<str> = []
+    /// The same for something that can also be typed.
+    pub offers: Vec<str> = []
+    /// Shown as dots, except while Ctrl-R says otherwise.
+    pub hidden: bool = false
 }
 
 fn Ui.form(mut u: Ui, title: str, act: str, extra: str, fields: Vec<Field>) { u.finder = Finder { open: true, mode: "form", title: title.clone(), act: act.clone(), extra: extra.clone(), fields: fields.clone() } }
@@ -26,6 +30,12 @@ pub fn Finder.form_key(mut f: Finder, k: Key) -> Option<str> {
             for j in 0..all.len() { if all[j] == v { i = j } }
             f.fields[at].value = all[(i + (if k is .Left { all.len() - 1 } else { 1 })) % all.len()].clone()
         },
+        .Left | .Right if !f.fields[at].offers.is_empty() => {
+            let some: Vec<str> = f.fields[at].offers.clone()
+            let i: u64 = if k is .Left { 0 } else { some.len() - 1 }
+            for j in 0..some.len() { if some[j] == v { i = j } }
+            f.fields[at].value = some[(i + (if k is .Left { some.len() - 1 } else { 1 })) % some.len()].clone()
+        },
         // Typing goes to the first choice that starts so.
         .Text(s) => if all.is_empty() { f.fields[at].value.push(s.replace("\t", " ")) } else {
             for c in all { if std.text.ascii_lower_str(c).starts_with(std.text.ascii_lower_str(s)) {
@@ -38,7 +48,7 @@ pub fn Finder.form_key(mut f: Finder, k: Key) -> Option<str> {
         .Enter => {
             f.open = false
             let out: Vec<str> = []
-            for x in f.fields { out.push(if f.act == "DocumentSwap" { x.value.clone() } else { x.value.trim() }) }
+            for x in f.fields { out.push(if f.act == "DocumentSwap" || x.hidden { x.value.clone() } else { x.value.trim() }) }
             return .Some("${std.text.join(out, "\t")}${f.extra}")
         },
         _ => {},
@@ -62,7 +72,7 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         if r + 2 >= y + h && step == 1 || r + 1 >= y + h { break }
         put(mut rows, r, x + 2, wide, u.say(f.fields[i].label), if i == f.at { ACCENT } else { 0 }, if i == f.at { ttb59.vt.BOLD } else { ttb59.vt.DIM })
         let room: u64 = w - wide - 6
-        let v: str = f.fields[i].value.clone()
+        let v: str = if f.fields[i].hidden && !f.bare { "•".repeat(std.text.char_count(f.fields[i].value)) } else { f.fields[i].value.clone() }
         while breadth(v) + 1 > room && v != "" {
             let first: u64 = std.text.decode_char(v, 0).len
             v = v[first..v.len()].clone()
@@ -74,7 +84,7 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     }
     let said: str = u.say("Tab next  ←→ choose  Enter go  Esc cancel").clone()
     if f.act == "HostSave" {
-        said = u.say("Tab next  ←→ choose  ^T test  Enter save  Esc cancel").clone()
+        said = u.say("Tab next  ←→ choose  ^R show passwords  ^T test  Enter save  Esc cancel").clone()
         if h > 4 { put(mut rows, y + h - 3, x + 2, w - 4, u.say(f.said), ttb59.vt.PALETTE + (if f.said.starts_with(u.say(SIGNED)) { 2 } else { 3 }), 0) }
     }
     u.hints(mut rows, y + h - 2, x + 2, w - 4, said, 0, ttb59.vt.DIM, true)

@@ -1,0 +1,127 @@
+/// The password and the passphrase in a machine's form. They go to the keychain and nowhere else.
+namespace ttb59.client
+
+/// Where they are in the form: after the name, the host, the user and the port.
+const HIDDEN_AT: u64 = 4
+
+/// What they are kept as in the keychain, for whatever `ssh` asks that they are the answer to.
+pub const PASSWORD: str = "password"
+pub const PASSPHRASE: str = "passphrase"
+
+/// Which of the two a question of `ssh` wants for a machine at `address`, or "". A password is only for
+/// that machine, so one in between never gets it; a passphrase only for the key that it names.
+pub fn wanted(prompt: str, where: str, key: str) -> str {
+    let p: str = std.text.lower(prompt)
+    if p.contains("passphrase for") {
+        let file: str = key.split("/")[key.split("/").len() - 1].clone()
+        return if file == "" || prompt.contains("/$file'") || prompt.contains("/$file\"") || prompt.contains("/$file:") || prompt.ends_with("/$file") { PASSPHRASE } else { "" }
+    }
+    let at: str = std.text.lower(host_part(where))
+    if at != "" && p.contains("password:") && (p.contains("@$at's ") || p.contains("@$at) ")) { PASSWORD } else { "" }
+}
+
+/// The host in `user@host:port`.
+fn host_part(s: str) -> str {
+    let at: str = address(s).0
+    let cut_at: u64 = at.find("@") catch { NotFound { .. } => return at }
+    at[cut_at + 1..at.len()].clone()
+}
+
+/// The key file that a machine is given.
+pub fn key_file(h: Host) -> str {
+    for x in sort_options(h.options).named { if std.text.ascii_lower_str(x.0) == "identityfile" { return x.1.clone() } }
+    ""
+}
+
+/// The answer for a machine: what the form being tried has, else what is kept.
+pub fn known_answer(mut k: ttb59.gui.Keychain, machine: str, prompt: str) -> Option<str> needs { ttb59.sys.Sys, std.sys.Host } {
+    if std.sys.Env.var("TTB59_TRIED") is .Some(tried) {
+        let v: std.json.Value = std.json.Value.parse(tried) catch { std.json.Bad { .. } => return .None }
+        let kind: str = wanted(prompt, ttb59.server.text(v, "host"), ttb59.server.text(v, "key"))
+        let s: str = if kind == "" { "" } else { ttb59.server.text(v, kind) }
+        return if s == "" { .None } else { .Some(s) }
+    }
+    for h in saved_hosts() {
+        if h.name != machine { continue }
+        let kind: str = wanted(prompt, h.host, key_file(h))
+        if kind != "" { return k.find(machine, kind, false) }
+    }
+    .None
+}
+
+/// The keys in ~/.ssh: files with their public half beside them.
+fn own_keys() -> Vec<str> needs { std.sys.Host } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list("${std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? ""}/.ssh") catch { _ => [] } { names.push(e.name.clone()) }
+    let out: Vec<str> = []
+    for n in names { if names.contains("$n.pub") { out.push("~/.ssh/$n") } }
+    out.sort()
+    out
+}
+
+/// Opens the form of a machine, with what is kept for it.
+fn Ui.machine_form(mut u: Ui, key: str, h: Host) needs { ttb59.sys.Sys, std.sys.Host } {
+    let new: bool = key == "" || key.starts_with("+")
+    let kept: (str, str) = ("", "")
+    if !new {
+        let k: ttb59.gui.Keychain = ttb59.gui.keychain()
+        // As it asked before, or as this form keeps it.
+        let at: str = address(h.host).0
+        let was: str = k.find(key, "$at's password: ", false) ?? ""
+        kept = (k.find(key, PASSWORD, false) ?? was, k.find(key, PASSPHRASE, false) ?? "")
+        k.close()
+    }
+    u.form(if new { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t$key", with_hidden(host_form(h, true), kept))
+    u.finder.kept = [kept]
+}
+
+fn with_hidden(fields: Vec<Field>, kept: (str, str)) -> Vec<Field> needs { std.sys.Host } {
+    let out: Vec<Field> = []
+    for i in 0..fields.len() {
+        if i == HIDDEN_AT {
+            out.push(Field { label: "Password", value: kept.0.clone(), hidden: true })
+            out.push(Field { label: "Passphrase of the Key", value: kept.1.clone(), hidden: true })
+        }
+        let f: Field = fields[i].clone()
+        if f.label == "Key File" { f.offers = own_keys() }
+        out.push(f)
+    }
+    out
+}
+
+/// What a form says without the two, and those.
+fn apart_hidden(v: Vec<str>) -> (Vec<str>, (str, str)) {
+    if v.len() < HIDDEN_AT + 2 { return (v.clone(), ("", "")) }
+    let out: Vec<str> = v.slice(0, HIDDEN_AT)
+    for x in v.slice(HIDDEN_AT + 2, v.len()) { out.push(x.clone()) }
+    (out, (v[HIDDEN_AT].clone(), v[HIDDEN_AT + 1].clone()))
+}
+
+/// Keeps what the form of a machine says now; "" when that went well or there was nothing to do.
+fn keep_hidden(was: str, name: str, kept: Vec<(str, str)>, now: (str, str)) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let before: (str, str) = if kept.is_empty() { ("", "") } else { kept[0].clone() }
+    let old: str = if was.starts_with("+") { "" } else { was.clone() }
+    if now == before && (old == "" || old == name) { return "" }
+    if now == ("", "") && old == "" { return "" }
+    let k: ttb59.gui.Keychain = ttb59.gui.keychain()
+    defer k.close()
+    if !k.there() { return if now == ("", "") { "" } else { "there is no keychain here, so the password isn't kept" } }
+    if old != "" { let _ = k.forget(old) }
+    let fine: bool = true
+    if now.0 != "" && !k.keep(name, PASSWORD, now.0) { fine = false }
+    if now.1 != "" && !k.keep(name, PASSPHRASE, now.1) { fine = false }
+    if fine { "" } else { "the keychain didn't take the password" }
+}
+
+test "which question a kept password answers" {
+    assert wanted("me@box's password: ", "me@box:22", "") == PASSWORD && wanted("(me@Box) Password: ", "box", "") == PASSWORD
+    assert wanted("me@jump's password: ", "me@box", "") == "" && wanted("me@box: verification code: ", "me@box", "") == ""
+    assert wanted("me@bigbox's password: ", "box", "") == "" && wanted("root@2001:db8::1's password: ", "[2001:db8::1]:22", "") == PASSWORD
+    assert wanted("Enter passphrase for key '/home/me/.ssh/id_a': ", "box", "~/.ssh/id_a") == PASSPHRASE && wanted("Enter passphrase for key '/home/me/.ssh/id_ab': ", "box", "~/.ssh/id_a") == ""
+    assert wanted("Enter passphrase for key '/home/me/.ssh/id_a': ", "box", "") == PASSPHRASE
+}
+
+test "the two are taken out of a form" {
+    let (rest, two) = apart_hidden(["n", "h", "u", "22", "pw", "pp", "key", "+x"])
+    assert rest == ["n", "h", "u", "22", "key", "+x"] && two == ("pw", "pp")
+}

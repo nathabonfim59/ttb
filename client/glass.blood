@@ -1,0 +1,94 @@
+/// The editor's text in a size of its own. In a window the document then has cells that are larger or
+/// smaller than those of everything around it; a terminal has only one size.
+namespace ttb59.client
+
+pub const LEAST_ZOOM: u64 = 50
+pub const MOST_ZOOM: u64 = 300
+
+/// Whether the document in front is drawn in cells of its own.
+pub fn Ui.magnified(u: Ui) -> bool { u.glass.is_some() && u.doc.open && !u.stands() }
+
+/// A picture has no text that could have a size, unless it is a diagram looked at by itself.
+fn Ui.stands(u: Ui) -> bool { u.doc.kind == "picture" && !u.close_up() }
+
+/// Where the document is: its first column and how many it has, in the cells of what is around it.
+pub fn Ui.doc_place(u: Ui) -> (u64, u64) { (u.cols - u.panel_width() - u.doc_cols(), u.doc_cols() - (if u.panel_width() > 0 { 1 } else { 0 })) }
+
+/// The same in the cells that its text is drawn in, which count from its own first one.
+fn Ui.doc_box(u: Ui) -> (u64, u64) {
+    let (x, w) = u.doc_place()
+    let .Some(g) = u.glass else { return (x, w) }
+    if u.stands() { return (x, w) }
+    (0, std.num.max(w * g.0 / g.2, 8))
+}
+
+/// How many rows of text there is room for.
+fn Ui.doc_tall(u: Ui) -> u64 {
+    let h: u64 = u.rows.saturating_sub(2)
+    let .Some(g) = u.glass else { return h }
+    if u.stands() { h } else { std.num.max(h * g.1 / g.3, 1) }
+}
+
+/// A cell under the pointer as one of the text, where that has its own; the first row is above it.
+fn Ui.doc_spot(u: Ui, row: u64, col: u64) -> (u64, u64) {
+    let .Some(g) = u.glass else { return (row, col) }
+    if !u.magnified() || row == 0 { return (row, col) }
+    let (x, _) = u.doc_place()
+    let (px, py): (u64, u64) = u.finger ?? (col * g.0, row * g.1)
+    (py.saturating_sub(g.1) / g.3 + 1, px.saturating_sub(x * g.0) / g.2)
+}
+
+/// The cell around it where a cell of the text is.
+fn Ui.doc_outer(u: Ui, at: (u64, u64)) -> (u64, u64) {
+    let .Some(g) = u.glass else { return at }
+    if !u.magnified() || at.0 == 0 { return at }
+    (std.num.min((at.0 - 1) * g.3 / g.1 + 1, std.num.max(u.rows, 2) - 2), std.num.min(u.doc_place().0 + at.1 * g.2 / g.0, u.cols - 1))
+}
+
+/// The document has the keys, and text that can have another size.
+pub fn Ui.has_doc_keys(u: Ui) -> bool { u.doc.open && u.doc.focus && !u.stands() && !u.finder.open }
+
+/// Whether a spot is on such text.
+pub fn Ui.over_text(u: Ui, row: u64, col: u64) -> bool { u.doc.open && !u.stands() && row < FAR && col >= u.doc_place().0 && col < u.doc_place().0 + u.doc_place().1 }
+
+/// The next size: ten more or less, or as it was.
+pub fn zoom_after(now: u64, how: str) -> u64 {
+    if how.ends_with("Reset") { return 100 }
+    let n: u64 = if how.ends_with("Up") { now / 10 * 10 + 10 } else { (now + 9) / 10 * 10 - 10 }
+    std.num.clamp(n, LEAST_ZOOM, MOST_ZOOM)
+}
+
+/// Changes the size of the document's text and remembers it.
+pub fn Ui.zoom_doc(mut u: Ui, how: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.close_up() {
+        if how.ends_with("Reset") { u.fit_close() } else { u.zoom_close(how.ends_with("Up"), .None) }
+        return
+    }
+    let to: u64 = zoom_after(u.conf.doc_zoom, how)
+    if to == u.conf.doc_zoom { return }
+    u.conf.doc_zoom = to
+    let _ = save_setting("editor_zoom", std.json.Value.parse("$to") ?? .Null)
+}
+
+/// Lays a page out again for the room it has now, at about the same place.
+pub fn Ui.lay_page(mut u: Ui) {
+    if u.doc.kind != "page" || u.doc.source.is_empty() { return }
+    let (was, row) = (std.num.max(u.doc.page.len(), 1), u.doc.row)
+    let (path, title, focus) = (u.doc.path.clone(), u.doc.title.clone(), u.doc.focus)
+    let src: Vec<str> = std.mem.replace(mut u.doc.source, [])
+    u.doc.lines = src.clone()
+    u.doc.kind = "file"
+    u.doc.page.clear()
+    u.doc.pics.clear()
+    if !u.show_look([]) { return }
+    u.doc.path = path
+    u.doc.title = title
+    u.doc.focus = focus
+    u.doc.row = std.num.min(row * u.doc.page.len() / was, u.doc.lines.len().saturating_sub(1))
+    u.doc.top = u.doc.row.saturating_sub(u.doc_tall() / 3)
+}
+
+test "the size of the editor's text" {
+    assert zoom_after(100, "FontSizeUp") == 110 && zoom_after(100, "FontSizeDown") == 90 && zoom_after(300, "FontSizeUp") == 300 && zoom_after(50, "FontSizeDown") == 50
+    assert zoom_after(125, "FontSizeUp") == 130 && zoom_after(125, "FontSizeDown") == 120 && zoom_after(70, "FontSizeReset") == 100
+}

@@ -18,6 +18,7 @@ MarkTabUnread|Mark Tab as Unread|Tabs & Panes|
 ClosePane|Close Pane|Tabs & Panes|ctrl-shift-w
 CloseTab|Close Tab|Tabs & Panes|
 ReopenClosedTab|Reopen Closed Tab|Tabs & Panes|alt-shift-t
+ClosedTabs|Recently Closed Tabs…|Tabs & Panes|
 CloseOtherTabs|Close Other Tabs|Tabs & Panes|
 CloseTabsToTheRight|Close Tabs Below|Tabs & Panes|
 CopyPaneAddress|Copy Pane Address|Tabs & Panes|
@@ -82,6 +83,8 @@ ShowRightPanelFiles|Right Panel: Files|View|ctrl-shift-e
 GoToFile|Go to File…|View|
 ToggleHiddenFiles|Show or Hide Hidden Files|View|
 ManageHosts|SSH Machines…|SSH|
+OpenOnMachine|Open Workspace on Machine…|Workspaces|
+NewTabMenu|New Tab With…|Tabs & Panes|
 EditThisHost|Edit or Save This SSH Machine…|SSH|
 SshRemoteFiles|SSH: Remote Files|View|
 PortForward|SSH: Port Forwarding|View|
@@ -146,6 +149,8 @@ DocumentFind|Find in File…|Editor|
 DocumentReplace|Replace…|Editor|
 DocumentLine|Go to Line…|Editor|
 DocumentSymbols|Go to Name…|Editor|
+DocumentCopyPicture|Copy the Picture|Editor|
+DocumentKeep|Save to Downloads|Editor|
 DocumentSplit|Editor in Two Halves|Editor|
 DocumentOther|Other Half of the Editor|Editor|
 DocumentDefinition|Go to Definition|Editor|
@@ -251,7 +256,7 @@ pub fn actions() -> Vec<Action> {
         let f: Vec<str> = l.split("|")
         if f.len() == 4 { out.push(Action { name: f[0].clone(), label: f[1].clone(), group: f[2].clone(), keys: if std.os.macos() { mac_keys(f[0], f[3]) } else if std.os.windows() && f[0] == "NewAgentTab" { "ctrl-alt-shift-insert" } else if std.os.windows() && f[0] == "CopyRaw" { "ctrl-alt-insert" } else { f[3].clone() } }) }
     }
-    if std.os.macos() { for x in [("SelectAll", "Select All", "cmd-a", "Terminal"), ("HideWindow", "Hide ttb59", "cmd-h", "Application"), ("HideOthers", "Hide Others", "cmd-alt-h", "Application"), ("MinimizeWindow", "Minimize", "cmd-m", "Application")] { out.push(Action { name: x.0.clone(), label: x.1.clone(), group: x.3.clone(), keys: x.2.clone() }) } }
+    if std.os.macos() { for x in [("SelectAll", "Select All", "cmd-a", "Terminal"), ("BeDefaultTerminal", "Make ttb59 the Default Terminal", "", "Application"), ("HideWindow", "Hide ttb59", "cmd-h", "Application"), ("HideOthers", "Hide Others", "cmd-alt-h", "Application"), ("MinimizeWindow", "Minimize", "cmd-m", "Application")] { out.push(Action { name: x.0.clone(), label: x.1.clone(), group: x.3.clone(), keys: x.2.clone() }) } }
     out
 }
 
@@ -340,6 +345,33 @@ fn Ui.tabs_seen(u: Ui) -> Vec<u64> {
     if u.conf.tabs_top || !u.conf.sidebar { return u.tab_ids() }
     let ids: Vec<u64> = []
     for x in rows_folded(u.space, false, u.conf.auto_groups, []) { if x.tab != 0 { ids.push(x.tab) } }
+    ids
+}
+
+/// The rows of the list of agents while that is what the sidebar shows, else nothing.
+fn Ui.agents_seen(u: Ui) -> Vec<SideRow> {
+    let out: Vec<SideRow> = []
+    if u.side_agents && u.conf.agent_switch && u.side_width() != 0 && !u.inbox.open { for x in u.side { if x.pane != 0 { out.push(x.clone()) } } }
+    out
+}
+
+/// Shows an agent by itself, as a click on its row does.
+fn Ui.go_agent(mut u: Ui, mut l: Link, x: SideRow) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.go(mut l, x.tab)?
+    let _ = l.call("pane.focus", "{\"pane\":${x.pane}}")?
+    u.zoom = true
+}
+
+/// The tabs among which the one in front moves: those of its group in the sidebar, or all in the strip.
+fn Ui.tab_mates(u: Ui) -> Vec<u64> {
+    if u.conf.tabs_top || !u.conf.sidebar { return u.tab_ids() }
+    let ids: Vec<u64> = []
+    for x in rows_folded(u.space, false, u.conf.auto_groups, []) {
+        if x.tab == 0 {
+            if ids.contains(u.current()) { break }
+            ids.clear()
+        } else { ids.push(x.tab) }
+    }
     ids
 }
 
@@ -434,6 +466,11 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             if to != 0 { u.go(mut l, to)? }
             return true
         }
+        let rows: Vec<SideRow> = u.agents_seen()
+        if !rows.is_empty() {
+            if n >= 1 && n <= rows.len() { u.go_agent(mut l, rows[n - 1])? }
+            return true
+        }
         let ids: Vec<u64> = u.tabs_seen()
         if n >= 1 && n <= ids.len() { u.go(mut l, ids[n - 1])? }
         return true
@@ -446,7 +483,19 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
     match name {
         "Leave" => return false,
         "NewTab" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"next\":${u.conf.tab_after}}")? },
-        "ReopenClosedTab" => { let _ = l.call("tab.reopen", "{\"ws\":\"${u.ws}\"}")? },
+        "ReopenClosedTab" => { let _ = l.call("tab.reopen", "{\"ws\":\"${u.ws}\"${if arg == "" { "" } else { ",\"tab\":$arg" }}}")? },
+        "ClosedTabs" => {
+            let r: std.json.Value = l.call("tab.closed", "{\"ws\":\"${u.ws}\"}")?
+            let all: Vec<Hit> = []
+            for x in list_in(r, "tabs") {
+                let n: u64 = ttb59.server.num(x, "panes") ?? 1
+                all.push(Hit { label: ttb59.server.text(x, "label"), detail: "${ttb59.server.text(x, "cwd")}${if n > 1 { "  $n panes" } else { "" }}", act: "ReopenClosedTab", arg: "${ttb59.server.num(x, "tab") ?? 0}" })
+            }
+            if all.is_empty() { u.note = "no tab was closed here" } else {
+                u.finder = Finder { open: true, mode: "pick", title: "Closed tabs", all }
+                u.filter_hits()
+            }
+        },
         "ToggleAgentList" => {
             u.side_agents = !u.side_agents
             u.side_top = 0
@@ -486,12 +535,20 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             if f.len() >= 2 {
                 let agent: str = if f.len() >= 3 { f[2].clone() } else { "claude" }
                 if !l.far && !(std.sys.Fs.exists(f[1]) ?? false) { u.note = "that session's folder is gone: ${f[1]}" } else {
-                    let line: str = ttb59.server.text(u.conf.launch, agent)
-                    if line == "" { line = agent.clone() }
-                    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(f[1])},\"type\":${std.json.encode(if f.len() == 5 { f[3].clone() } else { "$line ${if agent == "codex" { "resume" } else { "--resume" }} ${f[0]}" })}}")?
+                    let on: str = session_line(ttb59.server.text(u.conf.launch, agent), f, false)
+                    if on == "" { return true }
+                    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(f[1])},\"type\":${std.json.encode(on)}}")?
                 }
             }
         },
+        "TabThen" => {
+            let f: Vec<str> = arg.split(" ")
+            u.go(mut l, std.num.parse_u64(f[0]) ?? 0)?
+            let _ = refresh(mut u, mut l)?
+            return u.act(mut l, f[1], "")?
+        },
+        "OpenAddress" => u.open_address(mut l, arg)?,
+        "BeDefaultTerminal" => u.be_default(),
         "Connect" => {
             let argv: Vec<str> = []
             // Passwords come from the keychain when it has them.
@@ -589,6 +646,12 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             let argv: Vec<str> = [own_program(), "machine", "install", arg.clone(), "--stay"]
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
         },
+        "NextTab" | "PrevTab" if !u.agents_seen().is_empty() => {
+            let rows: Vec<SideRow> = u.agents_seen()
+            let i: u64 = 0
+            for k in 0..rows.len() { if rows[k].pane == active { i = if name == "NextTab" { k + 1 } else { k + rows.len() - 1 } } }
+            u.go_agent(mut l, rows[i % rows.len()])?
+        },
         "NextTab" | "PrevTab" => {
             let ids: Vec<u64> = u.tabs_seen()
             for i in 0..ids.len() {
@@ -604,11 +667,11 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         } else { let _ = u.act(mut l, "NextTab", "")? },
         "MoveTabLeft" | "MoveTabRight" => {
             // To the place of the one that is seen next to it.
-            let ids: Vec<u64> = u.tabs_seen()
+            let ids: Vec<u64> = u.tab_mates()
             let order: Vec<u64> = u.tab_ids()
             let to: Option<u64> = .None
             for i in 0..ids.len() { if ids[i] == u.current() {
-                let k: u64 = if name == "MoveTabLeft" { i.saturating_sub(1) } else { std.num.min(i + 1, ids.len() - 1) }
+                let k: u64 = (if name == "MoveTabLeft" { i + ids.len() - 1 } else { i + 1 }) % ids.len()
                 for j in 0..order.len() { if order[j] == ids[k] { to = .Some(j) } }
             } }
             if to is .Some(j) { let _ = l.call("tab.move", "{\"tab\":${u.current()},\"to\":$j}")? }
@@ -648,18 +711,40 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "RenameTab" | "RenameWorkspace" | "NewWorkspace" if arg == "" => u.ask(match name {
             "RenameTab" => "Tab name",
             "RenameWorkspace" => "Workspace name",
-            _ => "Name of the new workspace",
+            _ => "Name of the new workspace; without one it gets one",
         }, name),
         "RenameTab" => { let _ = l.call("tab.rename", "{\"tab\":${u.current()},\"name\":$q}")? },
         "RenameWorkspace" => { let _ = l.call("ws.rename", "{\"ws\":\"${u.ws}\",\"name\":$q}")? },
         "NewWorkspace" => {
-            let r: std.json.Value = l.call("ws.new", "{\"name\":$q}")?
+            let r: std.json.Value = l.call("ws.new", if arg.trim() == "" { "{\"invent\":true}" } else { "{\"name\":$q}" })?
             u.move_to(mut l, "${ttb59.server.num(r, "id") ?? 0}")?
         },
         "SearchEverywhere" => if u.finder.open { u.finder.open = false } else { u.search(mut l, 0)? },
         "SwitchWorkspace" => {
             u.search(mut l, 2)?
-            u.finder.only = "GoWorkspace GoFar NewFar GoTab"
+            u.finder.only = "GoWorkspace GoFar NewFar GoTab NewWorkspace"
+            u.finder.all.push(Hit { label: "New Workspace", tab: 2, act: "NewWorkspace" })
+            u.finder.places = u.places()
+            u.finder.here = u.host.clone()
+            u.filter_hits()
+        },
+        "LookAt" => {
+            let _ = u.act(mut l, "SwitchWorkspace", "")?
+            u.look_at(arg)
+        },
+        "OpenOnMachine" => {
+            let _ = u.act(mut l, "SwitchWorkspace", "")?
+            u.finder.query = "@"
+            u.filter_hits()
+        },
+        "MachineLook" => {
+            u.go_far(mut l, arg, "", "")?
+            u.going.look = true
+        },
+        "NewTabMenu" => u.new_tab_menu(l),
+        "FindAgents" => {
+            u.search(mut l, 2)?
+            u.finder.query = "agent"
             u.filter_hits()
         },
         "EditTheme" => u.edit_theme(arg),

@@ -88,6 +88,11 @@ pub fn changes(out: str) -> Vec<Change> {
 fn Ui.show_panel(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     // Asking for the panel already in front puts it away.
     let away: bool = u.panel.open && u.panel.focus && u.panel.tab == tab
+    // Opened anew, the files of another machine begin where its shell is.
+    if !away && !(u.panel.open && u.panel.tab == tab) && tab == 1 {
+        let _ = u.panel.far.browsed.remove(u.active)
+        if u.panel.far.left.remove(u.active) is .Some(d) { u.panel.far.browsed.insert(u.active, d) }
+    }
     u.panel.open = !away
     u.panel.focus = !away
     u.panel.tab = tab
@@ -112,7 +117,7 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     for x in u.side { if x.tab == u.current() { branch = x.branch.clone() } }
     let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
     if top.code == 0 { u.panel.repo = top.out.trim() }
-    if u.panel.tab >= 3 { u.other_repo() }
+    if u.panel.tab >= 3 || u.lent { u.other_repo() }
     if u.panel.tab == 4 {
         u.fill_github(mut l, false)
         return
@@ -141,6 +146,7 @@ fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) ne
     rows.push(header("Session"))
     rows.push(PanelRow { label: "%${u.active}", depth: 1, act: "info-copy", arg: "%${u.active}" })
     if pr.get_view("procs") is .Some(xs) && xs.at_view(0) is .Some(x) { rows.push(PanelRow { label: "${u.say("Shell")} ${ttb59.server.text(x, "name")}", depth: 1 }) }
+    if ttb59.server.flag(st, "silent") { rows.push(PanelRow { label: u.say("Shell integration didn't start"), depth: 1, act: "info-silent" }) }
     rows.push(PanelRow { label: u.panel.cwd.clone(), depth: 1, act: "info-folder", arg: u.panel.cwd.clone() })
     if branch != "" { rows.push(PanelRow { label: "branch $branch", depth: 1, act: "info-copy", arg: branch.clone() }) }
     if u.panel.repo != "" {
@@ -194,6 +200,7 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
             u.fill_panel(mut l)?
         },
         "file" => u.open_file(mut l, arg, 1)?,
+        "info-silent" => u.note = "its start files replaced the shell or its prompt, so prompts, busy tabs and suggestions are guesses here",
         "info-folder" => u.menu(arg, [("Copy Path", "CopyThis", arg.clone()), ("New Tab Here", "NewTabAt", arg.clone()), ("Open with the System", "OpenOutside", arg.clone())]),
         "info-copy" => {
             u.to_copy = arg.clone()

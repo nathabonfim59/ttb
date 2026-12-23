@@ -6,8 +6,8 @@ set -uo pipefail
 t=$(realpath "$1"); pics=${2:-}; dist=${3:+$(realpath "$3")}; dir=$(cd "$(mktemp -d)" && pwd -P); chmod 700 "$dir"
 [ -n "$pics" ] && mkdir -p "$pics"
 export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" TTB59_UPDATE_URL=file:///nowhere
-win= app=
-trap '"$t" server stop >/dev/null 2>&1; kill $win $app 2>/dev/null; rm -rf "$dir"' EXIT
+win= app= there=
+trap '"$t" server stop >/dev/null 2>&1; kill $win $app 2>/dev/null; rm -rf "$dir"; [ -n "$there" ] && rm -rf "$there"' EXIT
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 events() { timeout 20 osascript -e "tell application \"System Events\" to $1" 2>&1; }
@@ -82,15 +82,30 @@ check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null
 cat "$dir/win.log"
 if [ -n "$dist" ]; then
     (cd "$dir" && unzip -q "$dist"/ttb59-*-macos-arm64.app.zip)
+    # The system takes a program for scripts and addresses only from where programs are kept.
+    there="$HOME/Applications/ttb59-check-$$"; mkdir -p "$there"; mv "$dir/ttb59.app" "$there/"
     "$t" server stop >/dev/null 2>&1
     # As the Finder opens it, with only the variables of this check.
-    open -n --stderr "$dir/app.log" --env "TTB59_SOCKET=$TTB59_SOCKET" --env "TTB59_CONFIG_DIR=$TTB59_CONFIG_DIR" --env "TTB59_UPDATE_URL=$TTB59_UPDATE_URL" --env SHELL=/bin/zsh "$dir/ttb59.app"
-    for _ in $(seq 20); do app=$(pgrep -f "$dir/ttb59.app/Contents/MacOS/ttb59 window" | head -1); [ -n "$app" ] && break; sleep 0.5; done
+    open -n --stderr "$dir/app.log" --env "TTB59_SOCKET=$TTB59_SOCKET" --env "TTB59_CONFIG_DIR=$TTB59_CONFIG_DIR" --env "TTB59_UPDATE_URL=$TTB59_UPDATE_URL" --env SHELL=/bin/zsh "$there/ttb59.app"
+    for _ in $(seq 20); do app=$(pgrep -f "$there/ttb59.app/Contents/MacOS/ttb59 window" | head -1); [ -n "$app" ] && break; sleep 0.5; done
     sleep 3; line 'echo app-$((40+2)) $LANG $PWD; shopt 2>/dev/null; [[ -o login ]] && echo logged-in' 1
     check "ttb59.app opens a window at home" "$(all)" "app-42 en_US.UTF-8 $HOME"
     check "with a login shell" "$(all)" $'\nlogged-in'
     shot app
+    # What the Finder and other programs hand over.
+    printf '#!/bin/sh\necho script-$((20+3)) in "$PWD"\n' > "$dir/go.command"; chmod +x "$dir/go.command"
+    open -a "$there/ttb59.app" "$dir/go.command"; sleep 3; check "a script opened with it runs" "$(all)" "script-23"
+    mkdir "$dir/a place"; open -a "$there/ttb59.app" "$dir/a place"; sleep 2; check "a folder opens as a tab" "$("$t" tab ls --json)" '"label":"a place"'
+    open -a "$there/ttb59.app" "x-man-page://3/printf"; sleep 3; check "a page of the manual" "$(all)" "PRINTF(3)"
+    n=$(panes | wc -l); open -a "$there/ttb59.app" "ssh://-oProxyCommand=touch"; sleep 2; check "an address that is no machine opens nothing" "$(panes | wc -l)" "$n"
+    open -a "$there/ttb59.app" "ssh://nobody@localhost:1"; sleep 1; seen=$(ps -axo command | grep '[s]sh.*-p 1 nobody@localhost'; "$t" tab ls --json; all); check "a machine" "$seen" "localhost"
+    events 'keystroke "p" using command down'; sleep 0.6; text 'default terminal'; sleep 0.6; events 'key code 36'; sleep 1; shot default; sleep 1
+    defaults read com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers 2>/dev/null | grep -B4 -A4 -i 'ssh\|x-man\|ttb59' | head -40
+    check "it can be the default terminal" "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("ssh://box")).path.js' 2>&1)" "ttb59.app"
+    # A notification of a tab that isn't in front, and a click on it.
+    first=$(panes | head -1); "$t" send "%$first" "printf '\\033]777;notify;ttb59;look here\\007'" --enter; sleep 2.5; shot notice
+    osascript -e 'tell application "System Events" to tell process "NotificationCenter" to get entire contents of windows' 2>&1 | cut -c1-900
     cat "$dir/app.log"; ps -axo pid,ppid,stat,command | grep '[t]tb59' | cut -c1-200
-    [ -n "$app" ] || { timeout 8 "$dir/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
+    [ -n "$app" ] || { timeout 8 "$there/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
 fi
 exit $bad

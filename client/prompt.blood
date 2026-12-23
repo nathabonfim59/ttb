@@ -163,7 +163,7 @@ fn Ui.draw_typed(u: Ui, pane: u64, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>
 /// Reads the shell's history again after a command.
 fn Ui.read_past(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.past_stale = false
-    let (_, all) = u.past_of(mut l)?
+    let (_, all, _, _) = u.past_of(mut l)?
     if all.is_empty() { return }
     // Only what worked is suggested, and first what was run in this folder.
     let cwd: str = ""
@@ -184,7 +184,11 @@ fn Ui.prompt_key(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys,
         return true
     }
     if u.edit_key(mut l, b, t.text)? { return true }
-    for x in b { if x == 13 || x == 3 { u.many = 0 } }
+    for x in b { if x == 13 || x == 3 {
+        u.many = 0
+        u.shell_recalls = false
+        u.recall_line = ""
+    } }
     let enter: bool = false
     for x in b { if x == 13 { enter = true } }
     if enter && t.text.trim() != "" {
@@ -195,6 +199,9 @@ fn Ui.prompt_key(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys,
     }
     if !t.end { return false }
     let key: str = std.text.from_utf8_lossy(b)
+    let older: bool = key == "\x1b[A" || key == "\x1bOA" || key == "\x10"
+    if older || key == "\x1b[B" || key == "\x1bOB" || key == "\x0e" { return u.recall(mut l, t.text, older)? }
+    u.shell_recalls = false
     if key == "\x1b[C" || key == "\x1bOC" || key == "\x1b[F" || key == "\x1bOF" {
         let rest: str = ghost(u.good_lines, t.text)
         if rest == "" { return false }
@@ -203,6 +210,61 @@ fn Ui.prompt_key(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys,
     }
     if key == "\t" && u.conf.tab_completion { return u.complete(mut l, t.text)? }
     false
+}
+
+/// The next line, newest first, that begins like this and isn't the one that shows: where it is.
+pub fn recalled(past: Vec<str>, from: str, at: u64, shown: str) -> Option<u64> {
+    for i in at..past.len() { if past[i].starts_with(from) && past[i] != shown && past[i] != from && !past[i].contains("\n") { return .Some(i) } }
+    .None
+}
+
+/// Up and Down go through the commands that begin like what is typed. With nothing typed, and with a
+/// line that the shell brought back, they are the shell's own.
+fn Ui.recall(mut u: Ui, mut l: Link, text: str, older: bool) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let going: bool = u.recall_line != "" && text == u.recall_line
+    if !going {
+        u.recall_line = ""
+        if u.shell_recalls || text.trim() == "" || !older {
+            u.shell_recalls = true
+            return false
+        }
+        u.recall_from = text.clone()
+        u.recall_at = 0
+    }
+    let to: str = ""
+    if older {
+        let .Some(i) = recalled(u.old_lines, u.recall_from, if going { u.recall_at + 1 } else { 0 }, text) else { return true }
+        u.recall_at = i
+        to = u.old_lines[i].clone()
+    } else {
+        // The way back ends at what was typed.
+        to = u.recall_from.clone()
+        let i: u64 = u.recall_at
+        while i > 0 {
+            i -= 1
+            if u.old_lines[i].starts_with(u.recall_from) && u.old_lines[i] != text && !u.old_lines[i].contains("\n") {
+                to = u.old_lines[i].clone()
+                break
+            }
+        }
+        u.recall_at = i
+    }
+    u.recall_line = if to == u.recall_from { "" } else { to.clone() }
+    // The end of the line goes, or the whole of it.
+    let same: u64 = 0
+    while same < text.len() && same < to.len() && text.byte(same) == to.byte(same) { same += 1 }
+    same = text.floor_char_boundary(same)
+    let keys: str = ""
+    for _ in text[same..text.len()].chars() { keys.push("\x7f") }
+    keys.push(to[same..to.len()])
+    send_keys(u, mut l, std.bytes.of_str(keys))?
+    true
+}
+
+test "commands that begin like what is typed" {
+    let past: Vec<str> = ["git push", "ls", "git pull", "git push", "git\nx"]
+    assert recalled(past, "git", 0, "git") == Option.Some(0) && recalled(past, "git", 1, "git push") == Option.Some(2) && recalled(past, "git", 3, "git pull") == Option.Some(3)
+    assert recalled(past, "x", 0, "x").is_none() && recalled(past, "ls", 0, "ls").is_none()
 }
 
 /// The word being typed, and the words of its command before it.
