@@ -68,38 +68,19 @@ pub fn next_key(b: [u8], mut i: u64) -> Key {
     .Text(std.text.from_utf8_lossy(b[from..i]))
 }
 
-/// How well `query` matches: every word has to appear in order of its letters. Negative is no match;
-/// letters together and at the start of words count more.
+/// How well a text fits: every word of the query has to be in it, in order but not together.
+/// Below 0 when it doesn't.
 pub fn match_score(query: str, text: str) -> i64 {
-    let t: Vec<u8> = std.bytes.of_str(std.text.lower(text))
+    let m: fuzzy.Matcher = fuzzy.Matcher.new(.Insensitive)
+    scored(mut m, query, text)
+}
+
+fn scored(mut m: fuzzy.Matcher, query: str, text: str) -> i64 {
     let total: i64 = 0
-    for word in std.text.lower(query).split(" ") {
+    for word in query.split(" ") {
         if word == "" { continue }
-        let w: Vec<u8> = std.bytes.of_str(word)
-        let best: i64 = -1
-        // Try from each place the first letter appears.
-        for start in 0..t.len() {
-            if t[start] != w[0] { continue }
-            let at: u64 = start
-            let score: i64 = 0
-            let last: u64 = start
-            let ok: bool = true
-            for k in 0..w.len() {
-                while at < t.len() && t[at] != w[k] { at += 1 }
-                if at >= t.len() {
-                    ok = false
-                    break
-                }
-                let begins: bool = at == 0 || t[at - 1] == ' ' || t[at - 1] == '/' || t[at - 1] == '-'
-                score += if k > 0 && at == last + 1 { 8 } else if begins { 6 } else { 1 }
-                if k > 0 && at > last + 1 { score -= std.num.min((at - last).to_i64(), 4) }
-                last = at
-                at += 1
-            }
-            if ok && score > best { best = std.num.max(score, 0) }
-        }
-        if best < 0 { return -1 }
-        total += best
+        let .Some(n) = m.score_only(std.bytes.of_str(word), std.bytes.of_str(text)) else { return -1 }
+        total += std.num.max(n, 0)
     }
     total
 }
@@ -107,11 +88,12 @@ pub fn match_score(query: str, text: str) -> i64 {
 pub fn Finder.filter(mut f: Finder) {
     f.at = 0
     f.hits.clear()
+    let m: fuzzy.Matcher = fuzzy.Matcher.new(.Insensitive)
     let groups: Vec<Vec<Hit>> = [[], [], [], [], []]
     for h in f.all {
         if f.only != "" && h.act != f.only { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
-        let s: i64 = match_score(f.query, "${h.label} ${h.detail}")
+        let s: i64 = scored(mut m, f.query, "${h.label} ${h.detail}")
         if s < 0 { continue }
         let one: Hit = h.clone()
         one.score = s

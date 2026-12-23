@@ -1,7 +1,8 @@
 # ttb59
 
 A terminal workbench whose shells outlive its windows, written in [Blood](https://blood-lang.org)
-with the standard library, libc and Blood's own `vt`, `image` and `regex` packages. It is one binary that needs only libc.
+with the standard library, libc and some of Blood's own packages (terminal engine, pictures,
+regular expressions, markdown, fuzzy search, syntax colors). It is one binary that needs only libc.
 
 > [!WARNING]
 > **Early.** Linux only. The daemon, the command line, the terminal client and a first Wayland window
@@ -15,6 +16,7 @@ open panes, type into them, wait for commands and read the result.
 Needs Blood 0.0.19 and Clang 19.
 
 ```sh
+blood pkg fetch                         # once, for the packages it uses
 BLOOD_CC=clang-19 blood build -o bin/ttb59
 BLOOD_CC=clang-19 scripts/check.sh      # type check, unit tests and end-to-end checks
 ```

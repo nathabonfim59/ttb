@@ -1,102 +1,24 @@
 /// Other ways to look at a document: rendered markdown, bytes, and a diff in two columns.
 namespace ttb59.client
 
-/// Markdown as plain lines and a color for each. Everything is text; nothing is fetched.
-pub fn markdown(source: Vec<str>, width: u64) -> (Vec<str>, Vec<u32>) {
-    let out: Vec<str> = []
-    let tints: Vec<u32> = []
-    let code: bool = false
-    for l in source {
-        if l.trim().starts_with("```") {
-            code = !code
-            continue
-        }
-        if code {
-            out.push("    $l")
-            tints.push(ttb59.vt.PALETTE + 2)
-            continue
-        }
-        let level: u64 = 0
-        while level < l.len() && level < 6 && l.byte(level) == '#' { level += 1 }
-        if level > 0 && level < l.len() && l.byte(level) == ' ' {
-            let title: str = unmarked(l[level + 1..l.len()].clone())
-            out.push(title.clone())
-            tints.push(ttb59.vt.PALETTE + 4)
-            if level == 1 {
-                let line: str = ""
-                for _ in 0..std.num.min(std.text.char_count(title), width) { line.push("═") }
-                out.push(line)
-                tints.push(ttb59.vt.PALETTE + 4)
-            }
-            continue
-        }
-        let t: str = l.trim()
-        let pad: str = l[0..l.len() - l.trim_start().len()].clone()
-        let head: str = ""
-        let body: str = t.clone()
-        let tint: u32 = 0
-        if t.starts_with("> ") {
-            head = "│ "
-            body = t[2..t.len()].clone()
-            tint = ttb59.vt.PALETTE + 8
-        } else if t.starts_with("- [ ] ") || t.starts_with("- [x] ") {
-            head = if t.starts_with("- [ ] ") { "☐ " } else { "☑ " }
-            body = t[6..t.len()].clone()
-        } else if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") {
-            head = "• "
-            body = t[2..t.len()].clone()
-        } else if t == "---" || t == "***" {
-            body = "────────"
-            tint = ttb59.vt.PALETTE + 8
-        }
-        let gap: str = ""
-        for _ in 0..std.text.char_count(head) { gap.push(" ") }
-        let first: bool = true
-        for w in wrapped(if t.starts_with("|") { t } else { unmarked(body) }, std.num.max(width.saturating_sub(pad.len() + gap.len()), 10)) {
-            out.push("$pad${if first { head } else if t.starts_with("> ") { "│ " } else { gap }}$w")
-            tints.push(tint)
-            first = false
-        }
-    }
-    (out, tints)
-}
-
-/// Text without the marks for bold and code; a link keeps its address behind it.
-fn unmarked(s: str) -> str {
-    let t: str = s.replace("**", "").replace("__", "").replace("`", "")
-    let out: str = ""
-    let rest: str = t
-    loop {
-        let mid: u64 = rest.find("](") catch { NotFound { .. } => break }
-        let end: u64 = rest.find_from(")", mid) catch { NotFound { .. } => break }
-        let open: u64 = mid
-        for i in 0..mid { if rest.byte(i) == '[' { open = i } }
-        if open == mid { break }
-        let label: str = rest[open + 1..mid].clone()
-        let to: str = rest[mid + 2..end].clone()
-        out.push("${rest[0..open]}$label${if to == label || to.starts_with("#") { "" } else { " ($to)" }}")
-        rest = rest[end + 1..rest.len()].clone()
-    }
-    "$out$rest"
-}
-
-/// Breaks text at spaces; a word longer than the line stays whole.
-fn wrapped(s: str, width: u64) -> Vec<str> {
-    let out: Vec<str> = []
-    let line: str = ""
-    let used: u64 = 0
-    for w in s.split(" ") {
-        let n: u64 = std.text.char_count(w)
-        if used > 0 && used + 1 + n > width {
-            out.push(std.mem.replace(mut line, ""))
-            used = 0
-        }
-        if used > 0 { line.push(" ") }
-        line.push(w)
-        used += n + 1
-    }
-    out.push(line)
+/// Markdown as rows with their colors. Everything is text; nothing is fetched.
+pub fn markdown(source: str, width: u64) -> Vec<ttb59.vt.Row> {
+    let w: u64 = std.num.clamp(width, 20, 400)
+    let ansi: str = md.to_ansi(source, w)
+    let t: ttb59.vt.Term = ttb59.vt.Term.keeping(2, w, 20000)
+    t.feed_str(ansi.replace("\n", "\r\n"))
+    let out: Vec<ttb59.vt.Row> = []
+    for i in 0..t.old() + t.rows { if t.row(i) is .Some(r) { out.push(r) } }
+    while out.len() > 1 && out[out.len() - 1].text() == "" { let _ = try out.pop() }
     out
+}
+
+/// Shows markdown in place of the document's own text.
+fn Doc.render(mut d: Doc, source: str, width: u64) {
+    d.page = markdown(source, width)
+    d.kind = "page"
+    d.lines.clear()
+    for r in d.page { d.lines.push(r.text()) }
 }
 
 /// Bytes as a hex dump, sixteen to a line.
@@ -180,10 +102,7 @@ fn Ui.other_view(mut u: Ui) {
             u.doc.lines = side_by_side(now, w.saturating_sub(1) / 2)
             u.doc.kind = "split"
         } else if u.doc.kind == "file" && (u.doc.path.ends_with(".md") || u.doc.path.ends_with(".markdown") || u.doc.path.ends_with(".mdx")) {
-            let (lines, tints) = markdown(now, w)
-            u.doc.lines = lines
-            u.doc.tints = tints
-            u.doc.kind = "page"
+            u.doc.render(std.text.join(now, "\n"), w)
         } else {
             u.note = "this has no other view"
             return
