@@ -1,0 +1,79 @@
+namespace ttb59.vt
+
+fn screen(rows: u64, cols: u64, s: str) -> str {
+    let t: Term = Term.new(rows, cols)
+    t.feed_str(s)
+    t.screen_text()
+}
+
+test "text wraps, and a wrapped line reads as one" {
+    let t: Term = Term.new(4, 5)
+    t.feed_str("abcdefg\r\nx")
+    assert t.screen_text() == "abcdefg\nx\n"
+    assert t.cur.row == 2 && t.cur.col == 1
+}
+
+test "lines that leave the top become history" {
+    let t: Term = Term.new(2, 10)
+    t.feed_str("one\r\ntwo\r\nthree")
+    assert t.history.len() == 1
+    assert t.all_text() == "one\ntwo\nthree\n"
+}
+
+test "the cursor moves and erases" {
+    assert screen(3, 10, "hello\x1b[2D\x1b[K") == "hel\n"
+    assert screen(3, 10, "a\r\nb\r\nc\x1b[2;1H\x1b[M") == "a\nc\n"
+    assert screen(3, 10, "abc\x1b[1;2H\x1b[2@") == "a  bc\n"
+    assert screen(3, 10, "abcd\x1b[1;2H\x1b[2P") == "ad\n"
+}
+
+test "a scroll region leaves the rows around it alone" {
+    assert screen(4, 5, "1\r\n2\r\n3\r\n4\x1b[2;3r\x1b[3;1H\n") == "1\n3\n\n4\n"
+}
+
+test "colors in every spelling" {
+    let t: Term = Term.new(2, 10)
+    t.feed_str("\x1b[31;1mr\x1b[38;5;200mp\x1b[38;2;1;2;3mt\x1b[38:2::1:2:3mc\x1b[0md")
+    let row: Row = t.grid[0].clone()
+    assert row.cells[0].fg == PALETTE + 1 && row.cells[0].attr == BOLD
+    assert row.cells[1].fg == PALETTE + 200
+    assert row.cells[2].fg == RGB + 0x010203
+    assert row.cells[3].fg == RGB + 0x010203
+    assert row.cells[4].fg == 0 && row.cells[4].attr == 0
+}
+
+test "the alternate screen gives the main one back" {
+    let t: Term = Term.new(3, 10)
+    t.feed_str("main\x1b[?1049h\x1b[Hfull")
+    assert t.screen_text() == "full\n"
+    t.feed_str("\x1b[?1049l")
+    assert t.screen_text() == "main\n"
+    assert t.cur.col == 4
+}
+
+test "characters split between reads, wide characters and bad bytes" {
+    let t: Term = Term.new(2, 6)
+    t.feed([0xe6])
+    t.feed([0xbc, 0xa2])
+    t.feed([0xff])
+    assert t.grid[0].cells[0].ch == 0x6f22 && t.grid[0].cells[0].width == 2
+    assert t.grid[0].cells[1].width == 0
+    assert t.grid[0].cells[2].ch == 0xfffd
+}
+
+test "queries are answered and shell marks reported" {
+    let t: Term = Term.new(4, 10)
+    t.feed_str("ab\x1b[6n\x1b]7;file://box/home/a%20b\x07\x1b]133;D;3\x1b\\")
+    assert t.replies.to_str()? == "\x1b[1;3R"
+    assert t.cwd == "/home/a b"
+    assert t.events.len() == 2
+    assert t.events[1] == Event.CommandEnd(.Some(3))
+}
+
+test "a smaller window keeps the cursor's row" {
+    let t: Term = Term.new(4, 10)
+    t.feed_str("1\r\n2\r\n3\r\n4")
+    t.resize(2, 8)
+    assert t.screen_text() == "3\n4\n"
+    assert t.history.len() == 2
+}

@@ -1,0 +1,94 @@
+/// Pseudo-terminals from plain libc calls. The child is started with `POSIX_SPAWN_SETSID` and opens
+/// the terminal by name afterwards, which on Linux makes it the child's controlling terminal.
+namespace ttb59.sys
+
+const POSIX_SPAWN_SETSID: i16 = 0x80
+const O_RDWR: i32 = 2
+const O_NOCTTY: i32 = 0x100
+const TIOCSWINSZ: u64 = 0x5414
+
+/// `struct winsize`.
+@derive(Copy)
+@repr(C)
+pub struct WinSize {
+    pub rows: u16
+    pub cols: u16
+    pub xpixel: u16 = 0
+    pub ypixel: u16 = 0
+}
+
+pub extern service PtySys {
+    fn openpt(flags: i32) -> i32 fails { std.os.Errno } = "posix_openpt";
+    fn grantpt(fd: i32) -> i32 fails { std.os.Errno } = "grantpt";
+    fn unlockpt(fd: i32) -> i32 fails { std.os.Errno } = "unlockpt";
+    fn ptsname(fd: i32, @ptr mut buf: [u8], len: u64) -> i32 = "ptsname_r";
+    fn set_size(fd: i32, request: u64, ...size: WinSize) -> i32 fails { std.os.Errno } = "ioctl";
+    fn foreground(fd: i32) -> i32 fails { std.os.Errno } = "tcgetpgrp";
+}
+
+/// A shell on a pseudo-terminal: our end, non-blocking, and the session leader's process id.
+@derive(Copy)
+pub struct Pty {
+    pub fd: i32 = -1
+    pub pid: i32 = -1
+}
+
+pub fn Pty.resize(p: Pty, size: WinSize) needs { PtySys } {
+    let _ = PtySys.set_size(p.fd, TIOCSWINSZ, size) catch { std.os.Errno { .. } => -1 }
+}
+
+/// The process group in front of the terminal, or -1.
+pub fn Pty.foreground(p: Pty) -> i32 needs { PtySys } {
+    PtySys.foreground(p.fd) catch { std.os.Errno { .. } => -1 }
+}
+
+/// Starts `argv` on a new terminal. `env` is the whole environment.
+pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty needs { Sys, PtySys } fails { SysError } {
+    let fd: i32 = PtySys.openpt(O_RDWR | O_NOCTTY | O_CLOEXEC) catch { std.os.Errno { code } => fail SysError { code, what: "open a terminal" } }
+    let name: Vec<u8> = pty_name(fd) catch {
+        SysError { code, what } => {
+            close(fd)
+            fail SysError { code, what: what.clone() }
+        }
+    }
+    let p: Pty = Pty { fd, pid: -1 }
+    p.resize(size)
+    let actions: Actions = Actions { words: [0; 12] }
+    let attrs: Attrs = Attrs { words: [0; 48] }
+    let _ = Sys.actions_init(mut actions)
+    let _ = Sys.attrs_init(mut attrs)
+    let _ = Sys.actions_open(mut actions, 0, name, O_RDWR, 0)
+    let _ = Sys.actions_dup2(mut actions, 0, 1)
+    let _ = Sys.actions_dup2(mut actions, 0, 2)
+    if cwd != "" { let _ = Sys.actions_chdir(mut actions, cstr(cwd)) }
+    let _ = Sys.attrs_flags(mut attrs, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
+    let empty: Mask = Mask { words: [0; 16] }
+    let _ = Sys.attrs_sigmask(mut attrs, empty)
+    let defaults: Mask = Mask { words: [0; 16] }
+    defaults.words[0] = 0x7fff_ffff & ~(1 << 8) & ~(1 << 18)
+    let _ = Sys.attrs_sigdefault(mut attrs, defaults)
+    let args: CArray = c_array(argv)
+    let vars: CArray = c_array(env)
+    let pid: IntOut = IntOut { value: -1 }
+    let rc: i32 = Sys.spawn(mut pid, cstr(argv[0]), actions, attrs, args.words, vars.words)
+    let _ = Sys.actions_destroy(mut actions)
+    let _ = Sys.attrs_destroy(mut attrs)
+    // The arrays point into these buffers, so they live until the child has started.
+    let kept: u64 = args.text.len() + vars.text.len()
+    if rc != 0 || kept == 0 {
+        close(fd)
+        fail SysError { code: rc, what: "start ${argv[0]}" }
+    }
+    set_nonblocking(fd)
+    p.pid = pid.value
+    p
+}
+
+fn pty_name(fd: i32) -> Vec<u8> needs { PtySys } fails { SysError } {
+    let _ = PtySys.grantpt(fd) catch { std.os.Errno { code } => fail SysError { code, what: "grant a terminal" } }
+    let _ = PtySys.unlockpt(fd) catch { std.os.Errno { code } => fail SysError { code, what: "unlock a terminal" } }
+    let buf: std.bytes.Bytes = std.bytes.Bytes.zeroed(128)
+    let rc: i32 = PtySys.ptsname(fd, mut buf.slice_mut(0, 128), 128)
+    if rc != 0 { fail SysError { code: rc, what: "name a terminal" } }
+    std.bytes.Bytes.into_vec(move buf)
+}
