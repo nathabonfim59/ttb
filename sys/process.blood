@@ -125,3 +125,26 @@ pub fn processes() -> Vec<Proc> needs { Sys, std.sys.Fs } {
     }
     out
 }
+
+/// The processor time a process has used so far in milliseconds, and its memory in kB.
+pub fn usage(pid: i32) -> Option<(u64, u64)> needs { Sys, std.sys.Fs } {
+    if std.os.target() is .Windows { return .None }
+    if std.os.target() is .MacOs {
+        // PROC_PIDTASKINFO: memory at 8, then the time as user and system in ticks of 125/3 ns.
+        let info: std.bytes.Bytes = std.bytes.Bytes.zeroed(96)
+        if Sys.pid_info(pid, 4, 0, mut info.slice_mut(0, 96), 96) != 96 { return .None }
+        let b: [u8] = info.view_of()
+        return .Some(((std.bytes.load_u64_le(b, 16) + std.bytes.load_u64_le(b, 24)) / 24000, std.bytes.load_u64_le(b, 8) / 1024))
+    }
+    let stat: str = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => return .None }
+    let close: u64 = 0
+    for i in 0..stat.len() { if stat.byte(i) == ')' { close = i } }
+    let f: Vec<str> = stat[close + 1..stat.len()].trim().split(" ")
+    if f.len() < 13 { return .None }
+    let kb: u64 = 0
+    for l in (std.sys.Fs.read_text("/proc/$pid/status") catch { _ => return .None }).lines() {
+        if l.starts_with("VmRSS:") { let rest: str = l[6..l.len()].clone()
+            kb = std.num.parse_u64(rest.replace("kB", "").trim()) ?? 0 }
+    }
+    .Some((((std.num.parse_u64(f[11]) ?? 0) + (std.num.parse_u64(f[12]) ?? 0)) * 10, kb))
+}

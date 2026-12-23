@@ -1,0 +1,96 @@
+namespace ttb59.client
+
+fn sample(s: str) -> Doc { text_doc("file", "a.rs", "/x/a.rs", s) }
+
+test "several cursors change text together" {
+    let d: Doc = sample("cat dog cat\ncat\n")
+    assert d.one_more() && d.marked_text() == "cat"
+    assert d.one_more() && d.one_more() && d.more.len() == 2
+    d.change_all(.Put("bird"))
+    assert d.text() == "bird dog bird\nbird\n"
+    d.change_all(.Back)
+    assert d.text() == "bir dog bir\nbir\n"
+    d.change_all(.Break)
+    assert d.text() == "bir\n dog bir\n \nbir\n\n" && d.more.len() == 2
+}
+
+test "cursors one below another" {
+    let d: Doc = sample("aa\nbb\ncc\n")
+    d.caret_beside(true)
+    d.caret_beside(true)
+    d.change_all(.Put("- "))
+    assert d.text() == "- aa\n- bb\n- cc\n"
+    d.change_all(.Ahead)
+    assert d.text() == "- a\n- b\n- c\n"
+}
+
+test "lines are moved, doubled, joined and deleted" {
+    let d: Doc = sample("one\ntwo\nthree\n")
+    d.shift_rows(true)
+    assert d.text() == "two\none\nthree\n" && d.row == 1
+    d.shift_rows(false)
+    d.double_rows()
+    assert d.text() == "one\none\ntwo\nthree\n" && d.row == 1
+    d.drop_rows()
+    d.row = 0
+    d.join_rows()
+    assert d.text() == "one two\nthree\n"
+    d.undo()
+    assert d.text() == "one\ntwo\nthree\n"
+    d.drop_rows()
+    d.drop_rows()
+    d.drop_rows()
+    assert d.lines.len() == 1 && d.lines[0] == ""
+}
+
+test "comments come and go" {
+    let d: Doc = sample("  a\n\n    b\n")
+    d.mark = .Some((0, 0))
+    d.row = 2
+    d.col = 5
+    d.comment()
+    assert d.text() == "  // a\n\n  //   b\n"
+    d.comment()
+    assert d.text() == "  a\n\n    b\n"
+    let h: Doc = text_doc("file", "a", "/x/a.html", "<p>\n")
+    h.comment()
+    assert h.text() == "<!-- <p> -->\n"
+    h.comment()
+    assert h.text() == "<p>\n"
+}
+
+test "text is replaced" {
+    let d: Doc = sample("Foo foo\nfood\n")
+    assert d.swap_text("foo", "x", "all", false) == 3 && d.text() == "x x\nxd\n"
+    d.undo()
+    assert d.swap_text("foo", "foofoo", "all", true) == 2 && d.text() == "Foo foofoo\nfoofood\n"
+    d.undo()
+    d.row = 0
+    d.col = 0
+    assert d.swap_text("foo", "y", "next", false) == 1 && d.text() == "y foo\nfood\n"
+    assert d.count_of("foo").1 == 2
+}
+
+test "a bracket finds its twin" {
+    let d: Doc = sample("f(a, (b)\n\n) {}\n")
+    d.col = 1
+    assert d.other_bracket() && d.row == 2 && d.col == 0
+    assert d.other_bracket() && d.row == 0 && d.col == 1
+}
+
+test "more and less space before lines" {
+    let d: Doc = sample("a\n  b\n")
+    d.indent(true)
+    assert d.lines[0] == "  a"
+    d.indent(false)
+    d.indent(false)
+    assert d.lines[0] == "a"
+}
+
+test "names are found in many languages" {
+    let r: Vec<(u64, u64, str)> = names_in("a.rs", ["pub fn one(a: u8) {", "    let fn_x = 1;", "}", "impl Foo for Bar {", "    async fn two() {}"])
+    assert r.len() == 3 && r[0].2 == "pub fn one(a: u8)" && r[2].0 == 4 && r[2].1 == 2
+    assert names_in("a.md", ["# A", "```", "# no", "```", "## B"]).len() == 2
+    assert names_in("a.c", ["int main(void) {", "  if (x) {", "static int y = f(2);", "return (1);"]).len() == 1
+    assert names_in("a.ts", ["export const f = (a) => {", "const y = 2;", "class A {"]).len() == 2
+}

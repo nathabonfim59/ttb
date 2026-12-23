@@ -44,6 +44,9 @@ pub struct Term {
     pub events: Vec<Event>
     /// Where the text at a prompt starts, in rows since the terminal began, and its column.
     input: Option<(u64, u64)> = .None
+    /// The row the output of the running command starts in, counted the same way, and what the row
+    /// above it says.
+    ran_from: Option<(u64, str)> = .None
     state: State = .Ground
     /// A notification that comes in pieces (OSC 99): which, its title and its text.
     noted: (str, str, str)
@@ -70,6 +73,7 @@ pub fn Term.resize(mut t: Term, rows: u64, cols: u64) {
     t.e.resize_with_pixels(vt.GridSize.new(t.rows, t.cols), pixels(t.rows, t.cols))
     // The shell draws its prompt again and says where.
     t.input = .None
+    t.ran_from = .None
     t.settle()
 }
 
@@ -382,7 +386,11 @@ fn Term.told(mut t: Term, s: str) {
         "133" => {
             t.input = if rest.starts_with("B") && !t.e.is_alt_screen() { .Some((t.e.primary.evicted_rows + t.old() + t.cur().row, t.cur().col)) } else { .None }
             if rest.starts_with("A") { t.events.push(.PromptStart) }
-            if rest.starts_with("C") { t.events.push(.CommandStart) }
+            if rest.starts_with("C") {
+                let at: u64 = t.old() + t.cur().row
+                t.ran_from = if t.e.is_alt_screen() || at == 0 { .None } else { .Some((t.e.primary.evicted_rows + at, t.row_text(at - 1))) }
+                t.events.push(.CommandStart)
+            }
             if rest.starts_with("D") {
                 let code_text: str = if rest.len() > 2 { rest[2..rest.len()].clone() } else { "" }
                 let at: u64 = code_text.find(";cmd=") catch { NotFound { .. } => code_text.len() }
@@ -414,6 +422,24 @@ fn Term.sixel(mut t: Term, b: [u8]) {
 pub fn Term.screen_text(t: Term) -> str {
     let rows: Vec<Row> = []
     for r in 0..t.rows { rows.push(t.line(r)) }
+    join_rows(rows, 0)
+}
+
+fn Term.row_text(t: Term, line: u64) -> str {
+    let rows: Vec<Row> = []
+    if t.row(line) is .Some(x) { rows.push(x) }
+    join_rows(rows, 0)
+}
+
+/// What the running command shows, without what earlier ones left above it. Where the shell doesn't
+/// say when it starts one, or it painted over what was above, that is the whole screen.
+pub fn Term.command_text(t: Term) -> str {
+    let top: u64 = t.e.primary.evicted_rows + t.old()
+    let .Some(mark) = t.ran_from else { return t.screen_text() }
+    let from: u64 = mark.0
+    if t.e.is_alt_screen() || from <= top || from > top + t.cur().row || t.row_text(t.old() + from - top - 1) != mark.1 { return t.screen_text() }
+    let rows: Vec<Row> = []
+    for r in from - top..t.rows { rows.push(t.line(r)) }
     join_rows(rows, 0)
 }
 

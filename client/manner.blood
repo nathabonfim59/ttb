@@ -1,0 +1,239 @@
+/// How a file is written: its encoding, its line ends and its indents, from what it is and from what
+/// an `.editorconfig` near it wants.
+namespace ttb59.client
+
+pub struct Manner {
+    /// `utf-8`, `utf-8-bom`, `utf-16le`, `utf-16be` or `windows-1252`.
+    pub code: str = "utf-8"
+    /// What Tab puts in; "" goes by the file.
+    pub indent: str = ""
+    /// Of an `.editorconfig`: whether spaces at the ends of lines go, and whether the file ends with a line end.
+    pub trim: bool = false
+    pub last: Option<bool> = .None
+}
+
+/// What the bytes 128 to 159 are in windows-1252; the five that are nothing stay as they are.
+const HIGH: [u32; 32] = [0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178]
+
+/// The text of a file and its encoding, or nothing when it isn't text.
+pub fn read_text_of(b: [u8]) -> Option<(str, str)> {
+    if b.len() >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf {
+        if (try std.bytes.validate_utf8(b)).is_ok() { return .Some((std.text.from_utf8_lossy(b[3..b.len()]), "utf-8-bom")) }
+        return .None
+    }
+    if b.len() >= 2 && b.len() % 2 == 0 && ((b[0] == 0xff && b[1] == 0xfe) || (b[0] == 0xfe && b[1] == 0xff)) {
+        let little: bool = b[0] == 0xff
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        let i: u64 = 2
+        while i + 1 < b.len() {
+            let u: u32 = if little { b[i].to_u32() | b[i + 1].to_u32() << 8 } else { b[i + 1].to_u32() | b[i].to_u32() << 8 }
+            i += 2
+            if u >= 0xd800 && u < 0xdc00 && i + 1 < b.len() {
+                let w: u32 = if little { b[i].to_u32() | b[i + 1].to_u32() << 8 } else { b[i + 1].to_u32() | b[i].to_u32() << 8 }
+                if w < 0xdc00 || w > 0xdfff { return .None }
+                i += 2
+                u = 0x10000 + ((u - 0xd800) << 10) + (w - 0xdc00)
+            } else if u == 0 || (u >= 0xd800 && u < 0xe000) { return .None }
+            out.push_str(std.text.from_scalar(u))
+        }
+        return .Some((std.text.from_utf8_lossy(out.view_of()), if little { "utf-16le" } else { "utf-16be" }))
+    }
+    for x in b { if x == 0 { return .None } }
+    if (try std.bytes.validate_utf8(b)).is_ok() { return .Some((std.text.from_utf8_lossy(b), "utf-8")) }
+    // Old text has hardly any control characters; a program or a picture is full of them.
+    let odd: u64 = 0
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for x in b {
+        if (x < 32 && x != 9 && x != 10 && x != 13 && x != 12 && x != 27) || x == 127 { odd += 1 }
+        out.push_str(std.text.from_scalar(if x >= 128 && x < 160 { HIGH[x.to_u64() - 128] } else { x.to_u32() }))
+    }
+    if odd > 0 { return .None }
+    .Some((std.text.from_utf8_lossy(out.view_of()), "windows-1252"))
+}
+
+fn not_old_text(path: str) -> bool {
+    let f: Vec<str> = std.text.ascii_lower_str(ttb59.server.leaf(path)).split(".")
+    " png jpg jpeg gif webp bmp ico tif tiff pdf zip gz xz zst bz2 7z tar jar mp3 mp4 ogg wav flac webm mkv ttf otf woff woff2 so o a exe dll bin class wasm db sqlite pyc ".contains(" ${f[f.len() - 1]} ")
+}
+
+/// The bytes of a text in an encoding, or the character that it doesn't have.
+pub fn written_as(s: str, code: str) -> Result<Vec<u8>, str> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    match code {
+        "utf-8-bom" => {
+            out.push_bytes([0xefu8, 0xbb, 0xbf])
+            out.push_str(s)
+        },
+        "utf-16le" | "utf-16be" => {
+            let little: bool = code == "utf-16le"
+            let units: Vec<u16> = [0xfeffu16]
+            for ch in s.chars() {
+                let c: u32 = ch
+                if c < 0x10000 { units.push(c.to_u16()) } else {
+                    units.push((0xd800 + ((c - 0x10000) >> 10)).to_u16())
+                    units.push((0xdc00 + ((c - 0x10000) & 0x3ff)).to_u16())
+                }
+            }
+            for u in units { if little { out.push_u16_le(u) } else { out.push_u16_be(u) } }
+        },
+        "windows-1252" => for ch in s.chars() {
+            let c: u32 = ch
+            if c < 128 || (c >= 160 && c < 256) {
+                out.push_byte(c.to_u8())
+                continue
+            }
+            let at: u64 = 0
+            while at < 32 && HIGH[at] != c { at += 1 }
+            if at == 32 { return .Err(std.text.from_scalar(c)) }
+            out.push_byte((at + 128).to_u8())
+        },
+        _ => out.push_str(s),
+    }
+    .Ok(std.bytes.Bytes.into_vec(move out))
+}
+
+/// Whether a path fits a pattern of an `.editorconfig`: `*`, `**`, `?`, `[ab]`, `{a,b}` and `{1..9}`.
+pub fn fits(pattern: str, path: str) -> bool {
+    if pattern == "" { return path == "" }
+    let c: u8 = pattern.byte(0)
+    let first: u64 = std.text.decode_char(pattern, 0).len
+    let rest: str = pattern[first..pattern.len()].clone()
+    if c == '*' {
+        let deep: bool = rest.starts_with("*")
+        let after: str = if deep { rest[1..rest.len()].clone() } else { rest }
+        let at: u64 = 0
+        loop {
+            if fits(after, path[at..path.len()]) { return true }
+            if at >= path.len() || (!deep && path.byte(at) == '/') { return false }
+            at += std.text.decode_char(path, at).len
+        }
+    }
+    if c == '{' {
+        let end: u64 = pattern.find("}") catch { NotFound { .. } => return path.starts_with("{") && fits(rest, path[1..path.len()]) }
+        let inside: str = pattern[1..end].clone()
+        let after: str = pattern[end + 1..pattern.len()].clone()
+        let range: Vec<str> = inside.split("..")
+        if range.len() == 2 {
+            let n: u64 = 0
+            while n < path.len() && path.byte(n) >= '0' && path.byte(n) <= '9' { n += 1 }
+            let v: u64 = std.num.parse_u64(path[0..n]) catch { _ => return false }
+            return v >= (std.num.parse_u64(range[0]) ?? 0) && v <= (std.num.parse_u64(range[1]) ?? 0) && fits(after, path[n..path.len()])
+        }
+        return inside.split(",").any({ x => fits("$x$after", path) })
+    }
+    if path == "" { return false }
+    let next: str = path[std.text.decode_char(path, 0).len..path.len()].clone()
+    if c == '?' { return path.byte(0) != '/' && fits(rest, next) }
+    if c == '[' {
+        let end: u64 = pattern.find("]") catch { NotFound { .. } => return false }
+        let inside: str = pattern[1..end].clone()
+        let not: bool = inside.starts_with("!")
+        if not { inside = inside[1..inside.len()].clone() }
+        let has: bool = false
+        for i in 0..inside.len() {
+            if inside.byte(i) == path.byte(0) { has = true }
+            if i > 0 && i + 1 < inside.len() && inside.byte(i) == '-' && path.byte(0) >= inside.byte(i - 1) && path.byte(0) <= inside.byte(i + 1) { has = true }
+        }
+        return has != not && fits(pattern[end + 1..pattern.len()], next)
+    }
+    pattern[0..first] == path[0..std.text.decode_char(path, 0).len] && fits(rest, next)
+}
+
+/// Takes what one `.editorconfig` says about a file; `rel` is its path from there. True when no
+/// other further up counts.
+pub fn take_editorconfig(raw: str, rel: str, mut set: Map<str, str>) -> bool {
+    let root: bool = false
+    let mine: Option<bool> = .None
+    for line in raw.lines() {
+        let l: str = line.trim()
+        if l == "" || l.starts_with("#") || l.starts_with(";") { continue }
+        if l.starts_with("[") && l.ends_with("]") {
+            let p: str = l[1..l.len() - 1].clone()
+            // One without a slash is about the name in any folder.
+            mine = .Some(if !p.contains("/") { fits(p, ttb59.server.leaf(rel)) } else { fits(if p.starts_with("/") { p[1..p.len()].clone() } else { p }, rel) })
+            continue
+        }
+        let at: u64 = l.find("=") catch { NotFound { .. } => continue }
+        let k: str = std.text.ascii_lower_str(l[0..at].trim())
+        let v: str = std.text.ascii_lower_str(l[at + 1..l.len()].trim())
+        if mine.is_none() {
+            if k == "root" && v == "true" { root = true }
+            continue
+        }
+        if mine == Option.Some(true) { set.insert(k, v) }
+    }
+    root
+}
+
+pub fn manner_from(set: Map<str, str>) -> Manner {
+    let m: Manner = Manner {}
+    let style: str = set.lookup("indent_style") ?? ""
+    let size: str = set.lookup("indent_size") ?? set.lookup("tab_width") ?? ""
+    if size == "tab" { size = set.lookup("tab_width") ?? "" }
+    if style == "tab" { m.indent = "\t" } else if style == "space" || size != "" {
+        for _ in 0..std.num.clamp(std.num.parse_u64(size) ?? 4, 1, 16) { m.indent.push(" ") }
+    }
+    m.trim = set.lookup("trim_trailing_whitespace") == Option.Some("true")
+    if set.lookup("insert_final_newline") is .Some(v) { if v == "true" || v == "false" { m.last = .Some(v == "true") } }
+    m
+}
+
+/// Reads the `.editorconfig` files from the file's folder upwards.
+fn Ui.learn_manner(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    let path: str = u.doc.path.clone()
+    let dir: str = std.path.parent(path) catch { NotFound { .. } => return }
+    let found: Vec<Map<str, str>> = []
+    for _ in 0..40 {
+        let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(joined(dir, ".editorconfig"))}}") catch { Fail { .. } => .Null }
+        if ttb59.server.text(r, "data") != "" {
+            let set: Map<str, str> = Map.new()
+            let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
+            let raw: str = std.text.from_utf8_lossy(bytes)
+            let from: u64 = if dir.ends_with("/") { dir.len() } else { dir.len() + 1 }
+            let root: bool = take_editorconfig(raw, path[from..path.len()].clone(), mut set)
+            found.push(set)
+            if root { break }
+        }
+        let up: str = std.path.parent(dir) catch { NotFound { .. } => break }
+        if up == dir || up == "" { break }
+        dir = up
+    }
+    // The nearest has the last word.
+    let all: Map<str, str> = Map.new()
+    while !found.is_empty() {
+        let set: Map<str, str> = found.pop() catch { _ => break }
+        for k in set.keys_view() { if set.lookup(k) is .Some(v) { all.insert(k.clone(), v) } }
+    }
+    let code: str = u.doc.manner.code.clone()
+    u.doc.manner = manner_from(all)
+    u.doc.manner.code = code
+    // Only a new file gets its line ends and encoding from there; one that exists keeps its own.
+    if u.doc.lines.len() == 1 && u.doc.lines[0] == "" {
+        if all.lookup("end_of_line") == Option.Some("crlf") { u.doc.crlf = true }
+        if all.lookup("charset") is .Some(c) { if " utf-8 utf-8-bom utf-16le utf-16be ".contains(" $c ") { u.doc.manner.code = c } else if c == "latin1" { u.doc.manner.code = "windows-1252" } }
+    }
+}
+
+/// What one press of Tab puts in: as told, or as the file has it.
+pub fn Doc.one_indent(d: Doc) -> str {
+    if d.manner.indent != "" { return d.manner.indent.clone() }
+    let least: u64 = 9
+    for l in d.lines {
+        if l.starts_with("\t") { return "\t" }
+        let n: u64 = 0
+        while n < l.len() && l.byte(n) == ' ' { n += 1 }
+        if n >= 2 && n < least && n < l.len() && l.byte(n) != '*' { least = n }
+    }
+    if least == 2 || least == 3 { "  " } else if least == 8 { "        " } else { "    " }
+}
+
+/// The file as it is to be written, or why it can't be.
+pub fn Doc.to_write(mut d: Doc) -> Result<Vec<u8>, str> {
+    if d.manner.trim { for i in 0..d.lines.len() { if d.lines[i].ends_with(" ") || d.lines[i].ends_with("\t") { d.lines[i] = trimmed_end(d.lines[i]) } } }
+    if d.manner.last is .Some(yes) { d.bare_end = !yes }
+    d.col = d.lines[d.row].floor_char_boundary(std.num.min(d.col, d.lines[d.row].len()))
+    match written_as(d.text(), d.manner.code) {
+        .Ok(b) => .Ok(b.clone()),
+        .Err(c) => .Err("$c can't be written as ${d.manner.code}; choose another encoding"),
+    }
+}

@@ -132,7 +132,7 @@ fn Ui.root(u: Ui) -> str { if u.panel.repo == "" { u.panel.cwd.clone() } else { 
 
 fn header(s: str) -> PanelRow { PanelRow { label: s.clone(), color: ACCENT } }
 
-fn Ui.info_rows(u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
     let pr: std.json.Value = l.call("pane.procs", "{\"pane\":${u.active}}")?
     rows.push(header("Session"))
@@ -149,9 +149,29 @@ fn Ui.info_rows(u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs 
     if st.get_view("remote") is .Some(x) && !x.is_null() { rows.push(PanelRow { label: "ssh ${ttb59.server.text(x, "target")}", depth: 1, act: "info-copy", arg: ttb59.server.text(x, "target") }) }
     if st.get_view("agent") is .Some(a) && !a.is_null() { rows.push(PanelRow { label: "${ttb59.server.text(a, "agent")}: ${ttb59.server.text(a, "status")}", detail: ttb59.server.text(a, "message"), depth: 1 }) }
     rows.push(header("Processes"))
-    if pr.get_view("procs") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) {
-        rows.push(PanelRow { label: "${ttb59.server.text(x, "name")}${if ttb59.server.flag(x, "foreground") { " *" } else { "" }}", detail: "${ttb59.server.num(x, "pid") ?? 0}", depth: 1 + (ttb59.server.num(x, "depth") ?? 0) })
-    } } }
+    let now: u64 = std.sys.Clock.now() / 1000000
+    let went: u64 = now.saturating_sub(u.spent_at)
+    let spent: Map<u64, u64> = Map.new()
+    let (busy, held) = (0u64, 0u64)
+    let all: Vec<std.json.Value> = list_in(pr, "procs")
+    for x in all {
+        let pid: u64 = ttb59.server.num(x, "pid") ?? 0
+        let detail: str = "$pid"
+        if ttb59.server.num(x, "cpu_ms") is .Some(ms) {
+            let kb: u64 = ttb59.server.num(x, "rss_kb") ?? 0
+            spent.insert(pid, ms)
+            held += kb
+            let part: u64 = 0
+            // Of one core since the last look; the first time there is nothing to compare with.
+            if u.spent.lookup(pid) is .Some(was) && went > 0 { part = ms.saturating_sub(was) * 100 / went }
+            busy += part
+            detail = "$part%  ${sized(kb * 1024)}  $pid"
+        }
+        rows.push(PanelRow { label: "${ttb59.server.text(x, "name")}${if ttb59.server.flag(x, "foreground") { " *" } else { "" }}", detail, depth: 1 + (ttb59.server.num(x, "depth") ?? 0) })
+    }
+    if spent.len() > 1 { rows.push(PanelRow { label: u.say("Together"), detail: "$busy%  ${sized(held * 1024)}", depth: 1 }) }
+    u.spent = spent
+    u.spent_at = now
     u.port_rows(mut l, pr, mut rows)?
 }
 

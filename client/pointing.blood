@@ -1,0 +1,70 @@
+/// The mouse in the box of menus, questions and forms.
+namespace ttb59.client
+
+/// Where the box is: its first row and column, its height and width.
+pub fn Ui.finder_box(u: Ui) -> (u64, u64, u64, u64) {
+    let f: view Finder = u.finder
+    let w: u64 = std.num.min(u.cols.saturating_sub(2), 76)
+    let h: u64 = std.num.min(u.finder_list() + 4, u.rows)
+    if f.mode == "form" { h = std.num.min(f.fields.len() * u.form_step() + (if u.form_step() == 1 { 4 } else { 3 }), u.rows) }
+    (std.num.min((u.rows - h) / 3, 6), (u.cols - w) / 2, h, w)
+}
+
+/// How many rows of a list show.
+fn Ui.finder_list(u: Ui) -> u64 { if u.finder.mode == "ask" || u.finder.mode == "record" { 0 } else { std.num.min(u.rows.saturating_sub(6), 16) } }
+
+/// Many fields stand closer together.
+fn Ui.form_step(u: Ui) -> u64 { if u.finder.fields.len() * 2 + 3 > u.rows || u.finder.fields.len() > 8 { 1 } else { 2 } }
+
+fn Ui.in_finder(u: Ui, row: u64, col: u64) -> bool {
+    let (y, x, h, w) = u.finder_box()
+    row >= y && row < y + h && col >= x && col < x + w
+}
+
+/// The row of the list, or the field of the form, at a place of the screen.
+fn Ui.finder_row(u: Ui, row: u64, col: u64) -> Option<u64> {
+    let (y, x, h, w) = u.finder_box()
+    if col <= x || col + 1 >= x + w { return .None }
+    let f: view Finder = u.finder
+    if f.mode == "form" {
+        let step: u64 = u.form_step()
+        if row <= y || row + 2 >= y + h && step == 1 || row + 1 >= y + h || (row - y - 1) % step != 0 { return .None }
+        let from: u64 = if step == 1 && h > 4 && f.at >= h - 4 { f.at - (h - 4) + 1 } else { 0 }
+        let i: u64 = from + (row - y - 1) / step
+        return if i < f.fields.len() { .Some(i) } else { .None }
+    }
+    let list: u64 = u.finder_list()
+    if row < y + 2 || row >= y + 2 + list { return .None }
+    let i: u64 = (if f.at >= list { f.at - list + 1 } else { 0 }) + row - y - 2
+    if i < f.hits.len() { .Some(i) } else { .None }
+}
+
+/// A click in the box: takes the row, goes to the field, or shows the tab. False to leave.
+fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let (y, x, _, _) = u.finder_box()
+    if u.finder.mode == "" && row == y {
+        let c: u64 = x + 2
+        for i in 0..5 {
+            let n: u64 = breadth(" ${u.say(TABS[i])} ")
+            if col >= c && col < c + n {
+                u.finder.only = ""
+                u.finder.tab = i
+                u.filter_hits()
+            }
+            c += n
+        }
+        return true
+    }
+    let .Some(i) = u.finder_row(row, col) else { return true }
+    u.finder.at = i
+    if u.finder.mode != "form" { return u.finder_keys(mut l, [13])? }
+    // A click on a field with choices takes the next one.
+    if !u.finder.fields[i].choices.is_empty() { let _ = u.finder.form_key(.Right) }
+    true
+}
+
+/// The row under the pointer is the one that Enter takes, as long as that doesn't move the list.
+fn Ui.finder_hover(mut u: Ui, row: u64, col: u64) {
+    if u.finder.mode == "form" || u.finder.mode == "theme" || u.finder.at >= u.finder_list() { return }
+    if u.finder_row(row, col) is .Some(i) { u.finder.at = i }
+}
