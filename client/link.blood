@@ -19,6 +19,9 @@ pub struct Link {
     /// The server is on another machine.
     pub far: bool = false
     host: str = ""
+    /// Its control socket, and whether we made it.
+    control: str = ""
+    control_ours: bool = false
     /// The `ssh` that carries it.
     pid: i32 = -1
     /// Connecting again: until when this attempt may take, or when the next one starts.
@@ -57,11 +60,17 @@ fn far_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fai
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" { env.push("$k=$v") } }
     let argv: Vec<str> = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
-    for a in ssh_args(host) { argv.push(a.clone()) }
+    let to: Vec<str> = ssh_args(host)
+    let (control, ours) = control_for(to)
+    if ours {
+        argv.push("-oControlMaster=yes")
+        argv.push("-oControlPath=$control")
+    }
+    for a in to { argv.push(a.clone()) }
     argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 server bridge")
     let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
     ttb59.sys.ignore_sigpipe()
-    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), pid: c.pid, io: ttb59.sys.lines(MAX_LINE) }
+    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), pid: c.pid, control, control_ours: ours, io: ttb59.sys.lines(MAX_LINE) }
 }
 
 /// Why the link ended, in the words of `ssh` when it had any.
@@ -79,13 +88,15 @@ fn Link.lost(l: Link) -> Fail needs { ttb59.sys.Sys } {
 }
 
 /// Lets go of a connection to another machine, whatever state it is in.
-fn Link.drop(mut l: Link) needs { ttb59.sys.Sys } {
+fn Link.drop(mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
     for fd in [l.fd, l.out, l.err] { if fd >= 0 { ttb59.sys.close(fd) } }
     l.fd = -1
     l.out = -1
     l.err = -1
     if l.pid > 0 { ttb59.sys.end_child(l.pid) }
     l.pid = -1
+    // A killed ssh leaves its socket behind.
+    if l.control_ours { std.sys.Fs.remove(l.control) catch { std.sys.IoError { .. } => {} } }
     l.events.clear()
 }
 
@@ -102,6 +113,8 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
             l.out = n.out
             l.err = n.err
             l.pid = n.pid
+            l.control = n.control
+            l.control_ours = n.control_ours
             l.io = ttb59.sys.lines(MAX_LINE)
             l.trying = true
             l.until = now + 30000 * MS
@@ -125,7 +138,7 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
 }
 
 /// Waits a little longer after each attempt, up to fifteen seconds.
-fn Link.later(mut l: Link, now: u64) needs { ttb59.sys.Sys } {
+fn Link.later(mut l: Link, now: u64) needs { ttb59.sys.Sys, std.sys.Host } {
     l.drop()
     l.trying = false
     l.tries += 1
@@ -137,6 +150,7 @@ pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     u.space = l.call("attach", "{\"ws\":${std.json.encode(u.ws)}}")?
     u.note = "Connected again"
     u.began = Map.new()
+    u.forward_again(l)
     arrange(mut u, mut l)?
 }
 

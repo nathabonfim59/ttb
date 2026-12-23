@@ -19,6 +19,7 @@
 | `prompt_editor` | `true` | suggestions and colors at the prompt |
 | `tab_completion`, `history_search` | `true` | the menus on Tab and Ctrl-R |
 | `link_url` | `true` | Ctrl-click opens links |
+| `ssh_loopback_forward` | `true` | forward ports of remote workspaces |
 | `scrollback_limit` | `10000` | lines, for new panes |
 | `notify_on_command_finish` | `"unfocused"` | or `never`, `always` |
 | `notify_threshold_secs` | `10` | shorter commands stay quiet |

@@ -1,0 +1,282 @@
+/// Ports of the other machine that come out on this one, over the connection that is there already.
+/// What a remote workspace's programs listen on is forwarded by itself.
+namespace ttb59.client
+
+/// How often a remote workspace is asked what listens.
+const PORTS_EVERY: u64 = 2500
+
+struct Forward {
+    /// `L` brings a port there to here, `R` one here to there, `D` is a SOCKS proxy.
+    kind: str = "L"
+    /// The port that is opened: here, or there for `R`.
+    at: u64
+    /// Where it leads, as `host:port`; "" for `D`.
+    to: str = ""
+    name: str = ""
+    /// Made because something listened, and taken down when that ends.
+    auto: bool = false
+    on: bool = false
+    /// Taken down by hand. Remembered, so it isn't offered again.
+    gone: bool = false
+    /// The control socket of the `ssh` that carries it.
+    via: str = ""
+    /// It belongs to the remote workspace and comes back when that connects again.
+    far: bool = false
+}
+
+/// A folder only we can open for control sockets, or "" when there is none.
+fn control_dir() -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let dir: str = std.path.parent(ttb59.server.socket_path()) ?? ""
+    let old: u32 = ttb59.sys.private_umask(true, 0)
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+    let _ = ttb59.sys.private_umask(false, old)
+    let st: std.sys.Stat = std.sys.Fs.lstat(dir) catch { std.sys.IoError { .. } => return "" }
+    if st.kind != .Dir || st.mode & 0o077 != 0 { "" } else { dir }
+}
+
+/// The control socket in what `ssh -G` prints, "" when the configuration has none.
+pub fn control_in(config: str) -> str {
+    for l in config.lines() { if l.starts_with("controlpath ") { return if l == "controlpath none" { "" } else { l[12..l.len()].trim() } } }
+    ""
+}
+
+fn own_control(args: Vec<str>) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = ["ssh", "-G"]
+    for a in args { argv.push(a.clone()) }
+    control_in(ttb59.sys.finish(argv, "/", [], 3000).out)
+}
+
+/// The control socket for a new connection, and whether it has to be asked for: someone whose
+/// configuration shares connections already keeps doing it their way.
+fn control_for(args: Vec<str>) -> (str, bool) needs { ttb59.sys.Sys, std.sys.Host } {
+    let own: str = own_control(args)
+    if own != "" { return (own, false) }
+    let dir: str = control_dir()
+    if dir == "" { ("", false) } else { ("$dir/ssh-${std.sys.Clock.now() / 1000000}", true) }
+}
+
+/// The control socket an `ssh` command line names itself.
+pub fn control_of(argv: Vec<str>) -> str {
+    for i in 0..argv.len() {
+        let a: str = if argv[i] == "-o" && i + 1 < argv.len() { argv[i + 1].clone() } else if argv[i].starts_with("-o") { argv[i][2..argv[i].len()].clone() } else { "" }
+        if a.starts_with("ControlPath=") { return a[12..a.len()].clone() }
+        if argv[i].starts_with("-S") && argv[i].len() > 2 { return argv[i][2..argv[i].len()].clone() }
+        if argv[i] == "-S" && i + 1 < argv.len() { return argv[i + 1].clone() }
+    }
+    ""
+}
+
+fn port_in(s: str) -> u64 {
+    let n: u64 = std.num.parse_u64(s) ?? 0
+    if n < 65536 { n } else { 0 }
+}
+
+/// `3000`, `8080:3000`, `8080:db:5432`, with `R` before it for the other way round, or `D 1080`.
+pub fn forward_of(spec: str) -> Option<Forward> {
+    let w: Vec<str> = spec.trim().split(" ")
+    w.retain { x => x != "" }
+    let kind: str = if w.len() == 2 { std.text.ascii_upper_str(w[0]) } else { "L" }
+    if w.is_empty() || w.len() > 2 || (kind != "L" && kind != "R" && kind != "D") { return .None }
+    let p: Vec<str> = w[w.len() - 1].split(":")
+    let at: u64 = port_in(p[0])
+    let last: u64 = port_in(p[p.len() - 1])
+    if at == 0 || last == 0 || p.len() > 3 || (kind == "D" && p.len() > 1) { return .None }
+    // Goes into an argument of ssh, so only what a host name can have.
+    if p.len() == 3 && (p[1] == "" || p[1].starts_with("-") || p[1].contains("/")) { return .None }
+    .Some(Forward { kind: kind.clone(), at, to: if kind == "D" { "" } else if p.len() == 3 { "${p[1]}:$last" } else { "localhost:$last" } })
+}
+
+/// Opens or closes one; "" or what `ssh` said.
+fn forward_ask(f: Forward, what: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let r: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-S", f.via.clone(), "-O", what.clone(), "-${f.kind}", if f.kind == "D" { "127.0.0.1:${f.at}" } else { "127.0.0.1:${f.at}:${f.to}" }, "ttb59"], "/", [], 5000)
+    if r.code == 0 { "" } else { why(r) }
+}
+
+/// Where a listener is reached from its own machine.
+fn reach(addr: str, port: u64) -> str { if addr == "*" || addr == "0.0.0.0" || addr.starts_with("127.") { "localhost:$port" } else { "$addr:$port" } }
+
+/// Brings `to` here on `port`, or on another when that one is taken. The port, or 0.
+fn Ui.bring(mut u: Ui, port: u64, to: str, name: str, via: str, far: bool, auto: bool) -> u64 needs { ttb59.sys.Sys, std.sys.Host } {
+    u.forwards.retain { x => x.via != via || x.to != to || x.kind != "L" }
+    let failed: str = ""
+    for add in [0u64, 10000, 20000, 30000, 1, 2] {
+        let at: u64 = port + add
+        if at > 65535 || at < 1024 { continue }
+        let f: Forward = Forward { at, to: to.clone(), name: name.clone(), auto, on: true, via: via.clone(), far }
+        failed = forward_ask(f, "forward")
+        if failed == "" {
+            u.forwards.push(f)
+            return at
+        }
+    }
+    u.note = failed
+    // Kept as one that is off, so it isn't tried over and over.
+    u.forwards.push(Forward { at: port, to: to.clone(), name: name.clone(), auto, via: via.clone(), far })
+    0
+}
+
+/// Forwards what the programs of a remote workspace began to listen on, and lets go of what ended.
+fn Ui.watch_ports(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let now: u64 = std.sys.Clock.now() / MS
+    if now < u.ports_at + PORTS_EVERY { return }
+    u.ports_at = now
+    // An ssh tab that ended took its forwards along.
+    let left: Vec<Forward> = []
+    for f in u.forwards { if f.far || (std.sys.Fs.exists(f.via) ?? false) { left.push(f.clone()) } }
+    u.forwards = left
+    if !l.far || l.control == "" || !u.conf.forward { return }
+    let r: std.json.Value = l.call("ports", "{}") catch { Fail { msg, code, lost } => {
+        if lost { fail Fail { msg, code, lost } }
+        // A server from before this; asking again won't help.
+        u.ports_at = now + 3600000
+        return
+    } }
+    let open: Vec<str> = []
+    if r.get_view("ports") is .Some(xs) { for i in 0..xs.len() {
+        let .Some(x) = xs.at_view(i) else { break }
+        let port: u64 = ttb59.server.num(x, "port") ?? 0
+        let to: str = reach(ttb59.server.text(x, "addr"), port)
+        if port == 0 || open.contains(to) { continue }
+        open.push(to.clone())
+        if u.forwards.any({ f => f.far && f.kind == "L" && f.to == to }) { continue }
+        let name: str = ttb59.server.text(x, "name")
+        let at: u64 = u.bring(port, to, name, l.control, true, true)
+        if at != 0 { u.note = "$name on ${l.host}:$port is at http://localhost:$at" }
+        u.side_stale = true
+    } }
+    let kept: Vec<Forward> = []
+    for f in u.forwards {
+        if f.far && f.auto && !open.contains(f.to) {
+            if f.on { let _ = forward_ask(f, "cancel") }
+            u.side_stale = true
+        } else { kept.push(f.clone()) }
+    }
+    u.forwards = kept
+}
+
+/// The forwards of a remote workspace, on the connection that took over.
+fn Ui.forward_again(mut u: Ui, l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    for i in 0..u.forwards.len() {
+        if !u.forwards[i].far { continue }
+        u.forwards[i].via = l.control.clone()
+        if u.forwards[i].on { u.forwards[i].on = forward_ask(u.forwards[i], "forward") == "" }
+    }
+}
+
+/// The control socket that reaches the machine a pane is on; "" when it is on this one.
+fn Ui.via(u: Ui, mut l: Link, pane: u64) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if l.far { return l.control.clone() }
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":$pane}")?
+    let .Some(x) = st.get_view("remote") else { return "" }
+    if x.is_null() { return "" }
+    let argv: Vec<str> = ttb59.server.texts(x, "argv")
+    let named: str = control_of(argv)
+    if named != "" || argv.is_empty() { return named }
+    let own: str = own_control(argv.slice(1, argv.len()))
+    if own != "" && (std.sys.Fs.exists(own) ?? false) { own } else { "" }
+}
+
+/// The address that works from here for one that a pane on another machine printed.
+fn Ui.near_url(mut u: Ui, mut l: Link, pane: u64, url: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let (head, port, tail) = local_url(url)
+    if port == 0 { return url.clone() }
+    let via: str = u.via(mut l, pane)?
+    if via == "" { return url.clone() }
+    for f in u.forwards { if f.via == via && f.on && f.kind == "L" && f.to == "localhost:$port" { return "${head}localhost:${f.at}$tail" } }
+    let at: u64 = u.bring(port, "localhost:$port", "", via, l.far, false)
+    if at == 0 { url.clone() } else { "${head}localhost:$at$tail" }
+}
+
+/// `http://localhost:3000/a` as what comes before the host, the port and what comes after it. The
+/// port is 0 when the address isn't on the machine that printed it.
+pub fn local_url(url: str) -> (str, u64, str) {
+    for head in ["http://", "https://"] { for host in ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"] {
+        let start: str = "$head$host:"
+        if !url.starts_with(start) { continue }
+        let end: u64 = start.len()
+        while end < url.len() && url.byte(end) >= '0' && url.byte(end) <= '9' { end += 1 }
+        if end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' { continue }
+        return (head.clone(), port_in(url[start.len()..end]), url[end..url.len()].clone())
+    } }
+    ("", 0, "")
+}
+
+/// The Ports section: what is forwarded, then what listens without being.
+fn Ui.port_rows(u: Ui, mut l: Link, procs: std.json.Value, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let via: str = u.via(mut l, u.active)?
+    let shown: Vec<PanelRow> = []
+    let known: Vec<str> = []
+    for i in 0..u.forwards.len() {
+        let f: Forward = u.forwards[i].clone()
+        if f.via != via || f.gone { continue }
+        known.push(f.to.clone())
+        let label: str = match f.kind { "R" => "there ${f.at} → here ${f.to}", "D" => "SOCKS proxy at localhost:${f.at}", _ => "${f.to.replace("localhost:", "")} → localhost:${f.at}" }
+        shown.push(PanelRow { label, detail: if f.on { f.name.clone() } else { "off" }, color: if f.on { ttb59.vt.PALETTE + 2 } else { 0 }, depth: 1, act: "forward", arg: "$i" })
+    }
+    let listed: Vec<(u64, str, str)> = []
+    if via != "" && !l.far {
+        // The far shell's own programs can't be told apart, so this is all that listens there.
+        let r: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-S", via.clone(), "-oControlMaster=no", "-oBatchMode=yes", "ttb59", "cat /proc/net/tcp /proc/net/tcp6"], "/", [], 5000)
+        for x in ttb59.server.listeners(r.out) { listed.push((x.1, x.2.clone(), "")) }
+    } else if procs.get_view("ports") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { listed.push((ttb59.server.num(x, "port") ?? 0, ttb59.server.text(x, "addr"), ttb59.server.text(x, "name"))) } } }
+    listed.sort_by { a, b => a.0.cmp(b.0) }
+    for x in listed {
+        let to: str = reach(x.1, x.0)
+        if known.contains(to) { continue }
+        known.push(to.clone())
+        shown.push(PanelRow { label: "${x.0}", detail: "${if x.2 == "" { "" } else { "${x.2} on " }}${x.1}", depth: 1, act: if via == "" { "port" } else { "port-there" }, arg: if via == "" { "${x.0}" } else { "${x.0} $to" } })
+    }
+    if shown.is_empty() && via == "" { return }
+    rows.push(header(if via == "" { "Ports" } else { "Ports (f forward, + other, space on/off, x remove)" }))
+    for r in shown { rows.push(r.clone()) }
+}
+
+fn Ui.port_open(mut u: Ui, at: u64) needs { ttb59.sys.Sys, std.sys.Host } {
+    let url: str = "http://localhost:$at"
+    u.note = if open_url(url) { "opened $url" } else { url }
+}
+
+/// Keys on the Info page.
+fn Ui.port_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if s == "+" {
+        if u.via(mut l, u.active)? == "" { u.note = "this pane's connection can't be shared" } else { u.ask("Forward 3000, 8080:3000, 8080:db:5432, R 9000:3000 or D 1080", "PortForward") }
+        return
+    }
+    if act == "port-there" && s == "f" {
+        let w: Vec<str> = arg.split(" ")
+        let via: str = u.via(mut l, u.active)?
+        let at: u64 = u.bring(port_in(w[0]), w[1], "", via, l.far, false)
+        if at != 0 { u.note = "${w[0]} is at http://localhost:$at" }
+    } else if act == "port" && s == "y" { u.to_copy = "http://localhost:$arg" } else if act == "forward" {
+        let i: u64 = std.num.parse_u64(arg) ?? 0
+        if i >= u.forwards.len() { return }
+        match s {
+            "y" => u.to_copy = if u.forwards[i].kind == "D" { "socks5://localhost:${u.forwards[i].at}" } else { "http://localhost:${u.forwards[i].at}" },
+            " " | "x" => {
+                let on: bool = u.forwards[i].on
+                let failed: str = if s == "x" && !on { "" } else { forward_ask(u.forwards[i], if on { "cancel" } else { "forward" }) }
+                if failed == "" || on { u.forwards[i].on = !on && s == " " } else { u.note = failed }
+                if s == "x" { u.forwards[i].gone = true }
+            },
+            _ => return,
+        }
+    } else { return }
+    u.fill_panel(mut l)?
+}
+
+/// The answer to `+`.
+fn Ui.forward_asked(mut u: Ui, mut l: Link, spec: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let .Some(f) = forward_of(spec) else {
+        u.note = "$spec is not a port, or here:there"
+        return
+    }
+    let via: str = u.via(mut l, u.active)?
+    if via == "" { return }
+    let one: Forward = f.clone()
+    one.via = via
+    one.far = l.far
+    let failed: str = forward_ask(one, "forward")
+    one.on = failed == ""
+    if failed == "" { u.forwards.push(one) } else { u.note = failed }
+    u.fill_panel(mut l)?
+}

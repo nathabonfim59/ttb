@@ -31,6 +31,26 @@ machine. Enter opens a folder, or a file up to 4 MB in the editor; Ctrl-S saves 
 Tabs opened from Search Everywhere share their connection, so a password is asked once. For an `ssh` you
 typed yourself, Files needs a key or an agent. Only empty folders can be deleted.
 
+## Ports
+
+Start a server on `:3000` in a remote workspace (`ttb59 -m devbox attach`) and it is at
+`http://localhost:3000` here too, or on another number when 3000 is taken. The status line says which. It
+is let go of when the program ends. The setting *Forward ports of remote workspaces* switches this off.
+
+In a tab that runs `ssh`, nothing is forwarded by itself. The Info page of the panel (Ctrl-B `i`) lists what
+listens over there. In both cases, these keys work on it:
+
+| Key | |
+|---|---|
+| Enter | open the port in the browser, forwarding it first if needed |
+| `f` | forward a port |
+| `+` | any other forward: `8080:3000`, `8080:db:5432`, `R 9000:3000` from there to here, `D 1080` for a SOCKS proxy |
+| Space, `x` | switch off and on, remove |
+| `y` | copy the address that works from here |
+
+Ctrl-click on a `localhost` address that a program over there printed forwards its port and opens it. All
+of these listen on this machine only (`127.0.0.1`).
+
 ## ttb59 on the other machine
 
 Shells that outlive the connection need ttb59 there too. It takes a key, because these commands can't ask

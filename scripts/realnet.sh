@@ -5,10 +5,10 @@
 # Usage: THROWAWAY=1 scripts/realnet.sh all|files bin/ttb59 [folder for screenshots]
 [ "${THROWAWAY:-}" = 1 ] || { echo "this changes users and networking; set THROWAWAY=1 on a machine you can lose"; exit 2; }
 id far >/dev/null 2>&1 && { echo "there is a user called far already"; exit 2; }
-bad=0; t=$(realpath "$2"); d=$(mktemp -d); pics=${3:-$d}; chmod 700 $d; mkdir -m 700 $d/o $d/n $d/run; win= sway= sshd=
+bad=0; t=$(realpath "$2"); d=$(mktemp -d); pics=${3:-$d}; chmod 700 $d; mkdir -m 700 $d/o $d/n $d/run; win= sway= here=
 F() { sudo -n -u far env -i HOME=/home/far USER=far SHELL=/bin/bash PATH=/usr/bin:/bin:/home/far/.local/bin "$@"; }
 clean() {
-  O server stop; N server stop; kill $win $sway 2>/dev/null; F /home/far/.local/bin/ttb59 server stop
+  O server stop; N server stop; kill $win $sway $here 2>/dev/null; F /home/far/.local/bin/ttb59 server stop
   [ -s $d/sshd.pid ] && sudo kill $(sudo cat $d/sshd.pid); sudo pkill -u far; sudo iptables -D OUTPUT -d 10.99.1.2 -j DROP 2>/dev/null; sudo iptables -D INPUT -s 10.99.1.2 -j DROP 2>/dev/null
   sudo ip link del n1; sudo ip link del n2; sudo ip netns del t59; sleep 0.5; sudo userdel -r far; sudo rm -rf $d; } 
 trap 'clean >/dev/null 2>&1' EXIT
@@ -44,9 +44,20 @@ O send $a "$pw" --enter; sleep 2; O send $a --key C-b; O send $a e; sleep 2
 ok "the Files tab opens without asking again" "$(O capture $a)" "notes.txt"
 O send $a --key down --key down; O send $a --key enter; sleep 1.5; ok "a far file opens" "$(O capture $a)" far-text
 O send $a 'edited-'; O send $a --key C-s; sleep 1.5; ok "and is saved over there" "$(sudo cat /home/far/notes.txt)" edited-far-text
+# ports: an ssh tab forwards what it is told, a remote workspace what its programs listen on
+web() { curl -s -m 3 "http://localhost:$1/" | grep -c '<h1>Directory listing'; }
+(cd $d && exec python3 -m http.server 8124 --bind 127.0.0.1 >/dev/null 2>&1) & here=$!
+O send $b "env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$d/n/s.sock $t -m far1 attach test" --enter; sleep 1.5
+O send $b 'cd /usr; for p in 8123 8124; do python3 -m http.server $p --bind 127.0.0.1 >/dev/null 2>&1 & done' --enter
+for _ in $(seq 40); do sleep 0.25; O capture $b | grep -q 'at http://localhost:18124' && break; done
+ok "a port of the remote workspace is said to be here" "$(O capture $b)" "at http://localhost:"
+ok "and is" "$(web 8123)" 1; ok "another number when it is taken here" "$(curl -s -m 3 localhost:18124/ | grep -c 'share/')" 1
+O send $a --key escape; O send $a --key C-b; O send $a i; sleep 1.5; ok "an ssh tab lists what listens there" "$(O capture $a)" 8123
+O send $a +; sleep 0.4; O send $a 8200:8123; O send $a --key enter; sleep 1; ok "and forwards a port" "$(O capture $a)" "8123 → localhost:8200"; ok "that works" "$(web 8200)" 1
+[ "$1" = files ] && { F pkill -f 'http.server 8123'; sleep 4; ok "a port that closed is let go of" "$(web 8123)" 0; }
+kill $here
 [ "$1" = files ] && { ok "one password login only" "$(sudo grep -cE 'Accepted (password|keyboard)' $d/sshd.log)" 1; exit $bad; }
 # two clients of the other machine: a terminal on link 1, a window on link 2
-O send $b "TTB59_SOCKET=$d/n/s.sock $t -m far1 attach test" --enter
 export XDG_RUNTIME_DIR=$d/run WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 echo 'output HEADLESS-1 resolution 1000x640' > $d/cfg; sway -c $d/cfg >$d/sway.log 2>&1 & sway=$!
 sleep 1.5; export WAYLAND_DISPLAY=$(ls $d/run | grep -m1 -E '^wayland-[0-9]+$')
@@ -63,6 +74,7 @@ for _ in $(seq 32); do O capture $b | grep -q 'Connected again' && break; sleep 
 ok "terminal connects again by itself (after $((SECONDS-t0)) s)" "$(O capture $b)" "Connected again"
 n=$(O capture $b | grep -o 'tick-[0-9]*' | tail -1 | cut -d- -f2); ok "the far command never stopped: tick $n" "$([ "${n:-0}" -gt 55 ] && echo yes)" yes
 while [ $((SECONDS-t0)) -lt 18 ]; do sleep 1; done
+ok "and its ports" "$(web 8123)" 1
 wtype -s 150 -M ctrl c -m ctrl; sleep 0.3; wtype -s 150 'echo typed-in-window'; wtype -k Return; sleep 1; grim $pics/back.png
 ok "the window is back too: its keys reach the far shell" "$(O capture $b)" "typed-in-window"
 exit $bad

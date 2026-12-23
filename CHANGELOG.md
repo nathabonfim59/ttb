@@ -4,6 +4,8 @@
 
 - `-m HOST attach` and `-m HOST window` keep their place when the connection is lost, and connect again.
 - A pane that ends at the wrong moment no longer closes the client.
+- Ports that programs of a remote workspace listen on come out on this machine by themselves. In an `ssh` tab, the
+  Info page forwards them on a key press. Ctrl-click on a `localhost` address of another machine works.
 - `hooks install all` says so when it finds no agents.
 
 ## 0.1.0 (2026-12-23)

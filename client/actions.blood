@@ -54,6 +54,7 @@ ToggleRightPanel|Toggle Right Panel|View|ctrl-shift-j
 ShowRightPanelInfo|Right Panel: Info|View|
 ShowRightPanelFiles|Right Panel: Files|View|ctrl-shift-e
 SshRemoteFiles|SSH: Remote Files|View|
+PortForward|SSH: Port Forwarding|View|
 ShowRightPanelSearch|Right Panel: Search|View|
 ShowRightPanelChanges|Right Panel: Changes|View|ctrl-shift-g
 ShowRightPanelGitHub|Right Panel: GitHub|View|
@@ -196,6 +197,10 @@ fn Ui.pane_after(u: Ui, step: u64) -> u64 {
 pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.note = ""
     if u.finder.open && name != "SearchEverywhere" { u.finder.open = false }
+    if name == "PortForward" {
+        if arg != "" { u.forward_asked(mut l, arg)? } else { u.show_panel(mut l, 0)? }
+        return true
+    }
     if name.starts_with("Sftp") {
         u.far_act(mut l, name, arg)?
         return true
@@ -234,17 +239,20 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         },
         "Connect" => {
             let argv: Vec<str> = ["ssh"]
-            // The Files tab and port forwarding use the same connection, so they don't log in again.
-            if !l.far {
-                argv.push("-oControlMaster=yes")
-                argv.push("-oControlPath=${std.path.parent(ttb59.server.socket_path()) ?? "/tmp"}/ssh-${std.sys.Clock.now() / 1000000}")
-            }
             let words: Vec<str> = arg.split(" ")
             words.retain { w => w != "" }
             if !words.is_empty() && words[0] == "ssh" { let _ = words.remove(0) catch { _ => "" } }
             if words.len() == 1 {
                 let (at, port) = address(words[0])
                 words = if port == "" { ssh_args(words[0]) } else { ["-p", port, at] }
+            }
+            // The Files tab and port forwarding use the same connection, so they don't log in again.
+            if !l.far {
+                let (path, ask) = control_for(words)
+                if ask {
+                    argv.push("-oControlMaster=yes")
+                    argv.push("-oControlPath=$path")
+                }
             }
             for w in words { argv.push(w.clone()) }
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?

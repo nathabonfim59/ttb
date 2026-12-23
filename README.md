@@ -64,7 +64,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search | Fish and other shells |
 | Themes (12, or your own YAML), `config.json`, settings and shortcut pages | Languages other than English |
 | Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, input methods (not yet tried with a real one) | Tray icon |
-| Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself | Forwarding ports by itself |
+| Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself; ports of a remote workspace are forwarded by themselves | |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |
 | Agents: detection, live status, `wait --until done`, resume after a restart, fork, hooks for Claude Code, Codex, Gemini, Qwen, Droid and Cursor | Hooks for the other agents |
