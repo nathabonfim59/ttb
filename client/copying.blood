@@ -1,0 +1,110 @@
+/// Programs that copy: text with OSC 52, and pictures or text in pieces with OSC 5522. Anything that
+/// prints could do it, so it has to be allowed: for programs here, or for one machine.
+namespace ttb59.client
+
+const MAX_COPY: u64 = 16777216
+
+struct Taking {
+    pane: u64
+    /// Whether somebody waits to hear how it went.
+    asks: bool = true
+    kind: str = ""
+    data: std.bytes.Bytes
+    bad: bool = false
+}
+
+/// `type=wdata:id=x;…` as its settings and what follows them.
+pub fn clip_parts(s: str) -> (Map<str, str>, str) {
+    let at: u64 = s.find(";") catch { NotFound { .. } => s.len() }
+    let out: Map<str, str> = Map.new()
+    let head: str = s[0..at].clone()
+    for one in head.split(":") {
+        let eq: u64 = one.find("=") catch { NotFound { .. } => continue }
+        out.insert(one[0..eq].clone(), one[eq + 1..one.len()].clone())
+    }
+    (out, if at < s.len() { s[at + 1..s.len()].clone() } else { "" })
+}
+
+fn unbase(s: str) -> Option<Vec<u8>> { .Some(std.enc.base64_decode_vec(std.bytes.of_str(s), .Standard) catch { _ => return .None }) }
+
+/// Whether the bytes are what they say they are.
+pub fn is_kind(kind: str, b: [u8]) -> bool {
+    match kind {
+        "image/png" => b.len() > 8 && b[0] == 0x89 && ttb59.server.starts(b[1..b.len()], "PNG\r\n"),
+        "image/jpeg" => b.len() > 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff,
+        "image/gif" => ttb59.server.starts(b, "GIF8"),
+        "image/webp" => b.len() > 12 && ttb59.server.starts(b, "RIFF") && ttb59.server.starts(b[8..b.len()], "WEBP"),
+        "text/plain" => (try std.bytes.validate_utf8(b)).is_ok(),
+        _ => false,
+    }
+}
+
+/// Takes one piece in.
+fn Ui.take(mut u: Ui, pane: u64, s: str) {
+    if s.starts_with("52;") {
+        // A question for what is on the clipboard gets no answer.
+        let .Some(b) = unbase(s[3..s.len()]) else { return }
+        let data: std.bytes.Bytes = std.bytes.Bytes.new()
+        data.push_bytes(b)
+        if !data.is_empty() && data.len() <= MAX_COPY { u.taken.push(Taking { pane, asks: false, kind: "text/plain", data }) }
+        return
+    }
+    let (set, body) = clip_parts(s)
+    let what: str = set.lookup("type") ?? ""
+    if what == "write" {
+        u.taking.retain { t => t.pane != pane }
+        u.taking.push(Taking { pane, data: std.bytes.Bytes.new() })
+    }
+    if what != "wdata" { return }
+    let i: u64 = 0
+    while i < u.taking.len() && u.taking[i].pane != pane { i += 1 }
+    if i == u.taking.len() { return }
+    if set.lookup("mime") is .Some(m) {
+        let kind: str = std.text.from_utf8_lossy(unbase(m) ?? [])
+        if u.taking[i].kind == "" && is_known(kind) { u.taking[i].kind = kind.clone() }
+        // The first kind we know is the one that is kept.
+        if u.taking[i].kind != kind || u.taking[i].bad { return }
+        if unbase(body) is .Some(b) && u.taking[i].data.len() + b.len() <= MAX_COPY { u.taking[i].data.push_bytes(b) } else {
+            u.taking[i].bad = true
+            u.taking[i].data.clear()
+        }
+        return
+    }
+    let all: Vec<Taking> = std.mem.replace(mut u.taking, [])
+    for t in all { if t.pane == pane { u.taken.push(t.clone()) } else { u.taking.push(t.clone()) } }
+}
+
+fn is_known(kind: str) -> bool { kind == "image/png" || kind == "image/jpeg" || kind == "image/gif" || kind == "image/webp" || kind == "text/plain" }
+
+/// Whether programs of a machine may copy; "" is this one.
+fn Ui.may_copy(u: Ui, host: str) -> bool needs { std.sys.Host } {
+    if host == "" { return u.conf.program_clipboard }
+    let bare: str = without_user(host)
+    for h in saved_hosts() { if h.name == host || without_user(address(h.host).0) == bare { return h.clipboard } }
+    false
+}
+
+fn without_user(s: str) -> str {
+    let at: u64 = s.find("@") catch { NotFound { .. } => return s.clone() }
+    s[at + 1..s.len()].clone()
+}
+
+/// Copies what is complete and allowed, and tells the program.
+fn Ui.settle_copies(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    for t in std.mem.replace(mut u.taken, []) {
+        let st: std.json.Value = l.call("pane.state", "{\"pane\":${t.pane}}") catch { Fail { lost, msg, code } => {
+            if lost { fail Fail { msg, code, lost } }
+            continue
+        } }
+        let near: str = if st.get_view("remote") is .Some(x) { ttb59.server.text(x, "target") } else { "" }
+        let host: str = if near == "" { l.host.clone() } else { near }
+        let text: bool = t.kind == "text/plain"
+        let how: str = if !u.may_copy(host) { "EPERM" } else if t.bad || !is_kind(t.kind, t.data.view_of()) { "EINVAL" } else if !text && !u.windowed { "ENOSYS" } else { "DONE" }
+        if how == "DONE" { if text { u.to_copy = std.text.from_utf8_lossy(t.data.view_of()) } else { u.image_to_copy = .Some((t.kind.clone(), t.data.clone())) } }
+        if how == "EPERM" { u.note = "A program ${if host == "" { "here" } else { "on $host" }} wanted to copy something. ${if host == "" { "The setting “Programs may copy”" } else { "`ttb59 machine clipboard`" }} allows it." }
+        if t.asks { let _ = l.call("pane.clipped", "{\"pane\":${t.pane},\"status\":\"$how\"}") catch { Fail { lost, msg, code } => {
+            if lost { fail Fail { msg, code, lost } }
+            continue
+        } } }
+    }
+}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Kitty pictures show in Unicode placeholder cells (as in tmux), beside other pictures, and as animations.
+- Programs may copy text (OSC 52) and text or pictures (OSC 5522) once allowed: `program_clipboard` for this machine, `ttb59 machine clipboard NAME on` for another.
 - Shift-Enter or Alt-Enter breaks the line at the prompt, and Enter runs all of it.
 - `per_pane_history` gives each pane a history of its own, which goes back to the real one when the pane closes.
 - Nushell and PowerShell report their folder, prompt and exit codes.

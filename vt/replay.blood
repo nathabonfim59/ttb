@@ -42,6 +42,14 @@ fn Row.linked(r: Row, links: Vec<str>) -> str {
     for i in 0..end {
         let c: Cell = r.cells[i]
         if c.width == 0 || (c.filler() && i + 1 == r.cells.len()) { continue }
+        if c.ch == HOLE {
+            let look: Cell = Cell { fg: RGB | (c.fg & 0xffffff), attr: c.attr }
+            if !same_look(look, pen) { out.push_str(look.sgr()) }
+            pen = look
+            push_utf8(mut out, HOLE)
+            for n in [c.bg >> 16, c.bg & 0xffff, c.fg >> 24] { push_utf8(mut out, vt.kitty_index_diacritic(n.to_u16()) ?? 0x305) }
+            continue
+        }
         if !same_look(c, pen) {
             out.push_str(c.sgr())
             pen = c
@@ -114,27 +122,81 @@ fn screen_ansi(e: vt.Screen, from: u64, to: u64, puts: Map<u64, str>, mut s: str
 
 /// Sends the pictures of a screen, and fills `puts` with what shows them by row.
 fn Term.pictures(t: Term, alt: bool, mut s: str, mut puts: Map<u64, str>) {
-    let all: Vec<vt.KittyPlacement> = t.e.kitty_placements_sorted(alt)
-    let sent: Set<u32> = Set.new()
-    let size: u64 = 0
-    for p in all {
-        let .Absolute { abs_row, col, .. } = p.anchor else { continue }
-        let gone: u64 = if alt { t.e.alt.evicted_rows } else { t.e.primary.evicted_rows }
-        if abs_row < gone { continue }
+    let sent: Map<u32, bool> = Map.new()
+    let room: u64 = MAX_REPLAY
+    for p in t.e.kitty_placements_sorted(alt) {
+        if !(p.anchor is .Virtual) && t.whereabouts(p, alt).is_none() { continue }
         if !sent.contains(p.image_id) {
             let .Some(at) = t.e.sink.kitty.get_image(p.image_id) else { continue }
-            let im: view vt.KittyImage = t.e.sink.kitty.images[at]
-            let (form, data) = match im.root {
-                .Rgb(b) => (24u64, std.enc.base64_str(b.view_of(), .Standard))
-                .Rgba(b) => (32u64, std.enc.base64_str(b.view_of(), .Standard))
-                .Png { bytes, .. } => (100u64, std.enc.base64_str(bytes.view_of(), .Standard))
-            }
-            if size + data.len() > MAX_REPLAY { continue }
-            size += data.len()
-            s.push("\x1b_Ga=t,q=2,i=${p.image_id},f=$form,s=${im.width},v=${im.height};$data\x1b\\")
-            let _ = sent.insert(p.image_id)
+            sent.insert(p.image_id, send_image(t.e.sink.kitty.images[at], mut s, mut room))
         }
-        let put: str = "\r${if col > 0 { "\x1b[${col}C" } else { "" }}\x1b_Ga=p,q=2,C=1,i=${p.image_id},p=${p.placement_id},x=${p.src_x},y=${p.src_y},w=${p.src_w},h=${p.src_h},c=${p.req_cols},r=${p.req_rows},z=${p.z_index}\x1b\\\r"
-        puts.insert(abs_row - gone, "${puts.lookup(abs_row - gone) ?? ""}$put")
+        if !(sent.lookup(p.image_id) ?? false) { continue }
+        let put: str = "a=p,q=2,C=1,i=${p.image_id},p=${p.placement_id},x=${p.src_x},y=${p.src_y},w=${p.src_w},h=${p.src_h},c=${p.req_cols},r=${p.req_rows},z=${p.z_index}"
+        // The cells it shows in come with the text.
+        let .Some((row, col)) = t.whereabouts(p, alt) else {
+            s.push("\x1b_G$put,U=1\x1b\\")
+            continue
+        }
+        if row < 0 || col < 0 { continue }
+        let line: u64 = row.to_u64()
+        puts.insert(line, "${puts.lookup(line) ?? ""}\r${if col > 0 { "\x1b[${col}C" } else { "" }}\x1b_G$put\x1b\\\r")
     }
+}
+
+/// Sends one picture with its frames, false when it is too big.
+fn send_image(im: view vt.KittyImage, mut s: str, mut room: u64) -> bool {
+    let first: (u64, str) = coded(im.root)
+    if first.1.len() > room { return false }
+    room -= first.1.len()
+    let id: u32 = im.id
+    s.push("\x1b_Ga=t,q=2,i=$id,f=${first.0},s=${im.width},v=${im.height};${first.1}\x1b\\")
+    if im.frames.is_empty() { return true }
+    for f in im.frames {
+        let one: (u64, str) = coded(f.data)
+        if one.1.len() > room { break }
+        room -= one.1.len()
+        s.push("\x1b_Ga=f,q=2,i=$id,f=${one.0},s=${f.width},v=${f.height},z=${if f.gap_ms > 0 { f.gap_ms } else { -1 }};${one.1}\x1b\\")
+    }
+    let state: u64 = match im.anim_state { .Stopped => 1, .Loading => 2, .Running => 3 }
+    s.push("\x1b_Ga=a,q=2,i=$id,r=1,z=${if im.root_gap_ms > 0 { im.root_gap_ms } else { -1 }},c=${im.current_frame},s=$state,v=${im.loops + 1}\x1b\\")
+    true
+}
+
+/// Pixels as the protocol numbers their format, and in base64.
+fn coded(d: view vt.KittyImageData) -> (u64, str) {
+    match d {
+        .Rgb(b) => (24, std.enc.base64_str(b.view_of(), .Standard))
+        .Rgba(b) => (32, std.enc.base64_str(b.view_of(), .Standard))
+        .Png { bytes, .. } => (100, std.enc.base64_str(bytes.view_of(), .Standard))
+    }
+}
+
+/// The row, from the oldest there is, and the column where a picture begins. One that shows in
+/// cells of the text has no place of its own.
+pub fn Term.whereabouts(t: Term, p: view vt.KittyPlacement, alt: bool) -> Option<(i64, i64)> {
+    let dr: i64 = 0
+    let dc: i64 = 0
+    let at: vt.KittyPlacementAnchor = p.anchor
+    // A picture may sit beside one that sits beside another.
+    for _ in 0..16 {
+        match at {
+            .Virtual => return .None,
+            .Absolute { abs_row, col, .. } => {
+                let gone: u64 = if alt { t.e.alt.evicted_rows } else { t.e.primary.evicted_rows }
+                return .Some((abs_row.to_i64() - gone.to_i64() + dr, col.to_i64() + dc))
+            }
+            .Relative { parent_image_id, parent_placement_id, offset_col, offset_row } => {
+                dr += offset_row.to_i64()
+                dc += offset_col.to_i64()
+                let found: bool = false
+                for q in t.e.sink.kitty.placements {
+                    if found || q.alt_screen != alt || q.image_id != parent_image_id || (parent_placement_id != 0 && q.placement_id != parent_placement_id) { continue }
+                    at = q.anchor
+                    found = true
+                }
+                if !found { return .None }
+            }
+        }
+    }
+    .None
 }

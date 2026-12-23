@@ -40,6 +40,8 @@ struct Pane {
     born: u64 = 0
     /// Its shell says when it is at a prompt.
     hooked: bool = false
+    /// A program that copies waits to hear how it went: what it called that, and until when.
+    clip: Option<(str, u64)> = .None
 }
 
 struct Conn {
@@ -161,7 +163,7 @@ fn accept_all(mut d: Daemon) needs { ttb59.sys.Sys } {
 
 fn broadcast(mut d: Daemon, text: str) { for c in mut d.conns { if c.events || c.ws != 0 { c.io.put(text) } } }
 
-fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys } {
+fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Clock } {
     for i in 0..d.panes.len() {
         if d.panes[i].ended { continue }
         let fd: i32 = d.panes[i].pty.fd
@@ -204,7 +206,7 @@ fn type_first(mut p: Pane) {
     p.first_line = ""
 }
 
-fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys } {
+fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys, std.sys.Clock } {
     let events: Vec<ttb59.vt.Event> = std.mem.replace(mut d.panes[i].term.events, [])
     let id: u64 = d.panes[i].id
     for e in events {
@@ -227,13 +229,34 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys } {
             .Notify(text) => broadcast(mut d, "{\"event\":\"notify\",\"pane\":$id,\"text\":${std.json.encode(text)}}"),
             .Bell => broadcast(mut d, "{\"event\":\"bell\",\"pane\":$id}"),
             .Clipboard(_) => {},
+            .Clip(s) => clip_step(mut d, i, s),
         }
     }
 }
 
+/// A step of a program that copies. The one who shows the pane has the clipboard and answers.
+fn clip_step(mut d: Daemon, i: u64, s: str) needs { std.sys.Clock } {
+    let (set, _) = ttb59.client.clip_parts(s)
+    let what: str = set.lookup("type") ?? ""
+    let id: str = ""
+    for c in (set.lookup("id") ?? "").chars() { if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_' || c == '+' || c == '.' { id.push(std.text.from_scalar(c)) } }
+    if what == "read" { d.panes[i].input.push_str(clip_answer("read", "ENOSYS", id)) }
+    if what == "write" { d.panes[i].clip = .Some((id, 0)) }
+    // Without a client that shows it, there is no clipboard.
+    if what == "wdata" && !set.contains("mime") && d.panes[i].clip is .Some(c) { d.panes[i].clip = .Some((c.0.clone(), std.sys.Clock.now() + 3000 * MS)) }
+}
+
+fn clip_answer(what: str, status: str, id: str) -> str { "\x1b]5522;type=$what:status=$status${if id == "" { "" } else { ":id=$id" }}\x1b\\" }
+
 /// Collects panes whose shell ended, and takes them out of their tabs.
 fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
     let now: u64 = std.sys.Clock.now()
+    for i in 0..d.panes.len() {
+        let (id, until) = d.panes[i].clip.clone() ?? ("", 0)
+        if until == 0 || now <= until { continue }
+        d.panes[i].input.push_str(clip_answer("write", "ENOSYS", id))
+        d.panes[i].clip = .None
+    }
     for p in mut d.panes { if p.first_line != "" && now - p.born > 3000 * MS { type_first(mut p) } }
     let gone: Vec<u64> = []
     for p in mut d.panes {
@@ -889,6 +912,14 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             "{\"pane\":$pane}"
         },
         "file.list" | "file.stat" | "file.read" | "file.write" | "exec" => files(method, v)?,
+        "pane.clipped" => {
+            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            let how: str = text(v, "status")
+            if how != "DONE" && how != "EPERM" && how != "EINVAL" && how != "ENOSYS" { fail Fail { msg: "no such status" } }
+            if d.panes[at].clip is .Some(c) { d.panes[at].input.push_str(clip_answer("write", how, c.0)) }
+            d.panes[at].clip = .None
+            "{}"
+        },
         "pane.watch" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             d.conns[conn].pane = d.panes[at].id

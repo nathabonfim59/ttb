@@ -52,7 +52,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Works | Not yet |
 |---|---|
 | Persistent shells, workspaces, tabs, split panes | X11, macOS and Windows |
-| Blood's `vt` engine: colors, wide characters, scrollback, reflow, links; kitty and sixel pictures; kitty's keyboard protocol in the window | |
+| Blood's `vt` engine: colors, wide characters, scrollback, reflow, links; kitty pictures (also moving, and in placeholder cells) and sixel; kitty's keyboard protocol in the window | |
 | Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | |
 | Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | |
 | A skill for coding agents: `ttb59 skill install` | |

@@ -8,6 +8,8 @@ trap 'for s in "$dir"/*/s.sock; do TTB59_SOCKET=$s "$t" server stop >/dev/null 2
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 echo '{"per_pane_history": true}' > "$dir/conf/config.json"
 echo 'PS1="> "' > "$HOME/.bashrc"; printf 'PS1="> "\nHISTFILE=~/.zsh_history SAVEHIST=100 HISTSIZE=100\n' > "$HOME/.zshrc"
+# Some systems have every zsh ask about its folders before the first prompt.
+echo skip_global_compinit=1 > "$HOME/.zshenv"
 mkdir -p "$HOME/.config/nushell" "$HOME/.local/share/fish"; echo '$env.PROMPT_COMMAND = "> "; $env.PROMPT_COMMAND_RIGHT = ""; $env.PROMPT_INDICATOR = ""; $env.config.show_banner = false' > "$HOME/.config/nushell/config.nu"
 echo 'echo from-before' > "$HOME/.bash_history"; echo 'echo from-before' > "$HOME/.zsh_history"; printf -- '- cmd: echo from-before\n  when: 1700000000\n' > "$HOME/.local/share/fish/fish_history"
 first() { r pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2; }

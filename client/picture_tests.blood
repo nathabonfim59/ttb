@@ -14,3 +14,48 @@ test "a picture covers cells and shows two colors to a cell" {
         assert c.ch == 0x2580 && c.fg == ttb59.vt.RGB | 0xff0000 && c.bg == ttb59.vt.RGB | 0x0000ff
     }
 }
+
+test "a picture shows in the cells a program left for it, also after a replay" {
+    provide { std.sys.Host } {
+        let t: ttb59.vt.Term = ttb59.vt.Term.new(4, 10)
+        // Red over blue in a box of two cells; the second cell says nothing about its place.
+        t.feed_str("\x1b_Ga=T,U=1,i=7,f=24,s=1,v=2,c=2,r=1;/wAAAAD/\x1b\\\x1b[38;5;7ma\u{10eeee}\u{305}\u{305}\u{10eeee}\x1b[0mb")
+        for round in 0..2 {
+            assert t.line(0).cells[1].ch == ttb59.vt.HOLE && t.line(0).cells[2].bg == 1 && t.line(0).cells[3].ch == 'b'
+            assert t.line(0).text() == "a  b"
+            let u: Ui = ui(std.json.Value.parse("{\"tabs\":[]}")?, 5, 10)
+            let rows: Vec<ttb59.vt.Row> = [t.line(0), t.line(1)]
+            u.lay_pictures(t, mut rows, ttb59.server.Rect { pane: 1, row: 0, col: 0, rows: 2, cols: 10 }, 0)
+            assert rows[0].cells[1].ch == PIECE && rows[0].cells[2].ch == PIECE && rows[0].cells[2].bg == 1
+            let s: str = t.replay()
+            t = ttb59.vt.Term.new(4, 10)
+            t.feed_str(s)
+        }
+        // Without its picture, such a cell is empty.
+        t.feed_str("\x1b_Ga=d,d=I,i=7\x1b\\")
+        let u: Ui = ui(std.json.Value.parse("{\"tabs\":[]}")?, 5, 10)
+        let rows: Vec<ttb59.vt.Row> = [t.line(0)]
+        u.lay_pictures(t, mut rows, ttb59.server.Rect { pane: 1, row: 0, col: 0, rows: 1, cols: 10 }, 0)
+        assert rows[0].cells[1].ch == 32
+    }
+}
+
+test "a picture beside another and one that moves survive a replay" {
+    let t: ttb59.vt.Term = ttb59.vt.Term.new(6, 20)
+    t.feed_str("\r\n\x1b_Ga=T,q=2,C=1,i=1,p=1,f=24,s=1,v=1,c=2,r=1;/wAA\x1b\\\x1b_Ga=T,q=2,i=2,p=1,P=1,Q=1,H=3,V=1,f=24,s=1,v=1,c=2,r=1;AAD/\x1b\\")
+    t.feed_str("\x1b_Ga=f,q=2,i=1,f=24,s=1,v=1,z=50;AP8A\x1b\\\x1b_Ga=a,q=2,i=1,r=1,z=70,s=3,v=1\x1b\\")
+    for round in 0..2 {
+        let at: Vec<(i64, i64)> = []
+        for p in t.e.kitty_placements_sorted(false) { if t.whereabouts(p, false) is .Some(x) { at.push(x) } }
+        assert at.len() == 2 && at.contains((1, 0)) && at.contains((2, 3))
+        let .Some(i) = t.e.sink.kitty.get_image(1) else {
+            assert false
+            return
+        }
+        let im: view vt.KittyImage = t.e.sink.kitty.images[i]
+        assert im.frames.len() == 1 && im.frames[0].gap_ms == 50 && im.root_gap_ms == 70 && im.anim_state is .Running && im.loops == 0
+        let s: str = t.replay()
+        t = ttb59.vt.Term.new(6, 20)
+        t.feed_str(s)
+    }
+}

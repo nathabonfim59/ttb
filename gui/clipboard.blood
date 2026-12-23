@@ -9,7 +9,8 @@ struct Clipboard {
     device: u32 = 0
     /// Our own offer, while the selection is ours.
     source: u32 = 0
-    ours: str = ""
+    ours: Vec<u8> = []
+    ours_text: bool = true
     /// What another program offers, and whether it is text.
     offer: u32 = 0
     fresh: u32 = 0
@@ -49,7 +50,7 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { tt
     if m.obj == b.source {
         if m.op == 1 {
             let fd: i32 = c.take_fd()
-            let text: Vec<u8> = std.bytes.of_str(b.ours)
+            let text: Vec<u8> = b.ours.clone()
             let at: u64 = 0
             ttb59.sys.set_nonblocking(fd)
             // A reader that stalls for a second loses the rest.
@@ -63,27 +64,30 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { tt
         if m.op == 2 {
             c.send(b.source, 1, args())
             b.source = 0
-            b.ours = ""
+            b.ours = []
         }
         return true
     }
     m.obj == b.offer
 }
 
-fn Clipboard.offer_text(mut b: Clipboard, mut c: Conn, text: str, serial: u32) {
-    if b.device == 0 || text == "" { return }
+fn Clipboard.offer_text(mut b: Clipboard, mut c: Conn, text: str, serial: u32) { b.offer(mut c, std.bytes.of_str(text), [TEXT, "UTF8_STRING", "text/plain"], serial) }
+
+fn Clipboard.offer(mut b: Clipboard, mut c: Conn, what: [u8], kinds: Vec<str>, serial: u32) {
+    if b.device == 0 || what.len() == 0 { return }
     let old: u32 = b.source
     b.source = c.new_id()
-    b.ours = text.clone()
+    b.ours = what.to_vec()
+    b.ours_text = kinds[0] == TEXT
     c.send(b.manager, 0, args().u32(b.source))
-    for kind in [TEXT, "UTF8_STRING", "text/plain"] { c.send(b.source, 0, args().text(kind)) }
+    for kind in kinds { c.send(b.source, 0, args().text(kind)) }
     c.send(b.device, 1, args().u32(b.source).u32(serial))
     if old != 0 { c.send(old, 1, args()) }
 }
 
 /// The text on the clipboard. Another program gets two seconds between pieces to hand it over.
 fn Clipboard.read(b: Clipboard, mut c: Conn) -> str needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
-    if b.source != 0 { return b.ours.clone() }
+    if b.source != 0 { return if b.ours_text { std.text.from_utf8_lossy(b.ours) } else { "" } }
     if b.offer == 0 || b.kind == "" { return "" }
     let (ours, theirs) = ttb59.sys.pipe_ends() catch { e => fail ttb59.client.Fail { msg: e.text() } }
     defer ttb59.sys.close(ours)

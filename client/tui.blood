@@ -49,6 +49,14 @@ struct Ui {
     prefixed: bool = true
     /// Pictures that show or did lately.
     pics: Vec<Shown> = []
+    pic_stamp: u32 = 0
+    /// When the pictures that move show their next frame, by pane and picture.
+    film: Map<str, u64> = Map.new()
+    /// What programs are copying, piece by piece, and what is complete.
+    taking: Vec<Taking> = []
+    taken: Vec<Taking> = []
+    /// A picture for the clipboard, with its type.
+    pub image_to_copy: Option<(str, std.bytes.Bytes)> = .None
     /// The shell's history, newest first.
     old_lines: Vec<str> = []
     past_stale: bool = true
@@ -224,7 +232,7 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
             ttb59.sys.PollFd { fd: 0, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
         ]
-        if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, 250) }
+        if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, u.nap(250)) }
         if fds[0].revents != 0 {
             let got: std.bytes.Bytes = std.bytes.Bytes.new()
             if ttb59.sys.read_some(0, mut got, 65536) is .Closed { return }
@@ -327,6 +335,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
     if kind == "output" {
         let id: u64 = ttb59.server.num(v, "pane") ?? 0
         let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(v, "data")), .Standard) catch { std.Malformed { .. } => [] }
+        let told: Vec<str> = []
         for w in mut u.views {
             if w.id != id { continue }
             let old: u64 = w.term.old()
@@ -336,8 +345,15 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
             if w.term.old() < old { u.selection = .None }
             // The daemon already answered these.
             w.term.replies.clear()
-            w.term.events.clear()
+            for e in std.mem.replace(mut w.term.events, []) {
+                match e {
+                    .Clip(s) => told.push(s.clone()),
+                    .Clipboard(s) => told.push("52;$s"),
+                    _ => {},
+                }
+            }
         }
+        for x in told { u.take(id, x) }
     }
     u.notice(kind, v)
     if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" || kind == "handled" { u.side_stale = true }
@@ -579,6 +595,7 @@ fn status_row(u: Ui) -> ttb59.vt.Row {
 /// The whole picture as cells, and where the cursor is when it shows.
 pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(u.rows, u.cols)
+    u.few_pictures()
     // Every cell no pane covers is a divider.
     for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }
     for x in u.rects { if x.row > 0 { for c in x.col..(x.col + x.cols) { rows[x.row - 1].cells[c] = ttb59.vt.Cell { ch: 0x2500, attr: ttb59.vt.DIM } } } }
@@ -592,7 +609,7 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
                 let .Some(row) = row_at(w.term, line) else { continue }
                 for c in 0..x.cols {
                     let cell: ttb59.vt.Cell = if c < row.cells.len() { row.cells[c] } else { ttb59.vt.Cell {} }
-                    if u.selection is .Some(s) && s.pane == x.pane && s.holds(Spot { line, col: c }) { if u.windowed && u.theme.select is .Some(tint) { cell.bg = ttb59.vt.RGB | tint } else { cell.attr ^= ttb59.vt.INVERSE } }
+                    if cell.ch != ttb59.vt.HOLE && u.selection is .Some(s) && s.pane == x.pane && s.holds(Spot { line, col: c }) { if u.windowed && u.theme.select is .Some(tint) { cell.bg = ttb59.vt.RGB | tint } else { cell.attr ^= ttb59.vt.INVERSE } }
                     if dim { cell.attr |= ttb59.vt.DIM }
                     rows[x.row + r].cells[x.col + c] = cell
                 }

@@ -46,6 +46,7 @@ at once.
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |
 | `copy_on_select` | `false` | |
+| `program_clipboard` | `false` | programs on this machine may put text (OSC 52) and pictures (OSC 5522) on the clipboard; for another machine see [there](remote.md#copying-from-there) |
 | `mouse_scroll_multiplier` | `1` | |
 | `smooth_scroll` | `true` | in the window: a turn of the wheel goes over a few moments |
 | `prompt_editor` | `true` | suggestions and colors at the prompt |

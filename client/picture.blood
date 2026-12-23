@@ -2,14 +2,19 @@
 /// a window draws the pieces and a terminal shows two colors to a cell.
 namespace ttb59.client
 
-/// The character of a cell that shows a piece of a picture. Its `fg` is a place in `Ui.pics` and
-/// its `bg` the row and column of the piece.
-pub const PIECE: u32 = 0x10eeee
-const MAX_SHOWN: u64 = 64
+/// The character of a cell that shows a piece of a picture. Its `fg` is a place in `Ui.pics` and,
+/// above that when it was last read, so that a cell changes with its picture; `bg` is the row and
+/// column of the piece.
+pub const PIECE: u32 = 0x10eeef
+/// As many as the low byte of a cell's `fg` can name.
+const MAX_SHOWN: u64 = 255
 
 /// One picture as it shows in a pane.
 pub struct Shown {
     key: str
+    /// Which of its frames this is, and a number no other picture had.
+    frame: str = ""
+    stamp: u32 = 0
     /// Decoded pixels, cut to the part that shows. Empty when they can't be read.
     whole: image.Image
     cols: u64
@@ -17,6 +22,8 @@ pub struct Shown {
     /// The share of those cells it really covers.
     part_w: f64
     part_h: f64
+    /// Those are in the middle rather than at the top left.
+    middle: bool = false
     /// The last size it was wanted in.
     fit: image.Image
     cell: (u64, u64)
@@ -26,9 +33,12 @@ fn nothing() -> image.Image { image.Image { w: 0, h: 0, pixels: [] } }
 
 /// The pixels of an image a program sent.
 fn decoded(im: view vt.KittyImage) -> image.Image {
-    let w: u32 = im.width
-    let h: u32 = im.height
-    match im.root {
+    let n: u64 = im.current_frame.to_u64()
+    if n >= 2 && n - 2 < im.frames.len() { pixels_of(im.frames[n - 2].data, im.frames[n - 2].width, im.frames[n - 2].height) } else { pixels_of(im.root, im.width, im.height) }
+}
+
+fn pixels_of(d: view vt.KittyImageData, w: u32, h: u32) -> image.Image {
+    match d {
         .Rgba(b) => image.Image { w, h, pixels: b.view_of().to_vec() }
         .Rgb(b) => {
             let px: Vec<u8> = Vec.with_capacity(b.len() / 3 * 4)
@@ -57,46 +67,110 @@ fn cut(im: image.Image, x: u64, y: u64, w: u64, h: u64) -> image.Image {
     image.Image { w: cw.to_u32(), h: ch.to_u32(), pixels: px }
 }
 
+/// Reads a picture unless it is known already, and gives what its cells have as `fg`.
+fn Ui.shown_as(mut u: Ui, t: ttb59.vt.Term, p: view vt.KittyPlacement) -> Option<u32> {
+    let .Some(at) = t.e.sink.kitty.get_image(p.image_id) else { return .None }
+    let im: view vt.KittyImage = t.e.sink.kitty.images[at]
+    let pc: u64 = p.cols.to_u64()
+    let pr: u64 = p.rows.to_u64()
+    if pc == 0 || pr == 0 { return .None }
+    let inside: bool = p.anchor is .Virtual
+    let key: str = "${t.e.instance_id()} ${p.image_id} ${p.src_x} ${p.src_y} ${p.src_w} ${p.src_h} $pc $pr $inside"
+    let frame: str = "${im.root_gen} ${im.anim_gen} ${im.current_frame}"
+    let n: u64 = 0
+    while n < u.pics.len() && u.pics[n].key != key { n += 1 }
+    if n >= MAX_SHOWN { return .None }
+    if n == u.pics.len() || u.pics[n].frame != frame {
+        let whole: image.Image = cut(decoded(im), p.src_x.to_u64(), p.src_y.to_u64(), p.src_w.to_u64(), p.src_h.to_u64())
+        let natural: bool = p.req_cols == 0 && p.req_rows == 0 && !inside
+        let part_w: f64 = if natural { whole.w.to_f64() / (pc * ttb59.vt.CELL_W).to_f64() } else { 1.0 }
+        let part_h: f64 = if natural { whole.h.to_f64() / (pr * ttb59.vt.CELL_H).to_f64() } else { 1.0 }
+        if inside && whole.w > 0 && whole.h > 0 {
+            // It keeps its shape, in the middle of its cells.
+            let shape: f64 = (whole.w.to_u64() * pr * ttb59.vt.CELL_H).to_f64() / (whole.h.to_u64() * pc * ttb59.vt.CELL_W).to_f64()
+            part_w = shape
+            part_h = 1.0 / shape
+        }
+        u.pic_stamp = (u.pic_stamp + 1) & 0x7fffff
+        let s: Shown = Shown { key, frame, stamp: u.pic_stamp, whole, cols: pc, rows: pr, part_w: std.num.min(part_w, 1.0), part_h: std.num.min(part_h, 1.0), middle: inside, fit: nothing(), cell: (0, 0) }
+        if n == u.pics.len() { u.pics.push(s) } else { u.pics[n] = s }
+    }
+    .Some(n.to_u32() | (u.pics[n].stamp << 8))
+}
+
+/// Forgets pictures when there are many, before any is drawn.
+fn Ui.few_pictures(mut u: Ui) { if u.pics.len() > MAX_SHOWN / 2 { u.pics.clear() } }
+
 /// Puts the pictures of a pane over its cells. `top` is the line its first row shows.
 fn Ui.lay_pictures(mut u: Ui, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>, x: ttb59.server.Rect, top: u64) {
-    if t.e.kitty_placement_count() == 0 { return }
     let alt: bool = t.modes().alternate
-    let gone: u64 = if alt { t.e.alt.evicted_rows } else { t.e.primary.evicted_rows }
-    let first: u64 = if alt { top.saturating_sub(t.old()) } else { top }
-    for p in t.e.kitty_placements_sorted(alt) {
-        let .Absolute { abs_row, col, .. } = p.anchor else { continue }
-        let line: u64 = abs_row.saturating_sub(gone)
-        let pc: u64 = p.cols.to_u64()
-        let pr: u64 = p.rows.to_u64()
-        if abs_row < gone || line + pr <= first || line >= first + x.rows || pc == 0 || pr == 0 { continue }
-        let .Some(at) = t.e.sink.kitty.get_image(p.image_id) else { continue }
-        let im: view vt.KittyImage = t.e.sink.kitty.images[at]
-        let key: str = "${t.e.instance_id()} ${p.image_id} ${im.root_gen} ${p.src_x} ${p.src_y} ${p.src_w} ${p.src_h} $pc $pr"
-        let n: u64 = 0
-        while n < u.pics.len() && u.pics[n].key != key { n += 1 }
-        if n == u.pics.len() {
-            if n >= MAX_SHOWN {
-                u.pics.clear()
-                n = 0
-            }
-            let whole: image.Image = cut(decoded(im), p.src_x.to_u64(), p.src_y.to_u64(), p.src_w.to_u64(), p.src_h.to_u64())
-            let natural: bool = p.req_cols == 0 && p.req_rows == 0
-            let part_w: f64 = if natural { whole.w.to_f64() / (pc * ttb59.vt.CELL_W).to_f64() } else { 1.0 }
-            let part_h: f64 = if natural { whole.h.to_f64() / (pr * ttb59.vt.CELL_H).to_f64() } else { 1.0 }
-            u.pics.push(Shown { key, whole, cols: pc, rows: pr, part_w: std.num.min(part_w, 1.0), part_h: std.num.min(part_h, 1.0), fit: nothing(), cell: (0, 0) })
-        }
-        for r in 0..pr {
-            if line + r < first || line + r - first >= x.rows { continue }
-            for c in 0..pc {
-                let cc: u64 = col.to_u64() + c
-                if cc >= x.cols { break }
-                let old: ttb59.vt.Cell = rows[x.row + line + r - first].cells[x.col + cc]
+    let first: i64 = (if alt { top.saturating_sub(t.old()) } else { top }).to_i64()
+    let all: Vec<vt.KittyPlacement> = if t.e.kitty_placement_count() == 0 { [] } else { t.e.kitty_placements_sorted(alt) }
+    for p in all {
+        let .Some((line, col)) = t.whereabouts(p, alt) else { continue }
+        if line + p.rows.to_i64() <= first || line >= first + x.rows.to_i64() { continue }
+        let .Some(fg) = u.shown_as(t, p) else { continue }
+        for r in 0..p.rows.to_i64() {
+            if line + r < first || line + r - first >= x.rows.to_i64() { continue }
+            let y: u64 = x.row + (line + r - first).to_u64()
+            for c in 0..p.cols.to_i64() {
+                if col + c < 0 { continue }
+                if col + c >= x.cols.to_i64() { break }
+                let at: u64 = x.col + (col + c).to_u64()
+                let old: ttb59.vt.Cell = rows[y].cells[at]
                 // A picture under the text shows where there is none.
                 if p.z_index < 0 && old.base() != 32 { continue }
-                rows[x.row + line + r - first].cells[x.col + cc] = ttb59.vt.Cell { ch: PIECE, fg: n.to_u32(), bg: ((r << 16) | c).to_u32(), attr: old.attr & ttb59.vt.DIM }
+                rows[y].cells[at] = ttb59.vt.Cell { ch: PIECE, fg, bg: ((r << 16) | c).to_u32(), attr: old.attr & ttb59.vt.DIM }
             }
         }
     }
+    for r in x.row..std.num.min(x.row + x.rows, rows.len()) {
+        for c in x.col..std.num.min(x.col + x.cols, rows[r].cells.len()) {
+            let hole: ttb59.vt.Cell = rows[r].cells[c]
+            if hole.ch != ttb59.vt.HOLE { continue }
+            rows[r].cells[c] = ttb59.vt.Cell {}
+            for p in all {
+                if p.image_id != hole.fg || !(p.anchor is .Virtual) || hole.bg >> 16 >= p.rows || hole.bg & 0xffff >= p.cols { continue }
+                if u.shown_as(t, p) is .Some(fg) { rows[r].cells[c] = ttb59.vt.Cell { ch: PIECE, fg, bg: hole.bg, attr: hole.attr & ttb59.vt.DIM } }
+                break
+            }
+        }
+    }
+}
+
+/// Moves the pictures that move on to their next frame when it is time.
+fn Ui.animate(mut u: Ui) needs { std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    let next: Map<str, u64> = Map.new()
+    for v in mut u.views {
+        for i in 0..v.term.e.sink.kitty.images.len() {
+            let id: u32 = v.term.e.sink.kitty.images[i].id
+            if v.term.e.sink.kitty.images[i].frames.is_empty() || v.term.e.sink.kitty.images[i].anim_state is .Stopped { continue }
+            let key: str = "${v.id} $id"
+            let due: u64 = u.film.lookup(key) ?? (now + shows_for(v.term.e.sink.kitty.images[i]))
+            if now >= due {
+                // While more is being sent, the last one stays.
+                let went: bool = v.term.e.kitty_advance_frame(id).is_some()
+                due = if went { std.num.max(due + shows_for(v.term.e.sink.kitty.images[i]), now) } else { now + 100 * MS }
+            }
+            next.insert(key, due)
+        }
+    }
+    u.film = next
+}
+
+fn shows_for(im: view vt.KittyImage) -> u64 {
+    let n: u64 = im.current_frame.to_u64()
+    let ms: i32 = if n >= 2 && n - 2 < im.frames.len() { im.frames[n - 2].gap_ms } else { im.root_gap_ms }
+    if ms <= 0 { 0 } else { std.num.max(ms, 15).to_u64() * MS }
+}
+
+/// How long to wait for something to happen, at most `ms`.
+pub fn Ui.nap(u: Ui, ms: i32) -> i32 needs { std.sys.Clock } {
+    let out: u64 = ms.to_u64()
+    let now: u64 = std.sys.Clock.now()
+    for k in u.film.keys_view() { out = std.num.min(out, ((u.film.lookup(k) ?? now).saturating_sub(now)) / MS + 1) }
+    out.to_i32()
 }
 
 /// Scales a picture so that a cell is `w` by `h` pixels, unless it is already.
@@ -111,7 +185,12 @@ fn Shown.scale(mut s: Shown, w: u64, h: u64) {
 }
 
 /// A pixel of the scaled picture over `back`, as 0xrrggbb.
-fn Shown.pixel(s: Shown, x: u64, y: u64, back: u32) -> u32 {
+fn Shown.pixel(s: Shown, across: u64, down: u64, back: u32) -> u32 {
+    let left: u64 = if s.middle { (s.cols * s.cell.0).saturating_sub(s.fit.w.to_u64()) / 2 } else { 0 }
+    let top: u64 = if s.middle { (s.rows * s.cell.1).saturating_sub(s.fit.h.to_u64()) / 2 } else { 0 }
+    if across < left || down < top { return back }
+    let x: u64 = across - left
+    let y: u64 = down - top
     if x >= s.fit.w.to_u64() || y >= s.fit.h.to_u64() { return back }
     let i: u64 = (y * s.fit.w.to_u64() + x) * 4
     let a: u32 = s.fit.pixels[i + 3].to_u32()
@@ -131,8 +210,8 @@ pub fn Ui.piece(mut u: Ui, c: ttb59.vt.Cell, w: u64, h: u64, back: u32) -> Vec<u
         u.doc.pics[k].scale(w, h)
         return cut_piece(u.doc.pics[k], c, w, h, back)
     }
-    let n: u64 = c.fg.to_u64()
-    if n >= u.pics.len() { return [] }
+    let n: u64 = (c.fg & 255).to_u64()
+    if n >= u.pics.len() || u.pics[n].stamp != c.fg >> 8 { return [] }
     u.pics[n].scale(w, h)
     cut_piece(u.pics[n], c, w, h, back)
 }

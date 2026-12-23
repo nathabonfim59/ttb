@@ -31,6 +31,21 @@ machine. Enter opens a folder, or a file up to 4 MB in the editor; Ctrl-S saves 
 Tabs opened from Search Everywhere share their connection, so a password is asked once. For an `ssh` you
 typed yourself, Files needs a key or an agent. Deleting a folder deletes everything in it, except what its links lead to.
 
+## Copying from there
+
+A program on another machine can put text (OSC 52, OSC 5522) or a PNG, JPEG, GIF or WebP picture
+(OSC 5522) of up to 16 MiB on the clipboard here, when you allow it for that saved machine:
+
+```sh
+ttb59 machine clipboard devbox on
+```
+
+It is off to begin with, because anything that prints to the terminal could then replace what you
+copied. The program hears `DONE`, `EPERM` when it isn't allowed, `EINVAL` when the data isn't what it
+says, and `ENOSYS` when nobody shows the pane, or for a picture in a terminal instead of a window.
+[copier.py](https://github.com/nathabonfim59/ttb59/blob/main/scripts/copier.py) is a small program that
+does this. What is on the clipboard here can't be read from there.
+
 ## Ports
 
 Start a server on `:3000` in a remote workspace (`ttb59 -m devbox attach`) and it is at

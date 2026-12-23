@@ -24,6 +24,8 @@ pub enum Event {
     /// A command ended, with its exit code when the shell gave one.
     CommandEnd(Option<i64>)
     Notify(str)
+    /// A piece of something to copy, as `type=…` has it.
+    Clip(str)
     Clipboard(str)
 }
 
@@ -144,6 +146,20 @@ fn color_code(c: vt.Color) -> u32 {
     }
 }
 
+/// What a placeholder leaves out, it has from the one on its left.
+fn beside(h: vt.KittyPlaceholderCell, left: Option<vt.KittyPlaceholderCell>) -> vt.KittyPlaceholderCell {
+    let out: vt.KittyPlaceholderCell = h
+    let .Some(l) = left else { return out }
+    if l.image_id & 0xffffff != h.image_id & 0xffffff || l.placement_id != h.placement_id { return out }
+    if h.row is .Some(r) && l.row != Option.Some(r) { return out }
+    let next: u16 = (l.col ?? 0) + 1
+    if h.col is .Some(c) && c != next { return out }
+    out.row = .Some(l.row ?? 0)
+    out.col = .Some(next)
+    if h.msb_byte.is_none() { out.image_id = l.image_id }
+    out
+}
+
 /// A row as this program draws it. New addresses are added to `links`.
 fn read_row(s: vt.Screen, at: u64, mut links: Vec<str>) -> Row {
     let cells: Vec<Cell> = Vec.with_capacity(s.cols)
@@ -152,10 +168,12 @@ fn read_row(s: vt.Screen, at: u64, mut links: Vec<str>) -> Row {
     let p: view vt.Page = s.pages.pages[loc.page_id.to_u64()]
     let known: u16 = 0
     let known_style: vt.Style = p.styles.get(0)
+    let before: Option<vt.KittyPlaceholderCell> = .None
     for col in 0..s.cols {
         let c: vt.Cell = vt.Cell.from_raw(std.buf.get<u64>(p.cells, loc.cell_off + col))
         if c.raw() == 0 {
             cells.push(Cell {})
+            before = .None
             continue
         }
         if c.style_id() != known {
@@ -173,17 +191,25 @@ fn read_row(s: vt.Screen, at: u64, mut links: Vec<str>) -> Row {
             }
             .WideHead => d.ch = 0
         }
+        let extras: Vec<u32> = []
         if c.width() is .Narrow || c.width() is .Wide {
             match c.content() {
                 .Scalar(n) => d.ch = if n == 0 { 32 } else { n }
                 .Grapheme(i) => {
                     let all: [u32] = p.graphemes.get(i)
                     if all.len() > 0 { d.ch = all[0] }
-                    if all.len() > 1 { d.ch = d.ch | (mark_code(all[1]) << 21) }
+                    if d.ch == HOLE { for m in all[1..all.len()] { extras.push(m) } } else if all.len() > 1 { d.ch = d.ch | (mark_code(all[1]) << 21) }
                 }
                 _ => {}
             }
         }
+        if d.ch == HOLE {
+            let h: vt.KittyPlaceholderCell = beside(vt.kitty_decode_placeholder(st.fg(), st.underline_color(), extras), before)
+            before = .Some(h)
+            cells.push(Cell { ch: HOLE, fg: h.image_id, bg: ((h.row ?? 0).to_u32() << 16) | (h.col ?? 0).to_u32(), attr: st.attrs & DIM })
+            continue
+        }
+        before = .None
         if c.has_hyperlink() {
             if p.links.get_for_cell((loc.cell_off + col).to_u32()) is .Some(h) {
                 let n: u64 = 0
@@ -309,6 +335,7 @@ fn Term.told(mut t: Term, s: str) {
             let from: u64 = rest.find(";") catch { NotFound { .. } => return }
             t.events.push(.Clipboard(rest[from + 1..rest.len()].clone()))
         }
+        "5522" => t.events.push(.Clip(rest)),
         "133" => {
             t.input = if rest.starts_with("B") && !t.e.is_alt_screen() { .Some((t.e.primary.evicted_rows + t.old() + t.cur().row, t.cur().col)) } else { .None }
             if rest.starts_with("A") { t.events.push(.PromptStart) }
