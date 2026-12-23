@@ -111,7 +111,7 @@ fn Ui.side_row(u: Ui, row: u64) -> Option<SideRow> {
 }
 
 /// Columns the sidebar takes, its line included; none when the space is needed for panes.
-fn Ui.side_width(u: Ui) -> u64 { if u.conf.sidebar && u.cols >= u.conf.side_cols + 40 { u.conf.side_cols } else { 0 } }
+fn Ui.side_width(u: Ui) -> u64 { if u.conf.sidebar && !u.conf.tabs_top && u.cols >= u.conf.side_cols + 40 { u.conf.side_cols } else { 0 } }
 
 fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     let w: u64 = u.side_width()
@@ -122,36 +122,43 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
         let used: u64 = put(mut rows, height - 1, 1, w - 3, "Terminal", 0, if u.side_agents { ttb59.vt.DIM } else { ttb59.vt.BOLD | ttb59.vt.UNDERLINE })
         put(mut rows, height - 1, used + 3, w - 5 - used, "Agents", 0, if u.side_agents { ttb59.vt.BOLD | ttb59.vt.UNDERLINE } else { ttb59.vt.DIM })
     }
+    let nth: u64 = 0
+    let inside: Vec<u64> = []
+    if u.badges == 1 { for g in u.tab_groups() { if g.1.contains(u.current()) { inside = g.1.clone() } } }
+    if u.badges == 2 { for i in 0..std.num.min(u.side_top, u.side.len()) { if u.side[i].tab == 0 && !u.side[i].add { nth += 1 } } }
     for i in 0..height {
         let .Some(x) = u.side_row(i) else { break }
         if x.tab == 0 {
             if x.add { put(mut rows, i, 3, w - 5, x.label, 0, ttb59.vt.DIM) } else {
                 let mark: str = "${if x.group != 0 { "◆ " } else { "" }}${if x.folded { "▸ " } else { "" }}"
                 put(mut rows, i, 1, w - 5, "$mark${x.label}", 0, if x.group != 0 { ttb59.vt.BOLD } else { ttb59.vt.DIM | ttb59.vt.BOLD })
-                put(mut rows, i, w - 3, 1, "+", 0, ttb59.vt.DIM)
+                nth += 1
+                if u.badges == 2 && nth < 10 { put(mut rows, i, w - 3, 1, "$nth", ACCENT, ttb59.vt.INVERSE) } else { put(mut rows, i, w - 3, 1, "+", 0, ttb59.vt.DIM) }
             }
             continue
         }
         let on: bool = x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
         let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
         for c in 0..w - 1 { rows[i].cells[c].attr = attr }
-        let color: u32 = match x.status {
-            "working" => ttb59.vt.PALETTE + 4,
-            "waiting" => ttb59.vt.PALETTE + 3,
-            "done" => ttb59.vt.PALETTE + 2,
-            _ => 0,
-        }
+        let color: u32 = status_color(x.status)
         let news: bool = u.unread.contains(x.tab)
         if x.status != "" { put(mut rows, i, 1, 1, "●", color, attr) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) }
         let used: u64 = put(mut rows, i, 3, w - 5, x.label, 0, if news { attr | ttb59.vt.BOLD } else { attr })
+        for k in 0..std.num.min(inside.len(), 9) { if inside[k] == x.tab { put(mut rows, i, 1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } }
         if x.branch != "" && used + 8 < w { put(mut rows, i, 4 + used, w - 6 - used, "${x.branch}${if x.counts == "" { "" } else { " ${x.counts}" }}", 0, if on { attr } else { ttb59.vt.DIM }) }
     }
 }
 
 /// Brings the sidebar up to date when something happened, at most twice a second.
 pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if u.room != u.doc_room() { arrange(mut u, mut l)? }
+    if u.room != u.doc_room() || u.laid != u.pane_area() { arrange(mut u, mut l)? }
     u.flash = std.sys.Clock.now() < u.flash_until
+    u.fade_bar(std.sys.Clock.now())
+    // The prefix alone is for the program after a moment.
+    if u.windowed && u.prefix && std.sys.Clock.now() > u.prefix_at + 1000 * MS {
+        u.prefix = false
+        send_keys(u, mut l, [u.conf.prefix])?
+    }
     let front: u64 = u.current()
     u.unread.retain { t => t != front }
     u.watch_config()
@@ -162,7 +169,12 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
     u.side_stale = false
     u.side_at = now
     if u.panel.open && !u.panel.focus { u.fill_panel(mut l)? }
-    u.side = side_rows(l.call("ws.view", "{\"ws\":\"${u.ws}\"}") catch { Fail { .. } => return }, u.side_agents, u.conf.auto_groups)
+    let seen_now: std.json.Value = l.call("ws.view", "{\"ws\":\"${u.ws}\"}") catch { Fail { .. } => return }
+    u.side = side_rows(seen_now, u.side_agents, u.conf.auto_groups)
+    let all: Vec<SideRow> = []
+    for t in list_in(seen_now, "tabs") { tab_rows(t, false, mut all) }
+    u.names.clear()
+    for x in all { u.names.insert(x.tab, x.clone()) }
     u.side_top = std.num.min(u.side_top, u.side.len().saturating_sub(1))
     // One question per folder.
     let seen: Map<str, str> = Map.new()

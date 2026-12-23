@@ -165,6 +165,10 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         u.side_click(mut l, button, row, col)?
         return
     }
+    if row < u.strip() && col < u.cols - u.panel_width() - u.doc_room() {
+        u.strip_click(mut l, button, col)?
+        return
+    }
     let right: u64 = u.cols - u.panel_width()
     if row + 1 < u.rows && col >= right {
         if button == 0 { u.panel_click(mut l, row, col - right)? }
@@ -183,6 +187,16 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     }
     if row + 1 >= u.rows {
         if tab_at(u, col) is .Some(tab) { let _ = l.call("tab.select", "{\"tab\":$tab}")? }
+        return
+    }
+    let (sign, wide) = u.badge_at()
+    if button == 0 && wide > 0 && row == u.strip() && col >= sign && col < sign + wide {
+        let _ = u.act(mut l, "ZoomPane", "")?
+        return
+    }
+    if button == 0 && u.on_bar(row, col) {
+        u.bar_held = true
+        u.pull_bar(row)
         return
     }
     let .Some(at) = pane_at(u, row, col) else {
@@ -260,8 +274,12 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
         u.pull_divider(mut l, row, col, false)?
         return
     }
+    if u.bar_held {
+        u.pull_bar(row)
+        return
+    }
     if u.lifted != 0 || u.side_drag != 0 {
-        if u.lifted != 0 || col >= u.side_width() { u.over = true }
+        if u.lifted != 0 || (col >= u.side_width() && row >= u.strip()) { u.over = true }
         // The press put the dragged tab in front; what it goes into is the one from before.
         if u.side_drag != 0 && u.over && u.current() == u.side_drag && u.side_was != 0 && u.side_was != u.side_drag { u.go(mut l, std.mem.replace(mut u.side_was, 0))? }
         return
@@ -291,12 +309,14 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
         u.divider = .None
         return
     }
+    u.bar_held = false
     if u.land(mut l)? {
         u.side_drag = 0
         return
     }
     let tab: u64 = std.mem.replace(mut u.side_drag, 0)
     if tab != 0 {
+        if row < u.strip() && u.chip_at(col) != tab { let _ = l.call("tab.move", "{\"tab\":$tab,\"to\":${u.strip_place(col)}}")? }
         if col + 1 < u.side_width() && u.side_row(row) is .Some(to) { u.side_drop(mut l, tab, to)? }
         return
     }
@@ -339,7 +359,13 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
         // A full-screen program without the mouse scrolls with its arrow keys.
         if one == "" && m.alternate { one = if up { if m.cursor_keys { "\x1bOA" } else { "\x1b[A" } } else if m.cursor_keys { "\x1bOB" } else { "\x1b[B" } }
         if one == "" {
-            u.scroll(at.0, up, rows)
+            if u.windowed && u.conf.smooth && rows > 1 {
+                // One row at once, the others over the next moments.
+                u.glide = if u.glide_up == up && u.glide_pane == at.0 { u.glide } else { 0 } + rows - 1
+                u.glide_up = up
+                u.glide_pane = at.0
+                u.scroll(at.0, up, 1)
+            } else { u.scroll(at.0, up, rows) }
             return
         }
         let all: str = ""
@@ -351,6 +377,8 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
 pub fn Ui.scroll(mut u: Ui, pane: u64, up: bool, rows: u64) {
     for v in mut u.views {
         if v.id != pane || v.term.modes().alternate { continue }
+        u.bar_pane = pane
+        u.bar_until = 0
         v.scroll = if up { std.num.min(v.scroll + rows, v.term.old()) } else { v.scroll.saturating_sub(rows) }
     }
 }

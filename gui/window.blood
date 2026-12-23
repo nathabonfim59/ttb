@@ -56,6 +56,10 @@ struct Window {
     /// Actions asked for by name.
     todo: Vec<str> = []
     bound: Map<str, str>
+    /// Keys pressed that begin a sequence, what they type if nothing comes of it, and when.
+    begun: str = ""
+    begun_typed: str = ""
+    begun_at: u64 = 0
     full: bool = false
     /// Wheel movement not yet worth a row.
     wheel: f64 = 0.0
@@ -146,7 +150,14 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
 }
 
 fn Window.point(mut w: Window, has: bool) {
-    if !has { w.pointer = 0 }
+    if !has {
+        // Its picture and its last entry went with it.
+        w.pointer = 0
+        w.shape = 0
+        w.entry = 0
+        w.hidden = false
+        w.left = false
+    }
     if !has || w.pointer != 0 { return }
     w.pointer = w.conn.new_id()
     w.conn.send(w.seat, 0, args().u32(w.pointer))
@@ -280,7 +291,22 @@ fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
             let code: u32 = m.u32()
             let down: bool = m.u32() == 1
             if down { w.key_at = now }
-            let what: str = if down { w.bound.lookup(w.keys.chord(code)) ?? "" } else { "" }
+            let what: str = ""
+            if down && !w.keys.only_modifier(code) {
+                let keys: str = "${if w.begun == "" { "" } else { "${w.begun} " }}${w.keys.chord(code)}"
+                what = w.bound.lookup(keys) ?? ""
+                if what == "" && w.begins(keys) {
+                    w.begun = keys
+                    w.begun_typed.push(w.keys.bytes(code, w.cursor_keys))
+                    w.begun_at = now
+                    w.held = .None
+                    return
+                }
+                if what != "" {
+                    w.begun = ""
+                    w.begun_typed = ""
+                } else { w.unbegun() }
+            }
             if what != "" {
                 w.held = .None
                 w.todo.push(what)
@@ -306,6 +332,20 @@ fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
         },
         _ => {},
     }
+}
+
+/// Whether some action's keys go on after these.
+fn Window.begins(w: Window, keys: str) -> bool {
+    let start: str = "$keys "
+    for k in w.bound.keys_view() { if k.starts_with(start) { return true } }
+    false
+}
+
+/// Nothing came of the keys: the program gets them.
+fn Window.unbegun(mut w: Window) {
+    if w.begun == "" { return }
+    w.begun = ""
+    w.typed.push(std.mem.replace(mut w.begun_typed, ""))
 }
 
 fn Window.round(mut w: Window) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
@@ -361,7 +401,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
     let fonts: Vec<Font> = load(conf.font_family)
     if fonts.is_empty() { fail ttb59.client.Fail { msg: "no TrueType monospace font found (set TTB59_FONT to one)" } }
     let language: str = std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LC_CTYPE") ?? std.sys.Env.var("LANG") ?? ""
-    let w: Window = Window { conn: dial()?, desk: desk(conf.tray), outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")), bound: ttb59.client.bindings(conf.keys) }
+    let w: Window = Window { conn: dial()?, desk: desk(conf.tray), outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")), bound: ttb59.client.bindings(conf.keys, conf.group_keys) }
     w.registry = w.conn.new_id()
     w.conn.send(DISPLAY, 1, args().u32(w.registry))
     w.round()?
@@ -498,7 +538,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
                 }
             }
             u.prefixed = u.conf.preset == "tmux"
-            w.bound = ttb59.client.bindings(u.conf.keys)
+            w.bound = ttb59.client.bindings(u.conf.keys, u.conf.group_keys)
             cv.shown.clear()
             w.resized = true
         }
@@ -539,6 +579,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             u.ring = false
             let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v canberra-gtk-play >/dev/null && exec canberra-gtk-play -i bell >/dev/null 2>&1 &"], "/", [], 1000)
         }
+        let glides: bool = u.glides()
         w.paint(mut u, mut f, mut cv)?
         w.conn.flush()?
         let fds: Vec<ttb59.sys.PollFd> = [
@@ -547,7 +588,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             // A negative one is passed over.
             ttb59.sys.PollFd { fd: w.desk.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
         ]
-        if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 }) }
+        if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 }) }
         let now: u64 = std.sys.Clock.now()
         for v in u.views { if v.id == u.active {
             w.cursor_keys = v.term.modes().cursor_keys
@@ -563,6 +604,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             w.again = now + 33000000
             if w.fancy { w.presses.push((code, .Repeat)) } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
         }
+        if w.begun != "" && now > w.begun_at + 1000000000 { w.unbegun() }
         w.act(mut u, mut l, f, cv.scale, mut cv.clicks) catch { e => u.survive(e)? }
         let stay: bool = true
         for name in std.mem.replace(mut w.todo, []) { if stay { stay = w.do(mut u, mut l, name) catch { e => {
@@ -570,6 +612,8 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             true
         } } } }
         if !stay { break }
+        if !w.keys.held_down() { u.pick_recent(mut l) catch { e => u.survive(e)? } }
+        u.badges = if !u.conf.group_keys || !w.keys.alted() || w.keys.controlled() { 0 } else if w.keys.shifted() { 2 } else { 1 }
         if u.to_copy != "" { w.clip.offer_text(mut w.conn, std.mem.replace(mut u.to_copy, ""), w.serial) }
         for n in std.mem.replace(mut u.asked, []) { w.todo.push(n.clone()) }
         for v in std.mem.replace(mut u.notice_panes, []) {

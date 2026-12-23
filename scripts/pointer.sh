@@ -29,4 +29,22 @@ check "so is the line between panes" "$(sizes | tr ' ' '\n' | sort -n | head -1)
 "$t" send $p --key C-l; "$t" send $p 'echo word-one two' --enter; sleep 0.3
 mouse 'to 262 33' down up down up
 check "a double click takes a word" "$(timeout 3 wl-paste -n 2>&1)" "word-one"
+# Tabs on top, the switcher and keys one after the other.
+keys() { wtype -s 200 "$@"; }
+front() { "$t" ls --json | grep -o '"active_tab":[0-9]*' | cut -d: -f2; }
+echo '{"tab_bar_position": "top", "keybindings": {"NewTab": "ctrl-g n", "RenameTab": "ctrl-g ctrl-r"}}' > "$dir/conf/config.json"; sleep 1.6
+one=$(front); keys -M ctrl g -m ctrl -s 100 n; sleep 0.4; two=$(front)
+check "keys one after the other run an action" "$([ "$one" != "$two" ] && echo new)" new
+keys -M ctrl g -m ctrl -s 100 n; sleep 0.4; three=$(front); q=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
+"$t" send "$q" 'od -An -c' --enter; keys -M ctrl g -m ctrl x; keys -k Return; keys -M ctrl d -m ctrl; sleep 0.4
+check "keys that lead nowhere reach the program" "$("$t" capture "$q")" '\a   x'
+(sleep 0.75; grim "$pics/switcher.png") & shots=$!
+keys -M ctrl -k Tab -s 200 -k Tab -s 600 -m ctrl; wait $shots; sleep 0.3
+check "ctrl-tab walks the recent tabs, and letting go picks" "$(front)" "$one"
+keys -M ctrl -k Tab -m ctrl; sleep 0.4; check "a short one goes back" "$(front)" "$three"
+mouse 'to 40 14' down up; check "a click on the strip shows a tab" "$(front)" "$one"
+echo '{"tab_group_shortcuts": true}' > "$dir/conf/config.json"; git init -q "$dir/repo"; "$t" send $p "cd $dir/repo; printf '\\033]7;file://localhost%s\\007\\033]0;in repo\\007' \"\$PWD\"" --enter; sleep 2
+keys -M alt -M shift 2 -m shift -m alt; sleep 0.4; check "alt-shift-2 goes to the tab last used in the second group" "$(front)" "$three"
+keys -M alt 1 -m alt; sleep 0.4; check "and alt-1 to the first tab of that group" "$(front)" "$two"
+check "the window is still there" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
 exit $bad

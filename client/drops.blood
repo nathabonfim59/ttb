@@ -13,7 +13,7 @@ struct Landing {
 /// Everything the panes of the tab on screen are drawn in.
 fn Ui.pane_area(u: Ui) -> ttb59.server.Rect {
     let left: u64 = u.side_width()
-    ttb59.server.Rect { pane: 0, row: 0, col: left, rows: std.num.max(u.rows, 2) - 1, cols: u.cols.saturating_sub(left + u.panel_width() + u.doc_room()) }
+    ttb59.server.Rect { pane: 0, row: u.strip(), col: left, rows: std.num.max(u.rows, 2) - 1 - u.strip(), cols: u.cols.saturating_sub(left + u.panel_width() + u.doc_room()) }
 }
 
 fn Ui.root_of(u: Ui, tab: u64) -> Option<ttb59.server.Node> {
@@ -37,11 +37,11 @@ fn Ui.landing(u: Ui) -> Option<Landing> {
     if u.zoom || !u.over || (u.lifted == 0 && u.side_drag == 0) || u.side_drag == u.current() { return .None }
     let all: ttb59.server.Rect = u.pane_area()
     let (row, col) = (u.pointer.line, u.pointer.col)
-    if row >= all.rows || col < all.col || col >= all.col + all.cols { return .None }
+    if row < all.row || row >= all.row + all.rows || col < all.col || col >= all.col + all.cols { return .None }
     let .Some(root) = u.root_of(u.current()) else { return .None }
     let what: ttb59.server.Node = if u.lifted != 0 { .Leaf(u.lifted) } else { u.root_of(u.side_drag) ?? return .None }
     let right: u64 = all.col + all.cols - 1
-    let edge: str = if col < all.col + 2 { "left" } else if col + 1 >= right { "right" } else if row == 0 { "up" } else if row + 1 == all.rows { "down" } else { "" }
+    let edge: str = if col < all.col + 2 { "left" } else if col + 1 >= right { "right" } else if row == all.row { "up" } else if row + 1 == all.row + all.rows { "down" } else { "" }
     let to: u64 = u.active
     let side: str = edge.clone()
     let place: ttb59.server.Rect = all
@@ -80,6 +80,10 @@ fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host }
         return true
     }
     let (row, col) = (u.pointer.line, u.pointer.col)
+    if pane != 0 && was_over && row < u.strip() && u.rects.len() > 1 {
+        let _ = l.call("pane.move", "{\"pane\":$pane,\"at\":${u.strip_place(col)}}")?
+        return true
+    }
     if pane != 0 && was_over && col + 1 < u.side_width() && u.rects.len() > 1 {
         // On the sidebar a pane gets a tab of its own, below the rows the last one.
         let on: Option<SideRow> = u.side_row(row)
@@ -92,7 +96,7 @@ fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host }
         if group != 0 { let _ = l.call("tab.group", "{\"tab\":$tab,\"group\":$group}")? }
         return true
     }
-    pane != 0 || (was_over && u.side_drag != 0 && col >= u.side_width())
+    pane != 0 || (was_over && u.side_drag != 0 && col >= u.side_width() && row >= u.strip())
 }
 
 /// Tints where the dragged thing would land, and shows the grip of the pane under the pointer.

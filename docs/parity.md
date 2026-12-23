@@ -15,12 +15,9 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 ## Window
 
 - [ ] Chinese, Japanese and Russian
-- [ ] Tabs in a strip on top
-- [ ] A switcher that shows while Ctrl-Tab is held
-- [ ] Scrollbar, smooth scrolling
+- [ ] Scrolling by less than a row
 - [ ] Ligatures, a size of its own for everything around the terminal
 - [ ] Theme gradients and background images, `.itermcolors` files, a color editor
-- [ ] Key sequences other than the Ctrl-B ones, tab shortcuts within a group
 
 ## Terminal
 

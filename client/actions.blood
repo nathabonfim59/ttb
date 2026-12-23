@@ -21,7 +21,9 @@ CopyWorkingDirectory|Copy Working Directory|Tabs & Panes|
 RenameTab|Rename Tab…|Tabs & Panes|
 NextTab|Next Tab|Tabs & Panes|ctrl-pagedown
 PrevTab|Previous Tab|Tabs & Panes|ctrl-pageup
-LastTab|Recent Tab|Tabs & Panes|ctrl-tab
+NextRecentTab|Recent Tabs|Tabs & Panes|ctrl-tab
+PrevRecentTab|Recent Tabs, Backwards|Tabs & Panes|
+LastTab|Last Tab|Tabs & Panes|
 MoveTabLeft|Move Tab Up|Tabs & Panes|
 MoveTabRight|Move Tab Down|Tabs & Panes|
 SplitRight|Split Right|Tabs & Panes|ctrl-shift-d
@@ -142,8 +144,22 @@ pub fn chord(text: str) -> str {
 }
 
 /// Which action each key runs, with the user's changes: a string adds a key, a list replaces them.
-pub fn bindings(own: std.json.Value) -> Map<str, str> {
+/// `ctrl-b n`, keys pressed one after the other; "" when one of them isn't a key.
+pub fn chords(text: str) -> str {
+    let out: Vec<str> = []
+    for p in text.split(" ") {
+        if p == "" { continue }
+        let c: str = chord(p)
+        if c == "" { return "" }
+        out.push(c)
+    }
+    std.text.join(out, " ")
+}
+
+pub fn bindings(own: std.json.Value, groups: bool) -> Map<str, str> {
     let out: Map<str, str> = Map.new()
+    if groups { for i in 1..10 { out.insert("alt-shift-$i", "ActivateTabGroup$i") } }
+    out.insert("ctrl-shift-tab", "PrevRecentTab")
     for i in 1..10 { out.insert("alt-$i", "ActivateTab$i") }
     for a in actions() { if a.keys != "" { out.insert(a.keys.clone(), a.name.clone()) } }
     out.insert("ctrl-=", "FontSizeUp")
@@ -162,7 +178,7 @@ pub fn bindings(own: std.json.Value) -> Map<str, str> {
                 for k in old { let _ = out.remove(k) }
             }
             for g in given {
-                let c: str = chord(g)
+                let c: str = chords(g)
                 if c != "" { out.insert(c, name.clone()) }
             }
         }
@@ -234,8 +250,17 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         if n > 0 && r.get_view("workspaces") is .Some(ws) && ws.at_view(n - 1) is .Some(w) { u.move_to(mut l, "${ttb59.server.num(w, "id") ?? 0}")? } else { u.note = "there is no workspace $n" }
         return true
     }
+    if name.starts_with("ActivateTabGroup") {
+        u.go_group(mut l, std.num.parse_u64(name[16..name.len()]) catch { _ => 0 })?
+        return true
+    }
     if name.starts_with("ActivateTab") {
         let n: u64 = std.num.parse_u64(name[11..name.len()]) catch { _ => 1 }
+        if u.conf.group_keys {
+            let to: u64 = u.tab_in_group(n)
+            if to != 0 { u.go(mut l, to)? }
+            return true
+        }
         let ids: Vec<u64> = u.tab_ids()
         if n >= 1 && n <= ids.len() { u.go(mut l, ids[n - 1])? }
         return true
@@ -336,6 +361,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
                 break
             }
         },
+        "NextRecentTab" | "PrevRecentTab" => u.next_recent(mut l, name == "PrevRecentTab")?,
         "LastTab" => if u.tab_ids().contains(u.last_tab) {
             let to: u64 = u.last_tab
             u.go(mut l, to)?
@@ -466,8 +492,13 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
 
 fn Ui.go(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let now: u64 = u.current()
-    if tab != now { u.last_tab = now }
-    u.zoom = false
+    if tab != now {
+        u.last_tab = now
+        // A zoom stays with its tab.
+        u.zoomed.retain { t => t != now }
+        if u.zoom { u.zoomed.push(now) }
+        u.zoom = u.zoomed.contains(tab)
+    } else { u.zoom = false }
     let _ = l.call("tab.select", "{\"tab\":$tab}")?
 }
 

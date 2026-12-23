@@ -1,7 +1,6 @@
 /// The interactive client: draws one workspace in the terminal it runs in. Ctrl-B starts a command.
 namespace ttb59.client
 
-const PREFIX: u8 = 2
 const HELP: str = " ^B then: space search  c new tab  n/p next/previous  % \" split  o next pane  z zoom  x close  / find  b sidebar  e files  g git  w workspaces  d leave "
 
 struct View {
@@ -87,6 +86,26 @@ struct Ui {
     lifted: u64 = 0
     over: bool = false
     pointer: Spot = Spot { line: 0, col: 0 }
+    /// Tabs by when they were last in front, the ones left zoomed, and what is known of each.
+    recent: Vec<u64> = []
+    zoomed: Vec<u64> = []
+    names: Map<u64, SideRow> = Map.new()
+    /// The switcher for recent tabs: its list while it shows, and the one picked.
+    pub switching: Vec<u64> = []
+    switch_at: u64 = 0
+    /// The pane whose scrollbar shows, until when, and whether it is being dragged.
+    bar_pane: u64 = 0
+    bar_until: u64 = 0
+    bar_held: bool = false
+    /// Rows a turn of the wheel still has to go.
+    glide: u64 = 0
+    glide_up: bool = false
+    glide_pane: u64 = 0
+    /// Numbers beside the tabs of the group in front, or with 2 beside the groups.
+    pub badges: u8 = 0
+    prefix_at: u64 = 0
+    /// Where the panes were laid out.
+    laid: ttb59.server.Rect = ttb59.server.Rect { pane: 0, row: 0, col: 0, rows: 0, cols: 0 }
     /// The pane whose grip shows.
     grip: u64 = 0
     /// Alt is down, so a press takes hold of the whole pane.
@@ -257,6 +276,9 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
     u.room = u.doc_room()
     let rects: Vec<ttb59.server.Rect> = []
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
+    u.laid = u.pane_area()
+    u.recent.retain { t => t != current }
+    let _ = try u.recent.insert(0, current)
     let active: u64 = 0
     if u.space.get_view("tabs") is .Some(tabs) {
         for i in 0..tabs.len() {
@@ -265,8 +287,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
             active = ttb59.server.num(t, "active") ?? 0
             let .Some(root) = t.get_view("root") else { continue }
             let node: ttb59.server.Node = if u.zoom { .Leaf(active) } else { node_of(root) }
-            let left: u64 = u.side_width()
-            ttb59.server.layout(node, 0, left, std.num.max(u.rows, 2) - 1, u.cols - left - u.panel_width() - u.doc_room(), mut rects)
+            ttb59.server.layout(node, u.laid.row, u.laid.col, u.laid.rows, u.laid.cols, mut rects)
         }
     }
     u.active = active
@@ -394,12 +415,17 @@ fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb59.sys.Sys, std.sys.Hos
 /// False when the user leaves.
 fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.note = ""
+    if !u.switching.is_empty() {
+        if bytes.len() > 0 && bytes[0] == 27 { u.switching.clear() }
+        return true
+    }
+    let start: u8 = u.conf.prefix
     if u.finder.open { return u.finder_keys(mut l, bytes)? }
     if u.find.open {
         u.find_keys(bytes)
         return true
     }
-    if !u.prefix && !(u.prefixed && bytes.len() > 0 && bytes[0] == PREFIX) {
+    if !u.prefix && !(u.prefixed && bytes.len() > 0 && bytes[0] == start) {
         if u.panel.focus && u.panel_width() > 0 {
             u.panel_keys(mut l, bytes)?
             return true
@@ -424,20 +450,26 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
         if u.prefix {
             u.prefix = false
             from = i + 1
-            if bytes[i] == PREFIX { send_keys(u, mut l, [PREFIX])? } else {
+            if bytes[i] == start { send_keys(u, mut l, [start])? } else {
                 let at: u64 = i
                 let name: str = prefixed_action(bytes, mut at)
                 from = at
+                // What means nothing here is for the program.
+                if name == "" && u.windowed {
+                    send_keys(u, mut l, [start])?
+                    send_keys(u, mut l, bytes[i..at])?
+                }
                 if name != "" && !u.act(mut l, name, "")? { return false }
                 if u.finder.open || u.find.open || u.panel.focus || (u.doc.open && u.doc.focus) {
                     // The rest is for what just opened.
                     return if from < bytes.len() { on_keys(mut u, mut l, bytes[from..bytes.len()])? } else { true }
                 }
             }
-        } else if bytes[i] == PREFIX {
+        } else if bytes[i] == start {
             send_keys(u, mut l, bytes[from..i])?
             from = i + 1
             u.prefix = true
+            u.prefix_at = std.sys.Clock.now()
         }
     }
     if from < bytes.len() { send_keys(u, mut l, bytes[from..bytes.len()])? }
@@ -447,6 +479,16 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
 /// The action of the key after Ctrl-B, "" for none.
 fn prefixed_action(b: [u8], mut i: u64) -> str {
     let c: u8 = b[i]
+    // Ctrl and an arrow.
+    if ttb59.server.starts(b[i..b.len()], "\x1b[1;5") && b.len() > i + 5 && b[i + 5] >= 'A' && b[i + 5] <= 'D' {
+        i += 6
+        return match b[i - 1] {
+            'A' => "ResizePaneUp",
+            'B' => "ResizePaneDown",
+            'C' => "ResizePaneRight",
+            _ => "ResizePaneLeft",
+        }
+    }
     if c == 27 {
         return match next_key(b, mut i) {
             .Up => "FocusPaneUp",
@@ -505,11 +547,11 @@ fn status_row(u: Ui) -> ttb59.vt.Row {
     let s: str = " ${ttb59.server.text(u.space, "name")} "
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
     if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.note}" } else if u.prefix { s = HELP } else if u.space.get_view("tabs") is .Some(tabs) {
-        for i in 0..tabs.len() {
+        if u.strip() == 0 { for i in 0..tabs.len() {
             let .Some(t) = tabs.at_view(i) else { break }
             let label: str = tab_label(t, i)
             s.push(if ttb59.server.num(t, "id") == Option.Some(current) { "[$label]" } else { " $label " })
-        }
+        } }
     }
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(1, u.cols)
     for c in mut rows[0].cells { c.attr = ttb59.vt.INVERSE }
@@ -544,7 +586,10 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
             if x.pane == u.active && w.term.modes().cursor_visible && w.scroll == 0 { cursor = .Some((x.row + w.term.cur().row, x.col + w.term.cur().col)) }
         }
     }
+    u.draw_bar(mut rows)
     u.draw_landing(mut rows)
+    u.draw_strip(mut rows)
+    u.draw_badge(mut rows)
     u.draw_side(mut rows)
     if u.doc.open {
         let p: (u64, u64) = u.draw_doc(mut rows)
@@ -555,6 +600,10 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
     rows[u.rows - 1] = status_row(u)
     if u.flash { for c in mut rows[u.rows - 1].cells { c.attr ^= ttb59.vt.INVERSE } }
     if u.finder.open { cursor = .Some(u.draw_finder(mut rows)) }
+    if !u.switching.is_empty() {
+        u.draw_switcher(mut rows)
+        cursor = .None
+    }
     (rows, cursor)
 }
 
@@ -574,8 +623,8 @@ fn draw(mut u: Ui) needs { ttb59.sys.Sys } {
     for r in 0..u.rows {
         let line: str = rows[r].ansi()
         if line == u.shown[r] { continue }
-        out.push("\x1b[${r + 1};1H\x1b[0m$line\x1b[0m")
-        if r + 1 != u.rows { out.push("\x1b[K") }
+        // Cleared first: after a character in the last column this would take it away.
+        out.push("\x1b[${r + 1};1H\x1b[0m${if r + 1 != u.rows { "\x1b[K" } else { "" }}$line\x1b[0m")
         u.shown[r] = line
     }
     out.push(cursor)

@@ -12,6 +12,12 @@
 - Tabs can be dragged in the sidebar, and one where something happened while you were elsewhere is marked.
 - Panes, and the lines between them, can be dragged; a tab dropped on the panes joins them, and a pane dropped on the
   sidebar gets a tab.
+- Tabs can be in a strip on top. Ctrl-Tab shows the recent tabs while Ctrl is held.
+- A scrollbar while scrolling, which can be dragged, and a wheel that eases.
+- Shortcuts of several keys, like `ctrl-b n`, a prefix of your own, and Alt-1 to 9 within a group.
+- A zoomed pane says so, and the zoom stays with its tab.
+- Fixed: the window closed on the next key after a mouse was unplugged.
+- Fixed: in a terminal, the last column of every line stayed empty.
 - Long lines can wrap in the editor (Alt-Z), and a click puts the cursor on the letter.
 - Ctrl-click can open files with the system's program or a command of your own.
 - Folders of another machine can be deleted with what is in them.

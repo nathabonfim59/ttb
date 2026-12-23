@@ -16,11 +16,12 @@ In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts 
 | New tab, close pane | `c`, `x` | Ctrl-Shift-T, Ctrl-Shift-W |
 | Reopen a closed tab | `T` | Alt-Shift-T |
 | Next, previous tab | `n`, `p` | Ctrl-PageDown, Ctrl-PageUp |
-| Tab 1 to 9 | `1` … `9` | |
+| Recent tabs; in the window hold Ctrl to walk the list | | Ctrl-Tab, Ctrl-Shift-Tab |
+| Tab 1 to 9 | `1` … `9` | Alt-1 … Alt-9 |
 | Split right, down | `%`, `"` | Ctrl-Shift-D, Ctrl-Alt-Shift-D |
 | Next, previous pane | `o`, `;` | Ctrl-Shift-], Ctrl-Shift-[ |
 | Zoom a pane | `z` | Ctrl-Shift-Enter |
-| Resize a pane | `H` `J` `K` `L` | |
+| Resize a pane | `H` `J` `K` `L`, or Ctrl and an arrow | |
 | Switch workspace | `w` | Ctrl-Shift-O |
 | Find in the scrollback | `/` | Ctrl-Shift-F |
 | Panel: files, changes | `e`, `g` | Ctrl-Shift-E, Ctrl-Shift-G |
@@ -29,7 +30,17 @@ In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts 
 | Settings | `s` | Ctrl-, |
 | Leave, shells keep running | `d` | Ctrl-Shift-Q |
 
+A bare prefix reaches the program after a second in the window, and so does one with a key that means nothing here.
+
 *Keyboard Shortcuts…* in Search Everywhere lists all of them and changes those of the window.
+
+## Tabs and scrolling
+
+Tabs are in the sidebar, or with `tab_bar_position` set to `top` in a strip above the panes. In both a middle click
+closes a tab, a double click names it and a right click has the rest.
+
+A scrollbar shows at a pane's right edge while you scroll; drag it to go anywhere in the scrollback. A zoomed pane
+says so in its corner, and a click there brings the others back.
 
 ## Dragging
 
