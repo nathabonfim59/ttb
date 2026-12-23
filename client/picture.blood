@@ -1,0 +1,149 @@
+/// Pictures inside panes. A picture covers cells, each of which says which piece of it goes there;
+/// a window draws the pieces and a terminal shows two colors to a cell.
+namespace ttb59.client
+
+/// The character of a cell that shows a piece of a picture. Its `fg` is a place in `Ui.pics` and
+/// its `bg` the row and column of the piece.
+pub const PIECE: u32 = 0x10eeee
+const MAX_SHOWN: u64 = 64
+
+/// One picture as it shows in a pane.
+pub struct Shown {
+    key: str
+    /// Decoded pixels, cut to the part that shows. Empty when they can't be read.
+    whole: image.Image
+    cols: u64
+    rows: u64
+    /// The share of those cells it really covers.
+    part_w: f64
+    part_h: f64
+    /// The last size it was wanted in.
+    fit: image.Image
+    cell: (u64, u64)
+}
+
+fn nothing() -> image.Image { image.Image { w: 0, h: 0, pixels: [] } }
+
+/// The pixels of an image a program sent.
+fn decoded(im: view vt.KittyImage) -> image.Image {
+    let w: u32 = im.width
+    let h: u32 = im.height
+    match im.root {
+        .Rgba(b) => image.Image { w, h, pixels: b.view_of().to_vec() }
+        .Rgb(b) => {
+            let px: Vec<u8> = Vec.with_capacity(b.len() / 3 * 4)
+            let s: [u8] = b.view_of()
+            for i in 0..s.len() / 3 {
+                px.push(s[i * 3])
+                px.push(s[i * 3 + 1])
+                px.push(s[i * 3 + 2])
+                px.push(255)
+            }
+            image.Image { w, h, pixels: px }
+        }
+        .Png { bytes, .. } => image.decode(bytes.view_of(), image.Caps.default()) catch { _ => nothing() }
+    }
+}
+
+fn cut(im: image.Image, x: u64, y: u64, w: u64, h: u64) -> image.Image {
+    let iw: u64 = im.w.to_u64()
+    let ih: u64 = im.h.to_u64()
+    if im.pixels.len() < iw * ih * 4 || x >= iw || y >= ih { return nothing() }
+    let cw: u64 = if w == 0 { iw - x } else { std.num.min(w, iw - x) }
+    let ch: u64 = if h == 0 { ih - y } else { std.num.min(h, ih - y) }
+    if x == 0 && y == 0 && cw == iw && ch == ih { return im.clone() }
+    let px: Vec<u8> = Vec.with_capacity(cw * ch * 4)
+    for r in y..y + ch { for i in (r * iw + x) * 4..(r * iw + x + cw) * 4 { px.push(im.pixels[i]) } }
+    image.Image { w: cw.to_u32(), h: ch.to_u32(), pixels: px }
+}
+
+/// Puts the pictures of a pane over its cells. `top` is the line its first row shows.
+fn Ui.lay_pictures(mut u: Ui, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>, x: ttb59.server.Rect, top: u64) {
+    if t.e.kitty_placement_count() == 0 { return }
+    let alt: bool = t.modes().alternate
+    let gone: u64 = if alt { t.e.alt.evicted_rows } else { t.e.primary.evicted_rows }
+    let first: u64 = if alt { top.saturating_sub(t.old()) } else { top }
+    for p in t.e.kitty_placements_sorted(alt) {
+        let .Absolute { abs_row, col, .. } = p.anchor else { continue }
+        let line: u64 = abs_row.saturating_sub(gone)
+        let pc: u64 = p.cols.to_u64()
+        let pr: u64 = p.rows.to_u64()
+        if abs_row < gone || line + pr <= first || line >= first + x.rows || pc == 0 || pr == 0 { continue }
+        let .Some(at) = t.e.sink.kitty.get_image(p.image_id) else { continue }
+        let im: view vt.KittyImage = t.e.sink.kitty.images[at]
+        let key: str = "${t.e.instance_id()} ${p.image_id} ${im.root_gen} ${p.src_x} ${p.src_y} ${p.src_w} ${p.src_h} $pc $pr"
+        let n: u64 = 0
+        while n < u.pics.len() && u.pics[n].key != key { n += 1 }
+        if n == u.pics.len() {
+            if n >= MAX_SHOWN {
+                u.pics.clear()
+                n = 0
+            }
+            let whole: image.Image = cut(decoded(im), p.src_x.to_u64(), p.src_y.to_u64(), p.src_w.to_u64(), p.src_h.to_u64())
+            let natural: bool = p.req_cols == 0 && p.req_rows == 0
+            let part_w: f64 = if natural { whole.w.to_f64() / (pc * ttb59.vt.CELL_W).to_f64() } else { 1.0 }
+            let part_h: f64 = if natural { whole.h.to_f64() / (pr * ttb59.vt.CELL_H).to_f64() } else { 1.0 }
+            u.pics.push(Shown { key, whole, cols: pc, rows: pr, part_w: std.num.min(part_w, 1.0), part_h: std.num.min(part_h, 1.0), fit: nothing(), cell: (0, 0) })
+        }
+        for r in 0..pr {
+            if line + r < first || line + r - first >= x.rows { continue }
+            for c in 0..pc {
+                let cc: u64 = col.to_u64() + c
+                if cc >= x.cols { break }
+                let old: ttb59.vt.Cell = rows[x.row + line + r - first].cells[x.col + cc]
+                // A picture under the text shows where there is none.
+                if p.z_index < 0 && old.base() != 32 { continue }
+                rows[x.row + line + r - first].cells[x.col + cc] = ttb59.vt.Cell { ch: PIECE, fg: n.to_u32(), bg: ((r << 16) | c).to_u32(), attr: old.attr & ttb59.vt.DIM }
+            }
+        }
+    }
+}
+
+/// Scales a picture so that a cell is `w` by `h` pixels, unless it is already.
+fn Shown.scale(mut s: Shown, w: u64, h: u64) {
+    if s.cell == (w, h) { return }
+    s.cell = (w, h)
+    s.fit = nothing()
+    if s.whole.w == 0 || s.whole.h == 0 { return }
+    let tw: u64 = std.num.clamp(((s.cols * w).to_f64() * s.part_w).round().to_u64(), 1, 8192)
+    let th: u64 = std.num.clamp(((s.rows * h).to_f64() * s.part_h).round().to_u64(), 1, 8192)
+    s.fit = image.resample(s.whole, tw.to_u32(), th.to_u32(), .Bilinear) catch { _ => nothing() }
+}
+
+/// A pixel of the scaled picture over `back`, as 0xrrggbb.
+fn Shown.pixel(s: Shown, x: u64, y: u64, back: u32) -> u32 {
+    if x >= s.fit.w.to_u64() || y >= s.fit.h.to_u64() { return back }
+    let i: u64 = (y * s.fit.w.to_u64() + x) * 4
+    let a: u32 = s.fit.pixels[i + 3].to_u32()
+    let out: u32 = 0
+    for k in 0..3u64 {
+        let under: u32 = (back >> (16 - k * 8).to_u32()) & 255
+        out = (out << 8) | ((s.fit.pixels[i + k].to_u32() * a + under * (255 - a) + 127) / 255)
+    }
+    out
+}
+
+/// The `w` by `h` pixels of one cell of a picture, row by row.
+pub fn Ui.piece(mut u: Ui, c: ttb59.vt.Cell, w: u64, h: u64, back: u32) -> Vec<u32> {
+    let n: u64 = c.fg.to_u64()
+    if n >= u.pics.len() { return [] }
+    u.pics[n].scale(w, h)
+    let out: Vec<u32> = Vec.with_capacity(w * h)
+    let top: u64 = (c.bg >> 16).to_u64() * h
+    let left: u64 = (c.bg & 0xffff).to_u64() * w
+    for y in top..top + h { for x in left..left + w { out.push(u.pics[n].pixel(x, y, back)) } }
+    out
+}
+
+/// Turns pieces into half blocks, for a terminal.
+fn Ui.blocks(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+    let back: u32 = u.theme.back
+    for r in 0..rows.len() {
+        for c in 0..rows[r].cells.len() {
+            let cell: ttb59.vt.Cell = rows[r].cells[c]
+            if cell.ch != PIECE { continue }
+            let two: Vec<u32> = u.piece(cell, 1, 2, back)
+            rows[r].cells[c] = if two.len() < 2 { ttb59.vt.Cell {} } else { ttb59.vt.Cell { ch: 0x2580, fg: ttb59.vt.RGB | two[0], bg: ttb59.vt.RGB | two[1], attr: cell.attr } }
+        }
+    }
+}

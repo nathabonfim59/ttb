@@ -58,42 +58,83 @@ fn Row.linked(r: Row, links: Vec<str>) -> str {
     std.text.from_utf8_lossy(out.view_of())
 }
 
-/// Everything a new terminal of the same size needs to look and behave like this one.
-pub fn Term.replay(t: Term) -> str { t.replay_last(t.history.len()) }
+/// Pictures bigger than this together are left out of a replay.
+const MAX_REPLAY: u64 = 25165824
 
-/// The same with at most `rows` rows of scrollback.
-pub fn Term.replay_last(t: Term, rows: u64) -> str {
+/// Everything a new terminal of the same size needs to look and behave like this one.
+pub fn Term.replay(t: Term) -> str { t.replay_with(t.old(), true) }
+
+/// The same without pictures and with at most `rows` rows of scrollback.
+pub fn Term.replay_last(t: Term, rows: u64) -> str { t.replay_with(rows, false) }
+
+fn Term.replay_with(t: Term, rows: u64, pictures: bool) -> str {
+    let m: Modes = t.modes()
+    let old: u64 = t.old()
     let s: str = "\x1bc"
-    let main: view Vec<Row> = if t.modes.alternate { t.other } else { t.grid }
-    for i in (t.history.len() - std.num.min(rows, t.history.len()))..t.history.len() {
-        let r: view Row = t.history[i]
-        s.push(r.linked(t.links))
-        if !r.wrapped { s.push("\r\n") }
-    }
-    rows_ansi(main, t.links, mut s)
-    if t.modes.alternate {
+    let puts: Map<u64, str> = Map.new()
+    if pictures { t.pictures(false, mut s, mut puts) }
+    screen_ansi(t.e.primary, old - std.num.min(rows, old), old + t.rows, puts, mut s)
+    if m.alternate {
         s.push("\x1b[?1049h\x1b[H")
-        rows_ansi(t.grid, t.links, mut s)
+        let over: Map<u64, str> = Map.new()
+        if pictures { t.pictures(true, mut s, mut over) }
+        screen_ansi(t.e.alt, 0, t.rows, over, mut s)
     }
-    if t.top != 0 || t.bottom != t.rows - 1 { s.push("\x1b[${t.top + 1};${t.bottom + 1}r") }
-    if t.input_at is .Some(p) && p.0 >= t.history.len() && !t.modes.alternate { s.push("\x1b[${p.0 - t.history.len() + 1};${p.1 + 1}H\x1b]133;B\x07") }
-    s.push("\x1b[${t.cur.row + 1};${t.cur.col + 1}H")
-    s.push(t.cur.pen.sgr())
-    if t.modes.cursor_keys { s.push("\x1b[?1h") }
-    if !t.modes.autowrap { s.push("\x1b[?7l") }
-    if !t.modes.cursor_visible { s.push("\x1b[?25l") }
-    if t.modes.bracketed_paste { s.push("\x1b[?2004h") }
-    if t.modes.focus { s.push("\x1b[?1004h") }
-    if t.modes.mouse != 0 { s.push("\x1b[?${t.modes.mouse}h") }
-    if t.modes.mouse_sgr { s.push("\x1b[?1006h") }
-    if t.modes.shape != 0 { s.push("\x1b[${t.modes.shape} q") }
+    let e: view vt.Screen = if m.alternate { t.e.alt } else { t.e.primary }
+    if e.scroll_top != 0 || e.scroll_bottom != t.rows - 1 { s.push("\x1b[${e.scroll_top + 1};${e.scroll_bottom + 1}r") }
+    if t.input_at() is .Some(p) && p.0 >= old && !m.alternate { s.push("\x1b[${p.0 - old + 1};${p.1 + 1}H\x1b]133;B\x07") }
+    let c: Cursor = t.cur()
+    s.push("\x1b[${c.row + 1};${c.col + 1}H")
+    let pen: vt.Style = e.style
+    s.push(Cell { fg: color_code(pen.fg()), bg: color_code(pen.bg()), attr: pen.attrs & 0xff | (if pen.underline() is .None { 0 } else { UNDERLINE }) }.sgr())
+    if m.cursor_keys { s.push("\x1b[?1h") }
+    if !m.autowrap { s.push("\x1b[?7l") }
+    if !m.cursor_visible { s.push("\x1b[?25l") }
+    if m.bracketed_paste { s.push("\x1b[?2004h") }
+    if m.focus { s.push("\x1b[?1004h") }
+    if m.mouse != 0 { s.push("\x1b[?${m.mouse}h") }
+    if m.mouse_sgr { s.push("\x1b[?1006h") }
+    if m.shape != 0 { s.push("\x1b[${m.shape} q") }
+    let keys: u64 = t.e.kitty_flags().bits().to_u64()
+    if keys != 0 { s.push("\x1b[>${keys}u") }
     if t.title != "" { s.push("\x1b]2;${t.title}\x07") }
     s
 }
 
-fn rows_ansi(rows: Vec<Row>, links: Vec<str>, mut s: str) {
-    for i in 0..rows.len() {
-        s.push(rows[i].linked(links))
-        if i + 1 < rows.len() && !rows[i].wrapped { s.push("\r\n") }
+/// The rows `from..to` of a screen. A picture is put on the row it starts on.
+fn screen_ansi(e: vt.Screen, from: u64, to: u64, puts: Map<u64, str>, mut s: str) {
+    let links: Vec<str> = []
+    for i in from..to {
+        let r: Row = read_row(e, i, mut links)
+        if puts.lookup(i) is .Some(p) { s.push(p) }
+        s.push(r.linked(links))
+        if i + 1 < to && !r.wrapped { s.push("\r\n") }
+    }
+}
+
+/// Sends the pictures of a screen, and fills `puts` with what shows them by row.
+fn Term.pictures(t: Term, alt: bool, mut s: str, mut puts: Map<u64, str>) {
+    let all: Vec<vt.KittyPlacement> = t.e.kitty_placements_sorted(alt)
+    let sent: Set<u32> = Set.new()
+    let size: u64 = 0
+    for p in all {
+        let .Absolute { abs_row, col, .. } = p.anchor else { continue }
+        let gone: u64 = if alt { t.e.alt.evicted_rows } else { t.e.primary.evicted_rows }
+        if abs_row < gone { continue }
+        if !sent.contains(p.image_id) {
+            let .Some(at) = t.e.sink.kitty.get_image(p.image_id) else { continue }
+            let im: view vt.KittyImage = t.e.sink.kitty.images[at]
+            let (form, data) = match im.root {
+                .Rgb(b) => (24u64, std.enc.base64_str(b.view_of(), .Standard))
+                .Rgba(b) => (32u64, std.enc.base64_str(b.view_of(), .Standard))
+                .Png { bytes, .. } => (100u64, std.enc.base64_str(bytes.view_of(), .Standard))
+            }
+            if size + data.len() > MAX_REPLAY { continue }
+            size += data.len()
+            s.push("\x1b_Ga=t,q=2,i=${p.image_id},f=$form,s=${im.width},v=${im.height};$data\x1b\\")
+            let _ = sent.insert(p.image_id)
+        }
+        let put: str = "\r${if col > 0 { "\x1b[${col}C" } else { "" }}\x1b_Ga=p,q=2,C=1,i=${p.image_id},p=${p.placement_id},x=${p.src_x},y=${p.src_y},w=${p.src_w},h=${p.src_h},c=${p.req_cols},r=${p.req_rows},z=${p.z_index}\x1b\\\r"
+        puts.insert(abs_row - gone, "${puts.lookup(abs_row - gone) ?? ""}$put")
     }
 }

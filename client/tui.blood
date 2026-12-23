@@ -48,6 +48,8 @@ struct Ui {
     note: str = ""
     /// Whether Ctrl-B starts a command.
     prefixed: bool = true
+    /// Pictures that show or did lately.
+    pics: Vec<Shown> = []
     /// The shell's history, newest first.
     old_lines: Vec<str> = []
     past_stale: bool = true
@@ -203,11 +205,11 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
         let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(v, "data")), .Standard) catch { std.Malformed { .. } => [] }
         for w in mut u.views {
             if w.id != id { continue }
-            let old: u64 = w.term.history.len()
+            let old: u64 = w.term.old()
             w.term.feed(bytes)
             // What is being read stays in place while more is printed.
-            if w.scroll > 0 { w.scroll = std.num.min(w.scroll + w.term.history.len().saturating_sub(old), w.term.history.len()) }
-            if w.term.history.len() < old { u.selection = .None }
+            if w.scroll > 0 { w.scroll = std.num.min(w.scroll + w.term.old().saturating_sub(old), w.term.old()) }
+            if w.term.old() < old { u.selection = .None }
             // The daemon already answered these.
             w.term.replies.clear()
             w.term.events.clear()
@@ -240,7 +242,7 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
 /// "block", "bar" or "underline": what the program asked for, or the setting.
 pub fn Ui.cursor_shape(u: Ui) -> str {
     if !u.finder.open && !(u.doc.open && u.doc.focus) && !u.panel.focus {
-        for v in u.views { if v.id == u.active { match v.term.modes.shape {
+        for v in u.views { if v.id == u.active { match v.term.modes().shape {
             1 | 2 => return "block",
             3 | 4 => return "underline",
             5 | 6 => return "bar",
@@ -375,11 +377,10 @@ fn status_row(u: Ui) -> ttb59.vt.Row {
             s.push(if ttb59.server.num(t, "id") == Option.Some(current) { "[$label]" } else { " $label " })
         }
     }
-    // A terminal of one row cuts the text to the width and pads it.
-    let t: ttb59.vt.Term = ttb59.vt.Term.new(1, u.cols)
-    t.feed_str("\x1b[?7l$s")
-    for c in mut t.grid[0].cells { c.attr = ttb59.vt.INVERSE }
-    t.grid[0].clone()
+    let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(1, u.cols)
+    for c in mut rows[0].cells { c.attr = ttb59.vt.INVERSE }
+    put(mut rows, 0, 0, u.cols, s, 0, ttb59.vt.INVERSE)
+    rows[0].clone()
 }
 
 /// The whole picture as cells, and where the cursor is when it shows.
@@ -394,7 +395,7 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
             if w.id != x.pane { continue }
             let dim: bool = u.conf.dim_inactive && x.pane != u.active
             for r in 0..std.num.min(x.rows, w.term.rows) {
-                let line: u64 = w.term.history.len() + r - std.num.min(w.scroll, w.term.history.len())
+                let line: u64 = w.term.old() + r - std.num.min(w.scroll, w.term.old())
                 let .Some(row) = row_at(w.term, line) else { continue }
                 for c in 0..x.cols {
                     let cell: ttb59.vt.Cell = if c < row.cells.len() { row.cells[c] } else { ttb59.vt.Cell {} }
@@ -403,9 +404,10 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
                     rows[x.row + r].cells[x.col + c] = cell
                 }
             }
-            u.draw_hits(mut rows, x, w.term.history.len() - std.num.min(w.scroll, w.term.history.len()))
+            u.lay_pictures(w.term, mut rows, x, w.term.old() - std.num.min(w.scroll, w.term.old()))
+            u.draw_hits(mut rows, x, w.term.old() - std.num.min(w.scroll, w.term.old()))
             if x.pane == u.active && w.scroll == 0 { u.draw_typed(w.term, mut rows, x) }
-            if x.pane == u.active && w.term.modes.cursor_visible && w.scroll == 0 { cursor = .Some((x.row + w.term.cur.row, x.col + w.term.cur.col)) }
+            if x.pane == u.active && w.term.modes().cursor_visible && w.scroll == 0 { cursor = .Some((x.row + w.term.cur().row, x.col + w.term.cur().col)) }
         }
     }
     u.draw_side(mut rows)
@@ -423,6 +425,7 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
 /// Draws the rows that differ from what the terminal already shows.
 fn draw(mut u: Ui) needs { ttb59.sys.Sys } {
     let (rows, at) = compose(mut u)
+    u.blocks(mut rows)
     let shape: str = match u.cursor_shape() { "bar" => "6", "underline" => "4", _ => "2" }
     let cursor: str = if at is .Some(p) { "\x1b[${p.0 + 1};${p.1 + 1}H\x1b[$shape q\x1b[?25h" } else { "\x1b[?25l" }
     let out: str = "\x1b[?2026h\x1b[?25l"

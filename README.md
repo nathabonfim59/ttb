@@ -1,7 +1,7 @@
 # ttb59
 
 A terminal workbench whose shells outlive its windows, written in [Blood](https://blood-lang.org)
-with nothing but the standard library and libc.
+with the standard library, libc and Blood's own `vt`, `image` and `regex` packages. It is one binary that needs only libc.
 
 > [!WARNING]
 > **Early.** Linux only. The daemon, the command line, the terminal client and a first Wayland window
@@ -43,15 +43,15 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Works | Not yet |
 |---|---|
 | Persistent shells, workspaces, tabs, split panes | X11, macOS and Windows |
-| VT engine: colors, wide characters, alternate screen, scroll regions, scrollback, reflow on resize, accents, links | |
+| Blood's `vt` engine: colors, wide characters, scrollback, reflow, links; kitty and sixel pictures | Kitty's keyboard protocol in the window |
 | Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | |
 | Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | |
 | A skill for coding agents: `ttb59 skill install` | |
 | Terminal client and Wayland window: tabs, splits, zoom, resize, swap | Pinned groups, drag and drop |
 | Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past Claude Code sessions, ssh hosts | Sessions of other agents |
 | Sidebar by repository with branch and agent status; find in the scrollback | |
-| Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history) | Pull requests and issues |
-| A small editor with colors, and diffs | Hex view, pictures, markdown preview |
+| Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests through `gh` | |
+| A small editor with undo and find, diffs in one or two columns, rendered markdown, bytes | Editing bytes |
 | At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search | Fish and other shells |
 | Themes (12, or your own YAML), `config.json`, settings and shortcut pages | Languages other than English |
 | Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, input methods (not yet tried with a real one) | Tray icon |

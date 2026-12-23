@@ -13,21 +13,21 @@ pub struct Typed {
 
 /// The line being typed, when the shell said where its prompt ends.
 pub fn typed_in(t: ttb59.vt.Term) -> Option<Typed> {
-    if t.modes.alternate { return .None }
-    let .Some(p) = t.input_at else { return .None }
-    let here: u64 = t.history.len() + t.cur.row
-    if here < p.0 || here - p.0 > 16 || (here == p.0 && t.cur.col < p.1) { return .None }
+    if t.modes().alternate { return .None }
+    let .Some(p) = t.input_at() else { return .None }
+    let here: u64 = t.old() + t.cur().row
+    if here < p.0 || here - p.0 > 16 || (here == p.0 && t.cur().col < p.1) { return .None }
     let s: str = ""
     for line in p.0..here + 1 {
         let .Some(row) = row_at(t, line) else { return .None }
         let a: u64 = if line == p.0 { p.1 } else { 0 }
-        let b: u64 = if line == here { t.cur.col + (if t.cur.pending { 1 } else { 0 }) } else { row.cells.len() }
+        let b: u64 = if line == here { t.cur().col + (if t.cur().pending { 1 } else { 0 }) } else { row.cells.len() }
         // A second prompt line is not text that was typed.
         if line != here && !row.wrapped { return .None }
         if a < b { s.push(ttb59.vt.Row { cells: row.cells.slice(a, b), wrapped: true }.text()) }
     }
-    let end: bool = !t.grid[t.cur.row].wrapped
-    for c in t.cur.col + (if t.cur.pending { 1 } else { 0 })..t.cols { if t.grid[t.cur.row].cells[c].ch > 32 { end = false } }
+    let end: bool = !t.line(t.cur().row).wrapped
+    for c in t.cur().col + (if t.cur().pending { 1 } else { 0 })..t.cols { if t.line(t.cur().row).cells[c].ch > 32 { end = false } }
     .Some(Typed { text: s, line: p.0, col: p.1, end })
 }
 
@@ -77,9 +77,9 @@ pub fn shell_colors(text: str) -> Vec<u32> {
 fn Ui.draw_typed(u: Ui, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>, x: ttb59.server.Rect) {
     if !u.conf.prompt_editor { return }
     let .Some(l) = typed_in(t) else { return }
-    if l.line < t.history.len() { return }
+    if l.line < t.old() { return }
     let colors: Vec<u32> = shell_colors(l.text)
-    let r: u64 = l.line - t.history.len()
+    let r: u64 = l.line - t.old()
     let c: u64 = l.col
     let i: u64 = 0
     while i < colors.len() && r < x.rows {
@@ -93,12 +93,12 @@ fn Ui.draw_typed(u: Ui, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>, x: ttb59.
         if cell.width != 0 && cell.ch != 0 { i += 1 }
         c += 1
     }
-    if !l.end || t.cur.pending { return }
-    c = t.cur.col
+    if !l.end || t.cur().pending { return }
+    c = t.cur().col
     for ch in ghost(u.old_lines, l.text).chars() {
         let w: u64 = ttb59.vt.char_width(ch).to_u64()
         if w != 1 || c >= x.cols { break }
-        rows[x.row + t.cur.row].cells[x.col + c] = ttb59.vt.Cell { ch, attr: ttb59.vt.DIM }
+        rows[x.row + t.cur().row].cells[x.col + c] = ttb59.vt.Cell { ch, attr: ttb59.vt.DIM }
         c += 1
     }
 }

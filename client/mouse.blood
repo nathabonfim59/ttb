@@ -27,9 +27,7 @@ fn Selection.holds(s: Selection, p: Spot) -> bool {
 
 /// The row of a terminal `line` rows from the oldest one.
 fn row_at(t: ttb59.vt.Term, line: u64) -> Option<ttb59.vt.Row> {
-    if line < t.history.len() { return .Some(t.history[line].clone()) }
-    let r: u64 = line - t.history.len()
-    if r < t.rows { .Some(t.grid[r].clone()) } else { .None }
+    t.row(line)
 }
 
 /// The pane under a cell, and the cell's place inside it.
@@ -39,7 +37,7 @@ fn pane_at(u: Ui, row: u64, col: u64) -> Option<(u64, u64, u64)> {
 }
 
 fn spot(u: Ui, pane: u64, row: u64, col: u64) -> Spot {
-    for v in u.views { if v.id == pane { return Spot { line: v.term.history.len() + row - std.num.min(v.scroll, v.term.history.len()), col } } }
+    for v in u.views { if v.id == pane { return Spot { line: v.term.old() + row - std.num.min(v.scroll, v.term.old()), col } } }
     Spot { line: row, col }
 }
 
@@ -49,7 +47,7 @@ pub fn Ui.selected(u: Ui) -> str {
     let (a, b) = if before(s.from, s.to) { (s.from, s.to) } else { (s.to, s.from) }
     let out: str = ""
     for v in u.views {
-        if v.id != s.pane || v.term.history.len() < s.history { continue }
+        if v.id != s.pane || v.term.old() < s.history { continue }
         for line in a.line..b.line + 1 {
             let .Some(row) = row_at(v.term, line) else { break }
             let first: u64 = if line == a.line { a.col } else { 0 }
@@ -152,7 +150,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     }
     for i in 0..u.views.len() {
         if u.views[i].id != at.0 { continue }
-        let report: str = if force { "" } else { mouse_report(u.views[i].term.modes, button, at.1, at.2, true, false) }
+        let report: str = if force { "" } else { mouse_report(u.views[i].term.modes(), button, at.1, at.2, true, false) }
         if report != "" {
             u.held_button = .Some(button)
             send_keys(u, mut l, std.bytes.of_str(report))?
@@ -165,7 +163,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         u.anchor = here
         if count >= 2 {
             let (a, b) = if count == 2 { word(u.views[i].term, here) } else { (Spot { line: here.line, col: 0 }, Spot { line: here.line, col: u.views[i].term.cols - 1 }) }
-            u.selection = .Some(Selection { pane: at.0, from: a, to: b, history: u.views[i].term.history.len() })
+            u.selection = .Some(Selection { pane: at.0, from: a, to: b, history: u.views[i].term.old() })
         }
     }
 }
@@ -179,11 +177,11 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
         for i in 0..u.views.len() {
             if u.views[i].id != u.active { continue }
             if u.held_button is .Some(b) {
-                let s: str = mouse_report(u.views[i].term.modes, b, y, x, true, true)
+                let s: str = mouse_report(u.views[i].term.modes(), b, y, x, true, true)
                 send_keys(u, mut l, std.bytes.of_str(s))?
             } else if u.dragging {
                 let to: Spot = spot(u, u.active, y, x)
-                if to != u.anchor || u.selection.is_some() { u.selection = .Some(Selection { pane: u.active, from: u.anchor, to, history: u.views[i].term.history.len() }) }
+                if to != u.anchor || u.selection.is_some() { u.selection = .Some(Selection { pane: u.active, from: u.anchor, to, history: u.views[i].term.old() }) }
             }
         }
     }
@@ -197,7 +195,7 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
         if r.pane != u.active { continue }
         for i in 0..u.views.len() {
             if u.views[i].id != u.active { continue }
-            let s: str = mouse_report(u.views[i].term.modes, b, std.num.min(row.saturating_sub(r.row), r.rows - 1), std.num.min(col.saturating_sub(r.col), r.cols - 1), false, false)
+            let s: str = mouse_report(u.views[i].term.modes(), b, std.num.min(row.saturating_sub(r.row), r.rows - 1), std.num.min(col.saturating_sub(r.col), r.cols - 1), false, false)
             send_keys(u, mut l, std.bytes.of_str(s))?
         }
     }
@@ -217,7 +215,7 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
     let .Some(at) = pane_at(u, row, col) else { return }
     for i in 0..u.views.len() {
         if u.views[i].id != at.0 { continue }
-        let m: ttb59.vt.Modes = u.views[i].term.modes
+        let m: ttb59.vt.Modes = u.views[i].term.modes()
         let one: str = mouse_report(m, if up { 64 } else { 65 }, at.1, at.2, true, false)
         // A full-screen program without the mouse scrolls with its arrow keys.
         if one == "" && m.alternate { one = if up { if m.cursor_keys { "\x1bOA" } else { "\x1b[A" } } else if m.cursor_keys { "\x1bOB" } else { "\x1b[B" } }
@@ -233,8 +231,8 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
 
 pub fn Ui.scroll(mut u: Ui, pane: u64, up: bool, rows: u64) {
     for v in mut u.views {
-        if v.id != pane || v.term.modes.alternate { continue }
-        v.scroll = if up { std.num.min(v.scroll + rows, v.term.history.len()) } else { v.scroll.saturating_sub(rows) }
+        if v.id != pane || v.term.modes().alternate { continue }
+        v.scroll = if up { std.num.min(v.scroll + rows, v.term.old()) } else { v.scroll.saturating_sub(rows) }
     }
 }
 
@@ -242,7 +240,7 @@ pub fn Ui.scroll(mut u: Ui, pane: u64, up: bool, rows: u64) {
 /// text can't end the mark early.
 pub fn Ui.paste(mut u: Ui, mut l: Link, text: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let marked: bool = false
-    for v in u.views { if v.id == u.active { marked = v.term.modes.bracketed_paste } }
+    for v in u.views { if v.id == u.active { marked = v.term.modes().bracketed_paste } }
     send_keys(u, mut l, std.bytes.of_str(paste_text(text, marked)))?
 }
 

@@ -10,13 +10,13 @@ test "text wraps, and a wrapped line reads as one" {
     let t: Term = Term.new(4, 5)
     t.feed_str("abcdefg\r\nx")
     assert t.screen_text() == "abcdefg\nx\n"
-    assert t.cur.row == 2 && t.cur.col == 1
+    assert t.cur().row == 2 && t.cur().col == 1
 }
 
 test "lines that leave the top become history" {
     let t: Term = Term.new(2, 10)
     t.feed_str("one\r\ntwo\r\nthree")
-    assert t.history.len() == 1
+    assert t.old() == 1
     assert t.all_text() == "one\ntwo\nthree\n"
 }
 
@@ -34,7 +34,7 @@ test "a scroll region leaves the rows around it alone" {
 test "colors in every spelling" {
     let t: Term = Term.new(2, 10)
     t.feed_str("\x1b[31;1mr\x1b[38;5;200mp\x1b[38;2;1;2;3mt\x1b[38:2::1:2:3mc\x1b[0md")
-    let row: Row = t.grid[0].clone()
+    let row: Row = t.line(0).clone()
     assert row.cells[0].fg == PALETTE + 1 && row.cells[0].attr == BOLD
     assert row.cells[1].fg == PALETTE + 200
     assert row.cells[2].fg == RGB + 0x010203
@@ -48,7 +48,7 @@ test "the alternate screen gives the main one back" {
     assert t.screen_text() == "full\n"
     t.feed_str("\x1b[?1049l")
     assert t.screen_text() == "main\n"
-    assert t.cur.col == 4
+    assert t.cur().col == 4
 }
 
 test "characters split between reads, wide characters and bad bytes" {
@@ -56,9 +56,9 @@ test "characters split between reads, wide characters and bad bytes" {
     t.feed([0xe6])
     t.feed([0xbc, 0xa2])
     t.feed([0xff])
-    assert t.grid[0].cells[0].ch == 0x6f22 && t.grid[0].cells[0].width == 2
-    assert t.grid[0].cells[1].width == 0
-    assert t.grid[0].cells[2].ch == 0xfffd
+    assert t.line(0).cells[0].ch == 0x6f22 && t.line(0).cells[0].width == 2
+    assert t.line(0).cells[1].width == 0
+    assert t.line(0).cells[2].ch == 0xfffd
 }
 
 test "queries are answered and shell marks reported" {
@@ -75,5 +75,33 @@ test "a smaller window keeps the cursor's row" {
     t.feed_str("1\r\n2\r\n3\r\n4")
     t.resize(2, 8)
     assert t.screen_text() == "3\n4\n"
-    assert t.history.len() == 2
+    assert t.old() == 2
+}
+
+test "pictures take room, scroll with the text and come back in a replay" {
+    let t: Term = Term.new(5, 20)
+    t.feed_str("a\r\n\x1b_Ga=T,i=7,f=24,s=1,v=1,c=4,r=2;AAAA\x1b\\")
+    assert t.e.kitty_placement_count() == 1
+    let u: Term = Term.new(5, 20)
+    u.feed_str(t.replay())
+    assert u.e.kitty_placement_count() == 1 && u.screen_text() == t.screen_text()
+}
+
+test "sixel pictures, whole or in pieces, and other device strings" {
+    let p: Pixels = read_sixel(std.bytes.of_str("\x1bPq#1;2;100;0;0#1!3~-@\x1b\\")) ?? Pixels { w: 0, h: 0, px: [] }
+    assert p.w == 3 && p.h == 7 && p.px[0] == 255 && p.px[1] == 0 && p.px[3] == 255
+    let t: Term = Term.new(5, 20)
+    t.feed_str("x\x1b")
+    t.feed_str("P0;1q#1;2;0;100;0~~")
+    t.feed_str("~\x1b")
+    t.feed_str("\\y\x1bP$$qm\x1b\\z")
+    assert t.e.kitty_placement_count() == 1
+    assert t.screen_text() == "x\n yz\n"
+}
+
+test "a shell's marks, split anywhere" {
+    let t: Term = Term.new(5, 20)
+    for b in std.bytes.of_str("\x1b]133;A\x07$$ \x1b]133;B\x1b\\ls") { t.feed([b]) }
+    assert t.input_at() is .Some(p) && p.0 == 0 && p.1 == 2 && t.screen_text() == "$$ ls\n"
+    assert t.events.len() == 1
 }

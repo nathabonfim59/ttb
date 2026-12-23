@@ -28,6 +28,11 @@ keys 'ls --color /'; keys -k Return; sleep 0.5
 printf 'echo pasted-%s' "$(printf 'x\nid')" | wl-copy; sleep 0.3
 keys -M ctrl -M shift v -m shift -m ctrl; sleep 0.6
 check "ctrl-shift-v pastes" "$(for q in $("$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2); do "$t" capture %$q; done)" pasted-x
+printf 'top\n\033_Ga=T,f=24,s=1,v=1,c=10,r=3;/wCA\033\\\n\n\n\n\033P0;1q#1;2;0;100;0#1!60~-!60~-!60~\033\\end\n' > "$dir/pic"
+keys "clear; cat $dir/pic"; keys -k Return; sleep 0.6; grim -t ppm "$dir/pic.ppm"; cp "$dir/pic.ppm" /tmp/pic.ppm 2>/dev/null
+count() { python3 -I -c 'import sys; d=open(sys.argv[1],"rb").read(); h=len(d)%3; print(sum(1 for i in range(h,len(d),3) if d[i:i+3]==bytes.fromhex(sys.argv[2])))' "$dir/pic.ppm" "$1"; }
+check "a kitty picture is drawn" "$(count ff0080 | awk '$1>2000{print "many"}')" many
+check "and a sixel one" "$(count 00ff00 | awk '$1>500{print "many"}')" many
 keys -M ctrl -M shift p -m shift -m ctrl; keys 'theme'; keys -k Return; keys 'nord'; keys -k Return; sleep 0.4
 check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
 cd "$dir" && git init -q -b main shown && printf 'fn main() {\n    let x = "text" // note\n}\n' > shown/main.rs && "$t" new "$dir/shown" --name shown >/dev/null

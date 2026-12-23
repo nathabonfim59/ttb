@@ -1,11 +1,17 @@
-/// The terminal emulator: bytes in, grid out. It owns no descriptor and calls nothing outside.
+/// The terminal: Blood's own `vt` engine, and beside it what that leaves to its host: where a prompt's
+/// text begins, notifications, the clipboard and sixel pictures. It calls nothing outside.
 namespace ttb59.vt
 
-const MAX_PARAMS: u64 = 32
-const MAX_OSC: u64 = 65536
+const MAX_OSC: u64 = 1048576
+const MAX_SIXEL: u64 = 33554432
+
+/// The size of a cell as programs are told, so that a picture covers as many cells in the daemon as
+/// in every client. A window scales it to its own cells.
+pub const CELL_W: u64 = 10
+pub const CELL_H: u64 = 20
 
 @derive(Copy, Eq)
-enum State { Ground, Escape, EscapeSkip, Csi, Osc, OscEscape, Dcs, DcsEscape }
+enum State { Ground, Osc, Dcs }
 
 /// What the program told the terminal, for whoever hosts it.
 @derive(Eq)
@@ -22,82 +28,324 @@ pub enum Event {
 }
 
 pub struct Term {
-    pub cols: u64
+    pub e: vt.Terminal
     pub rows: u64
-    pub grid: Vec<Row>
-    other: Vec<Row>
-    pub history: Vec<Row>
-    pub max_history: u64 = 10000
-    pub cur: Cursor = Cursor {}
-    saved: Cursor = Cursor {}
-    main_saved: Cursor = Cursor {}
-    pub modes: Modes = Modes {}
-    top: u64 = 0
-    bottom: u64
-    tabs: Vec<bool>
+    pub cols: u64
     pub title: str = ""
     pub cwd: str = ""
     /// Answers to queries, to be written to the program.
     pub replies: std.bytes.Bytes
     pub events: Vec<Event>
-    /// Row, counted from the oldest kept, and column where the text at a prompt starts.
-    pub input_at: Option<(u64, u64)> = .None
-    /// What the `link` of a cell means, counted from 1.
-    pub links: Vec<str> = []
+    /// Where the text at a prompt starts, in rows since the terminal began, and its column.
+    input: Option<(u64, u64)> = .None
     state: State = .Ground
-    params: Vec<u32>
-    /// Whether a parameter followed a colon.
-    colon: Vec<bool>
-    private: u8 = 0
-    middle: u8 = 0
-    osc: std.bytes.Bytes
-    utf8: u32 = 0
-    utf8_left: u8 = 0
-    utf8_min: u32 = 0
-    last: u32 = 32
+    /// An unfinished sequence that this reads itself.
+    held: std.bytes.Bytes
 }
 
-pub fn Term.new(rows: u64, cols: u64) -> Term {
-    let r: u64 = std.num.max(rows, 1)
-    let c: u64 = std.num.max(cols, 2)
-    Term {
-        cols: c, rows: r,
-        grid: blank_rows(r, c),
-        other: blank_rows(r, c),
-        history: [],
-        bottom: r - 1,
-        tabs: tab_stops(c),
-        replies: std.bytes.Bytes.new(),
-        events: [],
-        params: [], colon: [],
-        osc: std.bytes.Bytes.new(),
+fn pixels(rows: u64, cols: u64) -> Option<vt.PixelSize> { .Some(vt.PixelSize.new((cols * CELL_W).to_u32(), (rows * CELL_H).to_u32())) }
+
+pub fn Term.new(rows: u64, cols: u64) -> Term { Term.keeping(rows, cols, 10000) }
+
+/// With room for `lines` rows of scrollback.
+pub fn Term.keeping(rows: u64, cols: u64, lines: u64) -> Term {
+    let r: u64 = std.num.clamp(rows, 1, 1000)
+    let c: u64 = std.num.clamp(cols, 2, 1000)
+    let e: vt.Terminal = vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(r, c), scrollback: .Lines(lines) })
+    e.resize_with_pixels(vt.GridSize.new(r, c), pixels(r, c))
+    Term { e: move e, rows: r, cols: c, replies: std.bytes.Bytes.new(), events: [], held: std.bytes.Bytes.new() }
+}
+
+pub fn Term.resize(mut t: Term, rows: u64, cols: u64) {
+    t.rows = std.num.clamp(rows, 1, 1000)
+    t.cols = std.num.clamp(cols, 2, 1000)
+    t.e.resize_with_pixels(vt.GridSize.new(t.rows, t.cols), pixels(t.rows, t.cols))
+    // The shell draws its prompt again and says where.
+    t.input = .None
+    t.settle()
+}
+
+pub fn Term.clear_history(mut t: Term) { t.e.clear_scrollback() }
+
+/// Rows of scrollback above the screen; a line is counted from the oldest of them.
+pub fn Term.old(t: Term) -> u64 { t.e.primary.scrollback_len() }
+
+@derive(Copy)
+pub struct Cursor {
+    pub row: u64
+    pub col: u64
+    /// The last column was written; the next character wraps first.
+    pub pending: bool
+}
+
+pub fn Term.cur(t: Term) -> Cursor {
+    let c: vt.Cursor = t.e.cursor()
+    Cursor { row: c.row, col: c.col, pending: c.pending_wrap }
+}
+
+pub fn Term.modes(t: Term) -> Modes {
+    let m: vt.Modes = t.e.modes()
+    let c: vt.Cursor = t.e.cursor()
+    Modes {
+        cursor_keys: m.app_cursor
+        autowrap: m.autowrap
+        cursor_visible: m.cursor_visible && c.visible
+        bracketed_paste: m.bracketed_paste
+        focus: m.focus_events
+        alternate: t.e.is_alt_screen()
+        mouse: match m.mouse_tracking {
+            .None => 0
+            .X10 => 9
+            .Normal => 1000
+            .Button => 1002
+            .Any => 1003
+        }
+        mouse_sgr: m.mouse_encoding is .Sgr
+        // A steady block is also what nobody asked for.
+        shape: match c.shape {
+            .Block => if c.blink { 1 } else { 0 }
+            .Underline => if c.blink { 3 } else { 4 }
+            .Bar => if c.blink { 5 } else { 6 }
+        }
     }
 }
 
-fn tab_stops(cols: u64) -> Vec<bool> {
-    let t: Vec<bool> = []
-    for i in 0..cols { t.push(i > 0 && i % 8 == 0) }
-    t
+/// Line, counted from the oldest kept, and column where the text at a prompt starts.
+pub fn Term.input_at(t: Term) -> Option<(u64, u64)> {
+    let .Some(p) = t.input else { return .None }
+    let gone: u64 = t.e.primary.evicted_rows
+    if p.0 >= gone { .Some((p.0 - gone, p.1)) } else { .None }
+}
+
+/// The row of the terminal `line` rows from the oldest one.
+pub fn Term.row(t: Term, line: u64) -> Option<Row> {
+    let links: Vec<str> = []
+    let old: u64 = t.old()
+    if line >= old + t.rows { return .None }
+    if line < old || !t.e.is_alt_screen() { .Some(read_row(t.e.primary, line, mut links)) } else { .Some(read_row(t.e.alt, line - old, mut links)) }
+}
+
+/// A row of the screen.
+pub fn Term.line(t: Term, row: u64) -> Row { t.row(t.old() + row) ?? Row { cells: [] } }
+
+/// The address the program put behind a cell.
+pub fn Term.link(t: Term, line: u64, col: u64) -> str {
+    let links: Vec<str> = []
+    let old: u64 = t.old()
+    let r: Row = if line < old || !t.e.is_alt_screen() { read_row(t.e.primary, line, mut links) } else { read_row(t.e.alt, line - old, mut links) }
+    if col >= r.cells.len() || r.cells[col].link == 0 { "" } else { links[r.cells[col].link.to_u64() - 1].clone() }
+}
+
+fn color_code(c: vt.Color) -> u32 {
+    match c {
+        .Default => 0
+        .Indexed(n) => PALETTE + n.to_u32()
+        .Rgb { r, g, b } => RGB | (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+    }
+}
+
+/// A row as this program draws it. New addresses are added to `links`.
+fn read_row(s: vt.Screen, at: u64, mut links: Vec<str>) -> Row {
+    let cells: Vec<Cell> = Vec.with_capacity(s.cols)
+    if at >= s.pages.total_rows { return blank_row(s.cols) }
+    let loc: vt.RowLoc = s.pages.locate(at)
+    let p: view vt.Page = s.pages.pages[loc.page_id.to_u64()]
+    let known: u16 = 0
+    let known_style: vt.Style = p.styles.get(0)
+    for col in 0..s.cols {
+        let c: vt.Cell = vt.Cell.from_raw(std.buf.get<u64>(p.cells, loc.cell_off + col))
+        if c.raw() == 0 {
+            cells.push(Cell {})
+            continue
+        }
+        if c.style_id() != known {
+            known = c.style_id()
+            known_style = p.styles.get(known)
+        }
+        let st: vt.Style = vt.resolve_cell_style(c, known_style)
+        let d: Cell = Cell { fg: color_code(st.fg()), bg: color_code(st.bg()), attr: st.attrs & 0xff | (if st.underline() is .None { 0 } else { UNDERLINE }) }
+        match c.width() {
+            .Narrow => {}
+            .Wide => d.width = 2
+            .WideTail => {
+                d.ch = 0
+                d.width = 0
+            }
+            .WideHead => d.ch = 0
+        }
+        if c.width() is .Narrow || c.width() is .Wide {
+            match c.content() {
+                .Scalar(n) => d.ch = if n == 0 { 32 } else { n }
+                .Grapheme(i) => {
+                    let all: [u32] = p.graphemes.get(i)
+                    if all.len() > 0 { d.ch = all[0] }
+                    if all.len() > 1 { d.ch = d.ch | (mark_code(all[1]) << 21) }
+                }
+                _ => {}
+            }
+        }
+        if c.has_hyperlink() {
+            if p.links.get_for_cell((loc.cell_off + col).to_u32()) is .Some(h) {
+                let n: u64 = 0
+                while n < links.len() && links[n] != h.uri { n += 1 }
+                if n == links.len() { links.push(h.uri.clone()) }
+                d.link = std.num.min(n + 1, 65535).to_u16()
+            }
+        }
+        cells.push(d)
+    }
+    Row { cells, wrapped: s.row_meta(at).is_wrapped() }
 }
 
 pub fn Term.feed_str(mut t: Term, s: str) { t.feed(std.bytes.of_str(s)) }
 
 pub fn Term.feed(mut t: Term, bytes: [u8]) {
-    for b in bytes { step(mut t, b) }
+    let from: u64 = 0
+    let i: u64 = 0
+    let n: u64 = bytes.len()
+    while i < n {
+        let b: u8 = bytes[i]
+        match t.state {
+            .Ground => {
+                if t.held.len() == 1 {
+                    // The last read ended in an escape.
+                    if b == 'P' {
+                        t.state = .Dcs
+                        t.held.push_byte(b)
+                    } else {
+                        t.e.feed(t.held.view_of())
+                        t.held.clear()
+                        if b == ']' { t.state = .Osc }
+                    }
+                } else if b == 0x1b {
+                    if i + 1 == n || bytes[i + 1] == 'P' {
+                        t.e.feed(bytes[from..i])
+                        t.held.push_byte(b)
+                        from = i + 1
+                    } else if bytes[i + 1] == ']' {
+                        t.state = .Osc
+                        i += 1
+                    }
+                }
+                i += 1
+                // What follows an escape and a P is kept from the engine.
+                if t.state is .Dcs { from = i }
+            }
+            .Osc => {
+                i += 1
+                let ends: bool = b == 7 || b == 0x18 || b == 0x1a || (t.held.len() > 0 && t.held.view_of()[t.held.len() - 1] == 0x1b)
+                if !ends {
+                    if t.held.len() < MAX_OSC { t.held.push_byte(b) }
+                    continue
+                }
+                t.e.feed(bytes[from..i])
+                from = i
+                t.state = .Ground
+                let s: str = std.text.from_utf8_lossy(t.held.view_of()).replace("\x1b", "")
+                t.held.clear()
+                if b == 7 || b == '\\' { t.told(s) }
+            }
+            .Dcs => {
+                i += 1
+                let k: u64 = t.held.len()
+                t.held.push_byte(b)
+                let other: bool = !sixel_so_far(t.held)
+                let done: bool = b == 0x18 || b == 0x1a || (k > 2 && b == '\\' && t.held.view_of()[k - 1] == 0x1b)
+                if !other && !done && k < MAX_SIXEL { continue }
+                from = i
+                t.state = .Ground
+                let all: std.bytes.Bytes = std.mem.replace(mut t.held, std.bytes.Bytes.new())
+                if other { t.e.feed(all.view_of()) } else if done { t.sixel(all.view_of()) }
+            }
+        }
+    }
+    if from < n && !(t.state is .Dcs) { t.e.feed(bytes[from..n]) }
+    t.settle()
 }
 
-/// The screen as text, one line per row, blank rows at the end left out.
-pub fn Term.screen_text(t: Term) -> str { join_rows(t.grid, 0) }
-
-/// Everything kept, scrollback first. Wrapped rows are joined.
-pub fn Term.all_text(t: Term) -> str {
-    let older: str = ""
-    for r in t.history {
-        older.push(r.text())
-        if !r.wrapped { older.push("\n") }
+/// Whether the bytes held, an escape, a P and what came after, may be a sixel picture.
+fn sixel_so_far(held: std.bytes.Bytes) -> bool {
+    let b: [u8] = held.view_of()
+    for i in 2..b.len() {
+        if b[i] == 'q' { return true }
+        if !((b[i] >= '0' && b[i] <= '9') || b[i] == ';') { return false }
     }
-    older.push(join_rows(t.grid, 0))
-    older
+    true
+}
+
+/// Takes the engine's events in.
+fn Term.settle(mut t: Term) {
+    let all: Vec<vt.Event> = []
+    t.e.drain_events(mut all)
+    for e in all {
+        match e {
+            .Bell => t.events.push(.Bell)
+            .Title(s) => {
+                t.title = s.clone()
+                t.events.push(.Title(s.clone()))
+            }
+            .Reply(b) => t.replies.push_bytes(b.view_of())
+            _ => {}
+        }
+    }
+}
+
+/// An operating system command, which the engine has seen as well.
+fn Term.told(mut t: Term, s: str) {
+    let at: u64 = s.find(";") catch { NotFound { .. } => s.len() }
+    let code: str = s[0..at].clone()
+    let rest: str = if at < s.len() { s[at + 1..s.len()].clone() } else { "" }
+    t.settle()
+    match code {
+        "7" => {
+            let dir: str = file_url_path(rest)
+            if dir != "" {
+                t.cwd = dir.clone()
+                t.events.push(.Cwd(dir))
+            }
+        }
+        "9" => if !rest.starts_with("4;") && !rest.starts_with("9;") { t.events.push(.Notify(rest)) }
+        "52" => {
+            let from: u64 = rest.find(";") catch { NotFound { .. } => return }
+            t.events.push(.Clipboard(rest[from + 1..rest.len()].clone()))
+        }
+        "133" => {
+            t.input = if rest.starts_with("B") && !t.e.is_alt_screen() { .Some((t.e.primary.evicted_rows + t.old() + t.cur().row, t.cur().col)) } else { .None }
+            if rest.starts_with("A") { t.events.push(.PromptStart) }
+            if rest.starts_with("C") { t.events.push(.CommandStart) }
+            if rest.starts_with("D") {
+                let code_text: str = if rest.len() > 2 { rest[2..rest.len()] } else { "" }
+                let parsed: Result<i64, str> = try { Result.Ok(std.num.parse_i64(code_text)?) } catch { _ => Result.Err("") }
+                t.events.push(.CommandEnd(parsed.ok()))
+            }
+        }
+        "777" => if rest.starts_with("notify;") { t.events.push(.Notify(rest[7..rest.len()].clone())) }
+        _ => {}
+    }
+}
+
+/// Shows a sixel picture through the engine's own pictures; the cursor ends on the line under it.
+fn Term.sixel(mut t: Term, b: [u8]) {
+    let .Some(p) = read_sixel(b) else { return }
+    let rows: u64 = (p.h + CELL_H - 1) / CELL_H
+    let down: str = ""
+    for _ in 0..rows { down.push("\n") }
+    t.e.feed_str("$down\x1b[${rows}A")
+    t.e.feed_str("\x1b_Ga=T,q=2,C=1,f=32,s=${p.w},v=${p.h};${std.enc.base64_str(p.px, .Standard)}\x1b\\")
+    t.e.feed_str("\x1b[${rows}B")
+}
+
+pub fn Term.screen_text(t: Term) -> str {
+    let rows: Vec<Row> = []
+    for r in 0..t.rows { rows.push(t.line(r)) }
+    join_rows(rows, 0)
+}
+
+/// The scrollback and the screen.
+pub fn Term.all_text(t: Term) -> str {
+    let rows: Vec<Row> = []
+    for r in 0..t.old() + t.rows { if t.row(r) is .Some(x) { rows.push(x) } }
+    join_rows(rows, 0)
 }
 
 fn join_rows(rows: Vec<Row>, from: u64) -> str {
@@ -109,625 +357,6 @@ fn join_rows(rows: Vec<Row>, from: u64) -> str {
         if !rows[i].wrapped { out.push("\n") }
     }
     out
-}
-
-fn step(mut t: Term, b: u8) {
-    match t.state {
-        .Ground => ground(mut t, b),
-        .Escape => escape(mut t, b),
-        .EscapeSkip => {
-            if t.middle == '(' { t.cur.graphics = b == '0' }
-            if t.middle == '#' && b == '8' { fill_e(mut t) }
-            t.state = .Ground
-        },
-        .Csi => csi_byte(mut t, b),
-        .Osc => {
-            if b == 7 || b == 0x9c && t.osc.len() == 0 {
-                t.state = .Ground
-                osc_done(mut t)
-            } else if b == 0x1b {
-                t.state = .OscEscape
-            } else if b == 0x18 || b == 0x1a {
-                t.state = .Ground
-            } else if t.osc.len() < MAX_OSC {
-                t.osc.push_byte(b)
-            }
-        },
-        .OscEscape => {
-            t.state = .Ground
-            osc_done(mut t)
-            if b != '\\' {
-                t.state = .Escape
-                escape(mut t, b)
-            }
-        },
-        .Dcs => if b == 0x1b { t.state = .DcsEscape } else if b == 0x18 || b == 0x1a { t.state = .Ground },
-        .DcsEscape => t.state = if b == '\\' { State.Ground } else { State.Dcs },
-    }
-}
-
-fn ground(mut t: Term, b: u8) {
-    if t.utf8_left > 0 {
-        if b >= 0x80 && b < 0xc0 {
-            t.utf8 = (t.utf8 << 6) | (b & 0x3f).to_u32()
-            t.utf8_left -= 1
-            if t.utf8_left == 0 {
-                let c: u32 = t.utf8
-                let bad: bool = c < t.utf8_min || c > 0x10ffff || (c >= 0xd800 && c < 0xe000)
-                put(mut t, if bad { 0xfffd } else { c })
-            }
-            return
-        }
-        t.utf8_left = 0
-        put(mut t, 0xfffd)
-    }
-    if b < 0x20 || b == 0x7f { control(mut t, b) }
-    else if b < 0x80 { put(mut t, b.to_u32()) }
-    else if b >= 0xc2 && b < 0xe0 { lead(mut t, (b & 0x1f).to_u32(), 1, 0x80) }
-    else if b >= 0xe0 && b < 0xf0 { lead(mut t, (b & 0x0f).to_u32(), 2, 0x800) }
-    else if b >= 0xf0 && b < 0xf5 { lead(mut t, (b & 0x07).to_u32(), 3, 0x10000) }
-    else { put(mut t, 0xfffd) }
-}
-
-fn lead(mut t: Term, bits: u32, left: u8, min: u32) {
-    t.utf8 = bits
-    t.utf8_left = left
-    t.utf8_min = min
-}
-
-fn control(mut t: Term, b: u8) {
-    match b {
-        7 => t.events.push(.Bell),
-        8 => {
-            t.cur.col = t.cur.col.saturating_sub(1)
-            t.cur.pending = false
-        },
-        9 => {
-            let c: u64 = t.cur.col + 1
-            while c < t.cols - 1 && !t.tabs[c] { c += 1 }
-            t.cur.col = std.num.min(c, t.cols - 1)
-            t.cur.pending = false
-        },
-        10 | 11 | 12 => line_feed(mut t),
-        13 => {
-            t.cur.col = 0
-            t.cur.pending = false
-        },
-        14 => t.cur.graphics = true,
-        15 => t.cur.graphics = false,
-        27 => t.state = .Escape,
-        _ => {},
-    }
-}
-
-fn line_feed(mut t: Term) {
-    t.cur.pending = false
-    if t.cur.row == t.bottom { scroll_up(mut t, 1) }
-    else if t.cur.row < t.rows - 1 { t.cur.row += 1 }
-}
-
-fn put(mut t: Term, raw: u32) {
-    let c: u32 = if t.cur.graphics { line_drawing(raw) } else { raw }
-    let w: u8 = char_width(c)
-    if w == 0 {
-        // An accent joins the character before it; one that has an accent keeps it.
-        let col: u64 = if t.cur.pending { t.cur.col } else { t.cur.col.saturating_sub(1) }
-        if col > 0 && t.grid[t.cur.row].cells[col].width == 0 { col -= 1 }
-        let c0: Cell = t.grid[t.cur.row].cells[col]
-        if (t.cur.pending || t.cur.col > 0) && c0.ch != 0 && c0.mark() == 0 { t.grid[t.cur.row].cells[col].ch = c0.ch | (mark_code(c) << 21) }
-        return
-    }
-    if t.cur.pending && t.modes.autowrap {
-        t.grid[t.cur.row].wrapped = true
-        t.cur.col = 0
-        line_feed(mut t)
-    }
-    let wide: u64 = w.to_u64()
-    if t.cur.col + wide > t.cols {
-        if t.modes.autowrap {
-            let blank: Cell = Cell {}
-            if t.grid[t.cur.row].cells[t.cur.col] == blank { t.grid[t.cur.row].cells[t.cur.col] = Cell { ch: 0 } }
-            t.grid[t.cur.row].wrapped = true
-            t.cur.col = 0
-            line_feed(mut t)
-        } else {
-            t.cur.col = t.cols - wide
-        }
-    }
-    let row: u64 = t.cur.row
-    let col: u64 = t.cur.col
-    if t.modes.insert { insert_cells(mut t, wide) }
-    split_wide(mut t, row, col)
-    if w == 2 { split_wide(mut t, row, col + 1) }
-    t.grid[row].cells[col] = Cell { ch: c, width: w, ..t.cur.pen }
-    if w == 2 { t.grid[row].cells[col + 1] = Cell { ch: 0, width: 0, ..t.cur.pen } }
-    t.last = c
-    if col + wide >= t.cols {
-        t.cur.col = t.cols - 1
-        t.cur.pending = true
-    } else {
-        t.cur.col = col + wide
-        t.cur.pending = false
-    }
-}
-
-/// Overwriting half of a wide character blanks the other half.
-fn split_wide(mut t: Term, row: u64, col: u64) {
-    let w: u8 = t.grid[row].cells[col].width
-    if w == 2 && col + 1 < t.cols { t.grid[row].cells[col + 1] = Cell {} }
-    if w == 0 && col > 0 { t.grid[row].cells[col - 1] = Cell {} }
-}
-
-const DRAWING: [u32; 31] = [
-    0x25c6, 0x2592, 0x2409, 0x240c, 0x240d, 0x240a, 0xb0, 0xb1, 0x2424, 0x240b, 0x2518, 0x2510, 0x250c, 0x2514, 0x253c, 0x23ba,
-    0x23bb, 0x2500, 0x23bc, 0x23bd, 0x251c, 0x2524, 0x2534, 0x252c, 0x2502, 0x2264, 0x2265, 0x3c0, 0x2260, 0xa3, 0xb7,
-]
-
-fn line_drawing(c: u32) -> u32 { if c >= 0x60 && c <= 0x7e { DRAWING[(c - 0x60).to_u64()] } else { c } }
-
-fn fill_e(mut t: Term) {
-    for r in mut t.grid { for c in mut r.cells { c = Cell { ch: 69 } } }
-}
-
-/// Moves the scroll region up; what leaves the top of the main screen becomes history.
-fn scroll_up(mut t: Term, n: u64) {
-    for _ in 0..std.num.min(n, t.bottom - t.top + 1) {
-        let row: Row = t.grid.remove(t.top) catch { NotFound { .. } => return }
-        if t.top == 0 && !t.modes.alternate {
-            t.history.push(move row)
-            // Dropping a batch at a time keeps this cheap.
-            if t.history.len() > t.max_history + 512 {
-                let gone: u64 = t.history.len() - t.max_history
-                t.history = t.history.slice(gone, t.history.len())
-                if t.input_at is .Some(p) { t.input_at = if p.0 >= gone { .Some((p.0 - gone, p.1)) } else { .None } }
-            }
-        }
-        let _ = try t.grid.insert(t.bottom, blank_row(t.cols, t.cur.pen))
-    }
-}
-
-fn scroll_down(mut t: Term, n: u64) {
-    for _ in 0..std.num.min(n, t.bottom - t.top + 1) {
-        let _ = try t.grid.remove(t.bottom)
-        let _ = try t.grid.insert(t.top, blank_row(t.cols, t.cur.pen))
-    }
-}
-
-fn escape(mut t: Term, b: u8) {
-    t.state = .Ground
-    match b {
-        '[' => {
-            t.params.clear()
-            t.colon.clear()
-            t.private = 0
-            t.middle = 0
-            t.state = .Csi
-        },
-        ']' => {
-            t.osc.clear()
-            t.state = .Osc
-        },
-        'P' | 'X' | '^' | '_' => t.state = .Dcs,
-        '(' | ')' | '*' | '+' | '#' | '%' | ' ' => {
-            t.middle = b
-            t.state = .EscapeSkip
-        },
-        '7' => t.saved = t.cur,
-        '8' => restore_cursor(mut t),
-        'D' => line_feed(mut t),
-        'E' => {
-            t.cur.col = 0
-            line_feed(mut t)
-        },
-        'H' => t.tabs[t.cur.col] = true,
-        'M' => {
-            t.cur.pending = false
-            if t.cur.row == t.top { scroll_down(mut t, 1) } else { t.cur.row = t.cur.row.saturating_sub(1) }
-        },
-        'c' => reset(mut t),
-        _ => {},
-    }
-}
-
-fn restore_cursor(mut t: Term) {
-    t.cur = t.saved
-    t.cur.row = std.num.min(t.cur.row, t.rows - 1)
-    t.cur.col = std.num.min(t.cur.col, t.cols - 1)
-}
-
-fn reset(mut t: Term) {
-    t.grid = blank_rows(t.rows, t.cols)
-    t.other = blank_rows(t.rows, t.cols)
-    t.cur = Cursor {}
-    t.saved = Cursor {}
-    t.modes = Modes {}
-    t.top = 0
-    t.bottom = t.rows - 1
-    t.tabs = tab_stops(t.cols)
-}
-
-fn csi_byte(mut t: Term, b: u8) {
-    if b >= '0' && b <= '9' {
-        if t.params.is_empty() {
-            t.params.push(0)
-            t.colon.push(false)
-        }
-        let i: u64 = t.params.len() - 1
-        t.params[i] = std.num.min(t.params[i] * 10 + (b - '0').to_u32(), 99999)
-    } else if b == ';' || b == ':' {
-        if t.params.is_empty() {
-            t.params.push(0)
-            t.colon.push(false)
-        }
-        if t.params.len() < MAX_PARAMS {
-            t.params.push(0)
-            t.colon.push(b == ':')
-        }
-    } else if b >= '<' && b <= '?' {
-        t.private = b
-    } else if b >= 0x20 && b < 0x30 {
-        t.middle = b
-    } else if b >= 0x40 && b < 0x7f {
-        t.state = .Ground
-        csi(mut t, b)
-    } else if b == 0x1b {
-        t.state = .Escape
-    } else if b == 0x18 || b == 0x1a {
-        t.state = .Ground
-    } else if b < 0x20 {
-        control(mut t, b)
-    }
-}
-
-/// Parameter `i`, where a missing or zero one means `other`.
-fn arg(t: Term, i: u64, other: u64) -> u64 {
-    if i < t.params.len() && t.params[i] != 0 { t.params[i].to_u64() } else { other }
-}
-
-fn move_to(mut t: Term, row: u64, col: u64) {
-    let low: u64 = if t.cur.origin { t.top } else { 0 }
-    let high: u64 = if t.cur.origin { t.bottom } else { t.rows - 1 }
-    t.cur.row = std.num.min(low + row, high)
-    t.cur.col = std.num.min(col, t.cols - 1)
-    t.cur.pending = false
-}
-
-fn csi(mut t: Term, b: u8) {
-    if t.private == '?' {
-        match b {
-            'h' => for i in 0..t.params.len() { dec_mode(mut t, t.params[i], true) },
-            'l' => for i in 0..t.params.len() { dec_mode(mut t, t.params[i], false) },
-            'p' => if t.middle == '$' { report_mode(mut t) },
-            'J' => erase_display(mut t, arg(t, 0, 0)),
-            'K' => erase_line(mut t, arg(t, 0, 0)),
-            _ => {},
-        }
-        return
-    }
-    if t.private == '>' {
-        if b == 'c' { t.replies.push_str("\x1b[>41;1;0c") }
-        if b == 'q' { t.replies.push_str("\x1bP>|ttb59\x1b\\") }
-        return
-    }
-    if t.private == 0 && t.middle == ' ' && b == 'q' { t.modes.shape = std.num.min(arg(t, 0, 0), 6).to_u8() }
-    if t.private != 0 || (t.middle != 0 && t.middle != '!') { return }
-    let n: u64 = arg(t, 0, 1)
-    match b {
-        '@' => insert_cells(mut t, n),
-        'A' => {
-            let stop: u64 = if t.cur.row >= t.top { t.top } else { 0 }
-            t.cur.row = std.num.max(t.cur.row.saturating_sub(n), stop)
-            t.cur.pending = false
-        },
-        'B' | 'e' => {
-            let stop: u64 = if t.cur.row <= t.bottom { t.bottom } else { t.rows - 1 }
-            t.cur.row = std.num.min(t.cur.row + n, stop)
-            t.cur.pending = false
-        },
-        'C' | 'a' => {
-            t.cur.col = std.num.min(t.cur.col + n, t.cols - 1)
-            t.cur.pending = false
-        },
-        'D' => {
-            t.cur.col = t.cur.col.saturating_sub(n)
-            t.cur.pending = false
-        },
-        'E' => {
-            t.cur.row = std.num.min(t.cur.row + n, t.bottom)
-            t.cur.col = 0
-            t.cur.pending = false
-        },
-        'F' => {
-            t.cur.row = std.num.max(t.cur.row.saturating_sub(n), t.top)
-            t.cur.col = 0
-            t.cur.pending = false
-        },
-        'G' | '`' => {
-            t.cur.col = std.num.min(n - 1, t.cols - 1)
-            t.cur.pending = false
-        },
-        'H' | 'f' => move_to(mut t, n - 1, arg(t, 1, 1) - 1),
-        'd' => move_to(mut t, n - 1, t.cur.col),
-        'J' => erase_display(mut t, arg(t, 0, 0)),
-        'K' => erase_line(mut t, arg(t, 0, 0)),
-        'L' => lines_at_cursor(mut t, n, true),
-        'M' => lines_at_cursor(mut t, n, false),
-        'P' => delete_cells(mut t, n),
-        'S' => scroll_up(mut t, n),
-        'T' => scroll_down(mut t, n),
-        'X' => erase_cells(mut t, t.cur.row, t.cur.col, t.cur.col + n),
-        'b' => for _ in 0..std.num.min(n, t.cols * t.rows) { put(mut t, t.last) },
-        'c' => t.replies.push_str("\x1b[?62;22c"),
-        'g' => if arg(t, 0, 0) == 3 { for s in mut t.tabs { s = false } } else { t.tabs[t.cur.col] = false },
-        'h' => if n == 4 { t.modes.insert = true },
-        'l' => if n == 4 { t.modes.insert = false },
-        'm' => sgr(mut t),
-        'n' => {
-            if n == 5 { t.replies.push_str("\x1b[0n") }
-            if n == 6 {
-                let row: u64 = t.cur.row + 1 - (if t.cur.origin { t.top } else { 0 })
-                t.replies.push_str("\x1b[$row;${t.cur.col + 1}R")
-            }
-        },
-        'p' => if t.middle == '!' {
-            t.modes = Modes { alternate: t.modes.alternate }
-            t.cur = Cursor { row: t.cur.row, col: t.cur.col }
-            t.top = 0
-            t.bottom = t.rows - 1
-        },
-        'r' => {
-            let last: u64 = std.num.min(arg(t, 1, t.rows), t.rows)
-            if n < last {
-                t.top = n - 1
-                t.bottom = last - 1
-                move_to(mut t, 0, 0)
-            }
-        },
-        's' => t.saved = t.cur,
-        'u' => restore_cursor(mut t),
-        _ => {},
-    }
-}
-
-fn report_mode(mut t: Term) {
-    let m: u64 = arg(t, 0, 0)
-    let on: Option<bool> = match m {
-        1 => .Some(t.modes.cursor_keys),
-        7 => .Some(t.modes.autowrap),
-        25 => .Some(t.modes.cursor_visible),
-        1004 => .Some(t.modes.focus),
-        1006 => .Some(t.modes.mouse_sgr),
-        1049 => .Some(t.modes.alternate),
-        2004 => .Some(t.modes.bracketed_paste),
-        2026 => .Some(t.modes.sync),
-        _ => .None,
-    }
-    let v: u64 = match on {
-        .Some(x) => if x { 1 } else { 2 },
-        .None => 0,
-    }
-    t.replies.push_str("\x1b[?$m;$v$$y")
-}
-
-fn dec_mode(mut t: Term, m: u32, on: bool) {
-    match m {
-        1 => t.modes.cursor_keys = on,
-        6 => {
-            t.cur.origin = on
-            move_to(mut t, 0, 0)
-        },
-        7 => t.modes.autowrap = on,
-        25 => t.modes.cursor_visible = on,
-        9 | 1000 | 1002 | 1003 => t.modes.mouse = if on { m } else { 0 },
-        1004 => t.modes.focus = on,
-        1006 => t.modes.mouse_sgr = on,
-        47 | 1047 => alternate(mut t, on),
-        1048 => if on { t.saved = t.cur } else { restore_cursor(mut t) },
-        1049 => {
-            if on == t.modes.alternate { return }
-            if on { t.main_saved = t.cur }
-            alternate(mut t, on)
-            if !on {
-                t.saved = t.main_saved
-                restore_cursor(mut t)
-            }
-        },
-        2004 => t.modes.bracketed_paste = on,
-        2026 => t.modes.sync = on,
-        _ => {},
-    }
-}
-
-fn alternate(mut t: Term, on: bool) {
-    if on == t.modes.alternate { return }
-    std.mem.swap(mut t.grid, mut t.other)
-    t.modes.alternate = on
-    if on { t.grid = blank_rows(t.rows, t.cols) }
-    t.top = 0
-    t.bottom = t.rows - 1
-    t.cur.pending = false
-}
-
-fn erase_cells(mut t: Term, row: u64, from: u64, to: u64) {
-    let end: u64 = std.num.min(to, t.cols)
-    if from >= end { return }
-    split_wide(mut t, row, from)
-    split_wide(mut t, row, end - 1)
-    let blank: Cell = Cell { bg: t.cur.pen.bg }
-    for c in from..end { t.grid[row].cells[c] = blank }
-}
-
-fn erase_line(mut t: Term, how: u64) {
-    let row: u64 = t.cur.row
-    let from: u64 = if how == 0 { t.cur.col } else { 0 }
-    let to: u64 = if how == 1 { t.cur.col + 1 } else { t.cols }
-    erase_cells(mut t, row, from, to)
-    if how != 1 { t.grid[row].wrapped = false }
-    t.cur.pending = false
-}
-
-fn erase_display(mut t: Term, how: u64) {
-    if how == 3 {
-        t.history.clear()
-        t.input_at = .None
-        return
-    }
-    if how < 2 { erase_line(mut t, how) }
-    let from: u64 = if how == 0 { t.cur.row + 1 } else { 0 }
-    let to: u64 = if how == 1 { t.cur.row } else { t.rows }
-    for r in from..to { t.grid[r] = blank_row(t.cols, t.cur.pen) }
-}
-
-fn insert_cells(mut t: Term, n: u64) {
-    let row: u64 = t.cur.row
-    let at: u64 = t.cur.col
-    let k: u64 = std.num.min(n, t.cols - at)
-    split_wide(mut t, row, at)
-    let c: u64 = t.cols
-    while c > at + k {
-        c -= 1
-        t.grid[row].cells[c] = t.grid[row].cells[c - k]
-    }
-    erase_cells(mut t, row, at, at + k)
-    if t.grid[row].cells[t.cols - 1].width == 2 { t.grid[row].cells[t.cols - 1] = Cell {} }
-}
-
-fn delete_cells(mut t: Term, n: u64) {
-    let row: u64 = t.cur.row
-    let at: u64 = t.cur.col
-    let k: u64 = std.num.min(n, t.cols - at)
-    split_wide(mut t, row, at)
-    if at + k < t.cols { split_wide(mut t, row, at + k) }
-    for c in at..(t.cols - k) { t.grid[row].cells[c] = t.grid[row].cells[c + k] }
-    let blank: Cell = Cell { bg: t.cur.pen.bg }
-    for c in (t.cols - k)..t.cols { t.grid[row].cells[c] = blank }
-    t.cur.pending = false
-}
-
-fn lines_at_cursor(mut t: Term, n: u64, insert: bool) {
-    if t.cur.row < t.top || t.cur.row > t.bottom { return }
-    for _ in 0..std.num.min(n, t.bottom - t.cur.row + 1) {
-        let _ = try t.grid.remove(if insert { t.bottom } else { t.cur.row })
-        let _ = try t.grid.insert(if insert { t.cur.row } else { t.bottom }, blank_row(t.cols, t.cur.pen))
-    }
-    t.cur.col = 0
-    t.cur.pending = false
-}
-
-fn sgr(mut t: Term) {
-    if t.params.is_empty() {
-        t.cur.pen = Cell { link: t.cur.pen.link }
-        return
-    }
-    let i: u64 = 0
-    while i < t.params.len() {
-        let p: u32 = t.params[i]
-        match p {
-            0 => t.cur.pen = Cell { link: t.cur.pen.link },
-            1 => t.cur.pen.attr |= BOLD,
-            2 => t.cur.pen.attr |= DIM,
-            3 => t.cur.pen.attr |= ITALIC,
-            4 => {
-                let off: bool = i + 1 < t.params.len() && t.colon[i + 1] && t.params[i + 1] == 0
-                if off { t.cur.pen.attr &= ~UNDERLINE } else { t.cur.pen.attr |= UNDERLINE }
-            },
-            5 | 6 => t.cur.pen.attr |= BLINK,
-            7 => t.cur.pen.attr |= INVERSE,
-            8 => t.cur.pen.attr |= HIDDEN,
-            9 => t.cur.pen.attr |= STRIKE,
-            21 => t.cur.pen.attr |= UNDERLINE,
-            22 => t.cur.pen.attr &= ~(BOLD | DIM),
-            23 => t.cur.pen.attr &= ~ITALIC,
-            24 => t.cur.pen.attr &= ~UNDERLINE,
-            25 => t.cur.pen.attr &= ~BLINK,
-            27 => t.cur.pen.attr &= ~INVERSE,
-            28 => t.cur.pen.attr &= ~HIDDEN,
-            29 => t.cur.pen.attr &= ~STRIKE,
-            38 | 48 | 58 => {
-                let (color, used) = extended_color(t, i + 1)
-                if p == 38 { t.cur.pen.fg = color }
-                if p == 48 { t.cur.pen.bg = color }
-                i += used
-            },
-            39 => t.cur.pen.fg = 0,
-            49 => t.cur.pen.bg = 0,
-            _ => {
-                if p >= 30 && p <= 37 { t.cur.pen.fg = PALETTE + p - 30 }
-                if p >= 40 && p <= 47 { t.cur.pen.bg = PALETTE + p - 40 }
-                if p >= 90 && p <= 97 { t.cur.pen.fg = PALETTE + p - 82 }
-                if p >= 100 && p <= 107 { t.cur.pen.bg = PALETTE + p - 92 }
-            },
-        }
-        i += 1
-        // Sub-parameters nobody read belong to the parameter before them.
-        while i < t.params.len() && t.colon[i] { i += 1 }
-    }
-}
-
-/// The color after 38 or 48, and how many parameters it took.
-fn extended_color(t: Term, at: u64) -> (u32, u64) {
-    let left: u64 = t.params.len() - std.num.min(at, t.params.len())
-    if left >= 2 && t.params[at] == 5 { return (PALETTE + (t.params[at + 1] & 255), 2) }
-    if left >= 4 && t.params[at] == 2 {
-        // `38:2::r:g:b` carries a color space first, `38:2:r:g:b` and `38;2;r;g;b` do not.
-        let subs: u64 = 0
-        while at + subs < t.params.len() && t.colon[at + subs] { subs += 1 }
-        let skip: u64 = if subs >= 5 { 1 } else { 0 }
-        let r: u32 = t.params[at + 1 + skip] & 255
-        let g: u32 = t.params[at + 2 + skip] & 255
-        let b: u32 = t.params[at + 3 + skip] & 255
-        return (RGB + (r << 16) + (g << 8) + b, 4 + skip)
-    }
-    (0, left)
-}
-
-fn osc_done(mut t: Term) {
-    let s: str = std.text.from_utf8_lossy(t.osc.view_of())
-    t.osc.clear()
-    let at: u64 = s.find(";") catch { NotFound { .. } => s.len() }
-    let code: str = s[0..at]
-    let rest: str = if at < s.len() { s[at + 1..s.len()].clone() } else { "" }
-    match code {
-        "0" | "2" => {
-            t.title = rest.clone()
-            t.events.push(.Title(rest))
-        },
-        "7" => {
-            let dir: str = file_url_path(rest)
-            if dir != "" {
-                t.cwd = dir.clone()
-                t.events.push(.Cwd(dir))
-            }
-        },
-        "8" => {
-            let from: u64 = rest.find(";") catch { NotFound { .. } => return }
-            let to: str = rest[from + 1..rest.len()].clone()
-            t.cur.pen.link = 0
-            if to == "" { return }
-            for i in 0..t.links.len() { if t.links[i] == to { t.cur.pen.link = (i + 1).to_u16() } }
-            if t.cur.pen.link == 0 && t.links.len() < 4000 {
-                t.links.push(to)
-                t.cur.pen.link = t.links.len().to_u16()
-            }
-        },
-        "9" => if !rest.starts_with("4;") { t.events.push(.Notify(rest)) },
-        "52" => {
-            let from: u64 = rest.find(";") catch { NotFound { .. } => return }
-            t.events.push(.Clipboard(rest[from + 1..rest.len()].clone()))
-        },
-        "133" => {
-            if rest.starts_with("B") { t.input_at = .Some((t.history.len() + t.cur.row, t.cur.col)) } else { t.input_at = .None }
-            if rest.starts_with("A") { t.events.push(.PromptStart) }
-            if rest.starts_with("C") { t.events.push(.CommandStart) }
-            if rest.starts_with("D") {
-                let code_text: str = if rest.len() > 2 { rest[2..rest.len()] } else { "" }
-                let parsed: Result<i64, str> = try { Result.Ok(std.num.parse_i64(code_text)?) } catch { _ => Result.Err("") }
-                t.events.push(.CommandEnd(parsed.ok()))
-            }
-        },
-        "777" => if rest.starts_with("notify;") { t.events.push(.Notify(rest[7..rest.len()].clone())) },
-        _ => {},
-    }
 }
 
 /// The decoded path of a `file://host/path` URL, or "".

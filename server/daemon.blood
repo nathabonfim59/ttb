@@ -69,6 +69,9 @@ pub struct Daemon {
 }
 
 /// Adds a line to the log, which goes to disk with the next save.
+/// A terminal's size, with the pixels every client agrees on.
+fn win_size(rows: u64, cols: u64) -> ttb59.sys.WinSize { ttb59.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16(), xpixel: (cols * ttb59.vt.CELL_W).to_u16(), ypixel: (rows * ttb59.vt.CELL_H).to_u16() } }
+
 fn note(mut d: Daemon, what: str) needs { std.sys.Clock } {
     d.log.push("${std.sys.Clock.wall().ns / 1000000000} $what\n")
     if d.log.len() > 131072 { d.log = d.log[d.log.floor_char_boundary(d.log.len() - 65536)..d.log.len()].clone() }
@@ -335,10 +338,11 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let dir: str = if cwd != "" { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
     let near: str = std.path.parent(d.path) ?? "/tmp"
     let cmd: Vec<str> = if argv.is_empty() { hooked(std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh", near, mut env) } else { argv.clone() }
-    let size: ttb59.sys.WinSize = ttb59.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16() }
+    let size: ttb59.sys.WinSize = win_size(rows, cols)
     let pty: ttb59.sys.Pty = ttb59.sys.open_pty(cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
-    let term: ttb59.vt.Term = ttb59.vt.Term.new(rows, cols)
-    if read_config() is .Some(c) && num(c, "scrollback_limit") is .Some(n) { term.max_history = std.num.clamp(n, 100, 100000) }
+    let kept: u64 = 10000
+    if read_config() is .Some(c) && num(c, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
+    let term: ttb59.vt.Term = ttb59.vt.Term.keeping(rows, cols, kept)
     d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new() })
     id
 }
@@ -608,7 +612,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         },
         "pane.clear" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
-            d.panes[at].term.history.clear()
+            d.panes[at].term.clear_history()
             d.panes[at].dirty = true
             broadcast(mut d, "{\"event\":\"layout\"}")
             "true"
@@ -676,7 +680,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let (rows, cols) = size_of(v)
             if rows != d.panes[at].term.rows || cols != d.panes[at].term.cols {
                 d.panes[at].term.resize(rows, cols)
-                d.panes[at].pty.resize(ttb59.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16() })
+                d.panes[at].pty.resize(win_size(rows, cols))
             }
             "true"
         },
@@ -750,7 +754,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let blind: bool = host != "" && d.panes[at].prompt_front != front
             let free: bool = !blind && (d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid))
             let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
-            "{\"free\":$free,$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes.bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at])}}"
+            "{\"free\":$free,$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at])}}"
         },
         // One command on its own terminal, its output streamed to whoever asked.
         "run" => {
