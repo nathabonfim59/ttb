@@ -57,6 +57,6 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 - [x] Sessions of more agents than Claude Code and Codex
 - [x] SSH: reconnect a pane
 - [x] SSH: a page for saved hosts with defaults and forwards, import from `~/.ssh/config`
-- [ ] GitHub: label filter, more than 50, stacked pull requests, changed files, choice of remote, without `gh`
+- [x] GitHub: label filter, more than 50, stacked pull requests, changed files, choice of remote, without `gh`
 - [ ] Files dragged in from the desktop
 - [x] Settings: `restore_session`, `config.json.corrupt`, `--config-dir`

@@ -11,15 +11,6 @@ bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 printf 'PS1="> "\n' > "$dir/home/.bashrc"; printf 'echo old-one\necho needle-two\n' > "$dir/home/.bash_history"
 mkdir "$dir/bin"; export PATH="$dir/bin:$PATH"
-cat > "$dir/bin/gh" <<'G'
-#!/bin/sh
-# Stands in for the GitHub CLI.
-case "$2" in
-list) echo '[{"number":7,"title":"Broken thing","state":"OPEN","author":{"login":"someone"},"labels":[{"name":"bug"}]}]' ;;
-view) echo '{"title":"Broken thing","state":"OPEN","author":{"login":"someone"},"body":"- step **one**","comments":[]}' ;;
-esac
-G
-chmod +x "$dir/bin/gh"
 cd "$dir/repo"; git init -q -b main .; printf 'one\ntwo\n' > a.txt; mkdir sub; echo deep-word > sub/b.txt; git add -A; git commit -qm first
 echo three >> a.txt; echo new > c.txt
 SHELL=/bin/bash inner new "$dir/repo" --name w >/dev/null
@@ -60,8 +51,6 @@ check "and shows as on" "$(screen)" "on"
 key --key escape; pre c; key 'cd sub' --enter; key 'sleep 30' --enter; pre x; check "closing asks when something runs" "$(screen)" "still running"
 key --key enter; sleep 0.3; check "and closes when told" "$(inner pane ls --json | grep -o '"pane":' | grep -c .)" 1
 pre T; check "a closed tab comes back in its folder" "$(inner pane ls --json)" "$dir/repo/sub"
-pre G; check "issues are listed" "$(screen)" "#7 Broken thing"
-key --key enter; check "and open as a page" "$(screen)" "• step one"
 key --key escape; mkdir -p "$dir/home/.codex/sessions/2026/12/23"; printf '%s\n' '{"type":"session_meta","payload":{"id":"0199-abc","cwd":"'$dir'/repo"}}' '{"type":"event_msg","payload":{"type":"user_message","message":"mend the fence"}}' > "$dir/home/.codex/sessions/2026/12/23/rollout-1.jsonl"
 printf '#!/bin/sh\necho "codex got: $*"; read -r _\n' > "$dir/bin/codex"; chmod +x "$dir/bin/codex"
 outer send $p --key C-b; key ' '; key 'mend the'; key --key enter; sleep 0.6; check "a past codex session is resumed" "$(screen)" "codex got: resume 0199-abc"; key --enter; key 'exit' --enter

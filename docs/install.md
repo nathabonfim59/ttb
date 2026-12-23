@@ -28,8 +28,9 @@ To build it yourself, see the [README](https://github.com/nathabonfim59/ttb59#bu
 | `fc-match` (fontconfig) | finding fonts for the window |
 | `git` | changes, branches and worktrees |
 | `ssh`, `sftp` | other machines |
-| `gh` | the GitHub tab |
-| `curl`, `tar` | updates |
+| `curl` | the GitHub tab, updates |
+| `gh` | its login, for private repositories in the GitHub tab |
+| `tar` | updates |
 | `notify-send` | notifications from the window |
 
 The window runs on Wayland, or on X11 when there is no Wayland session. To have it use X11 (or XWayland) in a

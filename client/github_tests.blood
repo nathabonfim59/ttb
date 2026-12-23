@@ -1,0 +1,38 @@
+namespace ttb59.client
+
+test "remotes at GitHub" {
+    assert hub_name("git@github.com:a/b.git") == "a/b" && hub_name("https://github.com/a/b/") == "a/b" && hub_name("https://me:x@github.com/a/b.git") == "a/b"
+    assert hub_name("git@example.com:a/b.git") == "" && hub_name("https://github.com/a/b/c") == "" && hub_name("https://github.com/a/\"x") == "" && hub_name("/srv/git/b") == ""
+    assert hub_remotes("origin\tgit@github.com:me/b.git (fetch)\norigin\tgit@github.com:me/b.git (push)\nupstream\thttps://github.com/them/b (fetch)\n") == [("upstream", "them/b"), ("origin", "me/b")]
+}
+
+test "a list tells issues from pull requests" {
+    let json: str = "[{\"number\":7,\"title\":\"T\",\"state\":\"closed\",\"state_reason\":\"not_planned\",\"updated_at\":\"1970-01-01T00:01:00Z\",\"user\":{\"login\":\"a\"},\"labels\":[{\"name\":\"bug\"}]},{\"number\":8,\"title\":\"P\",\"state\":\"closed\",\"pull_request\":{\"merged_at\":\"2026-01-01T00:00:00Z\"}}]"
+    let (issues, raw) = hub_items(json, false)
+    assert raw == 2 && issues.len() == 1 && issues[0].mark == "⊘" && issues[0].at == 60 && issues[0].labels == ["bug"]
+    let (pulls, _) = hub_items(json, true)
+    assert pulls.len() == 1 && pulls[0].mark == "●"
+}
+
+fn pull(n: u64, head: str, base: str) -> Item { Item { n, title: "", mark: "○", color: 0, who: "", at: 0, labels: [], head: head.clone(), base: base.clone() } }
+
+test "pull requests that build on another stand above it" {
+    assert stacked([pull(1, "a", "main"), pull(2, "b", "a"), pull(3, "c", "b"), pull(4, "x", "main")]) == [(2, "", ""), (1, "", ""), (0, "", ""), (3, "", "")]
+    // Two on the same one.
+    assert stacked([pull(1, "a", "main"), pull(2, "b", "a"), pull(3, "c", "a")]) == [(2, "  ", ""), (1, "", " │"), (0, "", "─╯")]
+    // A circle is still drawn, each once.
+    assert stacked([pull(1, "a", "b"), pull(2, "b", "a")]).len() == 2
+}
+
+test "answers one after another, and why there is none" {
+    let a: Vec<(u64, str)> = answers("[1]\nttb59-status 200\n{}\nttb59-status 404\n")
+    assert a.len() == 2 && a[0].0 == 200 && a[0].1.trim() == "[1]" && a[1].0 == 404
+    assert hub_trouble(404, "{}", false).contains("gh auth login") && hub_trouble(403, "{\"message\":\"API rate limit exceeded\"}", false).contains("limit") && hub_trouble(500, "{\"message\":\"x\"}", true) == "GitHub said 500: x"
+}
+
+test "a pull request as a page, and its files as patches" {
+    let files: Vec<Patch> = patches("[{\"filename\":\"n\",\"status\":\"added\",\"additions\":1,\"deletions\":0,\"patch\":\"@@ -0,0 +1 @@\\n+x\"},{\"filename\":\"pic\",\"status\":\"modified\"}]")
+    assert files.len() == 2 && files[0].text == "diff --git a/n b/n\n--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+x\n" && files[1].text == ""
+    let p: str = github_page("{\"title\":\"T\",\"state\":\"open\",\"body\":\"b\",\"user\":{\"login\":\"a\"}}", "[{\"body\":\"c\",\"user\":{\"login\":\"z\"}}]", "{\"state\":\"open\",\"draft\":true,\"head\":{\"label\":\"a:b\"},\"base\":{\"ref\":\"main\"},\"additions\":1,\"deletions\":2}", files)
+    assert p.contains("draft · a") && p.contains("a:b → main · +1 −2 · 2 files") && p.contains("## z\n\nc") && p.contains("- `n` +1 −0")
+}

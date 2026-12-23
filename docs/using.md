@@ -133,6 +133,13 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 - **History:** Enter shows a commit, `a` switches between all branches and this one, `/` filters by message.
   `m` offers a commit's menu: check it out, branch from it, cherry-pick, revert, reset the branch to it, or copy
   its SHA. A hard reset asks first, as it loses changes that aren't committed.
-- **GitHub:** issues and pull requests of the repository, through your `gh` login.
+- **GitHub:** issues and pull requests of the repository, newest activity first, 50 at a time with *Load More*.
+  `i` and `p` switch between them, `o` between open and closed, `l` shows only one label, `u` picks the remote (a fork
+  starts with `upstream`), `d` shows a pull request's whole diff, `b` opens the row in the browser and `r` reads again.
+  Enter opens a row as a page. A pull request then lists its files below it, and Enter on one opens its patch. Pull
+  requests that build on each other stand together, joined by a line.
+  The login is `GH_TOKEN`, `GITHUB_TOKEN` or that of the GitHub CLI; public repositories work without one, 60 requests
+  an hour. ttb59 asks from your computer, also for a far workspace, and only while the tab is open. It needs `curl`.
+  GitHub Enterprise isn't supported.
 
 When the pane is in `ssh`, Files shows [the other machine](remote.md#files).
