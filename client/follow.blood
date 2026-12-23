@@ -1,0 +1,118 @@
+/// Ctrl-click: opens the address or the file under the pointer.
+namespace ttb59.client
+
+/// The logical line around a spot, as characters, and which of them the spot is.
+fn line_around(t: ttb59.vt.Term, at: Spot) -> (Vec<u32>, u64) {
+    let from: u64 = at.line
+    while from > 0 && at.line - from < 64 { if row_at(t, from - 1) is .Some(r) && r.wrapped { from -= 1 } else { break } }
+    let out: Vec<u32> = []
+    let here: u64 = 0
+    let line: u64 = from
+    loop {
+        let .Some(r) = row_at(t, line) else { break }
+        for c in 0..r.cells.len() {
+            if line == at.line && c == at.col { here = if r.cells[c].width == 0 { out.len().saturating_sub(1) } else { out.len() } }
+            if r.cells[c].width != 0 { out.push(r.cells[c].base()) }
+        }
+        line += 1
+        if !r.wrapped || line - from > 128 { break }
+    }
+    (out, here)
+}
+
+fn ends_link(c: u32) -> bool { c <= 32 || c == '"' || c == '\'' || c == '<' || c == '>' || c == '`' || c == '|' || (c >= 0x2500 && c < 0x2580) }
+
+fn string_of(c: Vec<u32>, from: u64, to: u64) -> str {
+    let s: str = ""
+    for i in from..to { s.push(std.text.from_scalar(c[i])) }
+    s
+}
+
+/// The address or path at `at`, without the brackets and full stops around it.
+pub fn link_text(c: Vec<u32>, at: u64) -> str {
+    if at >= c.len() || ends_link(c[at]) { return "" }
+    let a: u64 = at
+    let b: u64 = at + 1
+    while a > 0 && !ends_link(c[a - 1]) { a -= 1 }
+    while b < c.len() && !ends_link(c[b]) { b += 1 }
+    let s: str = string_of(c, a, b)
+    // An address may start inside a word, as in `see:https://…`.
+    for scheme in ["https://", "http://", "file://", "mailto:"] { 
+        let from: u64 = s.find(scheme) catch { NotFound { .. } => 0 }
+        if from > 0 { s = s[from..s.len()].clone() }
+    }
+    while s != "" && "([{".contains(s[0..1]) { s = s[1..s.len()].clone() }
+    loop {
+        if s == "" { return "" }
+        let end: str = s[s.floor_char_boundary(s.len() - 1)..s.len()].clone()
+        let open: str = match end { ")" => "(", "]" => "[", "}" => "{", _ => "" }
+        if !".,;:!?".contains(end) && (open == "" || s.split(open).len() >= s.split(end).len()) { return s }
+        s = s[0..s.len() - end.len()].clone()
+    }
+}
+
+/// `src/a.rs:12:5` as its path and line.
+pub fn place_in(s: str) -> (str, u64) {
+    let f: Vec<str> = s.split(":")
+    let line: u64 = 0
+    while f.len() > 1 {
+        let n: u64 = std.num.parse_u64(f[f.len() - 1]) catch { _ => break }
+        line = n
+        let _ = try f.pop()
+    }
+    (std.text.join(f, ":"), std.num.max(line, 1))
+}
+
+/// Opens what is under the pointer; false when there is nothing.
+pub fn Ui.follow(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let .Some(at) = pane_at(u, row, col) else { return false }
+    if u.finder.open || u.doc.open { return false }
+    let here: Spot = spot(u, at.0, at.1, at.2)
+    let s: str = ""
+    for v in u.views {
+        if v.id != at.0 { continue }
+        if row_at(v.term, here.line) is .Some(r) && here.col < r.cells.len() {
+            let n: u64 = r.cells[here.col].link.to_u64()
+            if n > 0 && n <= v.term.links.len() { s = v.term.links[n - 1].clone() }
+        }
+        if s == "" {
+            let (line, i) = line_around(v.term, here)
+            s = link_text(line, i)
+        }
+    }
+    if s == "" { return false }
+    if s.starts_with("https://") || s.starts_with("http://") || s.starts_with("mailto:") {
+        // Handed over as an argument, so nothing in the address is read as a command.
+        let r: ttb59.sys.Done = ttb59.sys.finish(["/bin/sh", "-c", "command -v xdg-open >/dev/null || exit 1; setsid xdg-open \"$$1\" >/dev/null 2>&1 &", "sh", s.clone()], "/", [], 3000)
+        u.note = if r.code == 0 { "opened $s" } else { s }
+        return true
+    }
+    let (path, line) = place_in(if s.starts_with("file://") { ttb59.vt.file_url_path(s) } else { s })
+    let cwd: str = ""
+    let r: std.json.Value = l.call("pane.list", "{}")?
+    if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(at.0) { cwd = ttb59.server.text(x, "cwd") } } }
+    let tries: Vec<str> = if path.starts_with("/") || path.starts_with("~/") { [path.clone()] } else { ["$cwd/$path"] }
+    if !path.starts_with("/") {
+        // What a build prints is often counted from the top of the repository.
+        let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], cwd)
+        if top.code == 0 { tries.push("${top.out.trim()}/$path") }
+        // A diff's `a/` and `b/`.
+        if top.code == 0 && (path.starts_with("a/") || path.starts_with("b/")) { tries.push("${top.out.trim()}/${path[2..path.len()]}") }
+    }
+    for p in tries {
+        let st: std.json.Value = l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?
+        let kind: str = ttb59.server.text(st, "kind")
+        if kind == "file" {
+            u.open_file(mut l, p, line)?
+            return true
+        }
+        if kind == "dir" {
+            u.panel.unfolded.push(p.clone())
+            u.panel.focus = false
+            u.show_panel(mut l, 1)?
+            for i in 0..u.panel.rows.len() { if u.panel.rows[i].arg == p { u.panel.at = i } }
+            return true
+        }
+    }
+    false
+}

@@ -24,12 +24,17 @@ fn read_node(v: std.json.Value) -> Option<Node> {
 }
 
 /// Writes the layout, and the screens that changed since the last time.
-fn save(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
+fn save(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
     d.saved_at = std.sys.Clock.now()
     let spaces: Vec<str> = []
     for w in d.spaces { spaces.push(space_json(d, w)) }
     let panes: Vec<str> = []
-    for p in d.panes { if p.ws != 0 { panes.push(pane_json(d, p)) } }
+    for p in d.panes {
+        if p.ws == 0 { continue }
+        let line: str = pane_json(d, p)
+        let resume: str = if p.agent is .Some(a) && agent_json(p) != "null" { resume_line(a, false) } else { "" }
+        panes.push("${line[0..line.len() - 1]},\"resume\":${std.json.encode(resume)}}")
+    }
     let all: str = "{\"seq\":${d.seq},\"workspaces\":[${std.text.join(spaces, ",")}],\"panes\":[${std.text.join(panes, ",")}]}"
     if all != d.saved && write_private("${d.state}/layout.json", all) { d.saved = all }
     if !d.logged && write_private("${d.state}/server.log", d.log) { d.logged = true }
@@ -45,6 +50,7 @@ fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host 
     let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
     let next: u64 = num(v, "seq") ?? 0
     let alive: Vec<u64> = []
+    let resumes: bool = if read_config() is .Some(c) && c.get_view("restore_agent_sessions") is .Some(b) { b.as_bool() ?? true } else { true }
     if v.get_view("panes") is .Some(ps) {
         for i in 0..ps.len() {
             let .Some(p) = ps.at_view(i) else { break }
@@ -59,6 +65,7 @@ fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host 
             let old: str = std.sys.Fs.read_text("${d.state}/pane-$id") catch { _ => "" }
             let at: u64 = d.panes.len() - 1
             d.panes[at].term.feed_str(old)
+            if resumes { d.panes[at].first_line = text(p, "resume") }
             d.panes[at].term.feed_str("\x1b[?1049l\x1b[!p\x1b[0m\r\n")
             d.panes[at].term.replies.clear()
             d.panes[at].term.events.clear()

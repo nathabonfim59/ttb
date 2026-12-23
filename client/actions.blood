@@ -14,6 +14,10 @@ const ACTIONS: str = """
 NewTab|New Tab|Tabs & Panes|ctrl-shift-t
 ClosePane|Close Pane|Tabs & Panes|ctrl-shift-w
 CloseTab|Close Tab|Tabs & Panes|
+ReopenClosedTab|Reopen Closed Tab|Tabs & Panes|alt-shift-t
+CloseOtherTabs|Close Other Tabs|Tabs & Panes|
+CloseTabsToTheRight|Close Tabs Below|Tabs & Panes|
+CopyWorkingDirectory|Copy Working Directory|Tabs & Panes|
 RenameTab|Rename Tab…|Tabs & Panes|
 NextTab|Next Tab|Tabs & Panes|ctrl-pagedown
 PrevTab|Previous Tab|Tabs & Panes|ctrl-pageup
@@ -38,6 +42,7 @@ SwapPanePrev|Swap Pane Previous|Tabs & Panes|
 NewWorkspace|New Workspace…|Workspaces|ctrl-shift-n
 SwitchWorkspace|Switch Workspace…|Workspaces|ctrl-shift-o
 RenameWorkspace|Rename Workspace…|Workspaces|
+DeleteWorkspace|Delete Workspace…|Workspaces|
 SearchEverywhere|Search Everywhere|View|ctrl-shift-p
 ToggleTabSidebar|Toggle Left Sidebar|View|ctrl-shift-b
 ChangeTheme|Change Theme…|View|
@@ -73,6 +78,10 @@ ScrollPageDown|Scroll Page Down|Terminal|shift-pagedown
 NextAttention|Go to Next Agent Needing Attention|Agents|ctrl-shift-u
 SendSelection|Send Selection to Agent|Agents|
 SendDiff|Send Git Diff for Review|Agents|
+ForkAgentSession|Fork Agent Session|Agents|
+CopyAgentSessionId|Copy Session ID|Agents|
+OpenSettings|Settings…|Application|ctrl-,
+ShowShortcuts|Keyboard Shortcuts…|Application|
 Leave|Close Window (shells keep running)|Application|ctrl-shift-q
 """
 
@@ -182,6 +191,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
     if name.starts_with("Scm") && u.scm(mut l, name, arg)? { return true }
     let q: str = std.json.encode(arg)
     let active: u64 = u.active
+    if arg == "" && (name == "ClosePane" || name.starts_with("CloseT") || name == "CloseOtherTabs" || name == "DeleteWorkspace") { if u.asks_first(mut l, name)? { return true } }
     if name.starts_with("ActivateTab") {
         let n: u64 = std.num.parse_u64(name[11..name.len()]) catch { _ => 1 }
         let ids: Vec<u64> = u.tab_ids()
@@ -190,7 +200,13 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
     }
     match name {
         "Leave" => return false,
-        "NewTab" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active}")? },
+        "NewTab" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"next\":${u.conf.tab_after}}")? },
+        "ReopenClosedTab" => { let _ = l.call("tab.reopen", "{\"ws\":\"${u.ws}\"}")? },
+        "OpenSettings" => u.settings_page(""),
+        "ShowShortcuts" => u.shortcuts_page(),
+        "Setting" => u.change_setting(arg),
+        "Shortcut" => u.change_shortcut(arg),
+        "KeepOpen" => {},
         "LaunchAgent" => {
             let line: str = ttb59.server.text(u.conf.launch, arg)
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"type\":${std.json.encode(if line == "" { arg.clone() } else { line })}}")?
@@ -216,6 +232,30 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             }
             for w in words { argv.push(w.clone()) }
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
+        },
+        "CloseOtherTabs" | "CloseTabsToTheRight" => {
+            let past: bool = false
+            for id in u.tab_ids() {
+                if id == u.current() { past = true } else if past || name == "CloseOtherTabs" { let _ = l.call("tab.close", "{\"tab\":$id}")? }
+            }
+        },
+        "DeleteWorkspace" => {
+            let gone: str = u.ws.clone()
+            let r: std.json.Value = l.call("ws.list", "{}")?
+            if r.get_view("workspaces") is .Some(ws) { for i in 0..ws.len() { if ws.at_view(i) is .Some(w) && u.ws == gone {
+                let id: str = "${ttb59.server.num(w, "id") ?? 0}"
+                if id != gone { u.move_to(mut l, id)? }
+            } } }
+            let _ = l.call("ws.close", "{\"ws\":\"$gone\"}")?
+        },
+        "CopyWorkingDirectory" => for x in u.side { if x.tab == u.current() { u.to_copy = x.cwd.clone() } },
+        "ForkAgentSession" | "CopyAgentSessionId" => {
+            let r: std.json.Value = l.call("agent.line", "{\"pane\":$active}")?
+            let id: str = ttb59.server.text(r, "session")
+            let line: str = ttb59.server.text(r, "fork")
+            if id == "" { u.note = "no agent here has said which session it is (see `ttb59 hooks install`)" } else if name == "CopyAgentSessionId" { u.to_copy = id } else if line == "" { u.note = "this agent can't fork a session" } else {
+                let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"next\":true,\"type\":${std.json.encode(line)}}")?
+            }
         },
         "ClosePane" => { let _ = l.call("pane.close", "{\"pane\":$active}")? },
         "CloseTab" => { let _ = l.call("tab.close", "{\"tab\":${u.current()}}")? },
@@ -390,4 +430,32 @@ fn Ui.to_agent(mut u: Ui, mut l: Link, diff: bool) needs { ttb59.sys.Sys, std.sy
     }
     let full: str = if diff { "Review this diff:\n\n$text" } else { "$text\n" }
     u.paste(mut l, full)?
+}
+
+/// Asks before closing something that still runs; false when it can go ahead.
+fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.conf.confirm == "never" { return false }
+    let tabs: Vec<u64> = u.tab_ids()
+    let here: u64 = 0
+    for i in 0..tabs.len() { if tabs[i] == u.current() { here = i } }
+    let busy: u64 = 0
+    let r: std.json.Value = l.call("pane.list", "{}")?
+    if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() {
+        let .Some(x) = xs.at_view(i) else { break }
+        let id: u64 = ttb59.server.num(x, "pane") ?? 0
+        let tab: u64 = ttb59.server.num(x, "tab") ?? 0
+        let goes: bool = match name {
+            "ClosePane" => id == u.active,
+            "CloseTab" => tab == u.current(),
+            "CloseOtherTabs" => tabs.contains(tab) && tab != u.current(),
+            "CloseTabsToTheRight" => tabs.slice(here + 1, tabs.len()).contains(tab),
+            _ => "${ttb59.server.num(x, "workspace") ?? 0}" == u.ws,
+        }
+        if goes && !ttb59.server.flag(l.call("pane.state", "{\"pane\":$id}")?, "free") { busy += 1 }
+    } }
+    if busy == 0 && u.conf.confirm != "always" && name != "DeleteWorkspace" { return false }
+    let title: str = if busy == 0 { "Close it?" } else if busy == 1 { "Something is still running there" } else { "$busy programs are still running there" }
+    u.finder = Finder { open: true, mode: "pick", title, all: [Hit { label: "Close anyway", act: name.clone(), arg: "yes" }, Hit { label: "Keep it open", act: "KeepOpen" }] }
+    u.finder.filter()
+    true
 }

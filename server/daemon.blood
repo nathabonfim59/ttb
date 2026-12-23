@@ -43,7 +43,15 @@ struct Conn {
     events: bool = false
 }
 
+/// A closed tab: its layout, and the folder of each pane.
+struct Closed {
+    ws: u64
+    tab: Tab
+    dirs: Vec<(u64, str)>
+}
+
 pub struct Daemon {
+    closed: Vec<Closed> = []
     listener: i32
     path: str
     conns: Vec<Conn> = []
@@ -190,7 +198,10 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys } {
                 d.panes[i].prompt_front = d.panes[i].pty.foreground()
                 type_first(mut d.panes[i])
             },
-            .CommandStart => d.panes[i].at_prompt = .Some(false),
+            .CommandStart => {
+                d.panes[i].at_prompt = .Some(false)
+                broadcast(mut d, "{\"event\":\"command_start\",\"pane\":$id}")
+            },
             .CommandEnd(code) => {
                 d.panes[i].last_exit = code
                 broadcast(mut d, "{\"event\":\"command_end\",\"pane\":$id,\"exit\":${code ?? 0}}")
@@ -326,7 +337,9 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let cmd: Vec<str> = if argv.is_empty() { hooked(std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh", near, mut env) } else { argv.clone() }
     let size: ttb59.sys.WinSize = ttb59.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16() }
     let pty: ttb59.sys.Pty = ttb59.sys.open_pty(cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
-    d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term: ttb59.vt.Term.new(rows, cols), argv: cmd, cwd: dir, input: std.bytes.Bytes.new() })
+    let term: ttb59.vt.Term = ttb59.vt.Term.new(rows, cols)
+    if read_config() is .Some(c) && num(c, "scrollback_limit") is .Some(n) { term.max_history = std.num.clamp(n, 100, 100000) }
+    d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new() })
     id
 }
 
@@ -335,6 +348,24 @@ fn add_tab(mut d: Daemon, space: u64, pane: u64) -> u64 {
     d.spaces[space].tabs.push(Tab { id: d.seq, root: Node.Leaf(pane), active: pane })
     d.spaces[space].active = d.seq
     d.seq
+}
+
+/// Moves the tab that was just added next to `after`.
+fn beside(mut w: Workspace, after: u64) {
+    let last: Tab = w.tabs.pop() catch { _ => return }
+    let at: u64 = w.tabs.len()
+    for i in 0..w.tabs.len() { if w.tabs[i].id == after { at = i + 1 } }
+    let _ = try w.tabs.insert(at, last)
+}
+
+/// Remembers a tab, so it can be opened again.
+fn remember(mut d: Daemon, ws: u64, t: Tab) {
+    let ids: Vec<u64> = []
+    t.root.panes(mut ids)
+    let dirs: Vec<(u64, str)> = []
+    for p in d.panes { if ids.contains(p.id) { dirs.push((p.id, p.cwd.clone())) } }
+    d.closed.push(Closed { ws, tab: t.clone(), dirs })
+    if d.closed.len() > 20 { let _ = try d.closed.remove(0) }
 }
 
 fn size_of(v: std.json.Value) -> (u64, u64) {
@@ -484,9 +515,34 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let pane: u64 = open_pane(mut d, id, texts(v, "argv"), cwd, rows, cols)?
             let last: u64 = d.panes.len() - 1
             d.panes[last].first_line = text(v, "type")
+            let was: u64 = d.spaces[s].active
             let tab: u64 = add_tab(mut d, s, pane)
+            if flag(v, "next") { beside(mut d.spaces[s], was) }
             broadcast(mut d, "{\"event\":\"layout\"}")
             "{\"tab\":$tab,\"pane\":$pane}"
+        },
+        "tab.reopen" => {
+            let s: u64 = find_space(d, text(v, "ws"))?
+            let id: u64 = d.spaces[s].id
+            let at: Option<u64> = .None
+            for i in 0..d.closed.len() { if d.closed[i].ws == id { at = .Some(i) } }
+            let .Some(i) = at else { fail Fail { msg: "no tab was closed here" } }
+            let c: Closed = d.closed.remove(i) catch { _ => fail Fail { msg: "no tab was closed here" } }
+            let root: Node = c.tab.root.clone()
+            let first: u64 = 0
+            for x in c.dirs {
+                let cwd: str = if std.sys.Fs.exists(x.1) ?? false { x.1.clone() } else { "" }
+                let pane: u64 = open_pane(mut d, id, [], cwd, 24, 80)?
+                // Fresh numbers are higher than any old one, so none is replaced twice.
+                root = swapped(root, x.0, pane)
+                if first == 0 { first = pane }
+            }
+            let tab: u64 = add_tab(mut d, s, first)
+            let last: u64 = d.spaces[s].tabs.len() - 1
+            d.spaces[s].tabs[last].root = root
+            d.spaces[s].tabs[last].name = c.tab.name.clone()
+            broadcast(mut d, "{\"event\":\"layout\"}")
+            "{\"tab\":$tab,\"pane\":$first}"
         },
         "tab.select" | "tab.rename" | "tab.close" => {
             let tab: u64 = num(v, "tab") ?? 0
@@ -500,6 +556,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                 if method == "tab.close" { d.spaces[i].tabs[j].root.panes(mut closing) }
             } }
             if !found { fail Fail { msg: "no tab @$tab" } }
+            if method == "tab.close" {
+                let old: Vec<(u64, Tab)> = []
+                for w in d.spaces { for t in w.tabs { if t.id == tab { old.push((w.id, t.clone())) } } }
+                for o in old { remember(mut d, o.0, o.1) }
+            }
             for p in d.panes { if closing.contains(p.id) { hang_up(p) } }
             broadcast(mut d, "{\"event\":\"layout\"}")
             "true"
@@ -595,6 +656,10 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         },
         "pane.close" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            // The last pane of a tab takes the tab along.
+            let old: Vec<(u64, Tab)> = []
+            for w in d.spaces { for t in w.tabs { if t.root is .Leaf(p) && p == d.panes[at].id { old.push((w.id, t.clone())) } } }
+            for o in old { remember(mut d, o.0, o.1) }
             hang_up(d.panes[at])
             "{\"closed\":[${d.panes[at].id}]}"
         },
@@ -629,12 +694,27 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                 .Some(s) => {
                     let same: bool = if d.panes[at].agent is .Some(a) { a.status == s } else { false }
                     let since: u64 = if d.panes[at].agent is .Some(a) && same { a.since } else { std.sys.Clock.now() }
-                    d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), session: text(v, "session"), since })
+                    let argv: Vec<str> = if d.panes[at].agent is .Some(a) && a.session == text(v, "session") { a.argv.clone() } else { [] }
+                    if argv.is_empty() {
+                        let all: Vec<Proc> = processes()
+                        let order: Vec<(u64, u64)> = []
+                        tree(all, d.panes[at].pty.pid, 0, mut order)
+                        for (i, _) in order { if argv.is_empty() {
+                            let words: Vec<str> = command_line(all[i].pid)
+                            if agent_in(words) == name { argv = words }
+                        } }
+                    }
+                    d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), session: text(v, "session"), since, argv })
                     if !same { broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[at].id},\"agent\":${std.json.encode(name)},\"status\":\"${s.name()}\",\"message\":${std.json.encode(text(v, "message"))}}") }
                 },
                 .None => d.panes[at].agent = .None,
             }
             "true"
+        },
+        "agent.line" => {
+            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            let there: bool = agent_json(d.panes[at]) != "null"
+            if d.panes[at].agent is .Some(a) && there { "{\"session\":${std.json.encode(a.session)},\"resume\":${std.json.encode(resume_line(a, false))},\"fork\":${std.json.encode(resume_line(a, true))}}" } else { "{\"session\":\"\",\"resume\":\"\",\"fork\":\"\"}" }
         },
         "agent.list" => {
             let all: Vec<str> = []
@@ -682,7 +762,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             d.conns[conn].pane = pane
             "{\"pane\":$pane}"
         },
-        "file.list" | "file.read" | "file.write" | "exec" => files(method, v)?,
+        "file.list" | "file.stat" | "file.read" | "file.write" | "exec" => files(method, v)?,
         "pane.watch" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             d.conns[conn].pane = d.panes[at].id

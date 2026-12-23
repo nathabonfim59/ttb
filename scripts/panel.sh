@@ -36,4 +36,9 @@ key 'zero'; key --key C-s; check "the editor saves" "$(head -1 a.txt)" zeroone
 key --key escape; pre f; key 'deep' --enter; check "finds in files" "$(screen)" "sub/b.txt"
 key --key escape; key --key C-r; check "ctrl-r shows the history" "$(screen)" "needle-two"
 key 'ndl' --enter; check "and runs a command from it" "$(inner capture %$(inner pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2))" "needle-two"
+pre s; key 'copy on'; key --key enter; check "a setting is a switch" "$(cat "$dir/conf/config.json")" '"copy_on_select": true'
+check "and shows as on" "$(screen)" "on"
+key --key escape; pre c; key 'cd sub' --enter; key 'sleep 30' --enter; pre x; check "closing asks when something runs" "$(screen)" "still running"
+key --key enter; sleep 0.3; check "and closes when told" "$(inner pane ls --json | grep -o '"pane":' | grep -c .)" 1
+pre T; check "a closed tab comes back in its folder" "$(inner pane ls --json)" "$dir/repo/sub"
 exit $bad

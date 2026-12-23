@@ -17,11 +17,49 @@ pub const RGB: u32 = 0x0200_0000
 /// One column. `width` is 2 on a wide character, 0 on the column it covers.
 @derive(Copy, Eq)
 pub struct Cell {
+    /// The character, and above its 21 bits which accent sits on it.
     pub ch: u32 = 32
     pub fg: u32 = 0
     pub bg: u32 = 0
     pub attr: u16 = 0
     pub width: u8 = 1
+    /// Which of the terminal's `links` it belongs to, 0 for none.
+    pub link: u16 = 0
+}
+
+/// The last column of a row whose next character was too wide for it.
+fn Cell.filler(c: Cell) -> bool { c.ch == 0 && c.width == 1 }
+
+pub fn Cell.base(c: Cell) -> u32 { c.ch & 0x1fffff }
+
+/// The accent on the character, 0 for none.
+pub fn Cell.mark(c: Cell) -> u32 {
+    let n: u32 = c.ch >> 21
+    if n == 0 { return 0 }
+    for m in MARKS {
+        let size: u32 = m.1 - m.0 + 1
+        if n <= size { return m.0 + n - 1 }
+        n -= size
+    }
+    0
+}
+
+/// The blocks of characters that join the one before them.
+const MARKS: [(u32, u32); 24] = [
+    (0x300, 0x36f), (0x483, 0x489), (0x591, 0x5bd), (0x5c1, 0x5c2), (0x610, 0x61a), (0x64b, 0x65f), (0x6d6, 0x6dc), (0x6df, 0x6e4),
+    (0x93a, 0x93a), (0x93c, 0x93c), (0x941, 0x948), (0x94d, 0x94d), (0xe31, 0xe31), (0xe34, 0xe3a), (0xe47, 0xe4e), (0x1ab0, 0x1ace),
+    (0x1dc0, 0x1dff), (0x20d0, 0x20f0), (0x302a, 0x302d), (0x3099, 0x309a), (0xfe00, 0xfe0f), (0xfe20, 0xfe2f), (0x670, 0x670), (0x5bf, 0x5bf),
+]
+
+/// Counted from 1 through all the blocks; 0 for any other character.
+fn mark_code(c: u32) -> u32 {
+    if c < 0x300 { return 0 }
+    let before: u32 = 0
+    for m in MARKS {
+        if c >= m.0 && c <= m.1 { return before + c - m.0 + 1 }
+        before += m.1 - m.0 + 1
+    }
+    0
 }
 
 pub struct Row {
@@ -54,6 +92,8 @@ pub struct Modes {
     /// 0, or the DEC mode that asked for the mouse: 9, 1000, 1002 or 1003.
     pub mouse: u32 = 0
     pub mouse_sgr: bool = false
+    /// The cursor asked for: 0 none, 1 and 2 a block, 3 and 4 a line under, 5 and 6 a bar.
+    pub shape: u8 = 0
 }
 
 pub fn blank_row(cols: u64, pen: Cell) -> Row {
@@ -78,9 +118,14 @@ pub fn Row.text(r: Row) -> str {
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     for i in 0..end {
         let c: Cell = r.cells[i]
-        if c.width != 0 { push_utf8(mut out, c.ch) }
+        if c.width != 0 && !c.filler() { push_cell(mut out, c) }
     }
     std.text.from_utf8_lossy(out.view_of())
+}
+
+fn push_cell(mut b: std.bytes.Bytes, c: Cell) {
+    push_utf8(mut b, c.base())
+    if c.mark() != 0 { push_utf8(mut b, c.mark()) }
 }
 
 pub fn push_utf8(mut b: std.bytes.Bytes, c: u32) {
@@ -104,6 +149,7 @@ pub fn push_utf8(mut b: std.bytes.Bytes, c: u32) {
 /// How many columns a character takes: 0 for combining marks, 2 for East Asian wide and emoji.
 pub fn char_width(c: u32) -> u8 {
     if c < 0x300 { return 1 }
+    if mark_code(c) != 0 || (c >= 0x200b && c <= 0x200f) || (c >= 0x2060 && c <= 0x2064) { return 0 }
     if c <= 0x36f || c == 0x200b || c == 0x200c || c == 0x200d || c == 0xfeff { return 0 }
     if (c >= 0x1ab0 && c <= 0x1aff) || (c >= 0x1dc0 && c <= 0x1dff) || (c >= 0x20d0 && c <= 0x20ff) { return 0 }
     if (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xfe20 && c <= 0xfe2f) || (c >= 0xe0100 && c <= 0xe01ef) { return 0 }

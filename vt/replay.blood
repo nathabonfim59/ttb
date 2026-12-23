@@ -30,20 +30,29 @@ fn plain_blank(c: Cell) -> bool {
 }
 
 /// A row with its colors. Plain blanks at the end are left out.
-pub fn Row.ansi(r: Row) -> str {
+pub fn Row.ansi(r: Row) -> str { r.linked([]) }
+
+/// The same with the links the cells point to.
+fn Row.linked(r: Row, links: Vec<str>) -> str {
     let end: u64 = r.cells.len()
     if !r.wrapped { while end > 0 && plain_blank(r.cells[end - 1]) { end -= 1 } }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let pen: Cell = Cell {}
+    let link: u64 = 0
     for i in 0..end {
         let c: Cell = r.cells[i]
-        if c.width == 0 { continue }
+        if c.width == 0 || (c.filler() && i + 1 == r.cells.len()) { continue }
         if !same_look(c, pen) {
             out.push_str(c.sgr())
             pen = c
         }
-        push_utf8(mut out, c.ch)
+        if c.link.to_u64() != link && !links.is_empty() {
+            link = c.link.to_u64()
+            out.push_str("\x1b]8;;${if link > 0 && link <= links.len() { links[link - 1].clone() } else { "" }}\x1b\\")
+        }
+        push_cell(mut out, c)
     }
+    if link != 0 { out.push_str("\x1b]8;;\x1b\\") }
     let default: Cell = Cell {}
     if !same_look(pen, default) { out.push_str("\x1b[0m") }
     std.text.from_utf8_lossy(out.view_of())
@@ -58,13 +67,13 @@ pub fn Term.replay_last(t: Term, rows: u64) -> str {
     let main: view Vec<Row> = if t.modes.alternate { t.other } else { t.grid }
     for i in (t.history.len() - std.num.min(rows, t.history.len()))..t.history.len() {
         let r: view Row = t.history[i]
-        s.push(r.ansi())
+        s.push(r.linked(t.links))
         if !r.wrapped { s.push("\r\n") }
     }
-    rows_ansi(main, mut s)
+    rows_ansi(main, t.links, mut s)
     if t.modes.alternate {
         s.push("\x1b[?1049h\x1b[H")
-        rows_ansi(t.grid, mut s)
+        rows_ansi(t.grid, t.links, mut s)
     }
     if t.top != 0 || t.bottom != t.rows - 1 { s.push("\x1b[${t.top + 1};${t.bottom + 1}r") }
     s.push("\x1b[${t.cur.row + 1};${t.cur.col + 1}H")
@@ -76,13 +85,14 @@ pub fn Term.replay_last(t: Term, rows: u64) -> str {
     if t.modes.focus { s.push("\x1b[?1004h") }
     if t.modes.mouse != 0 { s.push("\x1b[?${t.modes.mouse}h") }
     if t.modes.mouse_sgr { s.push("\x1b[?1006h") }
+    if t.modes.shape != 0 { s.push("\x1b[${t.modes.shape} q") }
     if t.title != "" { s.push("\x1b]2;${t.title}\x07") }
     s
 }
 
-fn rows_ansi(rows: Vec<Row>, mut s: str) {
+fn rows_ansi(rows: Vec<Row>, links: Vec<str>, mut s: str) {
     for i in 0..rows.len() {
-        s.push(rows[i].ansi())
+        s.push(rows[i].linked(links))
         if i + 1 < rows.len() && !rows[i].wrapped { s.push("\r\n") }
     }
 }

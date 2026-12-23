@@ -29,6 +29,57 @@ pub struct Agent {
     pub message: str = ""
     pub session: str = ""
     pub since: u64
+    /// How it was started.
+    pub argv: Vec<str> = []
+}
+
+/// The flags of a command line that are safe to give again: not a prompt, nor an earlier session.
+pub fn kept_flags(argv: Vec<str>) -> str {
+    let out: str = ""
+    let i: u64 = 1
+    while i < argv.len() {
+        let a: str = argv[i].clone()
+        i += 1
+        if !a.starts_with("-") || a == "--" { if a == "--" { break } else { continue } }
+        if a == "-r" || a == "-c" || a == "-p" || a == "--print" || a.starts_with("--resume") || a.starts_with("--continue") || a.starts_with("--session") || a.starts_with("--fork") || a.starts_with("--prompt") { continue }
+        out.push(" ${quoted(a)}")
+        // These are known to take a value in the next word.
+        let valued: Vec<str> = ["--model", "-m", "--permission-mode", "--settings", "--add-dir", "--mcp-config", "--profile", "--sandbox", "-s", "--ask-for-approval", "-a", "--approval-mode", "--effort", "--agent"]
+        if valued.contains(a) && i < argv.len() {
+            out.push(" ${quoted(argv[i])}")
+            i += 1
+        }
+    }
+    out
+}
+
+fn quoted(s: str) -> str {
+    for b in std.bytes.of_str(s) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_' || b == '=' || b == '/' || b == '.' || b == ',' || b == ':') { return "'${s.replace("'", "'\\''")}'" } }
+    s.clone()
+}
+
+/// The command that goes on with an agent's session, or with a copy of it; "" when it has none.
+pub fn resume_line(a: Agent, fork: bool) -> str {
+    if a.session == "" || a.session.starts_with("-") { return "" }
+    // It is typed into a shell, so only what ids are made of.
+    for b in std.bytes.of_str(a.session) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_') { return "" } }
+    let id: str = a.session.clone()
+    let flags: str = kept_flags(a.argv)
+    if fork {
+        return match a.name {
+            "claude" | "grok" => "${a.name}$flags --resume $id --fork-session",
+            "codex" => "codex$flags fork $id",
+            "opencode" => "opencode$flags --session $id --fork",
+            _ => "",
+        }
+    }
+    match a.name {
+        "claude" | "grok" | "gemini" | "qwen" | "copilot" => "${a.name}$flags --resume $id",
+        "cursor" => "cursor-agent$flags --resume $id",
+        "codex" => "codex$flags resume $id",
+        "opencode" => "opencode$flags --session $id",
+        _ => "",
+    }
 }
 
 /// The agent a program name belongs to, or "".

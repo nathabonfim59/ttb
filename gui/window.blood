@@ -27,6 +27,7 @@ struct Window {
     asked_h: i32 = 0
     ready: bool = false
     resized: bool = true
+    focused: bool = true
     open: bool = true
     typed: str = ""
     cursor_keys: bool = false
@@ -120,7 +121,11 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
             w.outputs.insert(m.obj, m.i32())
             w.resized = true
         }
-    } else if m.obj == w.keyboard { w.key(mut m, now) } else if m.obj == w.pointer { w.pointed(mut m) }
+    } else if m.obj == w.keyboard {
+        // 1 is enter, 2 is leave.
+        if m.op == 1 || m.op == 2 { w.focused = m.op == 1 }
+        w.key(mut m, now)
+    } else if m.obj == w.pointer { w.pointed(mut m) }
 }
 
 fn Window.point(mut w: Window, has: bool) {
@@ -182,7 +187,7 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
                 let now: u64 = std.sys.Clock.now()
                 let again: bool = clicks.1 == row && clicks.2 == col && now - clicks.0 < 400000000
                 clicks = (now, row, col, if again { clicks.3 % 3 + 1 } else { 1 })
-                u.press(mut l, b, row, col, clicks.3, w.keys.shifted())?
+                if b != 0 || !w.keys.controlled() || !u.conf.link_url || !u.follow(mut l, row, col)? { u.press(mut l, b, row, col, clicks.3, w.keys.shifted())? }
             },
             .Move => u.drag(mut l, row, col)?,
             .Release => {
@@ -207,7 +212,7 @@ fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, na
         "CopyText" => w.clip.offer_text(mut w.conn, u.selected(), w.serial),
         "PasteText" => {
             let text: str = w.clip.read(mut w.conn)?
-            if text != "" { if u.finder.open || u.find.open { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str(text.replace("\n", " ")))? } else { u.paste(mut l, text)? } }
+            if text != "" { if u.finder.open || u.find.open { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str(text.replace("\n", " ")))? } else if u.doc.open { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str("\x1b[200~$text\x1b[201~"))? } else { u.paste(mut l, text)? } }
         },
         "FontSizeUp" | "FontSizeDown" | "FontSizeReset" => {
             u.conf.font_size = if name == "FontSizeReset" { 15.0 } else { std.f64.clamp(u.conf.font_size + (if name == "FontSizeUp" { 1.0 } else { -1.0 }), 4.0, 256.0) }
@@ -325,10 +330,25 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
     let p: Picture = picture(1, 1, u.theme.back)
     let painted: str = u.theme.id.clone()
     let scale: u64 = 1
+    let seen: u64 = 0
+    let family: str = conf.font_family.clone()
+    let shape_was: str = ""
     let shown: Vec<ttb59.vt.Row> = []
     let cursor_was: Option<(u64, u64)> = .None
     let clicks: (u64, u64, u64, u32) = (0, 0, 0, 0)
     while w.open {
+        if u.conf_seen != seen {
+            seen = u.conf_seen
+            if u.conf.font_family != family {
+                family = u.conf.font_family.clone()
+                let again: Vec<Font> = load(family)
+                if !again.is_empty() { f = face(move again, u.conf.font_size) }
+            }
+            u.prefixed = u.conf.preset == "tmux"
+            w.bound = ttb59.client.bindings(u.conf.keys)
+            shown.clear()
+            w.resized = true
+        }
         if u.theme.id != painted {
             painted = u.theme.id.clone()
             shown.clear()
@@ -351,6 +371,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         let relayout: bool = false
         for v in std.mem.replace(mut l.events, []) { if ttb59.client.on_event(mut u, v) { relayout = true } }
         if relayout && !ttb59.client.refresh(mut u, mut l)? { break }
+        u.focused = w.focused
         u.tick(mut l)?
         // A compositor that has not given buffers back is not showing us; wait for it.
         if w.buffers.len() < 3 {
@@ -360,9 +381,9 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
             for r in 0..rows.len() {
                 let here: Option<u64> = if cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
                 let was: Option<u64> = if cursor_was is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
-                if r < shown.len() && here == was && shown[r].cells == rows[r].cells { continue }
+                if r < shown.len() && here == was && (here.is_none() || shape_was == u.cursor_shape()) && shown[r].cells == rows[r].cells { continue }
                 let y: u64 = PAD + r * f.cell_h
-                p.row(mut f, rows[r], PAD, y, here, u.theme)
+                p.row(mut f, rows[r], PAD, y, here, u.cursor_shape(), u.theme)
                 from = std.num.min(from, y)
                 to = std.num.min(y + f.cell_h, p.h)
             }
@@ -371,6 +392,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
             }
             shown = rows
             cursor_was = cursor
+            shape_was = u.cursor_shape()
         }
         w.conn.flush()?
         let fds: Vec<ttb59.sys.PollFd> = [
@@ -394,6 +416,8 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         let stay: bool = true
         for name in std.mem.replace(mut w.todo, []) { if stay { stay = w.do(mut u, mut l, name)? } }
         if !stay { break }
+        if u.to_copy != "" { w.clip.offer_text(mut w.conn, std.mem.replace(mut u.to_copy, ""), w.serial) }
+        for n in std.mem.replace(mut u.notices, []) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
         if w.typed != "" {
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
             if !ttb59.client.on_keys(mut u, mut l, bytes)? { break }

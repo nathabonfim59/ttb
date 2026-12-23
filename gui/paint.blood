@@ -102,27 +102,34 @@ fn step_of(n: u32) -> u32 { if n == 0 { 0 } else { 55 + n * 40 } }
 fn halfway(a: u32, b: u32) -> u32 { ((a >> 1) & 0x7f7f7f) + ((b >> 1) & 0x7f7f7f) }
 
 /// Draws one row of cells at pixel row `y`; `cursor` is the column it stands on.
-pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb59.vt.Row, x0: u64, y: u64, cursor: Option<u64>, t: ttb59.client.Theme) {
+pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb59.vt.Row, x0: u64, y: u64, cursor: Option<u64>, shape: str, t: ttb59.client.Theme) {
+    let block: Option<u64> = if shape == "block" { cursor } else { .None }
     for i in 0..r.cells.len() {
         let c: ttb59.vt.Cell = r.cells[i]
         if c.width == 0 { continue }
-        let (_, back) = look(t, c, cursor == Option.Some(i))
+        let (_, back) = look(t, c, block == Option.Some(i))
         p.fill(x0 + i * f.cell_w, y, f.cell_w * c.width.to_u64(), f.cell_h, back)
     }
     // Glyphs come after every background, because some reach into the next cell.
     for i in 0..r.cells.len() {
         let c: ttb59.vt.Cell = r.cells[i]
         if c.width == 0 { continue }
-        let (front, _) = look(t, c, cursor == Option.Some(i))
+        let (front, _) = look(t, c, block == Option.Some(i))
         let x: u64 = x0 + i * f.cell_w
         let line: u64 = std.num.max(f.cell_h / 16, 1)
         if c.attr & ttb59.vt.UNDERLINE != 0 { p.fill(x, y + f.base + line, f.cell_w * c.width.to_u64(), line, front) }
         if c.attr & ttb59.vt.STRIKE != 0 { p.fill(x, y + f.base * 2 / 3, f.cell_w * c.width.to_u64(), line, front) }
-        if c.ch <= 32 || c.attr & ttb59.vt.HIDDEN != 0 { continue }
-        f.prepare(c.ch)
-        if f.drawn.get_view(c.ch) is .Some(g) {
+        if cursor == Option.Some(i) && shape == "bar" { p.fill(x, y, line * 2, f.cell_h, t.cursor) }
+        if cursor == Option.Some(i) && shape == "underline" { p.fill(x, y + f.cell_h - line * 2, f.cell_w * c.width.to_u64(), line * 2, t.cursor) }
+        if c.base() <= 32 || c.attr & ttb59.vt.HIDDEN != 0 { continue }
+        // The accent is drawn over its letter.
+        for part in [c.base(), c.mark()] {
+        if part == 0 || (part >= 0xfe00 && part <= 0xfe0f) { continue }
+        f.prepare(part)
+        if f.drawn.get_view(part) is .Some(g) {
             p.glyph(g, x.to_i64(), (y + f.base).to_i64(), front)
             if c.attr & ttb59.vt.BOLD != 0 { p.glyph(g, x.to_i64() + 1, (y + f.base).to_i64(), front) }
+        }
         }
     }
 }

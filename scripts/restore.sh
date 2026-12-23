@@ -13,11 +13,17 @@ r wait $p --until free --timeout 5; r send $p "cd $dir/work && echo before-the-c
 check "bash reports its folder" "$(r pane ls)" "$dir/work"
 r send $p 'sleep 0.6; (exit 3)' --enter; r wait $p --until free --timeout 5
 check "a command sent and waited for has ended" "$(r pane state $p --json)" '"last_exit":3'
+# A stand-in agent: the program a session id belongs to.
+mkdir "$dir/bin"; printf '#!/bin/bash\necho "agent $*"; exec -a claude sleep 30\n' > "$dir/bin/claude"; chmod +x "$dir/bin/claude"
+a=$(r split $p --h); r send $a "export PATH=$dir/bin:\$PATH; claude --model x" --enter; sleep 0.5
+echo '{"hook_event_name":"UserPromptSubmit","session_id":"abc-9"}' | TTB59_PANE=${a#%} "$t" hook claude
+export PATH="$dir/bin:$PATH"
 q=$(r split $p --v); before=$(r ls --json)
 sleep 6; own=$(r status --json | grep -o '"pid":[0-9]*' | cut -d: -f2); [ -n "$own" ] && kill -9 "$own"; sleep 0.5
 after=$(r ls --json)
 check "the layout comes back" "$after" "$before"
 check "with what was on screen" "$(r capture $p)" before-the-crash
+check "an agent goes on with its session" "$(r capture $a)" "claude --resume abc-9"
 check "in the same folder" "$(r send $p 'echo now-in-$PWD' --enter; sleep 0.5; r capture $p)" "now-in-$dir/work"
 check "files are private" "$(stat -c %a "$dir/state/layout.json" "$dir/state" | tr '\n' ' ')" "600 700"
 exit $bad

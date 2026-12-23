@@ -46,6 +46,16 @@ struct Ui {
     note: str = ""
     /// Whether Ctrl-B starts a command.
     prefixed: bool = true
+    /// Goes up when `config.json` was read again.
+    conf_seen: u64 = 0
+    /// For whoever holds the clipboard.
+    to_copy: str = ""
+    /// Someone is looking.
+    focused: bool = true
+    /// To be told outside the window.
+    notices: Vec<str> = []
+    /// Panes whose command started, and when.
+    began: Map<u64, u64> = Map.new()
 }
 
 /// A client of the workspace the daemon described in `space`.
@@ -77,9 +87,9 @@ fn write_tty(s: str) needs { ttb59.sys.Sys } {
 /// Shows workspace `ws` until the user leaves or its last shell ends.
 pub fn attach(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } fails { Fail } {
     let .Some(old) = ttb59.sys.raw_mode(0) else { fail Fail { msg: "attach needs a terminal" } }
-    write_tty("\x1b[?1049h\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[2J")
+    write_tty("\x1b[?1049h\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[2J")
     let why: Fail = try { session(mut l, ws)?; Fail { msg: "" } } catch { Fail { msg, code } => Fail { msg, code } }
-    write_tty("\x1b[0m\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?25h\x1b[?1049l")
+    write_tty("\x1b[0 q\x1b[0m\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?25h\x1b[?1049l")
     ttb59.sys.restore(0, old)
     if why.msg != "" { fail why }
 }
@@ -114,13 +124,18 @@ fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
             let at: u64 = 0
             let raw: [u8] = got.view_of()
             while at < raw.len() {
-                if mouse_event(raw, mut at) is .Some(e) { u.mouse(mut l, e, mut clicks)? } else {
+                if mouse_event(raw, mut at) is .Some(e) { u.mouse(mut l, e, mut clicks)? } else if ttb59.server.starts(raw[at..raw.len()], "\x1b[I") || ttb59.server.starts(raw[at..raw.len()], "\x1b[O") {
+                    u.focused = raw[at + 2] == 'I'
+                    at += 3
+                } else {
                     typed.push_byte(raw[at])
                     at += 1
                 }
             }
             if !typed.is_empty() && !on_keys(mut u, mut l, typed.view_of())? { return }
         }
+        if u.to_copy != "" { write_tty("\x1b]52;c;${std.enc.base64_str(std.bytes.of_str(std.mem.replace(mut u.to_copy, "")), .Standard)}\x07") }
+        for n in std.mem.replace(mut u.notices, []) { write_tty("\x1b]777;notify;ttb59;$n\x07") }
         while l.next(0)? is .Some(v) { l.events.push(v) }
     }
 }
@@ -175,7 +190,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
 }
 
 /// Takes one event in; true when the layout has to be read again.
-fn on_event(mut u: Ui, v: std.json.Value) -> bool {
+fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
     let kind: str = ttb59.server.text(v, "event")
     if kind == "output" {
         let id: u64 = ttb59.server.num(v, "pane") ?? 0
@@ -192,9 +207,40 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool {
             w.term.events.clear()
         }
     }
+    u.notice(kind, v)
     if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" { u.side_stale = true }
     if kind == "detached" { u.gone = true }
     kind == "layout" || kind == "detached"
+}
+
+/// Keeps what is worth telling: an agent that waits or is done, a long command that ended, or
+/// what a program asked to be told.
+fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
+    let pane: u64 = ttb59.server.num(v, "pane") ?? 0
+    if kind == "command_start" { u.began.insert(pane, std.sys.Clock.now()) }
+    let took: u64 = 0
+    if kind == "command_end" { if u.began.remove(pane) is .Some(t) { took = (std.sys.Clock.now() - t) / (1000 * MS) } }
+    if u.conf.notify == "never" || (u.conf.notify == "unfocused" && u.focused) { return }
+    let who: str = ttb59.server.text(v, "agent")
+    let status: str = ttb59.server.text(v, "status")
+    let s: str = if kind == "agent" && status == "waiting" { "$who needs you: ${ttb59.server.text(v, "message")}" } else if kind == "agent" && status == "done" { "$who is done" } else if kind == "command_end" && took >= u.conf.notify_after { "a command ended after ${took}s${if (ttb59.server.num(v, "exit") ?? 0) == 0 { "" } else { ", with an error" }}" } else if kind == "notify" { ttb59.server.text(v, "text") } else { "" }
+    // Control characters would end the sequence that carries it.
+    let clean: str = ""
+    for c in s.chars() { if c >= 32 && c != 127 { clean.push(std.text.from_scalar(c)) } }
+    if clean != "" { u.notices.push(clean) }
+}
+
+/// "block", "bar" or "underline": what the program asked for, or the setting.
+pub fn Ui.cursor_shape(u: Ui) -> str {
+    if !u.finder.open && !u.doc.open && !u.panel.focus {
+        for v in u.views { if v.id == u.active { match v.term.modes.shape {
+            1 | 2 => return "block",
+            3 | 4 => return "underline",
+            5 | 6 => return "bar",
+            _ => {},
+        } } }
+    }
+    u.conf.cursor.clone()
 }
 
 fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
@@ -298,6 +344,8 @@ fn prefixed_action(b: [u8], mut i: u64) -> str {
         ']' => "ScrollPageDown",
         ':' | ' ' => "SearchEverywhere",
         'a' => "NextAttention",
+        's' => "OpenSettings",
+        'T' => "ReopenClosedTab",
         _ => "",
     }
 }
@@ -361,7 +409,8 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
 /// Draws the rows that differ from what the terminal already shows.
 fn draw(mut u: Ui) needs { ttb59.sys.Sys } {
     let (rows, at) = compose(mut u)
-    let cursor: str = if at is .Some(p) { "\x1b[${p.0 + 1};${p.1 + 1}H\x1b[?25h" } else { "\x1b[?25l" }
+    let shape: str = match u.cursor_shape() { "bar" => "6", "underline" => "4", _ => "2" }
+    let cursor: str = if at is .Some(p) { "\x1b[${p.0 + 1};${p.1 + 1}H\x1b[$shape q\x1b[?25h" } else { "\x1b[?25l" }
     let out: str = "\x1b[?2026h\x1b[?25l"
     if u.stale || u.shown.len() != u.rows {
         u.shown.clear()

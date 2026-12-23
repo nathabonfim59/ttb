@@ -1,0 +1,131 @@
+/// The settings and keyboard shortcuts, as lists to pick from; what they change is `config.json`.
+namespace ttb59.client
+
+/// key | label | kind | default | choices
+const SETTINGS: str = """
+theme_preset|Theme|theme|dark|
+font_family|Font|text||
+font_size|Font size|number|15|
+cursor_style|Cursor|choice|block|block,bar,underline
+dim_inactive_panes|Dim inactive panes|switch|false|
+sidebar_collapsed|Hide the sidebar|switch|false|
+sidebar_columns|Sidebar width in columns|number|26|
+new_tab_position|New tab position|choice|after-current|after-current,end
+confirm_close|Ask before closing|choice|when-busy|never,when-busy,always
+copy_on_select|Copy on select|switch|false|
+mouse_scroll_multiplier|Scroll speed|number|1|
+history_search|History search on Ctrl-R|switch|true|
+link_url|Ctrl-click opens links|switch|true|
+scrollback_limit|Lines of scrollback, for new panes|number|10000|
+notify_on_command_finish|Notify when a command or agent finishes|choice|unfocused|never,unfocused,always
+notify_threshold_secs|Shortest command worth a notice, in seconds|number|10|
+restore_agent_sessions|Resume agents after a restart|switch|true|
+keybinding_preset|Keys|choice|default|default,tmux
+"""
+
+fn json_of(s: str) -> std.json.Value { std.json.Value.parse(std.json.encode(s)) ?? .Null }
+
+fn shown_value(v: std.json.Value, key: str, or: str) -> str {
+    let .Some(x) = v.get_view(key) else { return or.clone() }
+    if x.as_str() is .Some(s) { s } else { x.encode() }
+}
+
+fn Ui.settings_page(mut u: Ui, at: str) needs { std.sys.Host } {
+    let .Some(now) = read_config() else {
+        u.note = "${config_dir()}/config.json isn't valid JSON"
+        return
+    }
+    let all: Vec<Hit> = []
+    for l in SETTINGS.trim().lines() {
+        let f: Vec<str> = l.split("|")
+        let v: str = shown_value(now, f[0], f[3])
+        all.push(Hit { label: f[1].clone(), detail: if f[2] == "switch" { if v == "true" { "on" } else { "off" } } else if v == "" { "automatic" } else { v }, act: "Setting", arg: f[0].clone() })
+    }
+    all.push(Hit { label: "Keyboard shortcuts…", act: "ShowShortcuts" })
+    u.finder = Finder { open: true, mode: "pick", title: "Settings", all }
+    u.finder.filter()
+    for i in 0..u.finder.hits.len() { if u.finder.hits[i].arg == at { u.finder.at = i } }
+}
+
+/// Enter on a setting turns a switch, takes the next choice, or asks. `arg` is the key, or what was
+/// typed and the key.
+fn Ui.change_setting(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let given: Vec<str> = arg.split("\t")
+    let key: str = given[given.len() - 1].clone()
+    let .Some(now) = read_config() else { return }
+    for l in SETTINGS.trim().lines() {
+        let f: Vec<str> = l.split("|")
+        if f[0] != key { continue }
+        let v: str = shown_value(now, key, f[3])
+        let next: std.json.Value = .Null
+        match f[2] {
+            "theme" => {
+                u.pick_theme()
+                return
+            },
+            "switch" => next = std.json.Value.parse(if v == "true" { "false" } else { "true" }) ?? .Null,
+            "choice" => {
+                let c: Vec<str> = f[4].split(",")
+                let i: u64 = 0
+                for k in 0..c.len() { if c[k] == v { i = k + 1 } }
+                next = json_of(c[i % c.len()])
+            },
+            _ => {
+                if given.len() < 2 {
+                    u.ask("${f[1]} (now ${if v == "" { "automatic" } else { v }})", "Setting")
+                    u.finder.extra = "\t$key"
+                    return
+                }
+                if f[2] == "number" {
+                    let n: f64 = std.num.parse_f64(given[0]) catch { _ => {
+                        u.note = "${given[0]} is not a number"
+                        return
+                    } }
+                    next = std.json.Value.from_f64(n)
+                } else { next = json_of(given[0]) }
+            },
+        }
+        if !save_setting(key, next) { u.note = "couldn't write ${config_dir()}/config.json" }
+        u.reload()
+        u.settings_page(key)
+        return
+    }
+}
+
+/// Takes `config.json` in again.
+fn Ui.reload(mut u: Ui) needs { std.sys.Host } {
+    u.conf = load_settings()
+    u.theme = theme_named(u.conf.theme)
+    u.conf_seen += 1
+}
+
+fn Ui.shortcuts_page(mut u: Ui) {
+    let all: Vec<Hit> = []
+    let now: Map<str, str> = bindings(u.conf.keys)
+    for a in actions() {
+        let keys: Vec<str> = []
+        for k in now.keys_view() { if (now.lookup(k) ?? "") == a.name { keys.push(k.clone()) } }
+        all.push(Hit { label: a.label.clone(), detail: std.text.join(keys, "  "), act: "Shortcut", arg: a.name.clone() })
+    }
+    u.finder = Finder { open: true, mode: "pick", title: "Keyboard Shortcuts (in the window)", all }
+    u.finder.filter()
+}
+
+fn Ui.change_shortcut(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let given: Vec<str> = arg.split("\t")
+    if given.len() < 2 {
+        u.ask("New keys, like ctrl-shift-y, or none", "Shortcut")
+        u.finder.extra = "\t$arg"
+        return
+    }
+    let c: str = chord(given[0])
+    let off: bool = given[0] == "none"
+    if c == "" || (!off && !c.contains("-") && !c.starts_with("f")) {
+        u.note = "${given[0]} is not a key like ctrl-shift-y"
+        return
+    }
+    let list: str = if off { "[]" } else { "[${std.json.encode(c)}]" }
+    if !save_setting("keybindings", with_key(u.conf.keys, given[1], std.json.Value.parse(list) ?? .Null)) { u.note = "couldn't write ${config_dir()}/config.json" }
+    u.reload()
+    u.shortcuts_page()
+}

@@ -40,6 +40,8 @@ pub struct Term {
     /// Answers to queries, to be written to the program.
     pub replies: std.bytes.Bytes
     pub events: Vec<Event>
+    /// What the `link` of a cell means, counted from 1.
+    pub links: Vec<str> = []
     state: State = .Ground
     params: Vec<u32>
     /// Whether a parameter followed a colon.
@@ -205,7 +207,14 @@ fn line_feed(mut t: Term) {
 fn put(mut t: Term, raw: u32) {
     let c: u32 = if t.cur.graphics { line_drawing(raw) } else { raw }
     let w: u8 = char_width(c)
-    if w == 0 { return }
+    if w == 0 {
+        // An accent joins the character before it; one that has an accent keeps it.
+        let col: u64 = if t.cur.pending { t.cur.col } else { t.cur.col.saturating_sub(1) }
+        if col > 0 && t.grid[t.cur.row].cells[col].width == 0 { col -= 1 }
+        let c0: Cell = t.grid[t.cur.row].cells[col]
+        if (t.cur.pending || t.cur.col > 0) && c0.ch != 0 && c0.mark() == 0 { t.grid[t.cur.row].cells[col].ch = c0.ch | (mark_code(c) << 21) }
+        return
+    }
     if t.cur.pending && t.modes.autowrap {
         t.grid[t.cur.row].wrapped = true
         t.cur.col = 0
@@ -214,6 +223,8 @@ fn put(mut t: Term, raw: u32) {
     let wide: u64 = w.to_u64()
     if t.cur.col + wide > t.cols {
         if t.modes.autowrap {
+            let blank: Cell = Cell {}
+            if t.grid[t.cur.row].cells[t.cur.col] == blank { t.grid[t.cur.row].cells[t.cur.col] = Cell { ch: 0 } }
             t.grid[t.cur.row].wrapped = true
             t.cur.col = 0
             line_feed(mut t)
@@ -392,6 +403,7 @@ fn csi(mut t: Term, b: u8) {
         if b == 'q' { t.replies.push_str("\x1bP>|ttb59\x1b\\") }
         return
     }
+    if t.private == 0 && t.middle == ' ' && b == 'q' { t.modes.shape = std.num.min(arg(t, 0, 0), 6).to_u8() }
     if t.private != 0 || (t.middle != 0 && t.middle != '!') { return }
     let n: u64 = arg(t, 0, 1)
     match b {
@@ -597,14 +609,14 @@ fn lines_at_cursor(mut t: Term, n: u64, insert: bool) {
 
 fn sgr(mut t: Term) {
     if t.params.is_empty() {
-        t.cur.pen = Cell {}
+        t.cur.pen = Cell { link: t.cur.pen.link }
         return
     }
     let i: u64 = 0
     while i < t.params.len() {
         let p: u32 = t.params[i]
         match p {
-            0 => t.cur.pen = Cell {},
+            0 => t.cur.pen = Cell { link: t.cur.pen.link },
             1 => t.cur.pen.attr |= BOLD,
             2 => t.cur.pen.attr |= DIM,
             3 => t.cur.pen.attr |= ITALIC,
@@ -680,6 +692,17 @@ fn osc_done(mut t: Term) {
                 t.events.push(.Cwd(dir))
             }
         },
+        "8" => {
+            let from: u64 = rest.find(";") catch { NotFound { .. } => return }
+            let to: str = rest[from + 1..rest.len()].clone()
+            t.cur.pen.link = 0
+            if to == "" { return }
+            for i in 0..t.links.len() { if t.links[i] == to { t.cur.pen.link = (i + 1).to_u16() } }
+            if t.cur.pen.link == 0 && t.links.len() < 4000 {
+                t.links.push(to)
+                t.cur.pen.link = t.links.len().to_u16()
+            }
+        },
         "9" => if !rest.starts_with("4;") { t.events.push(.Notify(rest)) },
         "52" => {
             let from: u64 = rest.find(";") catch { NotFound { .. } => return }
@@ -724,39 +747,4 @@ pub fn file_url_path(url: str) -> str {
 
 fn hex_digit(b: u8) -> u8 {
     if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { 16 }
-}
-
-/// Changes the size. Long lines are cut or padded, and the cursor's row stays on screen.
-pub fn Term.resize(mut t: Term, rows: u64, cols: u64) {
-    let r: u64 = std.num.max(rows, 1)
-    let c: u64 = std.num.max(cols, 2)
-    if r == t.rows && c == t.cols { return }
-    let push: bool = !t.modes.alternate
-    while t.grid.len() > r {
-        if t.cur.row + 1 < t.grid.len() { let _ = try t.grid.pop() } else {
-            let row: Row = t.grid.remove(0) catch { NotFound { .. } => break }
-            if push { t.history.push(move row) }
-            t.cur.row = t.cur.row.saturating_sub(1)
-        }
-    }
-    fit(mut t.grid, r, c)
-    t.other.truncate(r)
-    fit(mut t.other, r, c)
-    t.rows = r
-    t.cols = c
-    t.top = 0
-    t.bottom = r - 1
-    t.tabs = tab_stops(c)
-    t.cur.row = std.num.min(t.cur.row, r - 1)
-    t.cur.col = std.num.min(t.cur.col, c - 1)
-    t.cur.pending = false
-}
-
-fn fit(mut rows: Vec<Row>, r: u64, c: u64) {
-    for row in mut rows {
-        row.cells.truncate(c)
-        while row.cells.len() < c { row.cells.push(Cell {}) }
-        if row.cells[c - 1].width == 2 { row.cells[c - 1] = Cell {} }
-    }
-    while rows.len() < r { rows.push(blank_row(c, Cell {})) }
 }

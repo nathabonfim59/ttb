@@ -1,0 +1,96 @@
+/// Lays the text out again when the width changes, so long lines wrap where the new edge is.
+namespace ttb59.vt
+
+fn blank_line(r: Row) -> bool {
+    for c in r.cells { if !plain_blank(c) { return false } }
+    true
+}
+
+/// Changes the size. The first row on screen stays first unless what is below it no longer fits.
+pub fn Term.resize(mut t: Term, rows: u64, cols: u64) {
+    let r: u64 = std.num.max(rows, 1)
+    let c: u64 = std.num.max(cols, 2)
+    if r == t.rows && c == t.cols { return }
+    let alternate: bool = t.modes.alternate
+    let at: Cursor = if alternate { t.main_saved } else { t.cur }
+    let old: Vec<Row> = std.mem.replace(mut t.history, [])
+    let first: u64 = old.len()
+    for x in (if alternate { t.other } else { t.grid }) { old.push(x.clone()) }
+    let here: u64 = std.num.min(first + at.row, old.len() - 1)
+    while old.len() > here + 1 && blank_line(old[old.len() - 1]) { let _ = try old.pop() }
+
+    let out: Vec<Row> = []
+    let line: Vec<Cell> = []
+    let top_in: Option<u64> = .None
+    let cur_in: Option<u64> = .None
+    let top: u64 = 0
+    let row: u64 = 0
+    for i in 0..old.len() {
+        if i == first { top_in = .Some(line.len()) }
+        if i == here { cur_in = .Some(line.len() + at.col + (if at.pending { 1 } else { 0 })) }
+        let goes_on: bool = old[i].wrapped && i + 1 < old.len()
+        let end: u64 = old[i].cells.len()
+        if goes_on {
+            if end > 0 && old[i].cells[end - 1].filler() { end -= 1 }
+        } else { while end > 0 && plain_blank(old[i].cells[end - 1]) { end -= 1 } }
+        for k in 0..end { line.push(old[i].cells[k]) }
+        if goes_on { continue }
+        if cur_in is .Some(x) { while line.len() < x { line.push(Cell {}) } }
+        let k: u64 = 0
+        loop {
+            let to: u64 = std.num.min(k + c, line.len())
+            if to < line.len() && line[to].width == 0 { to -= 1 }
+            let last: bool = to >= line.len()
+            if top_in is .Some(x) && x >= k && (x < to || last) {
+                top = out.len()
+                top_in = .None
+            }
+            if cur_in is .Some(x) && x >= k && (x < to || last) {
+                row = out.len()
+                at.col = std.num.min(x - k, c - 1)
+                at.pending = x - k >= c
+                cur_in = .None
+            }
+            let cells: Vec<Cell> = line.slice(k, to)
+            while cells.len() < c { cells.push(if last { Cell {} } else { Cell { ch: 0 } }) }
+            out.push(Row { cells, wrapped: !last })
+            k = to
+            if last { break }
+        }
+        line.clear()
+    }
+    if out.len() > top + r { top = out.len() - r }
+    if row < top { top = row }
+    at.row = row - top
+    let grid: Vec<Row> = out.slice(top, std.num.min(top + r, out.len()))
+    while grid.len() < r { grid.push(blank_row(c, Cell {})) }
+    if top > t.max_history { t.history = out.slice(top - t.max_history, top) } else { t.history = out.slice(0, top) }
+    if alternate {
+        t.main_saved = at
+        t.other = grid
+        // The program in front draws itself again.
+        t.grid.truncate(r)
+        fit(mut t.grid, r, c)
+        t.cur.row = std.num.min(t.cur.row, r - 1)
+        t.cur.col = std.num.min(t.cur.col, c - 1)
+        t.cur.pending = false
+    } else {
+        t.cur = at
+        t.grid = grid
+        t.other = blank_rows(r, c)
+    }
+    t.rows = r
+    t.cols = c
+    t.top = 0
+    t.bottom = r - 1
+    t.tabs = tab_stops(c)
+}
+
+fn fit(mut rows: Vec<Row>, r: u64, c: u64) {
+    for row in mut rows {
+        row.cells.truncate(c)
+        while row.cells.len() < c { row.cells.push(Cell {}) }
+        if row.cells[c - 1].width == 2 { row.cells[c - 1] = Cell {} }
+    }
+    while rows.len() < r { rows.push(blank_row(c, Cell {})) }
+}
