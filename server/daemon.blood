@@ -24,6 +24,7 @@ struct Pane {
     last_exit: Option<i64> = .None
     /// Printed something since its screen was last written to disk.
     dirty: bool = true
+    agent: Option<Agent> = .None
 }
 
 struct Conn {
@@ -325,6 +326,20 @@ fn pane_json(d: Daemon, p: Pane) -> str {
     "{\"pane\":${p.id},\"workspace\":${p.ws},\"orphan\":${!held},\"title\":${std.json.encode(title)},\"cwd\":${std.json.encode(p.cwd)},\"pid\":${p.pty.pid},\"rows\":${p.term.rows},\"cols\":${p.term.cols},\"live\":${!p.ended}}"
 }
 
+/// What runs in the pane as an agent: what it reported, or at least that it is there.
+fn agent_json(p: Pane) -> str needs { ttb59.sys.PtySys, std.sys.Host } {
+    let front: i32 = p.pty.foreground()
+    let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_in(command_line(front)) }
+    if p.agent is .Some(a) {
+        // Back at the shell, whatever the agent said last is over.
+        if front != p.pty.pid || !p.at_prompt.is_some() {
+            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${a.status.name()}\",\"message\":${std.json.encode(a.message)},\"session_id\":${std.json.encode(a.session)},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)}}"
+        }
+    }
+    if running == "" { return "null" }
+    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"session_id\":\"\",\"for_secs\":0}"
+}
+
 fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     match method {
         "status" => "{\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"socket\":${std.json.encode(d.path)}}",
@@ -451,11 +466,44 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let out: str = if flag(v, "replay") { t.replay() } else if flag(v, "scrollback") { t.all_text() } else { t.screen_text() }
             "{\"pane\":${d.panes[at].id},\"text\":${std.json.encode(out)}}"
         },
+        "agent.report" => {
+            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            let name: str = text(v, "agent")
+            let status: Option<Status> = status_named(text(v, "status"))
+            match status {
+                .Some(s) => {
+                    let same: bool = if d.panes[at].agent is .Some(a) { a.status == s } else { false }
+                    let since: u64 = if d.panes[at].agent is .Some(a) && same { a.since } else { std.sys.Clock.now() }
+                    d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), session: text(v, "session"), since })
+                    if !same { broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[at].id},\"agent\":${std.json.encode(name)},\"status\":\"${s.name()}\",\"message\":${std.json.encode(text(v, "message"))}}") }
+                },
+                .None => d.panes[at].agent = .None,
+            }
+            "true"
+        },
+        "agent.list" => {
+            let all: Vec<str> = []
+            for p in d.panes {
+                let a: str = agent_json(p)
+                if a != "null" { all.push(a) }
+            }
+            "{\"agents\":[${std.text.join(all, ",")}]}"
+        },
+        "pane.procs" => {
+            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            let front: i32 = d.panes[at].pty.foreground()
+            let all: Vec<Proc> = processes()
+            let order: Vec<(u64, u64)> = []
+            tree(all, d.panes[at].pty.pid, 0, mut order)
+            let out: Vec<str> = []
+            for (i, depth) in order { out.push("{\"pid\":${all[i].pid},\"name\":${std.json.encode(all[i].name)},\"depth\":$depth,\"foreground\":${all[i].pid == front}}") }
+            "{\"procs\":[${std.text.join(out, ",")}]}"
+        },
         "pane.state" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let front: i32 = d.panes[at].pty.foreground()
             let free: bool = d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid)
-            "{\"free\":$free,\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }}}"
+            "{\"free\":$free,\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at])}}"
         },
         // One command on its own terminal, its output streamed to whoever asked.
         "run" => {

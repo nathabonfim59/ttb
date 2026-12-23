@@ -1,0 +1,109 @@
+/// Coding agents: which one a pane is running, and what it last said about itself.
+namespace ttb59.server
+
+@derive(Copy, Eq)
+pub enum Status { Idle, Working, Waiting, Done }
+
+pub fn Status.name(s: Status) -> str {
+    match s {
+        .Idle => "idle",
+        .Working => "working",
+        .Waiting => "waiting",
+        .Done => "done",
+    }
+}
+
+pub fn status_named(s: str) -> Option<Status> {
+    match s {
+        "idle" => .Some(.Idle),
+        "working" => .Some(.Working),
+        "waiting" => .Some(.Waiting),
+        "done" => .Some(.Done),
+        _ => .None,
+    }
+}
+
+pub struct Agent {
+    pub name: str
+    pub status: Status
+    pub message: str = ""
+    pub session: str = ""
+    pub since: u64
+}
+
+/// The agent a program name belongs to, or "".
+pub fn agent_named(program: str) -> str {
+    match program {
+        "claude" | "codex" | "gemini" | "opencode" | "goose" | "aider" | "amp" | "crush" | "droid" | "qwen" | "grok" | "kimi" | "auggie" | "hermes" | "vibe" | "pi" | "jcode" => program.clone(),
+        "copilot" => "copilot",
+        "cursor-agent" => "cursor",
+        "agy" => "antigravity",
+        _ => "",
+    }
+}
+
+fn leaf(path: str) -> str {
+    let at: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { at = i + 1 } }
+    path[at..path.len()].clone()
+}
+
+/// The agent a command line runs, also through an interpreter: `node /usr/bin/codex`.
+pub fn agent_in(argv: Vec<str>) -> str {
+    if argv.is_empty() { return "" }
+    let first: str = leaf(argv[0])
+    let direct: str = agent_named(first)
+    if direct != "" { return direct }
+    let runs: bool = first == "node" || first == "bun" || first == "deno" || first.starts_with("python")
+    if !runs { return "" }
+    for i in 1..argv.len() {
+        if argv[i].starts_with("-") { continue }
+        let name: str = leaf(argv[i])
+        for end in [".js", ".mjs", ".py"] { if name.ends_with(end) { name = name[0..name.len() - end.len()].clone() } }
+        return agent_named(name)
+    }
+    ""
+}
+
+/// A process's command line, empty when it is gone.
+pub fn command_line(pid: i32) -> Vec<str> needs { std.sys.Fs } {
+    let raw: Vec<u8> = std.sys.Fs.read("/proc/$pid/cmdline") catch { std.sys.IoError { .. } => return [] }
+    let out: Vec<str> = std.text.from_utf8_lossy(raw).split("\0")
+    out.retain { s => s != "" }
+    out
+}
+
+pub struct Proc {
+    pub pid: i32
+    pub parent: i32
+    pub name: str
+}
+
+/// Every process of the machine, from `/proc`.
+pub fn processes() -> Vec<Proc> needs { std.sys.Fs } {
+    let out: Vec<Proc> = []
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc") catch { std.sys.IoError { .. } => return out }
+    for e in all {
+        let pid: i64 = std.num.parse_i64(e.name) catch { _ => continue }
+        let stat: str = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => continue }
+        // The name is in parentheses and may hold any character, a parenthesis too.
+        let open: u64 = stat.find("(") catch { _ => continue }
+        let close: u64 = 0
+        for i in 0..stat.len() { if stat.byte(i) == ')' { close = i } }
+        if close <= open { continue }
+        let rest: Vec<str> = stat[close + 1..stat.len()].trim().split(" ")
+        if rest.len() < 2 { continue }
+        let parent: i64 = std.num.parse_i64(rest[1]) catch { _ => continue }
+        out.push(Proc { pid: pid.to_i32(), parent: parent.to_i32(), name: stat[open + 1..close].clone() })
+    }
+    out
+}
+
+/// `root`'s tree in reading order, with depths.
+pub fn tree(all: Vec<Proc>, root: i32, depth: u64, mut out: Vec<(u64, u64)>) {
+    for i in 0..all.len() {
+        if all[i].pid == root { out.push((i, depth)) }
+    }
+    if depth > 64 { return }
+    for i in 0..all.len() { if all[i].parent == root { tree(all, all[i].pid, depth + 1, mut out) } }
+}

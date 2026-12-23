@@ -1,0 +1,76 @@
+/// Agents report their status by running `ttb59 hook AGENT` from their own hook settings.
+namespace ttb59.cli
+
+const MARK: str = "ttb59 hook claude"
+
+/// Claude Code's events, each with the status it means.
+fn claude_status(event: str) -> str {
+    match event {
+        "SessionStart" => "idle",
+        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => "working",
+        "Notification" => "waiting",
+        "Stop" => "done",
+        "SessionEnd" => "gone",
+        _ => "",
+    }
+}
+
+const CLAUDE_EVENTS: [str; 7] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "SessionEnd"]
+
+/// The report a hook's input stands for, as request parameters, or "" when there is nothing to say.
+pub fn report(agent: str, pane: u64, input: str) -> str {
+    let v: std.json.Value = std.json.Value.parse(input) catch { std.json.Bad { .. } => return "" }
+    let status: str = claude_status(ttb59.server.text(v, "hook_event_name"))
+    // An idle reminder after a finished turn is not a question.
+    if ttb59.server.text(v, "notification_type") == "idle_prompt" { return "" }
+    if status == "" { return "" }
+    "{\"pane\":$pane,\"agent\":${q(agent)},\"status\":\"$status\",\"message\":${q(ttb59.server.text(v, "message"))},\"session\":${q(ttb59.server.text(v, "session_id"))}}"
+}
+
+fn ours(entry: std.json.Value) -> bool { entry.encode().contains(MARK) }
+
+/// Claude Code's settings with our hooks added, or taken out. Everything else stays as it was.
+pub fn claude_settings(old: std.json.Value, add: bool) -> std.json.Value {
+    let hooks: std.json.ObjectBuilder = std.json.object()
+    let seen: Vec<str> = []
+    if old.get_view("hooks") is .Some(h) && h is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let name: str = keys.get(i).clone()
+            let kept: Vec<str> = []
+            let list: view std.json.Value = values.get(i)
+            for j in 0..list.len() { if list.at_view(j) is .Some(e) && !ours(e) { kept.push(e.encode()) } }
+            if add && claude_status(name) != "" { kept.push(claude_entry()) }
+            seen.push(name.clone())
+            if !kept.is_empty() { hooks.push(name, std.json.Value.parse("[${std.text.join(kept, ",")}]") ?? .Null) }
+        }
+    }
+    if add { for name in CLAUDE_EVENTS { if !seen.contains(name) { hooks.push(name, std.json.Value.parse("[${claude_entry()}]") ?? .Null) } } }
+    let out: std.json.ObjectBuilder = std.json.object()
+    let done: std.json.Value = std.json.ObjectBuilder.finish(move hooks)
+    let placed: bool = false
+    if old is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) == "hooks" {
+                placed = true
+                if done.len() > 0 { out.push("hooks", done.clone()) }
+            } else { out.push(keys.get(i), values.get(i).clone()) }
+        }
+    }
+    if !placed && done.len() > 0 { out.push("hooks", done) }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+fn claude_entry() -> str { "{\"hooks\":[{\"type\":\"command\",\"command\":\"$MARK\"}]}" }
+
+pub fn hooks(add: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let dir: str = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.claude"
+    let path: str = "$dir/settings.json"
+    let there: bool = std.sys.Fs.exists(path) ?? false
+    let raw: str = if there { std.sys.Fs.read_text(path) catch { _ => fail ttb59.client.Fail { msg: "can't read $path" } } } else { "{}" }
+    let old: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "$path is not valid JSON, so I left it alone" } }
+    if !old.is_object() { fail ttb59.client.Fail { msg: "$path is not a JSON object, so I left it alone" } }
+    let next: str = std.json.format_pretty(claude_settings(old, add).encode()) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "can't write the new settings" } }
+    if there && !ttb59.server.write_private("$path.before-ttb59", raw) { fail ttb59.client.Fail { msg: "can't save a copy of $path" } }
+    if !ttb59.server.write_private(path, "$next\n") { fail ttb59.client.Fail { msg: "can't write $path" } }
+    say("${if add { "added to" } else { "removed from" }} $path${if there { " (the old one is $path.before-ttb59)" } else { "" }}")
+}

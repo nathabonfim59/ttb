@@ -10,7 +10,10 @@ usage: ttb59 [--json] <command>
   split [%PANE] (--v|--h) [--ratio R]   split a pane: --v below, --h to the right
   send [%PANE] [TEXT] [--enter] [--key KEY]...
   capture [%PANE] [--scrollback] [--ansi] [--tail N]
-  wait [%PANE] [--until free|exit] [--timeout SECS]
+  wait [%PANE] [--until STATE,...] [--timeout SECS]   free, exit, idle, working, waiting, done
+  agents                                coding agents and what they are doing
+  hooks install | hooks remove          let Claude Code report its status
+  procs [%PANE]                         processes in a pane
   events                                print what happens, one JSON object per line
   ws rename WS NAME | ws rm WS
   tab new [WS] [--cwd DIR] | tab close @TAB | tab rename @TAB NAME
@@ -109,7 +112,17 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             return 0
         },
         "server" => return server(w, json)?,
-        "" | "attach" | "ls" | "new" | "run" | "split" | "send" | "capture" | "wait" | "events" | "ws" | "tab" | "pane" => {},
+        "hook" => {
+            // Runs inside the agent: it must never fail it or say anything.
+            hook(w.word(1)) catch { ttb59.client.Fail { .. } => {} }
+            return 0
+        },
+        "hooks" => {
+            if w.word(1) != "install" && w.word(1) != "remove" { fail usage("hooks takes install or remove") }
+            hooks(w.word(1) == "install")?
+            return 0
+        },
+        "" | "attach" | "ls" | "new" | "run" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" => {},
         _ => fail usage("unknown command $verb"),
     }
     let l: ttb59.client.Link = ttb59.client.open(verb == "new" || verb == "run" || verb == "ls" || verb == "" || verb == "attach")?
@@ -145,6 +158,23 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             say(if json { r.encode() } else { "%${ttb59.server.num(r, "pane") ?? 0}" })
         },
         "send" => send(mut l, w, json)?,
+        "agents" => {
+            let r: std.json.Value = l.call("agent.list", "{}")?
+            if json { say(r.encode()) } else {
+                say("PANE\tAGENT\tSTATUS\tFOR\tMESSAGE")
+                if r.get_view("agents") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) {
+                    say("%${ttb59.server.num(x, "pane") ?? 0}\t${ttb59.server.text(x, "agent")}\t${ttb59.server.text(x, "status")}\t${ttb59.server.num(x, "for_secs") ?? 0}s\t${ttb59.server.text(x, "message")}")
+                } } }
+            }
+        },
+        "procs" => {
+            let r: std.json.Value = l.call("pane.procs", "{\"pane\":${pane_of(w.word(1))?}}")?
+            if json { say(r.encode()) } else if r.get_view("procs") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) {
+                let pad: str = ""
+                for _ in 0..(ttb59.server.num(x, "depth") ?? 0) { pad.push("  ") }
+                say("${if ttb59.server.flag(x, "foreground") { "*" } else { " " }} $pad${ttb59.server.num(x, "pid") ?? 0} ${ttb59.server.text(x, "name")}")
+            } } }
+        },
         "capture" => {
             let pane: u64 = pane_of(w.word(1))?
             let r: std.json.Value = l.call("pane.capture", "{\"pane\":$pane,\"scrollback\":${w.has("--scrollback")},\"replay\":${w.has("--ansi")}}")?
@@ -275,10 +305,23 @@ fn run(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.S
     }
 }
 
+fn hook(agent: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let .Some(own) = std.sys.Env.var("TTB59_PANE") else { return }
+    let .Some(pane) = number(own) else { return }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 { if b.len() > 16777216 { return } }
+    let params: str = report(agent, pane, std.text.from_utf8_lossy(b.view_of()))
+    if params == "" { return }
+    let l: ttb59.client.Link = ttb59.client.open(false)?
+    let _ = l.call("agent.report", params)?
+    ttb59.sys.close(l.fd)
+}
+
 fn wait(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let pane: u64 = pane_of(w.word(1))?
     let until: str = if w.value("--until") == "" { "free" } else { w.value("--until") }
-    if until != "free" && until != "exit" { fail usage("--until takes free or exit") }
+    let states: Vec<str> = until.split(",")
+    for s in states { if s != "free" && s != "exit" && ttb59.server.status_named(s).is_none() { fail usage("$s is not a state to wait for") } }
     let limit: u64 = if w.value("--timeout") == "" { 0 } else {
         let .Some(n) = number(w.value("--timeout")) else { fail usage("--timeout needs seconds") }
         n
@@ -292,7 +335,12 @@ fn wait(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.
                 return 0
             }
         }
-        if until == "free" && ttb59.server.flag(r, "free") {
+        let now: str = if r.get_view("agent") is .Some(a) { ttb59.server.text(a, "status") } else { "" }
+        if now != "" && states.contains(now) {
+            if json { say("{\"pane\":$pane,\"status\":\"$now\",\"agent\":${if r.get_view("agent") is .Some(a) { a.encode() } else { "null" }}}") }
+            return 0
+        }
+        if states.contains("free") && ttb59.server.flag(r, "free") {
             if json { say("{\"pane\":$pane,\"status\":\"free\"}") }
             return 0
         }

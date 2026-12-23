@@ -30,6 +30,8 @@ ttb59 send %3 'make test' --enter
 ttb59 wait %3 --until free
 ttb59 capture %3 --tail 20
 ttb59 run -- make lint          # streams the output, exits with its code
+ttb59 hooks install             # let Claude Code report its status
+ttb59 agents
 ```
 
 `ttb59 help` lists the rest. Inside a pane, `$TTB59_PANE` and `$TTB59_WS` are the defaults.
@@ -44,6 +46,7 @@ ttb59 run -- make lint          # streams the output, exits with its code
 | Interactive client: tabs, splits, live redraw | Git panels, SSH and remote workspaces, settings and themes |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |
+| Agents: detection, live status, `wait --until done`, hooks for Claude Code | Hooks for the other agents |
 
 ## Credits
 

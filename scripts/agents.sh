@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Agent detection, status and hooks, with a stand-in agent. Usage: scripts/agents.sh bin/ttb59
+set -uo pipefail
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home" "$dir/bin"
+export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home" CLAUDE_CONFIG_DIR="$dir/claude"
+trap '"$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
+ln -s "$t" "$dir/bin/ttb59"
+cat > "$dir/bin/claude" <<A
+#!$(command -v python3)
+import subprocess, time
+def say(e, **k):
+    import json
+    subprocess.run(["$t", "hook", "claude"], input=json.dumps(dict(hook_event_name=e, session_id="s-1", **k)).encode())
+say("UserPromptSubmit"); time.sleep(1.5); say("Notification", message="may I"); time.sleep(1.5); say("Stop"); time.sleep(20)
+A
+chmod +x "$dir/bin/claude"
+bad=0
+check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
+r() { timeout 20 "$t" "$@" 2>&1; }
+r new "$dir/home" >/dev/null
+p=%$(r pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+r wait $p --timeout 5
+check "no agent in a plain shell" "$(r agents --json)" '"agents":[]'
+r send $p "$dir/bin/claude" --enter
+check "working" "$(r wait $p --until working --timeout 5 --json)" '"status":"working"'
+check "processes" "$(r procs $p)" "* "
+check "waiting, with its question" "$(r wait $p --until waiting,done --timeout 5 --json)" 'may I'
+check "done" "$(r wait $p --until done --timeout 5 --json)" '"session_id":"s-1"'
+r send $p --key C-c; r wait $p --timeout 5
+check "gone once it exits" "$(r agents --json)" '"agents":[]'
+mkdir -p "$dir/claude"; echo '{"model":"m"}' > "$dir/claude/settings.json"
+r hooks install >/dev/null; check "hooks install keeps settings" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m","hooks":{"SessionStart"'
+r hooks remove >/dev/null; check "hooks come out again" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m"}'
+exit $bad
