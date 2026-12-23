@@ -19,8 +19,8 @@ r send %$p 'sleep 1; echo finished' --enter; sleep 0.2
 r wait %$p --until free --timeout 10; check "wait for a command" "$(r capture %$p --tail 3)" finished
 r wait %$p --until free --timeout 1 >/dev/null; check "wait on a free pane" "$?" 0
 r send %$p 'sleep 30' --enter; sleep 0.3
-r wait %$p --timeout 1 >/dev/null; check "wait times out with 124" "$?" 124
-r send %$p --key C-c; r wait %$p --timeout 5; check "ctrl-c" "$?" 0
+r wait %$p --until free --timeout 1 >/dev/null; check "wait times out with 124" "$?" 124
+r send %$p --key C-c; r wait %$p --until free --timeout 5; check "ctrl-c" "$?" 0
 r pane close "$q"; sleep 0.8; check "closing a pane collapses the split" "$(r ls --json)" "\"root\":{\"Leaf\":{\"pane\":$p}}"
 r nonsense >/dev/null; check "usage errors exit 2" "$?" 2
 exit $bad

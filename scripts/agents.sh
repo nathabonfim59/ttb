@@ -19,14 +19,14 @@ check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: want
 r() { timeout 20 "$t" "$@" 2>&1; }
 r new "$dir/home" >/dev/null
 p=%$(r pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
-r wait $p --timeout 5
+r wait $p --until free --timeout 5
 check "no agent in a plain shell" "$(r agents --json)" '"agents":[]'
 r send $p "$dir/bin/claude" --enter
 check "working" "$(r wait $p --until working --timeout 5 --json)" '"status":"working"'
 check "processes" "$(r procs $p)" "* "
 check "waiting, with its question" "$(r wait $p --until waiting,done --timeout 5 --json)" 'may I'
 check "done" "$(r wait $p --until done --timeout 5 --json)" '"session_id":"s-1"'
-r send $p --key C-c; r wait $p --timeout 5
+r send $p --key C-c; r wait $p --until free --timeout 5
 check "gone once it exits" "$(r agents --json)" '"agents":[]'
 mkdir -p "$dir/claude"; echo '{"model":"m"}' > "$dir/claude/settings.json"
 r hooks install >/dev/null; check "hooks install keeps settings" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m","hooks":{"SessionStart"'

@@ -168,3 +168,44 @@ pub fn output(argv: Vec<str>) -> str needs { Sys, std.sys.Env } {
     }
     std.text.from_utf8_lossy(out.view_of())
 }
+
+pub struct Done {
+    /// 128 plus the signal when one ended it, 127 when it didn't start.
+    pub code: i32
+    pub out: str
+    pub err: str
+}
+
+/// Runs a helper to its end with `more` added to our environment. It is killed after `limit_ms`.
+pub fn finish(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64) -> Done needs { Sys, std.sys.Env, std.sys.Clock } {
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !more.any({ m => m.starts_with("$k=") }) { env.push("$k=$v") } }
+    for m in more { env.push(m.clone()) }
+    let c: Child = spawn(Spawn { argv: argv.clone(), env, cwd: cwd.clone() }) catch { e => return Done { code: 127, out: "", err: "${argv[0]}: ${e.text()}" } }
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let err: std.bytes.Bytes = std.bytes.Bytes.new()
+    let end: u64 = std.sys.Clock.now() + limit_ms * 1000000
+    let out_open: bool = true
+    let err_open: bool = true
+    while (out_open || err_open) && std.sys.Clock.now() < end {
+        let fds: Vec<PollFd> = []
+        if out_open { fds.push(PollFd { fd: c.stdout, events: POLLIN, revents: 0 }) }
+        if err_open { fds.push(PollFd { fd: c.stderr, events: POLLIN, revents: 0 }) }
+        let _ = wait(mut fds, 100)
+        if out_open && read_some(c.stdout, mut out, 65536) is .Closed { out_open = false }
+        if err_open && read_some(c.stderr, mut err, 65536) is .Closed { err_open = false }
+    }
+    let code: i32 = -1
+    while code < 0 {
+        match c.try_wait() {
+            .Code(n) => code = n,
+            .Signal(n) => code = 128 + n,
+            .Running => {
+                if std.sys.Clock.now() >= end { let _ = c.kill_group() }
+                pause(2)
+            },
+        }
+    }
+    c.close_pipes()
+    Done { code, out: std.text.from_utf8_lossy(out.view_of()), err: std.text.from_utf8_lossy(err.view_of()) }
+}

@@ -20,6 +20,6 @@ check "the panes share the width" "$(inner pane ls --json)" '"cols":40'
 outer send $p --key C-b; outer send $p c; sleep 1
 check "ctrl-b c opens a tab" "$(outer capture $p)" "[2]"
 outer send $p --key C-b; outer send $p d; sleep 0.8
-check "ctrl-b d leaves" "$(outer wait $p --timeout 3 --json)" free
+check "ctrl-b d leaves" "$(outer wait $p --until free --timeout 3 --json)" free
 check "and the shells stay" "$(inner server status)" "3 panes"
 exit $bad

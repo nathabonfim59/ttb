@@ -25,6 +25,8 @@ struct Pane {
     /// Printed something since its screen was last written to disk.
     dirty: bool = true
     agent: Option<Agent> = .None
+    /// What was in front of the terminal when a prompt was last announced.
+    prompt_front: i32 = 0
 }
 
 struct Conn {
@@ -51,6 +53,15 @@ pub struct Daemon {
     /// The layout as last written to disk.
     saved: str = ""
     saved_at: u64 = 0
+    log: str = ""
+    logged: bool = false
+}
+
+/// Adds a line to the log, which goes to disk with the next save.
+fn note(mut d: Daemon, what: str) needs { std.sys.Clock } {
+    d.log.push("${std.sys.Clock.wall().ns / 1000000000} $what\n")
+    if d.log.len() > 131072 { d.log = d.log[d.log.floor_char_boundary(d.log.len() - 65536)..d.log.len()].clone() }
+    d.logged = false
 }
 
 pub fn socket_path() -> str needs { ttb59.sys.Sys, std.sys.Host } {
@@ -84,6 +95,8 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
     let path: str = socket_path()
     let listener: i32 = listen(path)?
     let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now() }
+    d.log = std.sys.Fs.read_text("${d.state}/server.log") catch { _ => "" }
+    note(mut d, "started ${ttb59.VERSION} on ${d.path}")
     restore(mut d)
     while !d.stopping {
         let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: d.listener, events: ttb59.sys.POLLIN, revents: 0 }]
@@ -97,6 +110,7 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
         reap(mut d)
         if std.sys.Clock.now() - d.saved_at > SAVE_EVERY { save(mut d) }
     }
+    note(mut d, "stopped with ${d.panes.len()} panes")
     save(mut d)
     for p in d.panes { hang_up(p) }
     for c in mut d.conns {
@@ -121,7 +135,7 @@ fn accept_all(mut d: Daemon) needs { ttb59.sys.Sys } {
 
 fn broadcast(mut d: Daemon, text: str) { for c in mut d.conns { if c.events || c.ws != 0 { c.io.put(text) } } }
 
-fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys } {
+fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys } {
     for i in 0..d.panes.len() {
         if d.panes[i].ended { continue }
         let fd: i32 = d.panes[i].pty.fd
@@ -157,12 +171,15 @@ fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys } {
     }
 }
 
-fn shell_events(mut d: Daemon, i: u64) {
+fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys } {
     let events: Vec<ttb59.vt.Event> = std.mem.replace(mut d.panes[i].term.events, [])
     let id: u64 = d.panes[i].id
     for e in events {
         match e {
-            .PromptStart => d.panes[i].at_prompt = .Some(true),
+            .PromptStart => {
+                d.panes[i].at_prompt = .Some(true)
+                d.panes[i].prompt_front = d.panes[i].pty.foreground()
+            },
             .CommandStart => d.panes[i].at_prompt = .Some(false),
             .CommandEnd(code) => {
                 d.panes[i].last_exit = code
@@ -178,7 +195,7 @@ fn shell_events(mut d: Daemon, i: u64) {
 }
 
 /// Collects panes whose shell ended, and takes them out of their tabs.
-fn reap(mut d: Daemon) needs { ttb59.sys.Sys } {
+fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Clock } {
     let gone: Vec<u64> = []
     for p in mut d.panes {
         if !p.ended { continue }
@@ -194,6 +211,7 @@ fn reap(mut d: Daemon) needs { ttb59.sys.Sys } {
     for id in gone {
         let code: i32 = 0
         for p in d.panes { if p.id == id { code = p.exit ?? 1 } }
+        note(mut d, "pane %$id ended with $code")
         let line: str = "{\"event\":\"exit\",\"pane\":$id,\"code\":$code}"
         for c in mut d.conns { if c.pane == id && !c.events && c.ws == 0 { c.io.put(line) } }
         broadcast(mut d, line)
@@ -263,6 +281,8 @@ fn texts(v: std.json.Value, key: str) -> Vec<str> {
     out
 }
 
+fn text_starts(bytes: Vec<u8>, head: str) -> bool { bytes.len() >= head.len() && bytes.slice(0, head.len()) == std.bytes.of_str(head) }
+
 fn find_pane(d: Daemon, id: u64) -> u64 fails { Fail } {
     for i in 0..d.panes.len() { if d.panes[i].id == id { return i } }
     fail Fail { msg: "no pane %$id" }
@@ -315,15 +335,20 @@ fn space_json(d: Daemon, w: Workspace) -> str {
     "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"tabs\":[${std.text.join(tabs, ",")}]}"
 }
 
-fn pane_json(d: Daemon, p: Pane) -> str {
-    let held: bool = false
+/// The tab a pane is in, 0 for an orphan.
+fn tab_holding(d: Daemon, pane: u64) -> u64 {
     for w in d.spaces { for t in w.tabs {
         let ids: Vec<u64> = []
         t.root.panes(mut ids)
-        if ids.contains(p.id) { held = true }
+        if ids.contains(pane) { return t.id }
     } }
+    0
+}
+
+fn pane_json(d: Daemon, p: Pane) -> str {
+    let tab: u64 = tab_holding(d, p.id)
     let title: str = if p.term.title != "" { p.term.title.clone() } else { std.text.join(p.argv, " ") }
-    "{\"pane\":${p.id},\"workspace\":${p.ws},\"orphan\":${!held},\"title\":${std.json.encode(title)},\"cwd\":${std.json.encode(p.cwd)},\"pid\":${p.pty.pid},\"rows\":${p.term.rows},\"cols\":${p.term.cols},\"live\":${!p.ended}}"
+    "{\"pane\":${p.id},\"workspace\":${p.ws},\"tab\":$tab,\"orphan\":${tab == 0},\"title\":${std.json.encode(title)},\"cwd\":${std.json.encode(p.cwd)},\"pid\":${p.pty.pid},\"rows\":${p.term.rows},\"cols\":${p.term.cols},\"live\":${!p.ended}}"
 }
 
 /// What runs in the pane as an agent: what it reported, or at least that it is there.
@@ -340,9 +365,18 @@ fn agent_json(p: Pane) -> str needs { ttb59.sys.PtySys, std.sys.Host } {
     "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"session_id\":\"\",\"for_secs\":0}"
 }
 
+/// Where the pane's front program really runs, as the inside of a JSON object.
+fn context(p: Pane) -> str needs { ttb59.sys.PtySys, std.sys.Fs } {
+    let front: i32 = p.pty.foreground()
+    let argv: Vec<str> = command_line(front)
+    let host: str = remote(argv)
+    let far: str = if host == "" { "null" } else { "{\"kind\":\"ssh\",\"argv\":${std.json.encode(argv)},\"target\":${std.json.encode(host)}}" }
+    "\"remote\":$far,\"local_pty\":true,\"at_prompt\":${if p.at_prompt is .Some(b) { "$b" } else { "null" }},\"remote_prompt_seen\":${host != "" && p.prompt_front == front}"
+}
+
 fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     match method {
-        "status" => "{\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"socket\":${std.json.encode(d.path)}}",
+        "status" => "{\"pid\":${std.sys.Fs.read_link("/proc/self") ?? "0"},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"socket\":${std.json.encode(d.path)}}",
         "stop" => {
             d.stopping = true
             "true"
@@ -358,9 +392,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let id: u64 = d.seq
             let name: str = text(v, "name")
             for w in d.spaces { if name != "" && w.name == name { fail Fail { msg: "there is already a workspace $name" } } }
-            let pane: u64 = open_pane(mut d, id, texts(v, "argv"), text(v, "cwd"), rows, cols)?
+            let empty: bool = flag(v, "empty")
+            let pane: u64 = if empty { 0 } else { open_pane(mut d, id, texts(v, "argv"), text(v, "cwd"), rows, cols)? }
             d.spaces.push(Workspace { id, name: if name == "" { "ws$id" } else { name } })
-            let tab: u64 = add_tab(mut d, d.spaces.len() - 1, pane)
+            let space: u64 = d.spaces.len() - 1
+            let tab: u64 = if empty { 0 } else { add_tab(mut d, space, pane) }
             broadcast(mut d, "{\"event\":\"layout\"}")
             "{\"id\":$id,\"tab\":$tab,\"pane\":$pane}"
         },
@@ -373,10 +409,58 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         "ws.close" => {
             let s: u64 = find_space(d, text(v, "ws"))?
             let id: u64 = d.spaces[s].id
-            for p in d.panes { if p.ws == id { hang_up(p) } }
+            let held: Vec<u64> = []
+            for t in d.spaces[s].tabs { t.root.panes(mut held) }
+            for p in d.panes { if held.contains(p.id) { hang_up(p) } }
             d.spaces.retain { w => w.id != id }
             broadcast(mut d, "{\"event\":\"layout\"}")
             "{\"removed\":$id}"
+        },
+        "ws.detach" => {
+            let id: u64 = d.spaces[find_space(d, text(v, "ws"))?].id
+            for c in mut d.conns {
+                if c.ws != id { continue }
+                c.ws = 0
+                c.io.put("{\"event\":\"detached\"}")
+            }
+            "{\"detached\":$id}"
+        },
+        "tab.new" if num(v, "pane").is_some() => {
+            // Puts a pane no tab holds back on screen.
+            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            let pane: u64 = d.panes[at].id
+            let held: u64 = tab_holding(d, pane)
+            if held != 0 { fail Fail { msg: "%$pane is already in tab @$held" } }
+            let owner: u64 = d.panes[at].ws
+            let key: str = if text(v, "ws") == "" && owner != 0 { "$owner" } else { text(v, "ws") }
+            let s: u64 = find_space(d, key)?
+            d.panes[at].ws = d.spaces[s].id
+            d.panes[at].dirty = true
+            let tab: u64 = add_tab(mut d, s, pane)
+            broadcast(mut d, "{\"event\":\"layout\"}")
+            "{\"tab\":$tab,\"pane\":$pane}"
+        },
+        "tab.move" => {
+            let tab: u64 = num(v, "tab") ?? 0
+            let to: u64 = num(v, "to") ?? 0
+            let found: bool = false
+            for i in 0..d.spaces.len() {
+                let kept: Vec<Tab> = []
+                let moved: Vec<Tab> = []
+                for t in d.spaces[i].tabs { if t.id == tab { moved.push(t.clone()) } else { kept.push(t.clone()) } }
+                if moved.is_empty() { continue }
+                found = true
+                to = std.num.min(to, kept.len())
+                let order: Vec<Tab> = []
+                for j in 0..kept.len() + 1 {
+                    if j == to { order.push(moved[0].clone()) }
+                    if j < kept.len() { order.push(kept[j].clone()) }
+                }
+                d.spaces[i].tabs = order
+            }
+            if !found { fail Fail { msg: "no tab @$tab" } }
+            broadcast(mut d, "{\"event\":\"layout\"}")
+            "{\"tab\":$tab,\"to\":$to}"
         },
         "tab.new" => {
             let s: u64 = find_space(d, text(v, "ws"))?
@@ -448,7 +532,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(text(v, "data")), .Standard) catch { std.Malformed { .. } => fail Fail { msg: "bad data" } }
             d.panes[at].input.push_bytes(bytes)
             // Enter at a prompt starts something; the shell says so a moment later.
-            if d.panes[at].at_prompt is .Some(true) && bytes.contains(13) { d.panes[at].at_prompt = .Some(false) }
+            if d.panes[at].at_prompt is .Some(true) && bytes.contains(13) && !text_starts(bytes, "\x1b[200~") { d.panes[at].at_prompt = .Some(false) }
             "true"
         },
         "pane.resize" => {
@@ -497,22 +581,40 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             tree(all, d.panes[at].pty.pid, 0, mut order)
             let out: Vec<str> = []
             for (i, depth) in order { out.push("{\"pid\":${all[i].pid},\"name\":${std.json.encode(all[i].name)},\"depth\":$depth,\"foreground\":${all[i].pid == front}}") }
-            "{\"procs\":[${std.text.join(out, ",")}]}"
+            let pids: Vec<i32> = []
+            for (i, _) in order { pids.push(all[i].pid) }
+            let open: Vec<str> = []
+            for p in listening(pids) {
+                let name: str = ""
+                for a in all { if a.pid == p.pid { name = a.name.clone() } }
+                open.push("{\"port\":${p.port},\"pid\":${p.pid},\"name\":${std.json.encode(name)},\"addr\":\"${p.addr}\"}")
+            }
+            "{\"procs\":[${std.text.join(out, ",")}],\"ports\":[${std.text.join(open, ",")}],\"context\":{${context(d.panes[at])}}}"
         },
         "pane.state" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let front: i32 = d.panes[at].pty.foreground()
-            let free: bool = d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid)
-            "{\"free\":$free,\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at])}}"
+            let host: str = remote(command_line(front))
+            // With ssh in front, only marks from the far shell say whether it waits for input.
+            let blind: bool = host != "" && d.panes[at].prompt_front != front
+            let free: bool = !blind && (d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid))
+            let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
+            "{\"free\":$free,$why${context(d.panes[at])},\"bracketed_paste\":${d.panes[at].term.modes.bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at])}}"
         },
         // One command on its own terminal, its output streamed to whoever asked.
         "run" => {
             let argv: Vec<str> = texts(v, "argv")
             if argv.is_empty() { fail Fail { msg: "run needs a command" } }
             let (rows, cols) = size_of(v)
-            let pane: u64 = open_pane(mut d, num(v, "ws") ?? 0, argv, text(v, "cwd"), rows, cols)?
+            let ws: u64 = if text(v, "ws") == "" { 0 } else { d.spaces[find_space(d, text(v, "ws"))?].id }
+            let pane: u64 = open_pane(mut d, ws, argv, text(v, "cwd"), rows, cols)?
             d.conns[conn].pane = pane
             "{\"pane\":$pane}"
+        },
+        "pane.watch" => {
+            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            d.conns[conn].pane = d.panes[at].id
+            "true"
         },
         "attach" => {
             let s: u64 = find_space(d, text(v, "ws"))?

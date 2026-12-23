@@ -9,12 +9,12 @@ check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: want
 r() { timeout 20 "$t" "$@" 2>&1; }
 r new "$dir/home" --name kept >/dev/null
 p=%$(r pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
-r wait $p --timeout 5; r send $p "cd $dir/work && echo before-the-crash" --enter; r wait $p --timeout 5
+r wait $p --until free --timeout 5; r send $p "cd $dir/work && echo before-the-crash" --enter; r wait $p --until free --timeout 5
 check "bash reports its folder" "$(r pane ls)" "$dir/work"
-r send $p 'sleep 0.6; (exit 3)' --enter; r wait $p --timeout 5
+r send $p 'sleep 0.6; (exit 3)' --enter; r wait $p --until free --timeout 5
 check "a command sent and waited for has ended" "$(r pane state $p --json)" '"last_exit":3'
 q=$(r split $p --v); before=$(r ls --json)
-sleep 6; pkill -9 -f "^$t server run"; sleep 0.5
+sleep 6; own=$(r status --json | grep -o '"pid":[0-9]*' | cut -d: -f2); [ -n "$own" ] && kill -9 "$own"; sleep 0.5
 after=$(r ls --json)
 check "the layout comes back" "$after" "$before"
 check "with what was on screen" "$(r capture $p)" before-the-crash

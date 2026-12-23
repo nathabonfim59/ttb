@@ -28,6 +28,8 @@ struct Ui {
     anchor: Spot = Spot { line: 0, col: 0 }
     /// The button a program was told about.
     held_button: Option<u32> = .None
+    /// Someone let go of the workspace for us.
+    gone: bool = false
 }
 
 fn node_of(v: std.json.Value) -> ttb59.server.Node {
@@ -91,6 +93,7 @@ fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
 
 /// Reads the workspace again; false when it has no shells left.
 fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.gone { return false }
     u.space = l.call("attach", "{\"ws\":${std.json.encode(u.ws)}}") catch { Fail { .. } => return false }
     let count: u64 = if u.space.get_view("tabs") is .Some(t) { t.len() } else { 0 }
     if count == 0 { return false }
@@ -151,7 +154,8 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool {
             w.term.events.clear()
         }
     }
-    kind == "layout"
+    if kind == "detached" { u.gone = true }
+    kind == "layout" || kind == "detached"
 }
 
 fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {

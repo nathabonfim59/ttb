@@ -43,7 +43,9 @@ ttb59 agents
 |---|---|
 | Persistent shells, workspaces, tabs, split panes | X11, macOS and Windows |
 | VT engine: colors, wide characters, alternate screen, scroll regions, scrollback | Text reflow on resize, images |
-| `run`, `split`, `send`, `capture`, `wait`, `events`, JSON output | Search, prompt editor |
+| Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | Prompt editor |
+| Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | Changes and diffs |
+| A skill for coding agents: `ttb59 skill install` | |
 | Terminal client and Wayland window: tabs, splits, live redraw | Search |
 | Window: mouse, selection, copy and paste, scrolling back | The same in the terminal client |
 | | Git panels, SSH and remote workspaces, settings and themes |

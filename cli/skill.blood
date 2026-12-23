@@ -1,0 +1,84 @@
+/// The skill that teaches a coding agent this command line, and its installer.
+namespace ttb59.cli
+
+const MARKER: str = ".installed-by-ttb59"
+
+const SKILL: str = """
+---
+name: ttb59
+description: Drive the ttb59 terminal workbench from the shell. Use it to run something long or interactive in its own pane, read another pane, wait for a command or a coding agent, or give a task its own git worktree. If $$TTB59_PANE is set, you are inside ttb59 already.
+---
+
+# ttb59
+
+`ttb59 doctor` says whether a server runs and whether you are inside a pane. If no server runs, ask before you start one. `--json` works on every command.
+
+Panes are `%4`, tabs `@7`, workspaces a name or number. Ids never change. Inside a pane, leaving the pane out means your own.
+
+## Run something
+
+```sh
+ttb59 run -- make test                    # own terminal, streams, exits with its code
+ttb59 exec %4 --timeout 600 -- 'make && ./run'   # at the prompt of an open shell: output and exit code
+P=$$(ttb59 split --v)                      # a pane below yours, for a server or a REPL
+ttb59 send "$$P" 'npm run dev' --enter
+ttb59 capture "$$P" --tail 20
+```
+
+`exec` needs bash, zsh or fish sitting at a prompt. Through `ssh` it usually can't see the far prompt: use `send`, print a marker, and `capture` until the marker shows.
+
+`send --key C-c` presses a key. `--stdin` keeps a secret off the command line. `--paste` sends several lines as one paste.
+
+## Wait
+
+```sh
+ttb59 wait "$$P" --until free --changed --timeout 900   # the command I just sent has finished
+ttb59 wait "$$P" --until waiting,done --timeout 1800    # the agent there needs me, or is done
+```
+
+0 means the state was reached, 124 that time ran out, 1 that the pane ended first.
+
+## Hand work to another agent
+
+```sh
+ttb59 worktree new --agent claude --task "fix the flaky login test" --json
+```
+
+The task gets its own checkout, branch and tab. Tell the agent to commit, wait for it, and read the result from git, not from its screen. `ttb59 worktree rm NAME` saves a copy under `refs/ttb59/trash/NAME` before it removes anything.
+
+## Leave the user's work alone
+
+- Type only into panes you opened, and close only those.
+- Never run `pane close --orphans`, `server stop` or `server restart`: they end work that isn't yours.
+- Close your own panes when you are done.
+"""
+
+fn skill(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let body: str = SKILL.trim()
+    if w.word(1) == "show" {
+        say(body)
+        return
+    }
+    if w.word(1) != "install" { fail usage("skill takes install or show") }
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    let dir: str = match w.value("--agent") {
+        "" | "claude" => "${std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"}/skills",
+        "agents" => "$home/.agents/skills",
+        _ => fail usage("--agent takes claude or agents"),
+    }
+    if w.value("--dir") != "" { dir = w.value("--dir") }
+    let to: str = "$dir/ttb59"
+    let moved: str = ""
+    if present(to) && !present("$to/$MARKER") {
+        if !w.has("--force") { fail ttb59.client.Fail { msg: "$to was not written by ttb59: --force moves it aside first" } }
+        moved = "$to.before-ttb59-${std.sys.Clock.wall().ns / 1000000000}"
+        std.sys.Fs.rename(to, moved) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't move $to aside" } }
+    }
+    try {
+        std.sys.Fs.make_dir_all(to)?
+        std.sys.Fs.write_atomic("$to/SKILL.md", std.bytes.of_str("$body\n"))?
+        std.sys.Fs.write_atomic("$to/$MARKER", std.bytes.of_str("${ttb59.VERSION}\n"))?
+    } catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't write $to" } }
+    say(if json { "{\"path\":${q(to)},\"moved\":${if moved == "" { "null" } else { q(moved) }}}" } else { to })
+    if moved != "" && !json { say("the old one is now $moved") }
+}

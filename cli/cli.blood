@@ -2,24 +2,33 @@
 namespace ttb59.cli
 
 const USAGE: str = """
-usage: ttb59 [--json] <command>
+usage: ttb59 [--json] [-q] <command>
   attach [WS]                           show a workspace here (the default); Ctrl-B d leaves it running
   window [WS]                           show a workspace in a window of its own (Wayland)
   ls                                    list workspaces
   new [PATH] [--name NAME]              make a workspace with a shell in it
-  run [--cwd DIR] -- CMD...             run a command on its own terminal, exit with its code
+  run [--keep] [--ws WS] [--cwd DIR] -- CMD...
+                                        run a command on its own terminal, exit with its code
+  exec [%PANE] [--timeout SECS] [--raw] -- LINE
+                                        run a line at a pane's prompt, print its output, exit with its code
   split [%PANE] (--v|--h) [--ratio R]   split a pane: --v below, --h to the right
-  send [%PANE] [TEXT] [--enter] [--key KEY]...
+  send [%PANE] [TEXT | --stdin | --from-file PATH] [--paste] [--enter] [--key KEY]...
   capture [%PANE] [--scrollback] [--ansi] [--tail N]
-  wait [%PANE] [--until STATE,...] [--timeout SECS]   free, exit, idle, working, waiting, done
+  wait [%PANE] [--until STATE,...] [--changed] [--timeout SECS] [--interval MS]
+                                        idle, working, waiting, done, no-agent, free, exit
   agents                                coding agents and what they are doing
   hooks install | hooks remove          let Claude Code report its status
-  procs [%PANE]                         processes in a pane
+  procs [%PANE]                         processes in a pane and the ports they listen on
   events                                print what happens, one JSON object per line
-  ws rename WS NAME | ws rm WS
-  tab new [WS] [--cwd DIR] | tab close @TAB | tab rename @TAB NAME
-  pane ls | pane state %PANE | pane close %PANE...
-  server start | stop | status
+  doctor                                check that everything is in place
+  ws ls | tree [WS] | new [NAME] | rename WS NAME | rm WS | attach WS | detach WS
+  tab ls [WS] | new [WS] [--cwd DIR] [--pane %PANE] | close @TAB | rename @TAB NAME | move @TAB INDEX
+  pane ls [WS] [--all] | state %PANE | split ... | close %PANE... | close --orphans
+  worktree new [NAME] [--branch B] [--from REF] [--agent A] [--task TEXT] [--no-setup] [--repo DIR]
+  worktree ls | worktree rm NAME [--force] [--close-panes]
+  machine ls                            this machine and the ones linked to it
+  skill install [--agent claude|agents] [--dir DIR] [--force] | skill show
+  server start | stop | restart | status | logs
   version | help
 Inside a pane, $$TTB59_PANE and $$TTB59_WS are the defaults.
 """
@@ -33,14 +42,14 @@ struct Words {
 
 fn valued(flag: str) -> bool {
     match flag {
-        "--name" | "--cwd" | "--ratio" | "--key" | "--tail" | "--until" | "--timeout" | "--ws" => true,
+        "--name" | "--cwd" | "--ratio" | "--key" | "--tail" | "--until" | "--timeout" | "--ws" | "--interval" | "--pane" | "--from-file" | "--branch" | "--from" | "--agent" | "--task" | "--repo" | "--dir" | "-m" | "--machine" => true,
         _ => false,
     }
 }
 
 fn known(flag: str) -> bool {
     match flag {
-        "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" => true,
+        "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--open" | "--detached" => true,
         _ => false,
     }
 }
@@ -61,7 +70,7 @@ fn words(args: Vec<str>) -> Words fails { ttb59.client.Fail } {
             if i >= args.len() { fail usage("$a needs a value") }
             w.flags.push((a, args[i].clone()))
             i += 1
-        } else if a.starts_with("--") {
+        } else if a.starts_with("--") || a == "-q" {
             if !known(a) { fail usage("unknown option $a") }
             w.flags.push((a, ""))
         } else { w.plain.push(a) }
@@ -84,15 +93,15 @@ fn number(s: str) -> Option<u64> {
 /// `%12`, or nothing for the pane this runs in.
 fn pane_of(s: str) -> u64 needs { std.sys.Env } fails { ttb59.client.Fail } {
     let from: str = if s == "" { std.sys.Env.var("TTB59_PANE") ?? "" } else { s.clone() }
-    if from == "" { fail usage("not inside a ttb59 shell: name a %pane") }
+    if from == "" { fail ttb59.client.Fail { msg: "not inside a ttb59 shell — pass an explicit %pane" } }
     let digits: str = if from.starts_with("%") { from[1..from.len()].clone() } else { from.clone() }
     let .Some(n) = number(digits) else { fail usage("$from is not a pane") }
     n
 }
 
 fn tab_of(s: str) -> u64 fails { ttb59.client.Fail } {
-    if !s.starts_with("@") { fail usage("name a tab like @3") }
-    let .Some(n) = number(s[1..s.len()]) else { fail usage("$s is not a tab") }
+    if s == "" { fail usage("name a tab like @3") }
+    let .Some(n) = number(if s.starts_with("@") { s[1..s.len()].clone() } else { s.clone() }) else { fail usage("$s is not a tab") }
     n
 }
 
@@ -107,6 +116,18 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
         std.sys.Stdio.write_out(USAGE) catch { std.sys.IoError { .. } => {} }
         return 0
     }
+    let machine: str = "${w.value("-m")}${w.value("--machine")}"
+    if machine != "" { fail ttb59.client.Fail { msg: "no link to $machine is up" } }
+    if w.has("-q") || w.has("--quiet") {
+        // Descriptor 1 becomes one that can't be written; errors go to 2.
+        ttb59.sys.close(1)
+        let _ = ttb59.sys.open_input("/dev/null")
+    }
+    // Shorthands for the grouped spelling.
+    if verb == "status" { return server(Words { plain: ["server", "status"], flags: w.flags.clone() }, json)? }
+    if verb == "pane" && w.word(1) == "split" { w.plain = w.plain.slice(1, w.plain.len()) }
+    if verb == "ws" && (w.word(1) == "ls" || w.word(1) == "attach") { w.plain = w.plain.slice(1, w.plain.len()) }
+    verb = w.word(0)
     match verb {
         "version" => {
             say("ttb59 ${ttb59.VERSION}")
@@ -123,7 +144,19 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             hooks(w.word(1) == "install")?
             return 0
         },
-        "" | "attach" | "window" | "ls" | "new" | "run" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" => {},
+        "doctor" => {
+            doctor(json)?
+            return 0
+        },
+        "skill" => {
+            skill(w, json)?
+            return 0
+        },
+        "worktree" => {
+            worktree(w, json)?
+            return 0
+        },
+        "" | "attach" | "window" | "ls" | "new" | "run" | "exec" | "machine" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" => {},
         _ => fail usage("unknown command $verb"),
     }
     let l: ttb59.client.Link = ttb59.client.open(verb == "new" || verb == "run" || verb == "ls" || verb == "" || verb == "attach" || verb == "window")?
@@ -150,6 +183,11 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             say(if json { r.encode() } else { "${ttb59.server.num(r, "id") ?? 0}" })
         },
         "run" => return run(mut l, w, json)?,
+        "exec" => return exec(mut l, w, json)?,
+        "machine" => {
+            if w.word(1) != "ls" { fail usage("machine takes ls") }
+            say(if json { "{\"machines\":[{\"key\":\"local\",\"kind\":\"local\",\"connected\":true}]}" } else { "MACHINE\tKIND\tCONNECTED\nlocal\tlocal\tyes" })
+        },
         "split" => {
             let down: bool = w.has("--v") || w.has("--vertical")
             if down == (w.has("--h") || w.has("--horizontal")) { fail usage("split needs one of --v and --h") }
@@ -175,6 +213,10 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
                 for _ in 0..(ttb59.server.num(x, "depth") ?? 0) { pad.push("  ") }
                 say("${if ttb59.server.flag(x, "foreground") { "*" } else { " " }} $pad${ttb59.server.num(x, "pid") ?? 0} ${ttb59.server.text(x, "name")}")
             } } }
+            if !json && r.get_view("ports") is .Some(xs) && xs.len() > 0 {
+                say("PORT\tPID\tNAME\tADDRESS")
+                for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { say("${ttb59.server.num(x, "port") ?? 0}\t${ttb59.server.num(x, "pid") ?? 0}\t${ttb59.server.text(x, "name")}\t${ttb59.server.text(x, "addr")}") } }
+            }
         },
         "capture" => {
             let pane: u64 = pane_of(w.word(1))?
@@ -198,28 +240,57 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
                 if w.word(2) == "" { fail usage("name the workspace to remove") }
                 let _ = l.call("ws.close", "{\"ws\":${q(w.word(2))}}")?
             },
-            _ => fail usage("ws takes rename or rm"),
+            "new" => {
+                let r: std.json.Value = l.call("ws.new", "{\"name\":${q(w.word(2))},\"empty\":true}")?
+                say(if json { "{\"id\":${ttb59.server.num(r, "id") ?? 0},\"name\":${q(w.word(2))}}" } else { "${ttb59.server.num(r, "id") ?? 0}" })
+            },
+            "tree" => ws_tree(mut l, if w.word(2) == "" { ws } else { w.word(2) }, json)?,
+            "detach" => {
+                let r: std.json.Value = l.call("ws.detach", "{\"ws\":${q(if w.word(2) == "" { ws } else { w.word(2) })}}")?
+                if json { say(r.encode()) }
+            },
+            _ => fail usage("ws takes ls, tree, new, rename, rm, attach or detach"),
         },
         "tab" => match w.word(1) {
+            "ls" => tab_ls(mut l, if w.word(2) == "" { ws } else { w.word(2) }, json)?,
+            "move" => {
+                let .Some(to) = number(w.word(3)) else { fail usage("tab move needs a place, 0 for the first") }
+                let r: std.json.Value = l.call("tab.move", "{\"tab\":${tab_of(w.word(2))?},\"to\":$to}")?
+                if json { say(r.encode()) }
+            },
+            "new" if w.value("--pane") != "" => {
+                let r: std.json.Value = l.call("tab.new", "{\"ws\":${q(if w.word(2) == "" { ws } else { w.word(2) })},\"pane\":${pane_of(w.value("--pane"))?}}")?
+                say(if json { r.encode() } else { "@${ttb59.server.num(r, "tab") ?? 0} %${ttb59.server.num(r, "pane") ?? 0}" })
+            },
             "new" => {
                 let r: std.json.Value = l.call("tab.new", "{\"ws\":${q(if w.word(2) == "" { ws } else { w.word(2) })},\"cwd\":${q(w.value("--cwd"))},\"argv\":${std.json.encode(w.rest)}}")?
                 say(if json { r.encode() } else { "@${ttb59.server.num(r, "tab") ?? 0} %${ttb59.server.num(r, "pane") ?? 0}" })
             },
             "close" => { let _ = l.call("tab.close", "{\"tab\":${tab_of(w.word(2))?}}")? },
             "rename" => { let _ = l.call("tab.rename", "{\"tab\":${tab_of(w.word(2))?},\"name\":${q(w.word(3))}}")? },
-            _ => fail usage("tab takes new, close or rename"),
+            _ => fail usage("tab takes ls, new, close, rename or move"),
         },
         _ => match w.word(1) {
             "ls" => {
                 let r: std.json.Value = l.call("pane.list", "{}")?
-                if json { say(r.encode()) } else { list_panes(r) }
+                list_panes(mut l, r, w.word(2), w.has("--all"), json)?
             },
             "state" => say(l.call("pane.state", "{\"pane\":${pane_of(w.word(2))?}}")?.encode()),
+            "close" if w.has("--orphans") => {
+                let r: std.json.Value = l.call("pane.list", "{}")?
+                let done: Vec<str> = []
+                if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.flag(x, "orphan") {
+                    let id: u64 = ttb59.server.num(x, "pane") ?? 0
+                    let _ = l.call("pane.close", "{\"pane\":$id}")?
+                    done.push("$id")
+                } } }
+                say(if json { "{\"closed\":[${std.text.join(done, ",")}]}" } else { "closed ${done.len()}" })
+            },
             "close" => {
                 let which: Vec<str> = if w.plain.len() > 2 { w.plain.slice(2, w.plain.len()) } else { [""] }
                 for p in which { let _ = l.call("pane.close", "{\"pane\":${pane_of(p)?}}")? }
             },
-            _ => fail usage("pane takes ls, state or close"),
+            _ => fail usage("pane takes ls, state, split or close"),
         },
     }
     0
@@ -237,46 +308,47 @@ fn tail(s: str, n: u64) -> str {
 }
 
 fn list_spaces(r: std.json.Value) needs { std.sys.Host } {
-    say("ID\tNAME\tTABS\tATTACHED")
-    if r.get_view("workspaces") is .Some(xs) {
-        for i in 0..xs.len() {
-            let .Some(x) = xs.at_view(i) else { break }
-            let tabs: u64 = if x.get_view("tabs") is .Some(t) { t.len() } else { 0 }
-            say("${ttb59.server.num(x, "id") ?? 0}\t${ttb59.server.text(x, "name")}\t$tabs\t${if ttb59.server.flag(x, "attached") { "yes" } else { "-" }}")
-        }
+    say("WORKSPACE\tNAME\tTABS\tPANES\tATTACHED")
+    for x in items(r, "workspaces") {
+        let panes: u64 = 0
+        for t in items(x, "tabs") { panes += leaves(t).len() }
+        say("${ttb59.server.num(x, "id") ?? 0}\t${ttb59.server.text(x, "name")}\t${items(x, "tabs").len()}\t$panes\t${if ttb59.server.flag(x, "attached") { "yes" } else { "-" }}")
     }
 }
 
-fn list_panes(r: std.json.Value) needs { std.sys.Host } {
-    say("PANE\tWORKSPACE\tTITLE\tCWD")
-    if r.get_view("panes") is .Some(xs) {
-        for i in 0..xs.len() {
-            let .Some(x) = xs.at_view(i) else { break }
-            say("%${ttb59.server.num(x, "pane") ?? 0}\t${if ttb59.server.flag(x, "orphan") { "-" } else { "${ttb59.server.num(x, "workspace") ?? 0}" }}\t${ttb59.server.text(x, "title")}\t${ttb59.server.text(x, "cwd")}")
-        }
-    }
-}
-
+/// Text and what to press after it, once the address rules are settled.
 fn send(mut l: ttb59.client.Link, w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let keys: Vec<str> = []
+    if w.has("--enter") { keys.push("\r") }
     for f in w.flags {
         if f.0 != "--key" { continue }
         let .Some(k) = key_bytes(f.1) else { fail usage("unknown key ${f.1}") }
         keys.push(k)
     }
-    let first: str = w.word(1)
-    let named: bool = first.len() > 1 && first.starts_with("%") && first.byte(1) >= '0' && first.byte(1) <= '9'
-    let pane: u64 = pane_of(if named { first } else { "" })?
-    let text: str = if named { w.word(2) } else { first }
-    if text == "" && keys.is_empty() && !w.has("--enter") { fail usage("nothing to send") }
-    if w.has("--enter") { keys.insert(0, "\r") catch { _ => {} } }
+    let piped: bool = w.has("--stdin") || w.value("--from-file") != ""
+    let (address, text) = send_words(w.plain.slice(1, w.plain.len()), piped, !keys.is_empty())?
+    let pane: u64 = pane_of(address)?
+    if w.value("--from-file") != "" { text = std.sys.Fs.read_text(w.value("--from-file")) catch { _ => fail ttb59.client.Fail { msg: "can't read ${w.value("--from-file")}" } } }
+    if w.has("--stdin") {
+        let b: std.bytes.Bytes = std.bytes.Bytes.new()
+        while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 { if b.len() > 16777216 { fail ttb59.client.Fail { msg: "that is more than 16 MiB" } } }
+        text = std.text.from_utf8_lossy(b.view_of())
+    }
+    if text == "" && keys.is_empty() { fail usage("nothing to send") }
+    let marked: bool = false
+    if w.has("--paste") {
+        let r: std.json.Value = l.call("pane.state", "{\"pane\":$pane}")?
+        marked = ttb59.server.flag(r, "bracketed_paste")
+        text = ttb59.client.paste_text(text, marked)
+    }
     if text != "" { type_in(mut l, pane, text)? }
     // Each key arrives on its own, so a full-screen program doesn't take them for a paste.
     for i in 0..keys.len() {
         if i > 0 || text != "" { ttb59.sys.pause(if i == 0 { 30 } else { 200 }) }
         type_in(mut l, pane, keys[i])?
     }
-    if json { say("{\"pane\":$pane,\"sent\":${q(text)},\"enter\":${w.has("--enter")},\"keys\":${keys.len()}}") }
+    // What came from a file or a pipe may be a secret.
+    if json { say("{\"pane\":$pane,\"sent\":${if piped { "null" } else { q(text) }},\"enter\":${w.has("--enter")},\"keys\":${keys.len()}${if w.has("--paste") { ",\"bracketed\":$marked" } else { "" }}}") }
 }
 
 fn type_in(mut l: ttb59.client.Link, pane: u64, text: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
@@ -286,19 +358,40 @@ fn type_in(mut l: ttb59.client.Link, pane: u64, text: str) needs { ttb59.sys.Sys
 fn run(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     if w.rest.is_empty() { fail usage("run needs a command after --") }
     let cwd: str = std.path.resolve(if w.value("--cwd") == "" { "." } else { w.value("--cwd") }) catch { _ => fail ttb59.client.Fail { msg: "there is no folder ${w.value("--cwd")}" } }
-    let r: std.json.Value = l.call("run", "{\"cwd\":${q(cwd)},\"argv\":${std.json.encode(w.rest)}}")?
+    let keep: bool = w.has("--keep")
+    let ws: str = if w.value("--ws") != "" { w.value("--ws") } else if keep { std.sys.Env.var("TTB59_WS") ?? "" } else { "" }
+    if keep && ws == "" { fail ttb59.client.Fail { msg: "--keep needs a workspace: pass --ws" } }
+    let argv: Vec<str> = w.rest.clone()
+    if keep {
+        // A shell follows the command in the same terminal; the mark in between carries the code.
+        argv = ["/bin/sh", "-c", "\"$$@\"; printf '\\033]133;D;%d\\007' $$?; exec \"$${SHELL:-/bin/sh}\"", "sh"]
+        for a in w.rest { argv.push(a.clone()) }
+        let _ = l.call("events", "{}")?
+    }
+    let r: std.json.Value = l.call("run", "{\"cwd\":${q(cwd)},\"ws\":${q(ws)},\"argv\":${std.json.encode(argv)}}")?
     let pane: u64 = ttb59.server.num(r, "pane") ?? 0
+    let over: bool = false
     loop {
         let v: std.json.Value = if l.events.is_empty() { l.next(1000)? ?? .Null } else { l.events.remove(0) catch { _ => std.json.Value.Null } }
         if ttb59.server.num(v, "pane") != Option.Some(pane) { continue }
         match ttb59.server.text(v, "event") {
             "output" => {
                 let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(v, "data")), .Standard) catch { _ => [] }
-                std.sys.Stdio.write_out(bytes) catch { std.sys.IoError { .. } => {} }
+                if over { continue }
+                let text: str = std.text.from_utf8_lossy(bytes)
+                let end: u64 = if keep { text.find("\x1b]133;D;") catch { NotFound { .. } => bytes.len() } } else { bytes.len() }
+                over = end < bytes.len()
+                std.sys.Stdio.write_out(if over { std.bytes.of_str(text[0..end]) } else { bytes }) catch { std.sys.IoError { .. } => {} }
+            },
+            "command_end" if keep => {
+                let code: u64 = ttb59.server.num(v, "exit") ?? 1
+                let _ = l.call("tab.new", "{\"ws\":${q(ws)},\"pane\":$pane}")?
+                if json { say("{\"pane\":$pane,\"exit\":$code,\"exit_code_known\":true,\"kept\":true}") }
+                return (code & 255).to_u8()
             },
             "exit" => {
                 let code: u64 = ttb59.server.num(v, "code") ?? 1
-                if json { say("{\"pane\":$pane,\"exit\":$code,\"exit_code_known\":true}") }
+                if json { say("{\"pane\":$pane,\"exit\":$code,\"exit_code_known\":true,\"kept\":false}") }
                 return (code & 255).to_u8()
             },
             _ => {},
@@ -318,52 +411,54 @@ fn hook(agent: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.F
     ttb59.sys.close(l.fd)
 }
 
-fn wait(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let pane: u64 = pane_of(w.word(1))?
-    let until: str = if w.value("--until") == "" { "free" } else { w.value("--until") }
-    let states: Vec<str> = until.split(",")
-    for s in states { if s != "free" && s != "exit" && ttb59.server.status_named(s).is_none() { fail usage("$s is not a state to wait for") } }
-    let limit: u64 = if w.value("--timeout") == "" { 0 } else {
-        let .Some(n) = number(w.value("--timeout")) else { fail usage("--timeout needs seconds") }
-        n
-    }
-    let start: u64 = std.sys.Clock.now()
-    loop {
-        let r: std.json.Value = l.call("pane.state", "{\"pane\":$pane}") catch {
-            ttb59.client.Fail { msg, code } => {
-                if !msg.starts_with("no pane") { fail ttb59.client.Fail { msg: msg.clone(), code } }
-                if json { say("{\"pane\":$pane,\"status\":\"exit\"}") }
-                return 0
-            }
-        }
-        let now: str = if r.get_view("agent") is .Some(a) { ttb59.server.text(a, "status") } else { "" }
-        if now != "" && states.contains(now) {
-            if json { say("{\"pane\":$pane,\"status\":\"$now\",\"agent\":${if r.get_view("agent") is .Some(a) { a.encode() } else { "null" }}}") }
-            return 0
-        }
-        if states.contains("free") && ttb59.server.flag(r, "free") {
-            if json { say("{\"pane\":$pane,\"status\":\"free\"}") }
-            return 0
-        }
-        if limit > 0 && std.sys.Clock.now() - start > limit * 1000000000 {
-            if json { say("{\"pane\":$pane,\"timed_out\":true}") }
-            return 124
-        }
-        ttb59.sys.pause(100)
-    }
+/// Asks the server to stop and waits until it has saved everything, which is when it hangs up.
+fn stop(mut l: ttb59.client.Link) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let _ = l.call("stop", "{}")?
+    for _ in 0..200 { let _ = l.next(50) catch { ttb59.client.Fail { .. } => break } }
+    ttb59.sys.close(l.fd)
 }
 
 fn server(w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, ttb59.sys.TtySys, std.sys.Host } fails { ttb59.client.Fail } {
     match w.word(1) {
+        "run" if w.has("--detached") => {
+            // What the program says when it crashes would be lost otherwise.
+            let dir: str = ttb59.server.state_dir(ttb59.server.socket_path())
+            let old: str = std.sys.Fs.read_text("$dir/crash.log") catch { _ => "" }
+            if old.trim() != "" { let _ = ttb59.server.write_private("$dir/crash.log.old", old) }
+            let _ = ttb59.server.write_private("$dir/crash.log", "")
+            std.sys.Fs.remove("$dir/crash.log") catch { std.sys.IoError { .. } => {} }
+            ttb59.sys.close(2)
+            let _ = ttb59.sys.create_private("$dir/crash.log")
+            ttb59.server.run() catch { ttb59.server.Fail { msg } => fail ttb59.client.Fail { msg } }
+        },
         "run" => ttb59.server.run() catch { ttb59.server.Fail { msg } => fail ttb59.client.Fail { msg } },
         "start" => {
             let l: ttb59.client.Link = ttb59.client.open(true)?
             ttb59.sys.close(l.fd)
         },
+        "restart" => {
+            let old: Result<ttb59.client.Link, str> = try { Result.Ok(ttb59.client.open(false)?) } catch { ttb59.client.Fail { .. } => Result.Err("") }
+            if move old is .Ok(o) {
+                stop(mut o)?
+            }
+            let l: ttb59.client.Link = ttb59.client.open(true)?
+            ttb59.sys.close(l.fd)
+        },
+        "logs" => {
+            let path: str = "${ttb59.server.state_dir(ttb59.server.socket_path())}/server.log"
+            let log: str = std.sys.Fs.read_text(path) catch { _ => "" }
+            for f in ["crash.log.old", "crash.log"] {
+                let crash: str = std.sys.Fs.read_text("${ttb59.server.state_dir(ttb59.server.socket_path())}/$f") catch { _ => "" }
+                if crash.trim() != "" { log.push("--- $f\n$crash") }
+            }
+            if json { say("{\"path\":${q(path)},\"text\":${q(tail(log, 100))}}") } else {
+                say(path)
+                std.sys.Stdio.write_out(tail(log, 100)) catch { std.sys.IoError { .. } => {} }
+            }
+        },
         "stop" => {
             let l: ttb59.client.Link = ttb59.client.open(false)?
-            let _ = l.call("stop", "{}")?
-            ttb59.sys.close(l.fd)
+            stop(mut l)?
         },
         "status" | "" => {
             let l: ttb59.client.Link = ttb59.client.open(false)?
@@ -371,7 +466,7 @@ fn server(w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, t
             ttb59.sys.close(l.fd)
             say(if json { r.encode() } else { "running: ${ttb59.server.num(r, "workspaces") ?? 0} workspaces, ${ttb59.server.num(r, "panes") ?? 0} panes, up ${ttb59.server.num(r, "uptime_secs") ?? 0}s\n${ttb59.server.text(r, "socket")}" })
         },
-        _ => fail usage("server takes start, stop or status"),
+        _ => fail usage("server takes start, stop, restart, status or logs"),
     }
     0
 }

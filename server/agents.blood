@@ -107,3 +107,79 @@ pub fn tree(all: Vec<Proc>, root: i32, depth: u64, mut out: Vec<(u64, u64)>) {
     if depth > 64 { return }
     for i in 0..all.len() { if all[i].parent == root { tree(all, all[i].pid, depth + 1, mut out) } }
 }
+
+/// The host an `ssh` command line connects to, "" for any other program.
+pub fn remote(argv: Vec<str>) -> str {
+    if argv.is_empty() || leaf(argv[0]) != "ssh" { return "" }
+    let i: u64 = 1
+    while i < argv.len() {
+        let a: str = argv[i].clone()
+        if !a.starts_with("-") || a == "-" { return a }
+        // These letters take a value, in the same word or the next.
+        if a.len() == 2 && "BbcDEeFIiJLlmOoPpQRSWw".contains(a[1..2]) { i += 1 }
+        i += 1
+    }
+    ""
+}
+
+pub struct Port {
+    pub port: u64
+    pub pid: i32
+    pub addr: str
+}
+
+/// An address as `/proc/net/tcp` writes it: hex, each four bytes reversed.
+pub fn address(hex: str) -> str {
+    if hex.len() == 8 {
+        let parts: Vec<str> = []
+        for i in 0..4 { parts.push("${std.num.parse_u64_radix(hex[6 - 2 * i..8 - 2 * i], 16) ?? 0}") }
+        return std.text.join(parts, ".")
+    }
+    if hex.len() != 32 { return hex.clone() }
+    if hex == "00000000000000000000000000000000" { return "*" }
+    if hex == "00000000000000000000000001000000" { return "[::1]" }
+    if hex.starts_with("0000000000000000FFFF0000") { return address(hex[24..32].clone()) }
+    let parts: Vec<str> = []
+    for w in 0..4 {
+        let at: u64 = w * 8
+        parts.push("${hex[at + 6..at + 8]}${hex[at + 4..at + 6]}:${hex[at + 2..at + 4]}${hex[at..at + 2]}")
+    }
+    "[${std.text.join(parts, ":")}]"
+}
+
+/// (inode, port, address) of every listening socket in one `/proc/net/tcp` table.
+pub fn listeners(table: str) -> Vec<(str, u64, str)> {
+    let out: Vec<(str, u64, str)> = []
+    for l in table.lines() {
+        let f: Vec<str> = l.split(" ")
+        f.retain { x => x != "" }
+        if f.len() < 10 || f[3] != "0A" { continue }
+        let at: Vec<str> = f[1].split(":")
+        if at.len() != 2 { continue }
+        out.push((f[9].clone(), std.num.parse_u64_radix(at[1], 16) ?? 0, address(at[0])))
+    }
+    out
+}
+
+/// The ports these processes listen on.
+pub fn listening(pids: Vec<i32>) -> Vec<Port> needs { std.sys.Fs } {
+    let all: Vec<(str, u64, str)> = []
+    for t in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        // These files have no size, so the bounded readers refuse them.
+        let raw: Vec<u8> = std.sys.Fs.read(t) catch { std.sys.IoError { .. } => continue }
+        for x in listeners(std.text.from_utf8_lossy(raw)) { all.push(x.clone()) }
+    }
+    let out: Vec<Port> = []
+    for pid in pids {
+        let fds: Vec<std.sys.DirEntry> = std.sys.Fs.list("/proc/$pid/fd") catch { std.sys.IoError { .. } => continue }
+        for e in fds {
+            let to: str = std.sys.Fs.read_link("/proc/$pid/fd/${e.name}") catch { _ => continue }
+            if !to.starts_with("socket:[") { continue }
+            for x in all {
+                if to != "socket:[${x.0}]" || out.any({ o => o.port == x.1 && o.addr == x.2 }) { continue }
+                out.push(Port { port: x.1, pid, addr: x.2.clone() })
+            }
+        }
+    }
+    out
+}
