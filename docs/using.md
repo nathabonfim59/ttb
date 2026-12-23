@@ -42,6 +42,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 
 - **Files:** `.` shows hidden files. A file opens in a small editor: Ctrl-S saves, Ctrl-Z and Ctrl-Y undo and
   redo, Ctrl-F finds, Ctrl-O renders markdown.
+  Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or
+  press Tab to type over the text beside them. There, Ctrl-F takes text, `x1f 8b` for bytes and `@1f0` for an
+  offset.
 - **Search:** type and press Enter. Text between slashes, like `/fn \w+/`, is a regular expression.
 - **Changes:** `s` stages or unstages, `a` stages everything, `c` commits, `p` pushes, `h` shows the history.
   `x` discards a change after you type yes.

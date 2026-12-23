@@ -60,8 +60,8 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past Claude Code sessions, ssh hosts | Sessions of other agents |
 | Sidebar by repository with branch and agent status; find in the scrollback | |
 | Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests through `gh` | |
-| A small editor with undo and find, diffs in one or two columns, rendered markdown, bytes | Editing bytes |
-| At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search | Fish and other shells |
+| A small editor with undo and find, diffs in one or two columns, rendered markdown, and any file byte by byte | |
+| At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish brings its own | Other shells |
 | Themes (12, or your own YAML), `config.json`, settings and shortcut pages | Languages other than English |
 | Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, input methods (not yet tried with a real one) | Tray icon |
 | Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself; ports of a remote workspace are forwarded by themselves | |

@@ -1,0 +1,39 @@
+namespace ttb59.client
+
+test "bytes are typed over, in digits or in text" {
+    let d: Doc = byte_doc("f", std.bytes.of_str("hello, bytes and more"))
+    d.type_bytes("4A")
+    assert d.bytes[0] == 'J' && d.lines[0].starts_with("00000000  4a 65") && d.lines[0].contains(" Jello")
+    d.other_side()
+    d.type_bytes("ZZ")
+    assert std.text.from_utf8_lossy(d.bytes) == "JZZlo, bytes and more" && d.dirty
+    d.step_byte(true)
+    d.step_byte(true)
+    d.step_byte(true)
+    d.step_byte(true)
+    assert std.text.from_utf8_lossy(d.bytes) == "hello, bytes and more" && !d.dirty
+    d.step_byte(false)
+    assert d.dirty && d.bytes[0] != 'h'
+}
+
+test "the cursor stays on bytes" {
+    let d: Doc = byte_doc("f", std.bytes.of_str("0123456789abcdefXY"))
+    for _ in 0..100 { d.along_bytes(true) }
+    assert d.row == 1 && d.spot().i == 1 && d.spot().low
+    d.type_bytes("0000")
+    assert d.bytes.len() == 18
+    for _ in 0..100 { d.along_bytes(false) }
+    assert d.row == 0 && d.spot().i == 0 && !d.spot().low
+}
+
+test "finding bytes, text and offsets" {
+    let d: Doc = byte_doc("f", [0, 1, 2, 0x1f, 0x8b, 'a', 'b', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'a', 'b'])
+    assert d.find_bytes("x1f 8b") && d.spot().i == 3
+    assert d.find_bytes("ab") && d.spot().i == 5 && d.find_bytes("ab") && d.row == 1 && d.spot().i == 1
+    assert d.find_bytes("@7") && d.row == 0 && d.spot().i == 7
+    assert !d.find_bytes("@ff") && !d.find_bytes("nope")
+    let none: Doc = byte_doc("e", [])
+    none.type_bytes("41")
+    none.along_bytes(true)
+    assert none.bytes.is_empty()
+}

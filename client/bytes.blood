@@ -1,0 +1,184 @@
+/// Editing a file byte by byte, in place: nothing is inserted or taken out, so every offset stays.
+/// The cursor is on a hex digit or, after Tab, on the text beside them.
+namespace ttb59.client
+
+/// Only this much is shown; a longer file is still saved whole.
+const HEX_SHOWN: u64 = 1048576
+const HEX_AT: u64 = 10
+const TEXT_AT: u64 = 60
+
+struct ByteChange {
+    at: u64
+    old: u8
+    new: u8
+}
+
+struct Spotted {
+    /// In the row.
+    i: u64
+    /// On the second digit.
+    low: bool
+    text: bool
+}
+
+fn hex_col(i: u64) -> u64 { HEX_AT + i * 3 + (if i >= 8 { 1 } else { 0 }) }
+
+/// Which byte of a row a column stands for.
+fn hex_spot(line: str, col: u64, count: u64) -> Spotted {
+    let i: u64 = 0
+    if col < TEXT_AT {
+        while i + 1 < count && hex_col(i + 1) <= col { i += 1 }
+        return Spotted { i, low: col > hex_col(i), text: false }
+    }
+    let at: u64 = TEXT_AT
+    while i + 1 < count && at < line.len() {
+        at += std.text.decode_char(line, at).len
+        if at > col { break }
+        i += 1
+    }
+    Spotted { i, low: false, text: true }
+}
+
+fn text_col(line: str, i: u64) -> u64 {
+    let at: u64 = TEXT_AT
+    for _ in 0..i { if at < line.len() { at += std.text.decode_char(line, at).len } }
+    at
+}
+
+fn Doc.row_bytes(d: Doc) -> u64 { std.num.min(std.num.min(d.bytes.len(), HEX_SHOWN).saturating_sub(d.row * 16), 16) }
+
+fn Doc.spot(d: Doc) -> Spotted { hex_spot(d.lines[d.row], d.col, d.row_bytes()) }
+
+fn Doc.put_at(mut d: Doc, s: Spotted) { d.col = if s.text { text_col(d.lines[d.row], s.i) } else { hex_col(s.i) + (if s.low { 1 } else { 0 }) } }
+
+/// Puts the cursor on a byte of the file.
+fn Doc.to_byte(mut d: Doc, at: u64, low: bool, text: bool) {
+    let end: u64 = std.num.min(d.bytes.len(), HEX_SHOWN)
+    if end == 0 { return }
+    let to: u64 = std.num.min(at, end - 1)
+    d.row = to / 16
+    d.put_at(Spotted { i: to % 16, low, text })
+}
+
+fn Doc.set_byte(mut d: Doc, at: u64, to: u8) {
+    d.bytes[at] = to
+    let from: u64 = at / 16 * 16
+    d.lines[at / 16] = hex_line(d.bytes[from..std.num.min(from + 16, d.bytes.len())], from)
+}
+
+fn Doc.change_byte(mut d: Doc, at: u64, to: u8) {
+    let old: u8 = d.bytes[at]
+    if old == to { return }
+    d.changes.push(ByteChange { at, old, new: to })
+    d.unchanged.clear()
+    d.set_byte(at, to)
+    d.dirty = true
+}
+
+/// One change back, or forward again.
+pub fn Doc.step_byte(mut d: Doc, back: bool) {
+    let c: ByteChange = (if back { try d.changes.pop() } else { try d.unchanged.pop() }).ok() ?? ByteChange { at: 0, old: 0, new: 0 }
+    if c.old == c.new { return }
+    d.set_byte(c.at, if back { c.old } else { c.new })
+    let text: bool = d.spot().text
+    d.to_byte(c.at, false, text)
+    if back { d.unchanged.push(c) } else { d.changes.push(c) }
+    d.dirty = d.changes.len() != d.saved_at
+}
+
+/// Typed over what is there.
+pub fn Doc.type_bytes(mut d: Doc, s: str) {
+    if d.row_bytes() == 0 { return }
+    for b in std.bytes.of_str(s) {
+        let on: Spotted = d.spot()
+        let at: u64 = d.row * 16 + on.i
+        if on.text {
+            d.change_byte(at, b)
+            d.to_byte(at + 1, false, true)
+            continue
+        }
+        let n: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { continue }
+        d.change_byte(at, if on.low { (d.bytes[at] & 0xf0) | n } else { (d.bytes[at] & 0x0f) | (n << 4) })
+        if !on.low { d.to_byte(at, true, false) } else if at + 1 < std.num.min(d.bytes.len(), HEX_SHOWN) { d.to_byte(at + 1, false, false) }
+    }
+}
+
+/// Left and right, by digit or by character.
+fn Doc.along_bytes(mut d: Doc, right: bool) {
+    if d.row_bytes() == 0 { return }
+    let on: Spotted = d.spot()
+    let at: u64 = d.row * 16 + on.i
+    if on.text { d.to_byte(if right { at + 1 } else { at.saturating_sub(1) }, false, true) } else if right { if on.low { if at + 1 < std.num.min(d.bytes.len(), HEX_SHOWN) { d.to_byte(at + 1, false, false) } } else { d.to_byte(at, true, false) } } else if on.low { d.to_byte(at, false, false) } else if at > 0 { d.to_byte(at - 1, true, false) }
+}
+
+fn Doc.other_side(mut d: Doc) {
+    if d.row_bytes() == 0 { return }
+    let on: Spotted = d.spot()
+    d.put_at(Spotted { i: on.i, low: false, text: !on.text })
+}
+
+/// `x1f 8b` looks for bytes, `@1f0` goes to an offset, anything else is text.
+pub fn Doc.find_bytes(mut d: Doc, want: str) -> bool {
+    let end: u64 = std.num.min(d.bytes.len(), HEX_SHOWN)
+    if end == 0 { return false }
+    let on: Spotted = d.spot()
+    if want.starts_with("@") {
+        let to: u64 = std.num.parse_u64_radix(want[1..want.len()], 16) catch { _ => return false }
+        if to >= end { return false }
+        d.to_byte(to, false, on.text)
+        return true
+    }
+    let w: Vec<u8> = std.bytes.of_str(want)
+    let digits: str = if want.starts_with("x") { want[1..want.len()].clone().replace(" ", "") } else { "" }
+    if digits.len() >= 2 && digits.len() % 2 == 0 {
+        let all: Vec<u8> = []
+        for i in 0..digits.len() / 2 { all.push((std.num.parse_u64_radix(digits[i * 2..i * 2 + 2], 16) catch { _ => break }).to_u8()) }
+        if all.len() == digits.len() / 2 { w = all }
+    }
+    if w.is_empty() || w.len() > end { return false }
+    let here: u64 = d.row * 16 + on.i
+    for k in 1..end + 1 {
+        let at: u64 = (here + k) % end
+        if at + w.len() > end || d.bytes[at] != w[0] { continue }
+        if d.bytes[at..at + w.len()] == w.view_of() {
+            d.to_byte(at, false, on.text)
+            return true
+        }
+    }
+    false
+}
+
+/// Shows the same byte in the other half too.
+fn Doc.twin(d: Doc) -> (u64, u64) {
+    if d.row_bytes() == 0 { return (0, 0) }
+    let on: Spotted = d.spot()
+    if on.text { (hex_col(on.i), 2) } else { (TEXT_AT + on.i, 1) }
+}
+
+fn byte_doc(path: str, bytes: Vec<u8>) -> Doc {
+    let shown: u64 = std.num.min(bytes.len(), HEX_SHOWN)
+    let d: Doc = Doc { open: true, kind: "hex", title: "$path (${bytes.len()} bytes${if shown < bytes.len() { ", the first MiB shown" } else { "" }})", path: path.clone(), lines: hex_lines(bytes[0..shown]) }
+    d.bytes = bytes.clone()
+    d.to_byte(0, false, false)
+    d
+}
+
+/// From the text of a file to its bytes, or back. The file is read again, so nothing gets lost.
+fn Ui.swap_bytes(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.doc.dirty {
+        u.note = "save the changes first"
+        return
+    }
+    if u.doc.kind != "file" && u.doc.kind != "hex" {
+        u.note = "this has no other view"
+        return
+    }
+    let path: str = u.doc.path.clone()
+    u.as_bytes = u.doc.kind == "file"
+    if u.doc.far.is_empty() { u.open_file(mut l, path, 1)? } else {
+        u.panel.far.args = u.doc.far.clone()
+        u.far_open(mut l, "far-file", path)?
+    }
+    if u.doc.kind == "hex" && !u.as_bytes { u.note = "this file isn't text" }
+    u.as_bytes = false
+}
