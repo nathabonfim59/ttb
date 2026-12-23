@@ -10,6 +10,8 @@
 - Paths that an agent prints from another folder than the pane's are found and open.
 - Ctrl-Shift-Enter in an open file lets it fill the window, and docks it again.
 - `font_thicken` draws heavier letters. On macOS a window that isn't opaque blurs what is behind it.
+- `ttb59 server restart` keeps every program in the panes running, on Linux and macOS: the server becomes the new version in place.
+- Fixed: after a full-screen program ended, the cursor of a window that was opened meanwhile was on the wrong line.
 - Ctrl and Shift with a click pick several tabs, to move them to a group or close them together, with one question about all their worktrees.
 - Closing what still runs has *Keep it open* as the first answer. A click on the `◆` of a group no longer deletes it.
 - Programs hear whether the theme is light or dark (DEC 2031), and its real colors when they ask.

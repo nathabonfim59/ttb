@@ -160,7 +160,7 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             if r.state == "installed" && !keep { ttb59.client.forget_old() }
             if json { say(r.json()) } else if r.state != "failed" {
                 say(r.line())
-                if r.state == "installed" { say("Open windows and the server still run the old one. `ttb59 server restart` starts the server anew; programs in the panes end then.") }
+                if r.state == "installed" { say("Open windows and the server still run the old one. `ttb59 server restart` has the server go on as the new one${if ttb59.server.can_renew() { "" } else { "; programs in the panes end then" }}.") }
             }
             if r.state == "failed" { if json { return 1 } else { fail ttb59.client.Fail { msg: r.why.clone() } } }
             return 0
@@ -529,6 +529,18 @@ fn server(w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, t
         "restart" => {
             let old: Result<ttb59.client.Link, str> = try { Result.Ok(ttb59.client.open(false)?) } catch { ttb59.client.Fail { .. } => Result.Err("") }
             if move old is .Ok(o) {
+                if ttb59.server.flag(o.call("status", "{}")?, "keeps") {
+                    let kept: bool = try {
+                        let _ = o.call("renew", "{\"program\":${q(ttb59.client.own_program())},\"reads\":[${ttb59.server.HAND}]}")?
+                        false
+                    } catch { ttb59.client.Fail { msg, code, lost } => if lost { true } else { fail ttb59.client.Fail { msg, code } } }
+                    ttb59.sys.close(o.fd)
+                    let n: ttb59.client.Link = ttb59.client.open(false)?
+                    let r: std.json.Value = n.call("status", "{}")?
+                    ttb59.sys.close(n.fd)
+                    if !kept || ttb59.server.text(r, "version") != ttb59.VERSION { fail ttb59.client.Fail { msg: "the server still runs ${ttb59.server.text(r, "version")}" } }
+                    return 0
+                }
                 stop(mut o)?
             }
             let l: ttb59.client.Link = ttb59.client.open(true)?

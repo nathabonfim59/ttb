@@ -7,7 +7,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) does. T
 
 The lists below come from tty59's documentation. Its changelog names more; this is what is missing of that:
 
-- [ ] The server: a restart ends the programs in the panes; tty59 keeps them
+- [ ] Windows: a restart of the server ends the programs in the panes
 - [ ] Editor: language servers, several cursors, a split, several open files, *Save As*, replacing, going to a line or symbol, marks for changed lines, encodings, `.editorconfig`, a menu
 - [ ] Files over 16 MB as bytes; copying and saving pictures that are shown
 - [ ] GitHub: checks, reviews and whether a pull request can be merged; several `gh` accounts

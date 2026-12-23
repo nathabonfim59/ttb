@@ -70,5 +70,5 @@ soon "its window is there" 1 windows; "$t" send $p 'echo $marker' --enter; sleep
 pkill -f "^$dir/real/ttb59 window"; "$t" window >"$dir/win.log" 2>&1 & win=$!; sleep 1.2
 do_it 'restart the server'; xdotool key Return; sleep 2.5; check "the server starts again from the window" "$(kill -0 $win && echo open; "$t" server status)" "up "
 check "with its window still open" "$(kill -0 $win 2>&1 && echo open; cat "$dir/win.log")" open
-p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2); check "and a fresh shell" "$("$t" send $p 'echo [$marker]' --enter; sleep 0.4; "$t" capture $p)" "[]"
+p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2); check "with the shell as it was" "$("$t" send $p 'echo [$marker]' --enter; sleep 0.4; "$t" capture $p)" "[still-here]"
 exit $bad

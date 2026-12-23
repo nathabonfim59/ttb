@@ -77,6 +77,20 @@ pub fn Term.replay(t: Term) -> str { t.replay_with(t.old(), true) }
 /// The same without pictures and with at most `rows` rows of scrollback.
 pub fn Term.replay_last(t: Term, rows: u64) -> str { t.replay_with(rows, false) }
 
+/// Everything the terminal of another server needs to go on in the middle of what a program does.
+pub fn Term.hand(t: Term) -> str {
+    let s: str = t.replay()
+    let m: vt.Modes = t.e.modes()
+    if m.newline_mode { s.push("\x1b[20h") }
+    if m.alt_scroll { s.push("\x1b[?1007h") } else { s.push("\x1b[?1007l") }
+    if m.color_scheme_reports { s.push("\x1b[?2031h") }
+    if m.in_band_resize { s.push("\x1b[?2048h") }
+    s
+}
+
+/// Not in the middle of a sequence or a character.
+pub fn Term.at_rest(t: Term) -> bool { t.state == State.Ground && t.held.is_empty() && t.e.parser.state is .Ground && t.e.parser.utf8_need == 0 }
+
 fn Term.replay_with(t: Term, rows: u64, pictures: bool) -> str {
     let m: Modes = t.modes()
     let old: u64 = t.old()
@@ -85,6 +99,8 @@ fn Term.replay_with(t: Term, rows: u64, pictures: bool) -> str {
     if pictures { t.pictures(false, mut s, mut puts) }
     screen_ansi(t.e.primary, old - std.num.min(rows, old), old + t.rows, puts, mut s)
     if m.alternate {
+        // Leaving the other screen goes back to where the cursor was in this one.
+        if t.e.primary.saved is .Some(c) { s.push("\x1b[${c.row + 1};${c.col + 1}H") } else { s.push("\x1b[${t.e.primary.cursor.row + 1};${t.e.primary.cursor.col + 1}H") }
         s.push("\x1b[?1049h\x1b[H")
         let over: Map<u64, str> = Map.new()
         if pictures { t.pictures(true, mut s, mut over) }
@@ -93,8 +109,16 @@ fn Term.replay_with(t: Term, rows: u64, pictures: bool) -> str {
     let e: view vt.Screen = if m.alternate { t.e.alt } else { t.e.primary }
     if e.scroll_top != 0 || e.scroll_bottom != t.rows - 1 { s.push("\x1b[${e.scroll_top + 1};${e.scroll_bottom + 1}r") }
     if t.input_at() is .Some(p) && p.0 >= old && !m.alternate { s.push("\x1b[${p.0 - old + 1};${p.1 + 1}H\x1b]133;B\x07") }
+    if e.saved is .Some(c) { s.push("\x1b[${c.row + 1};${c.col + 1}H\x1b7") }
+    if e.g0 is .DecSpecial { s.push("\x1b(0") }
+    if e.g1 is .DecSpecial { s.push("\x1b)0") }
+    if e.active_charset is .G1 { s.push("\x0e") }
+    let v: vt.Modes = t.e.modes()
+    if v.app_keypad { s.push("\x1b=") }
+    if v.insert_mode { s.push("\x1b[4h") }
+    if v.origin { s.push("\x1b[?6h") }
     let c: Cursor = t.cur()
-    s.push("\x1b[${c.row + 1};${c.col + 1}H")
+    s.push("\x1b[${if v.origin { c.row.saturating_sub(e.scroll_top) } else { c.row } + 1};${c.col + 1}H")
     let pen: vt.Style = e.style
     s.push(Cell { fg: color_code(pen.fg()), bg: color_code(pen.bg()), attr: pen.attrs & 0xff | (if pen.underline() is .None { 0 } else { UNDERLINE }) }.sgr())
     if m.cursor_keys { s.push("\x1b[?1h") }

@@ -137,13 +137,20 @@ fn listen(path: str) -> i32 needs { ttb59.sys.Sys, std.sys.Host } fails { Fail }
 pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     ttb59.sys.ignore_sigpipe()
     let path: str = socket_path()
-    let listener: i32 = listen(path)?
+    let left: Option<std.json.Value> = handed(state_dir(path))
+    let listener: i32 = if left is .Some(v) { signed(v, "listener") } else { listen(path)? }
+    ttb59.sys.pass_on(listener, false)
     let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now(), said: ("", 0, 0), level: level_named(std.sys.Env.var("TTB59_LOG") ?? "") }
     d.log = std.sys.Fs.read_text("${d.state}/server.log") catch { _ => "" }
     note(mut d, "started ${ttb59.VERSION} on ${d.path}")
     merge_histories(d)
     read_ran(mut d)
-    restore(mut d)
+    if left is .Some(v) {
+        let taken: Vec<u64> = take_over(mut d, v)
+        if v.get_view("layout") is .Some(l) { lay_out(mut d, l, taken) }
+        note(mut d, "took over ${taken.len()} panes")
+    } else { restore(mut d) }
+    clear_hand(d.state)
     while !d.stopping {
         let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: d.listener, events: ttb59.sys.POLLIN, revents: 0 }]
         for c in d.conns { fds.push(ttb59.sys.PollFd { fd: c.fd, events: if c.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, revents: 0 }) }
@@ -522,11 +529,13 @@ fn size_of(v: std.json.Value) -> (u64, u64) {
     (std.num.clamp(num(v, "rows") ?? 24, 1, 1000), std.num.clamp(num(v, "cols") ?? 80, 2, 1000))
 }
 
+fn tab_json(d: Daemon, t: Tab) -> str { "{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"group\":${t.group},\"out\":${t.out},\"asleep\":${d.sleeps(t)},\"root\":${t.root.json()}}" }
+
 fn space_json(d: Daemon, w: Workspace) -> str {
     let tabs: Vec<str> = []
     let showing: Vec<str> = []
     for c in d.conns { if c.ws == w.id && c.kind != "" { showing.push(c.kind.clone()) } }
-    for t in w.tabs { tabs.push("{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"group\":${t.group},\"out\":${t.out},\"asleep\":${d.sleeps(t)},\"root\":${t.root.json()}}") }
+    for t in w.tabs { tabs.push(tab_json(d, t)) }
     "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"clients\":${std.json.encode(showing)},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
 }
 
@@ -596,7 +605,8 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             again(mut d, id)?
             "true"
         },
-        "status" => "{\"pid\":${ttb59.sys.me()},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"socket\":${std.json.encode(d.path)}}",
+        "status" => "{\"pid\":${ttb59.sys.me()},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"keeps\":${can_renew()},\"socket\":${std.json.encode(d.path)}}",
+        "renew" => renew(mut d, text(v, "program"), v)?,
         "stop" => {
             d.stopping = true
             "true"

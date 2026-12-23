@@ -1,0 +1,150 @@
+/// Lets another version of this program take over while everything in the panes goes on: the process
+/// stays the same one and only runs another file, so its children and their terminals stay its own.
+/// What the new one can't see from outside is written down for it.
+namespace ttb59.server
+
+/// Changes when what is written down does; whoever asks says which ones it reads.
+pub const HAND: u64 = 1
+const HAND_ENV: str = "TTB59_HAND"
+
+pub fn can_renew() -> bool { !std.os.windows() }
+
+fn list_json(all: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for x in all { out.push(std.json.encode(x)) }
+    "[${std.text.join(out, ",")}]"
+}
+
+fn hand_pane(p: Pane) -> str {
+    let typed: Vec<str> = []
+    for b in p.input.view_of() { typed.push("$b") }
+    let agent: str = if p.agent is .Some(a) { "{\"name\":${std.json.encode(a.name)},\"status\":\"${a.status.name()}\",\"message\":${std.json.encode(a.message)},\"session\":${std.json.encode(a.session)},\"since\":${a.since},\"argv\":${list_json(a.argv)},\"seen\":${a.seen},\"handled\":${a.handled}}" } else { "null" }
+    let more: str = ""
+    if p.at_prompt is .Some(x) { more.push(",\"at_prompt\":$x") }
+    if p.last_exit is .Some(x) { more.push(",\"last_exit\":\"$x\"") }
+    "{\"pane\":${p.id},\"workspace\":${p.ws},\"fd\":${p.pty.fd},\"pid\":${p.pty.pid},\"rows\":${p.term.rows},\"cols\":${p.term.cols},\"cwd\":${std.json.encode(p.cwd)},\"argv\":${list_json(p.argv)},\"kind\":${list_json(p.kind)},\"typed\":[${std.text.join(typed, ",")}],\"first_line\":${std.json.encode(p.first_line)},\"born\":${p.born},\"hooked\":${p.hooked},\"lost\":${p.lost},\"ran\":${std.json.encode(p.ran)},\"says_folder\":${p.says_folder},\"prompt_front\":${p.prompt_front},\"busy\":${p.term.busy},\"term_cwd\":${std.json.encode(p.term.cwd)},\"agent\":$agent$more}"
+}
+
+fn hand_closed(d: Daemon, c: Closed) -> str {
+    let dirs: Vec<str> = []
+    for x in c.dirs { dirs.push("{\"pane\":${x.0},\"cwd\":${std.json.encode(x.1)},\"kind\":${list_json(c.kinds.lookup(x.0) ?? [])}}") }
+    "{\"workspace\":${c.ws},\"tab\":${tab_json(d, c.tab)},\"dirs\":[${std.text.join(dirs, ",")}]}"
+}
+
+/// Becomes `program`. Comes back only when that didn't work, and then nothing has changed.
+fn renew(mut d: Daemon, program: str, reads: std.json.Value) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+    if !can_renew() { fail Fail { msg: "a server on Windows can't be renewed" } }
+    let known: bool = false
+    if reads.get_view("reads") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { if x.as_u64() == Option.Some(HAND) { known = true } } } }
+    if !known { fail Fail { msg: "that version can't take over from ${ttb59.VERSION}" } }
+    if !program.starts_with("/") || !(std.sys.Fs.exists(program) ?? false) { fail Fail { msg: "there is no $program" } }
+    // What can't run would end everything.
+    let said: ttb59.sys.Done = ttb59.sys.finish([program.clone(), "version"], "/", [], 5000)
+    if said.code != 0 || !said.out.starts_with("ttb59 ") { fail Fail { msg: "$program isn't ttb59; the server goes on as it is" } }
+    // The end of a sequence would be shown as text by a terminal that hasn't seen its beginning.
+    for _ in 0..50 {
+        if d.panes.all({ p => p.ended || p.term.at_rest() }) { break }
+        ttb59.sys.pause(10)
+        pump_panes(mut d)
+    }
+    save(mut d)
+    let panes: Vec<str> = []
+    for p in d.panes {
+        if !write_private("${d.state}/hand-${p.id}", p.term.hand()) { fail Fail { msg: "can't write to ${d.state}; the server goes on as it is" } }
+        panes.push(hand_pane(p))
+    }
+    let closed: Vec<str> = []
+    for c in d.closed { closed.push(hand_closed(d, c)) }
+    let look: Vec<str> = []
+    for x in d.look { look.push("$x") }
+    let leaving: Vec<str> = []
+    for c in d.leaving { leaving.push("${c.pid}") }
+    let all: str = "{\"format\":$HAND,\"pid\":${ttb59.sys.me()},\"listener\":${d.listener},\"started\":${d.started},\"seq\":${d.seq},\"look\":[${std.text.join(look, ",")}],\"leaving\":[${std.text.join(leaving, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"panes\":[${std.text.join(panes, ",")}],\"layout\":${layout_json(d)}}"
+    let path: str = "${d.state}/hand.json"
+    if !write_private(path, all) { fail Fail { msg: "can't write $path; the server goes on as it is" } }
+    note(mut d, "${ttb59.VERSION} makes way for ${said.out.trim()} with ${d.panes.len()} panes")
+    save_log(mut d)
+    for c in mut d.conns { let _ = c.io.flush(c.fd) }
+    let env: Vec<str> = ["$HAND_ENV=$path"]
+    for (k, v) in std.sys.Env.vars() { if k != HAND_ENV { env.push("$k=$v") } }
+    let argv: Vec<str> = [program.clone(), "server", "run"]
+    if std.os.args().contains("--detached") { argv.push("--detached") }
+    ttb59.sys.pass_on(d.listener, true)
+    for p in d.panes { ttb59.sys.pass_on(p.pty.fd, true) }
+    ttb59.sys.replace(program, argv, env)
+    // Still here.
+    ttb59.sys.pass_on(d.listener, false)
+    for p in d.panes { ttb59.sys.pass_on(p.pty.fd, false) }
+    clear_hand(d.state)
+    fail Fail { msg: "can't start $program; the server goes on as it is" }
+}
+
+fn clear_hand(state: str) needs { std.sys.Host } {
+    let there: Vec<std.sys.DirEntry> = std.sys.Fs.list(state) catch { std.sys.IoError { .. } => return }
+    for e in there { if e.name == "hand.json" || e.name.starts_with("hand-") { std.sys.Fs.remove("$state/${e.name}") catch { std.sys.IoError { .. } => {} } } }
+}
+
+/// What the server that this process was before has left for it.
+fn handed(state: str) -> Option<std.json.Value> needs { ttb59.sys.Sys, std.sys.Host } {
+    if std.sys.Env.var(HAND_ENV) != Option.Some("$state/hand.json") { return .None }
+    let raw: str = std.sys.Fs.read_text("$state/hand.json") catch { _ => return .None }
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return .None }
+    // Another process wrote it: its descriptors mean nothing here.
+    if num(v, "pid") != Option.Some(ttb59.sys.me().to_u64()) { return .None }
+    .Some(v)
+}
+
+fn signed(v: std.json.Value, key: str) -> i32 { (num(v, key) ?? 0).to_i32() }
+
+/// Takes the panes over as they are. Their ids are returned, for the layout.
+fn take_over(mut d: Daemon, v: std.json.Value) -> Vec<u64> needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    let out: Vec<u64> = []
+    d.started = num(v, "started") ?? d.started
+    if v.get_view("look") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { d.look.push((x.as_u64() ?? 0).to_u32()) } } }
+    if v.get_view("leaving") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { d.leaving.push(ttb59.sys.Child { pid: (x.as_u64() ?? 0).to_i32() }) } } }
+    let conf: std.json.Value = read_config() ?? .Null
+    let kept: u64 = std.num.clamp(num(conf, "scrollback_limit") ?? 10000, 100, 100000)
+    if v.get_view("panes") is .Some(ps) {
+        for i in 0..ps.len() {
+            let .Some(p) = ps.at_view(i) else { break }
+            let id: u64 = num(p, "pane") ?? 0
+            let fd: i32 = signed(p, "fd")
+            ttb59.sys.pass_on(fd, false)
+            let (rows, cols) = size_of(p)
+            let term: ttb59.vt.Term = ttb59.vt.Term.keeping(rows, cols, kept)
+            if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19]) }
+            term.feed_str(std.sys.Fs.read_text("${d.state}/hand-$id") catch { _ => "" })
+            // It was all answered and told before.
+            term.replies.clear()
+            term.events.clear()
+            term.busy = flag(p, "busy")
+            term.cwd = text(p, "term_cwd")
+            let input: std.bytes.Bytes = std.bytes.Bytes.new()
+            if p.get_view("typed") is .Some(xs) { for j in 0..xs.len() { if xs.at_view(j) is .Some(x) { input.push_byte((x.as_u64() ?? 0).to_u8()) } } }
+            let agent: Option<Agent> = .None
+            if p.get_view("agent") is .Some(a) && text(a, "name") != "" {
+                agent = .Some(Agent { name: text(a, "name"), status: status_named(text(a, "status")) ?? .Idle, message: text(a, "message"), session: text(a, "session"), since: num(a, "since") ?? 0, argv: texts(a, "argv"), seen: flag(a, "seen"), handled: flag(a, "handled") })
+            }
+            let at_prompt: Option<bool> = if p.get_view("at_prompt") is .Some(b) { b.as_bool() } else { .None }
+            let last_exit: Option<i64> = if text(p, "last_exit") == "" { .None } else { .Some(std.num.parse_i64(text(p, "last_exit")) ?? 0) }
+            d.panes.push(Pane { id, ws: num(p, "workspace") ?? 0, pty: ttb59.sys.Pty { fd, pid: signed(p, "pid") }, term, argv: texts(p, "argv"), kind: texts(p, "kind"), cwd: text(p, "cwd"), input, at_prompt, last_exit, agent, look_due: true, first_line: text(p, "first_line"), born: num(p, "born") ?? 0, heard: std.sys.Clock.now(), hooked: flag(p, "hooked"), lost: flag(p, "lost"), ran: text(p, "ran"), says_folder: flag(p, "says_folder"), prompt_front: signed(p, "prompt_front") })
+            out.push(id)
+        }
+    }
+    if v.get_view("closed") is .Some(cs) {
+        for i in 0..cs.len() {
+            let .Some(c) = cs.at_view(i) else { break }
+            let .Some(tv) = c.get_view("tab") else { continue }
+            let .Some(tab) = read_tab(tv) else { continue }
+            let dirs: Vec<(u64, str)> = []
+            let kinds: Map<u64, Vec<str>> = Map.new()
+            if c.get_view("dirs") is .Some(xs) { for j in 0..xs.len() { if xs.at_view(j) is .Some(x) {
+                dirs.push((num(x, "pane") ?? 0, text(x, "cwd")))
+                kinds.insert(num(x, "pane") ?? 0, texts(x, "kind"))
+            } } }
+            d.closed.push(Closed { ws: num(c, "workspace") ?? 0, tab, dirs, kinds })
+        }
+    }
+    d.seq = num(v, "seq") ?? 0
+    out
+}

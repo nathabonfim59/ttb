@@ -58,9 +58,10 @@ ttb59 update --check   # only look
 ttb59 update           # fetch, check and install
 ```
 
-The server goes on as the old version until you choose *Restart the Server…* or run `ttb59 server restart`. Layout,
-folders and screens come back then, but **programs running in the panes end**: a pane gets a fresh shell. There is no
-hurry; pick a quiet moment.
+The server goes on as the old version until you choose *Restart the Server…* or run `ttb59 server restart`. On Linux
+and macOS **everything in the panes goes on** then, also full-screen programs and agents: the server becomes the new
+version in place, and windows connect again by themselves. If the new file can't run, the old server stays. On Windows,
+and when the server is 0.1.0, programs end: layout, folders and screens come back, with a fresh shell in each pane.
 
 | Setting | |
 |---|---|
