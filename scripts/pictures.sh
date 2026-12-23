@@ -28,6 +28,27 @@ sleep 1.5; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d
 printf '\033_Ga=T,U=1,q=2,i=9,f=24,s=1,v=1,c=8,r=2;/wAA\033\\\033[38;5;9m\U10eeee\u0305\u0305\U10eeee\U10eeee\U10eeee\U10eeee\n\U10eeee\u030d\U10eeee\U10eeee\U10eeee\U10eeee\033[0m\n' > cells
 "$t" send $p 'cat cells' --enter; sleep 0.6; grim "$pics/cells.png"; check "a picture in the text's own cells" "$(colors ff0000)" ff0000
 "$t" send $p clear --enter; sleep 0.5; check "it goes when they do" "[$(colors ff0000)]" "[]"
+# By name: a file, one to delete, shared memory, and what must not be read.
+cat > named.py <<'Q'
+import base64, os, sys, termios, tty, select
+kind, name, extra = sys.argv[1:4]
+old = termios.tcgetattr(0); tty.setraw(0)
+print("\033_Ga=T,i=31,f=24,s=8,v=8,c=8,r=3,t=%s%s;%s\033\\" % (kind, extra, base64.b64encode(name.encode()).decode()), end="", flush=True)
+got = b""
+while select.select([0], [], [], 1)[0] and not got.endswith(b"\033\\"): got += os.read(0, 200)
+termios.tcsetattr(0, termios.TCSANOW, old)
+print("\r\nnamed says", got.decode().strip("\033\\_"))
+Q
+python3 -c 'import sys; w = sys.stdout.buffer.write; w(b"junk" + bytes([0, 200, 255]) * 64 + b"more")' > raw; shm=ttb59-check-$$; tail -c +5 raw > "/dev/shm/$shm"; trap 'rm -f "/dev/shm/$shm"; "$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
+tail -c +5 raw > "$dir/tty-graphics-protocol-x"; cp "$dir/tty-graphics-protocol-x" keep
+named() { "$t" send $p clear --enter; sleep 0.3; "$t" send $p "$1" --enter; sleep 1.3; "$t" capture $p | grep -a 'named says' | tail -1; }
+check "a picture by the name of its file" "$(named "python3 named.py f $dir/raw ,S=192,O=4") $(colors 00c8ff)" "Gi=31;OK 00c8ff"
+check "in shared memory" "$(named "python3 named.py s /$shm ''") $(colors 00c8ff) $(ls "/dev/shm/$shm" 2>&1 | grep -c 'No such')" "Gi=31;OK 00c8ff 1"
+check "in a file to delete" "$(named "python3 named.py t $dir/tty-graphics-protocol-x ''") $(ls)" "Gi=31;OK"; check "which is deleted" "[$(ls "$dir" | grep -c tty-graphics)]" "[0]"
+check "others stay" "$(named "python3 named.py t $dir/keep ''") $(ls keep)" "OK keep"
+check "what isn't a file is refused" "$(named "python3 named.py f /proc/self/environ ''")" "EINVAL"
+check "and what isn't there" "$(named "python3 named.py f $dir/none ''")" "EBADF"
+"$t" send $p clear --enter; sleep 0.4
 # Green and blue, 400 ms each.
 printf '\033_Ga=T,q=2,i=5,f=24,s=1,v=1,c=8,r=3;AP8A\033\\\033_Ga=f,q=2,i=5,f=24,s=1,v=1,z=400;AAD/\033\\\033_Ga=a,q=2,i=5,r=1,z=400,s=3,v=1\033\\' > moves
 "$t" send $p 'cat moves' --enter; sleep 0.4; all=; for _ in 1 2 3 4 5 6 7 8; do all="$all $(colors 00ff00 0000ff)"; sleep 0.13; done

@@ -143,6 +143,71 @@ pub fn mended(t: ttb59.vt.Term, at: Spot) -> Vec<str> {
     out
 }
 
+fn bar(c: u32) -> bool { c == 0x2502 || c == 0x2503 || c == 0x2551 }
+
+/// The characters of an address that a table broke inside a cell: each piece goes up to the right
+/// border, and the next one begins at the left one a row below. Empty when it isn't one.
+pub fn celled(t: ttb59.vt.Term, at: Spot) -> Vec<Spot> {
+    let .Some(row) = row_at(t, at.line) else { return [] }
+    if at.col >= row.cells.len() || ends_link(row.cells[at.col].base()) { return [] }
+    let (left, right) = (at.col, at.col)
+    while left > 0 && !bar(row.cells[left].ch) { left -= 1 }
+    while right < row.cells.len() && !bar(row.cells[right].ch) { right += 1 }
+    if !bar(row.cells[left].ch) || right == row.cells.len() || right - left < 4 { return [] }
+    let (x, y) = (at.col, at.col + 1)
+    while x > left + 1 && !ends_link(row.cells[x - 1].base()) { x -= 1 }
+    while y < right && !ends_link(row.cells[y].base()) { y += 1 }
+    let out: Vec<Spot> = []
+    for c in x..y { out.push(Spot { line: at.line, col: c }) }
+    let text: str = cells_text(row, x, y)
+    let line: u64 = at.line
+    while x <= left + 2 && line > 0 && out.len() < 4096 && !text.contains("://") {
+        line -= 1
+        let .Some(r) = row_at(t, line) else { break }
+        if r.cells.len() <= right || !bar(r.cells[left].ch) || !bar(r.cells[right].ch) { break }
+        let end: u64 = if r.cells[right - 1].ch <= 32 { right - 1 } else { right }
+        x = end
+        while x > left + 1 && !ends_link(r.cells[x - 1].base()) { x -= 1 }
+        if x == end { break }
+        let more: Vec<Spot> = []
+        for c in x..end { more.push(Spot { line, col: c }) }
+        for s in out { more.push(s) }
+        out = more
+        let before: str = cells_text(r, x, end)
+        text = "$before$text"
+    }
+    line = at.line
+    while y + 1 >= right && out.len() < 4096 {
+        line += 1
+        let .Some(r) = row_at(t, line) else { break }
+        if r.cells.len() <= right || !bar(r.cells[left].ch) || !bar(r.cells[right].ch) { break }
+        let from: u64 = if r.cells[left + 1].ch <= 32 { left + 2 } else { left + 1 }
+        y = from
+        while y < right && !ends_link(r.cells[y].base()) { y += 1 }
+        let next: str = cells_text(r, from, y)
+        if y == from || next.contains("://") { break }
+        for c in from..y { out.push(Spot { line, col: c }) }
+        text.push(next)
+    }
+    if out[0].line == out[out.len() - 1].line { return [] }
+    // Without the brackets and full stops around it.
+    let chars: Vec<u32> = []
+    let here: u64 = 0
+    for i in 0..out.len() {
+        if out[i].line == at.line && out[i].col == at.col { here = i }
+        if row_at(t, out[i].line) is .Some(r) { chars.push(r.cells[out[i].col].base()) }
+    }
+    let (a, b) = link_range(chars, here)
+    if !is_url(string_of(chars, a, b)) { return [] }
+    out.slice(a, b)
+}
+
+fn spots_text(t: ttb59.vt.Term, all: Vec<Spot>) -> str {
+    let s: str = ""
+    for x in all { if row_at(t, x.line) is .Some(r) { s.push(std.text.from_scalar(r.cells[x.col].base())) } }
+    s
+}
+
 /// Underlines what a click with Ctrl would open.
 fn Ui.mark_link(mut u: Ui, row: u64, col: u64, ctrl: bool) {
     u.marked = []
@@ -159,6 +224,8 @@ fn Ui.mark_link(mut u: Ui, row: u64, col: u64, ctrl: bool) {
         if given != "" {
             for s in spots { if v.term.link(s.line, s.col) == given { found.push(s) } }
         } else {
+            found = celled(v.term, here)
+            if !found.is_empty() { continue }
             let s: str = string_of(line, a, b)
             if s.contains("/") || s.contains(".") { for k in a..b { found.push(spots[k]) } }
         }
@@ -228,6 +295,8 @@ fn Ui.under(u: Ui, pane: u64, here: Spot) -> (Vec<str>, Vec<str>) {
         if v.id != pane { continue }
         let s: str = v.term.link(here.line, here.col)
         if s != "" { return ([if s.starts_with("file://") { ttb59.vt.file_url_path(s) } else { s.clone() }], []) }
+        let cell: Vec<Spot> = celled(v.term, here)
+        if !cell.is_empty() { return ([spots_text(v.term, cell)], []) }
         let (line, _, i) = line_around(v.term, here)
         return (readings(line, i), mended(v.term, here))
     }

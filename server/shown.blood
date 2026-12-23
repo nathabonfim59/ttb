@@ -1,0 +1,142 @@
+/// Pictures that programs give by the name of a file or of shared memory. What is shown may run
+/// elsewhere or later, so the server puts the picture itself in the place of its name.
+namespace ttb59.server
+
+/// Bigger pictures are refused, which has programs send them another way.
+const SHOWN_MAX: u64 = 24000000
+
+/// The value of a key in `a=t,f=24,…`, or "".
+pub fn picture_key(control: str, key: str) -> str {
+    for x in control.split(",") { if x.starts_with("$key=") { return x[key.len() + 1..x.len()].clone() } }
+    ""
+}
+
+/// The same without what says where the picture is.
+pub fn picture_direct(control: str) -> str {
+    let keep: Vec<str> = control.split(",")
+    keep.retain { x => !x.starts_with("t=") && !x.starts_with("S=") && !x.starts_with("O=") && !x.starts_with("m=") }
+    std.text.join(keep, ",")
+}
+
+/// How many bytes the pixels take, or 0 when only the data tells.
+pub fn picture_size(control: str) -> u64 {
+    let f: str = picture_key(control, "f")
+    if f == "100" || picture_key(control, "o") != "" { return 0 }
+    let w: u64 = std.num.parse_u64(picture_key(control, "s")) ?? 0
+    let h: u64 = std.num.parse_u64(picture_key(control, "v")) ?? 0
+    if w > 100000 || h > 100000 { 0 } else { w * h * (if f == "24" { 3 } else { 4 }) }
+}
+
+/// Where a picture may be read from, or "".
+pub fn picture_path(medium: str, name: str) -> str {
+    if name.contains("\0") { return "" }
+    if medium == "s" {
+        let n: str = if name.starts_with("/") { name[1..name.len()].clone() } else { name.clone() }
+        return if n == "" || n == "." || n == ".." || n.contains("/") || !(std.os.target() is .Linux) { "" } else { "/dev/shm/$n" }
+    }
+    if !ttb59.sys.rooted(name) { return "" }
+    let p: str = std.path.normalize(name)
+    if p.starts_with("/proc/") || p.starts_with("/sys/") || (p.starts_with("/dev/") && !p.starts_with("/dev/shm/")) { "" } else { p }
+}
+
+/// Reads the picture; a string says why not.
+fn picture_there(control: str, name: str) -> Result<Vec<u8>, str> needs { std.sys.Fs, std.sys.Env } {
+    let medium: str = picture_key(control, "t")
+    let path: str = picture_path(medium, name)
+    if path == "" { return .Err("EINVAL:not a place for pictures") }
+    let b: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, SHOWN_MAX) catch { std.sys.IoError { .. } => return .Err("EBADF:can't read it") }
+    // Its sender leaves it to us to delete these; a file only where it is clearly meant for that.
+    let temporary: bool = path.starts_with("/tmp/") || path.starts_with("/dev/shm/")
+    if std.sys.Env.var("TMPDIR") is .Some(t) { if t != "" && path.starts_with("${t.trim()}/") { temporary = true } }
+    if medium == "s" || (medium == "t" && temporary && path.contains("tty-graphics-protocol")) { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} } }
+    let from: u64 = std.num.min(std.num.parse_u64(picture_key(control, "O")) ?? 0, b.len())
+    let size: u64 = std.num.parse_u64(picture_key(control, "S")) ?? 0
+    if size == 0 { size = picture_size(control) }
+    let to: u64 = if size == 0 || size > b.len() - from { b.len() } else { from + size }
+    .Ok(b.view_of()[from..to].to_vec())
+}
+
+fn at_of(b: [u8], from: u64, one: u8, two: u8) -> u64 {
+    let i: u64 = from
+    while i + 1 < b.len() {
+        if b[i] == one && b[i + 1] == two { return i }
+        i += 1
+    }
+    b.len()
+}
+
+/// Output with the pictures in it. A command that isn't complete yet waits in the pane.
+fn with_pictures(mut p: Pane, got: std.bytes.Bytes) -> std.bytes.Bytes needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Fs, std.sys.Env } {
+    let g: [u8] = got.view_of()
+    if p.picture.is_empty() && g[g.len() - 1] != 0x1b && at_of(g, 0, 0x1b, '_') == g.len() { return got.clone() }
+    let all: std.bytes.Bytes = std.mem.replace(mut p.picture, std.bytes.Bytes.new())
+    all.push_bytes(g)
+    let b: [u8] = all.view_of()
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        let from: u64 = at_of(b, at, 0x1b, '_')
+        if from == b.len() {
+            // An escape at the very end may be the start of one.
+            let end: u64 = if b.len() > at && b[b.len() - 1] == 0x1b { b.len() - 1 } else { b.len() }
+            out.push_bytes(b[at..end])
+            p.picture.push_bytes(b[end..b.len()])
+            return out
+        }
+        out.push_bytes(b[at..from])
+        at = from
+        let head: u64 = from + 2
+        while head < b.len() && b[head] != ';' && b[head] != 0x1b && head < from + 1024 { head += 1 }
+        if head == b.len() {
+            p.picture.push_bytes(b[from..b.len()])
+            return out
+        }
+        let control: str = if b[from + 2] == 'G' { std.text.from_utf8_lossy(b[from + 3..head]) } else { "" }
+        let medium: str = picture_key(control, "t")
+        if b[head] != ';' || (medium != "f" && medium != "t" && medium != "s") {
+            out.push_bytes(b[from..head])
+            at = head
+            continue
+        }
+        let end: u64 = at_of(b, head, 0x1b, '\\')
+        if end == b.len() {
+            if b.len() - from < 16384 {
+                p.picture.push_bytes(b[from..b.len()])
+                return out
+            }
+            out.push_bytes(b[from..head])
+            at = head
+            continue
+        }
+        at = end + 2
+        let coded: Vec<u8> = std.enc.base64_decode_vec(b[head + 1..end], .Standard) catch { _ => [] }
+        let name: str = std.text.from_utf8_lossy(coded)
+        // A program on another machine names a file there.
+        let found: Result<Vec<u8>, str> = if remote(ttb59.sys.command_line(p.pty.foreground())) != "" { .Err("EBADF:that file is on another machine") } else { picture_there(control, name) }
+        match found {
+            .Ok(data) => {
+                out.push_str("\x1b_G${picture_direct(control)};${std.enc.base64_str(data, .Standard)}")
+                out.push_str("\x1b\\")
+            },
+            .Err(why) => {
+                let id: str = picture_key(control, "i")
+                let number: str = picture_key(control, "I")
+                if picture_key(control, "q") != "2" && (id != "" || number != "") {
+                    p.input.push_str("\x1b_G${if id != "" { "i=$id" } else { "" }}${if id != "" && number != "" { "," } else { "" }}${if number != "" { "I=$number" } else { "" }};$why\x1b\\")
+                }
+            },
+        }
+    }
+}
+
+test "what a picture command says" {
+    let c: str = "a=T,f=24,t=s,s=10,v=2,S=60,O=4,i=3"
+    assert picture_key(c, "t") == "s" && picture_key(c, "x") == "" && picture_direct(c) == "a=T,f=24,s=10,v=2,i=3"
+    assert picture_size(c) == 60 && picture_size("s=2,v=2") == 16 && picture_size("f=100,s=2,v=2") == 0
+}
+
+test "where pictures may be" {
+    assert picture_path("f", "/home/a/../b.png") == "/home/b.png" && picture_path("f", "b.png") == ""
+    assert picture_path("f", "/tmp/../proc/self/environ") == "" && picture_path("t", "/dev/tty") == ""
+    assert picture_path("s", "/../etc/passwd") == "" && picture_path("s", "") == ""
+}

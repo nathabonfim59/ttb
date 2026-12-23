@@ -39,6 +39,13 @@ near machine add box me@box >/dev/null
 far new "$dir" --name over-there >/dev/null; q=%$(far pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 near new "$dir" --name here >/dev/null; p=%$(near pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 near new "$dir" --name home >/dev/null
+# Wide enough for the panel.
+python3 - "$dir/near/s.sock" "${p#%}" <<'P'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(b'{"id":1,"method":"pane.resize","params":{"pane":%s,"rows":24,"cols":130}}\n' % sys.argv[2].encode())
+s.recv(4096)
+P
 near send $p "env -u TTB59_PANE -u TTB59_WS $t attach home" --enter; see "it starts here" " home "
 sw() { near send $p --key C-b; near send $p ' '; sleep 0.4; near send $p "$1"; sleep 0.4; }
 
@@ -55,7 +62,9 @@ see "a workspace made on the other machine" "made-there · box"
 check "it is there" "$(far ls)" made-there; check "and remembered as a machine with workspaces" "$(cat "$dir/conf/servers.json")" '"workspaces": true'
 near send $p 'echo typed-ov''er' --enter; sleep 0.5; check "keys go there" "$(far capture "$(far pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | sed 's/.*:/%/')")" typed-over
 sw 'home computer'; see "this computer is in the list" "on this computer"; near send $p --key enter; see "and back" " home [1]"; lacks "without the other name" "$(near capture $p | tail -1)" "· box"
+sw 'ssh machines'; near send $p --key enter; sleep 0.3; near send $p box --enter; sleep 0.3; near send $p 'spaces there' --enter; see "a machine's menu has its workspaces" "over-there"; near send $p --key escape; sleep 0.4
 sw 'over-th'; see "its workspaces are in the switcher" "· box"; near send $p --key enter; see "one step to it, from the keychain" "over-there · box"
+near send $p --key C-b; near send $p i; see "info says how far away it is" "Distance"; lacks "in time" "$(near capture $p | grep Distance)" "Distance   "; near send $p --key C-b; near send $p i
 mkdir -p "$dir/far/.claude/projects/x"; printf '{"type":"user","cwd":"/srv/shop","gitBranch":"dev","message":{"content":"paint the shed"}}\n' > "$dir/far/.claude/projects/x/s-77.jsonl"
 near send $p --key C-b; near send $p ' '; sleep 0.6; near send $p 'paint the'; see "sessions over there are found, with branch and age" "claude  now  dev  /srv/shop"; near send $p --key escape
 sw 'New Workspace on This'; near send $p --key enter; sleep 0.4; near send $p third --enter; see "a new one here again" " third "

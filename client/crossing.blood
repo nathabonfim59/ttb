@@ -96,6 +96,9 @@ fn Ui.find_others(mut u: Ui, mut all: Vec<Hit>) needs { ttb59.sys.Sys, std.sys.H
     for h in saved_hosts() {
         if !h.workspaces || h.name == u.host { continue }
         if u.others.any({ o => o.name == h.name && (!o.done || now < o.until) }) { continue }
+        // Until it answers, and if it doesn't, what it had last time stays.
+        let last: Vec<(str, str)> = []
+        for o in u.others { if o.name == h.name { last = o.spaces.clone() } }
         u.forget_other(h.name)
         let env: Vec<str> = asking(h.name, "quiet")
         for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") { env.push("$k=$v") } }
@@ -104,7 +107,7 @@ fn Ui.find_others(mut u: Ui, mut all: Vec<Hit>) needs { ttb59.sys.Sys, std.sys.H
         argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 ls --json")
         if in_wsl(h.name) != "" { argv = wsl_line(in_wsl(h.name), argv[argv.len() - 1]) }
         let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { ttb59.sys.SysError { .. } => continue }
-        u.others.push(Other { name: h.name.clone(), child: c, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until: now + 20000 })
+        u.others.push(Other { name: h.name.clone(), child: c, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until: now + 20000, spaces: last })
     }
     for o in u.others { if o.name != u.host { for s in o.spaces { all.push(far_hit(o.name, s)) } } }
     for name in known_machines() { if name != u.host {
@@ -134,8 +137,7 @@ fn Other.settle(mut o: Other, now: u64) -> bool needs { ttb59.sys.Sys } {
     let _ = ttb59.sys.read_some(o.child.stderr, mut o.err, 65536)
     if !ended && now < o.until { return false }
     let text: str = std.text.from_utf8_lossy(o.out.view_of())
-    o.spaces = spaces_in(text)
-    if !text.trim().starts_with("{") {
+    if text.trim().starts_with("{") { o.spaces = spaces_in(text) } else {
         let said: Vec<str> = std.text.from_utf8_lossy(o.err.view_of()).trim().lines()
         o.why = if !ended { "no answer" } else if said.is_empty() { "can't be reached" } else { said[said.len() - 1].trim() }
     }
@@ -154,6 +156,7 @@ fn Ui.settle_others(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
     let was: Option<(str, str)> = if u.finder.at > 0 && u.finder.at < u.finder.hits.len() { .Some((u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone())) } else { .None }
     for i in fresh {
         let name: str = u.others[i].name.clone()
+        u.finder.all.retain { x => x.act != "GoFar" || !x.arg.starts_with("$name\t") }
         let at: u64 = u.finder.all.len()
         for k in 0..u.finder.all.len() { if u.finder.all[k].act == "NewFar" {
             if at > k { at = k }
