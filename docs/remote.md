@@ -54,11 +54,19 @@ machine. Enter opens a folder, or a file up to 4 MB in the editor; Ctrl-S saves 
 
 | Key | |
 |---|---|
-| `d` / `u` | download to `~/Downloads` / upload; a tab shows how far it is, Ctrl-C ends it |
+| `d` / `u` | download to `~/Downloads` / upload |
+| `t` | transfers: how far each is, and Enter to cancel one |
 | `m`, `o`, `x` | rename, change permissions, delete after you type yes |
 | `n`, `N` | new file, new folder |
 | `y`, `Y` | copy the path, or `host:path` |
-| `~`, `.`, `r` | home folder, hidden files, read again |
+| `g`, `~` | the folder the shell is in, the home folder |
+| `.`, `r` | hidden files, read again |
+| `,` or a right click | all of this as a menu |
+
+Transfers go on in the background, also when you close the window. An upload gets its name only once it is complete, and a
+download never replaces a file.
+
+In a remote workspace, where Files shows the other machine anyway, `d` downloads a file or folder and `Y` copies `host:path`.
 
 Tabs opened from Search Everywhere share their connection, so a password is asked once. For an `ssh` you
 typed yourself, Files needs a key or an agent. Deleting a folder deletes everything in it, except what its links lead to.
@@ -93,20 +101,26 @@ listens over there. In both cases, these keys work on it:
 | `f` | forward a port |
 | `+` | any other forward: `8080:3000`, `8080:db:5432`, `R 9000:3000` from there to here, `D 1080` for a SOCKS proxy |
 | Space, `x` | switch off and on, remove |
+| `s` | keep it: opens with every connection to that saved machine |
 | `y` | copy the address that works from here |
 
 Ctrl-click on a `localhost` address that a program over there printed forwards its port and opens it. All
-of these listen on this machine only (`127.0.0.1`).
+of these listen on this machine only (`127.0.0.1`), unless you put another address first: `0.0.0.0:8080:localhost:3000`
+lets others in your network use it. What follows a `#` says what it is for: `8080:3000 # the shop`. Two forwards can
+have the same port here as long as only one of them is on.
 
 ## ttb59 on the other machine
 
 Shells that outlive the connection need ttb59 there too:
 
 ```sh
-ttb59 machine install devbox     # copies this binary; both must be the same kind of machine
+ttb59 machine install devbox     # puts this version in ~/.local/bin there
 ttb59 -m devbox attach           # any command works with -m
 ttb59 machine forward devbox 3000 8080:80
 ```
+
+If the other machine is of the same kind, it gets a copy of this program. Otherwise the release of the same version is
+fetched here, checked, and sent over; that works for the systems a release has.
 
 ### Workspaces over there
 
@@ -114,6 +128,9 @@ The switcher (Ctrl-Shift-O, or Ctrl-B `w`) lists the workspaces of this computer
 used ttb59, each with the name of its machine. Enter shows it in the same window; the status line says where you
 are. *New Workspace on devbox* makes one there. On a machine seen for the first time you compare its key first, and
 where ttb59 is missing you are asked whether to install it: that writes `~/.local/bin/ttb59` and nothing else.
+
+*Open Workspace in Another Window* works there too, on the connection that is there already: it ends when the first
+window lets go of it, and the second then connects by itself. Search Everywhere finds the past agent sessions of the machine you are on.
 
 The machines are asked when you open the switcher, for at most 20 seconds and without questions. One that can't be
 reached says why.

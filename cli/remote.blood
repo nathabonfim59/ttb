@@ -132,9 +132,13 @@ fn machines(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { 
             let kind: ttb59.sys.Done = ttb59.sys.finish(["/bin/sh", "-c", "exec ssh $share -o ClearAllForwardings=yes ${std.text.join(quoted, " ")} 'uname -sm'"], "/", env, 180000)
             if kind.code != 0 { fail ttb59.client.Fail { msg: "can't reach $host: ${kind.err.trim()}" } }
             let here: str = ttb59.sys.finish(["uname", "-sm"], "/", [], 5000).out.trim()
-            if kind.out.trim() != here { fail ttb59.client.Fail { msg: "$host is ${kind.out.trim()} and this program is for $here: build it there" } }
+            let there: str = kind.out.trim()
+            let work: str = "${ttb59.server.state_dir(ttb59.server.socket_path())}/for-${ttb59.sys.me()}"
+            defer { let _ = ttb59.sys.finish(["rm", "-rf", "--", work.clone()], "/", [], 10000) }
+            // Another kind of machine needs the release for it.
+            let program: str = if there == here { ttb59.client.own_program() } else { ttb59.client.program_for(there, work)? }
             // The new file takes the old one's place only once it is whole.
-            let line: str = "exec ssh $share -o ClearAllForwardings=yes ${std.text.join(quoted, " ")} 'mkdir -p ~/.local/bin && cat > ~/.local/bin/ttb59.new && chmod 755 ~/.local/bin/ttb59.new && mv ~/.local/bin/ttb59.new ~/.local/bin/ttb59' < ${shell_quote(ttb59.client.own_program())}"
+            let line: str = "exec ssh $share -o ClearAllForwardings=yes ${std.text.join(quoted, " ")} 'mkdir -p ~/.local/bin && cat > ~/.local/bin/ttb59.new && chmod 755 ~/.local/bin/ttb59.new && mv ~/.local/bin/ttb59.new ~/.local/bin/ttb59' < ${shell_quote(program)}"
             let r: ttb59.sys.Done = ttb59.sys.finish(["/bin/sh", "-c", line], "/", env, 300000)
             if r.code != 0 { fail ttb59.client.Fail { msg: "couldn't install on $host: ${r.err.trim()}" } }
             ttb59.client.remember_machine(host)

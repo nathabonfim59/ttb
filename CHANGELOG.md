@@ -6,6 +6,11 @@
 - *Settings…* marks what you changed, can show only that, finds settings by their key and shortcuts too, resets one with Ctrl-E, and lists the fonts.
 - *Agent Hooks…* in the settings installs, updates and removes the hooks, also on another machine. `ttb59 hooks ls` shows which are outdated.
 - `LaunchAgent:claude` and the like can have a shortcut. *New Agent Tab* knows every agent. A progress bar (OSC 9;4) counts as work.
+- Copies to and from other machines run in the background, with a list to follow and cancel them. Files of a remote workspace can be downloaded, and have *Copy as host:path*.
+- Files over `ssh` begins in the folder the shell there is in, and has a menu.
+- Port forwards take an address to listen on and a note, and can be kept for a saved machine.
+- Remote workspaces open in a window of their own. Past sessions show age and branch, and those of the other machine are found.
+- `ttb59 machine install` fetches the right build for another kind of machine.
 - `ttb59 PATH` opens a tab there in the window, or starts one. `ttb59 new --open`.
 - `--group` for `tab new` and `worktree new`; `tab ls` shows the group. Every command that changes something answers with `--json`.
 - `ttb59 ls` says who shows a workspace, `ttb59 agents` when an agent's hooks are missing, and `pane close` goes on after one that fails.

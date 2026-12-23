@@ -65,11 +65,17 @@ cat > "$dir/ssh" <<S
 # A stand-in: runs the command here, with a server of its own.
 while [[ \$1 == -* ]]; do [[ "\$1" =~ ^-[opJ]$ ]] && shift; shift; done
 echo "\$1" >> "$dir/reached"
-shift; export HOME="$dir/far" TTB59_SOCKET="$dir/far/s.sock"; exec sh -c "\$*"
+shift; export HOME="$dir/far" TTB59_SOCKET="$dir/far/s.sock"; PATH="$dir/other:\$PATH" exec sh -c "\$*"
 S
 chmod +x "$dir/ssh"; mkdir -m 700 "$dir/far"; export PATH="$dir:$PATH"
 check "a machine without ttb59 says so" "$(PATH="$dir:/usr/bin:/bin" r -m box ls)" "machine install"
 r machine install box >/dev/null; check "installs over ssh" "$(ls "$dir/far/.local/bin")" ttb59
+# Another kind of machine gets the release for it.
+v=$("$t" version | cut -d' ' -f2); f=ttb59-$v-linux-arm64.tar.gz; mkdir -p "$dir/other" "$dir/feed/tags" "$dir/make/ttb59-$v"; printf '#!/bin/sh\necho Linux aarch64\n' > "$dir/other/uname"; chmod +x "$dir/other/uname"
+echo "for arm" > "$dir/make/ttb59-$v/ttb59"; tar -C "$dir/make" -czf "$dir/feed/$f" "ttb59-$v"; (cd "$dir/feed" && sha256sum "$f" > SHA256SUMS)
+printf '{"assets":[{"name":"%s","browser_download_url":"file://%s"},{"name":"SHA256SUMS","browser_download_url":"file://%s/SHA256SUMS"}]}' "$f" "$dir/feed/$f" "$dir/feed" > "$dir/feed/tags/v$v"
+cp -r "$dir/far/.local" "$dir/kept"; TTB59_UPDATE_URL="file://$dir/feed" r machine install box >/dev/null; check "another kind of machine gets its own build" "$(cat "$dir/far/.local/bin/ttb59")" "for arm"
+echo x >> "$dir/feed/$f"; check "but only if it is whole" "$(TTB59_UPDATE_URL="file://$dir/feed" r machine install box)" "doesn't match its checksum"; rm -rf "$dir/other" "$dir/far/.local"; mv "$dir/kept" "$dir/far/.local"
 r -m box new --name faraway >/dev/null; check "-m reaches the other server" "$(r -m box ls)" faraway
 check "and not this one" "$(r ls | grep -c faraway)" 0
 check "run -m streams" "$(r -m box run -- sh -c 'echo far-$HOME')" "far-$dir/far"

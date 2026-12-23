@@ -10,6 +10,8 @@ struct Forward {
     kind: str = "L"
     /// The port that is opened: here, or there for `R`.
     at: u64
+    /// The address it listens on: only this machine, unless told otherwise.
+    bind: str = "127.0.0.1"
     /// Where it leads, as `host:port`; "" for `D`.
     to: str = ""
     name: str = ""
@@ -85,24 +87,34 @@ fn port_in(s: str) -> u64 {
     if n < 65536 { n } else { 0 }
 }
 
-/// `3000`, `8080:3000`, `8080:db:5432`, with `R` before it for the other way round, or `D 1080`.
+/// `3000`, `8080:3000`, `8080:db:5432`, `0.0.0.0:8080:db:5432`, with `R` before it for the other way
+/// round, or `D 1080`. What follows ` # ` says what it is for.
 pub fn forward_of(spec: str) -> Option<Forward> {
-    let w: Vec<str> = spec.trim().split(" ")
+    let cut: u64 = spec.find(" #") catch { NotFound { .. } => spec.len() }
+    let note: str = if cut < spec.len() { spec[cut + 2..spec.len()].trim() } else { "" }
+    let w: Vec<str> = spec[0..cut].trim().split(" ")
     w.retain { x => x != "" }
     let kind: str = if w.len() == 2 { std.text.ascii_upper_str(w[0]) } else { "L" }
     if w.is_empty() || w.len() > 2 || (kind != "L" && kind != "R" && kind != "D") { return .None }
     let p: Vec<str> = w[w.len() - 1].split(":")
+    let bind: str = "127.0.0.1"
+    if p.len() == 4 || (kind == "D" && p.len() == 2) {
+        bind = p[0].clone()
+        p = p.slice(1, p.len())
+        if bind == "" || bind.starts_with("-") { return .None }
+        for c in bind.chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && c != '.' && c != '-' && c != '*' { return .None } }
+    }
     let at: u64 = port_in(p[0])
     let last: u64 = port_in(p[p.len() - 1])
     if at == 0 || last == 0 || p.len() > 3 || (kind == "D" && p.len() > 1) { return .None }
     // Goes into an argument of ssh, so only what a host name can have.
     if p.len() == 3 && (p[1] == "" || p[1].starts_with("-") || p[1].contains("/")) { return .None }
-    .Some(Forward { kind: kind.clone(), at, to: if kind == "D" { "" } else if p.len() == 3 { "${p[1]}:$last" } else { "localhost:$last" } })
+    .Some(Forward { kind: kind.clone(), at, bind, name: note, to: if kind == "D" { "" } else if p.len() == 3 { "${p[1]}:$last" } else { "localhost:$last" } })
 }
 
 /// Opens or closes one; "" or what `ssh` said.
 fn forward_ask(f: Forward, what: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
-    let r: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-S", f.via.clone(), "-O", what.clone(), "-${f.kind}", if f.kind == "D" { "127.0.0.1:${f.at}" } else { "127.0.0.1:${f.at}:${f.to}" }, "ttb59"], "/", [], 5000)
+    let r: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-S", f.via.clone(), "-O", what.clone(), "-${f.kind}", if f.kind == "D" { "${f.bind}:${f.at}" } else { "${f.bind}:${f.at}:${f.to}" }, "ttb59"], "/", [], 5000)
     if r.code == 0 { "" } else { why(r) }
 }
 
@@ -224,8 +236,9 @@ fn Ui.port_rows(u: Ui, mut l: Link, procs: std.json.Value, mut rows: Vec<PanelRo
         let f: Forward = u.forwards[i].clone()
         if f.via != via || f.gone { continue }
         known.push(f.to.clone())
-        let label: str = match f.kind { "R" => "there ${f.at} → here ${f.to}", "D" => "SOCKS proxy at localhost:${f.at}", _ => "${f.to.replace("localhost:", "")} → localhost:${f.at}" }
-        shown.push(PanelRow { label, detail: if f.on { f.name.clone() } else { "off" }, color: if f.on { ttb59.vt.PALETTE + 2 } else { 0 }, depth: 1, act: "forward", arg: "$i" })
+        let on: str = if f.bind == "127.0.0.1" { "localhost" } else { f.bind.clone() }
+        let label: str = match f.kind { "R" => "there ${if on == "localhost" { "" } else { "$on:" }}${f.at} → here ${f.to}", "D" => "SOCKS proxy at $on:${f.at}", _ => "${f.to.replace("localhost:", "")} → $on:${f.at}" }
+        shown.push(PanelRow { label, detail: if f.on { f.name.clone() } else { "off  ${f.name}".trim() }, color: if f.on { ttb59.vt.PALETTE + 2 } else { 0 }, depth: 1, act: "forward", arg: "$i" })
     }
     let listed: Vec<(u64, str, str)> = []
     if via != "" && !l.far {
@@ -241,7 +254,7 @@ fn Ui.port_rows(u: Ui, mut l: Link, procs: std.json.Value, mut rows: Vec<PanelRo
         shown.push(PanelRow { label: "${x.0}", detail: "${if x.2 == "" { "" } else { "${x.2} on " }}${x.1}", depth: 1, act: if via == "" { "port" } else { "port-there" }, arg: if via == "" { "${x.0}" } else { "${x.0} $to" } })
     }
     if shown.is_empty() && via == "" { return }
-    rows.push(header(if via == "" { "Ports" } else { "Ports (f forward, + other, space on/off, x remove)" }))
+    rows.push(header(if via == "" { "Ports" } else { "Ports (f forward, + other, space on/off, s keep, x remove)" }))
     for r in shown { rows.push(r.clone()) }
 }
 
@@ -253,7 +266,7 @@ fn Ui.port_open(mut u: Ui, at: u64) needs { ttb59.sys.Sys, std.sys.Host } {
 /// Keys on the Info page.
 fn Ui.port_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if s == "+" {
-        if u.via(mut l, u.active)? == "" { u.note = "this pane's connection can't be shared" } else { u.ask("Forward 3000, 8080:3000, 8080:db:5432, R 9000:3000 or D 1080", "PortForward") }
+        if u.via(mut l, u.active)? == "" { u.note = "this pane's connection can't be shared" } else { u.ask("Forward 3000, 8080:3000, 8080:db:5432, R 9000:3000 or D 1080. A note may follow: 3000 # the site", "PortForward") }
         return
     }
     if act == "port-there" && s == "f" {
@@ -268,9 +281,17 @@ fn Ui.port_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { tt
             "y" => u.to_copy = if u.forwards[i].kind == "D" { "socks5://localhost:${u.forwards[i].at}" } else { "http://localhost:${u.forwards[i].at}" },
             " " | "x" => {
                 let on: bool = u.forwards[i].on
+                if !on && s == " " { if u.holder_of(u.forwards[i]) is .Some(h) {
+                    u.note = "port ${h.at} is taken by the forward to ${h.to}: switch that off first"
+                    return
+                } }
                 let failed: str = if s == "x" && !on { "" } else { forward_ask(u.forwards[i], if on { "cancel" } else { "forward" }) }
                 if failed == "" || on { u.forwards[i].on = !on && s == " " } else { u.note = failed }
                 if s == "x" { u.forwards[i].gone = true }
+            },
+            "s" => {
+                u.keep_forward(mut l, u.forwards[i].clone())?
+                return
             },
             _ => return,
         }
@@ -289,8 +310,40 @@ fn Ui.forward_asked(mut u: Ui, mut l: Link, spec: str) needs { ttb59.sys.Sys, st
     let one: Forward = f.clone()
     one.via = via
     one.far = l.far
+    if u.holder_of(one) is .Some(h) {
+        u.note = "port ${h.at} is taken by the forward to ${h.to}: switch that off first"
+        // It is kept, to be switched on instead.
+        u.forwards.push(one)
+        u.fill_panel(mut l)?
+        return
+    }
     let failed: str = forward_ask(one, "forward")
     one.on = failed == ""
     if failed == "" { u.forwards.push(one) } else { u.note = failed }
     u.fill_panel(mut l)?
+}
+
+/// Another forward that is on and has the port this one opens.
+fn Ui.holder_of(u: Ui, f: Forward) -> Option<Forward> {
+    for x in u.forwards { if x.on && x.at == f.at && (x.kind == "R") == (f.kind == "R") && (f.kind != "R" || x.via == f.via) && !(x.via == f.via && x.to == f.to && x.kind == f.kind) { return .Some(x.clone()) } }
+    .None
+}
+
+/// Writes a forward to the saved machine, which opens it with every connection from then on.
+fn Ui.keep_forward(mut u: Ui, mut l: Link, f: Forward) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let to: str = l.host.clone()
+    if !l.far {
+        let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+        if st.get_view("remote") is .Some(x) { to = ttb59.server.text(x, "target") }
+    }
+    let all: Vec<Host> = saved_hosts()
+    let named: str = ""
+    let rule: str = "${if f.bind == "127.0.0.1" { "" } else { "${f.bind}:" }}${f.at}${if f.kind == "D" { "" } else { ":${f.to}" }}"
+    for h in mut all { if named == "" && (h.name == to || address(h.host).0 == to || h.host == to) {
+        named = h.name.clone()
+        let s: Sorted = sort_options(h.options)
+        if !s.ports.any({ x => x.0 == "-${f.kind}" && x.1 == rule }) { s.ports.push(("-${f.kind}", rule.clone())) }
+        h.options = s.options()
+    } }
+    u.note = if named == "" { "$to isn't a saved machine: save it first" } else if save_hosts(all) { "opens with every connection to $named now" } else { "couldn't write servers.json" }
 }

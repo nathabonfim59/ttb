@@ -50,15 +50,20 @@ pub fn takes_over(there: str, here: str, nightly: bool) -> bool {
     if !nightly { b[3] != 0 } else { a[3] > b[3] }
 }
 
-/// The build for this system in GitHub's description of a release.
-pub fn release_in(json: str) -> Option<Release> {
+/// The end of the package's name for what `uname -sm` says, "" when there is none.
+pub fn build_for(system: str) -> str {
+    match system { "Linux x86_64" => "-linux-x86_64.tar.gz", "Linux aarch64" => "-linux-arm64.tar.gz", "Darwin arm64" => "-macos-arm64.tar.gz", _ => "" }
+}
+
+/// The build for a system in GitHub's description of a release.
+pub fn release_in(json: str, build: str) -> Option<Release> {
     let v: std.json.Value = std.json.Value.parse(json) catch { std.json.Bad { .. } => return .None }
     let r: Release = Release { version: "", file: "", url: "", sums: "" }
     for a in list_in(v, "assets") {
         let name: str = ttb59.server.text(a, "name")
         let url: str = ttb59.server.text(a, "browser_download_url")
-        if name == "SHA256SUMS" { r.sums = url } else if name.starts_with("ttb59-") && name.ends_with(BUILD) {
-            r.version = name[6..name.len() - BUILD.len()].clone()
+        if name == "SHA256SUMS" { r.sums = url } else if name.starts_with("ttb59-") && name.ends_with(build) {
+            r.version = name[6..name.len() - build.len()].clone()
             r.file = name
             r.url = url
         }
@@ -116,8 +121,27 @@ pub fn packaged(program: str) -> bool { program.starts_with("/nix/") || (program
 fn stage(conf: Settings, r: Release) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let dir: str = update_dir()
     let work: str = "$dir/work-${ttb59.sys.me()}"
-    if !ttb59.server.write_private("$work/for", r.version) { fail Fail { msg: "can't write $work" } }
     defer { let _ = ttb59.sys.finish(["rm", "-rf", "--", work.clone()], "/", [], 10000) }
+    let program: str = unpacked(conf, r, work)?
+    let said: str = version_said(program)
+    if said != r.version { fail Fail { msg: if said == "" { "ttb59 ${r.version} doesn't run on this computer" } else { "the package for ${r.version} has version $said" } } }
+    std.sys.Fs.rename(program, "$dir/ttb59") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } }
+    let _ = ttb59.server.write_private("$dir/version", "${conf.channel} ${r.version}")
+}
+
+/// This very version for another kind of machine, in a folder that the caller removes.
+pub fn program_for(system: str, work: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let build: str = build_for(system)
+    if build == "" { fail Fail { msg: "there is no ttb59 for $system" } }
+    let conf: Settings = load_settings()
+    let said: str = fetch(conf, "${std.sys.Env.var_non_empty("TTB59_UPDATE_URL") ?? FEED}/tags/v${ttb59.VERSION}", "")?
+    let .Some(r) = release_in(said, build) else { fail Fail { msg: "release ${ttb59.VERSION} has nothing for $system" } }
+    unpacked(conf, r, work)?
+}
+
+/// Fetches a release into `work` and checks it; answers where the program is.
+fn unpacked(conf: Settings, r: Release, work: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if !ttb59.server.write_private("$work/for", r.version) { fail Fail { msg: "can't write $work" } }
     let sum: str = sum_for(fetch(conf, r.sums, "")?, r.file)
     if sum == "" { fail Fail { msg: "the release has no checksum for ${r.file}" } }
     let pack: str = "$work/pack"
@@ -125,11 +149,7 @@ fn stage(conf: Settings, r: Release) needs { ttb59.sys.Sys, std.sys.Host } fails
     let data: Vec<u8> = std.sys.Fs.read(pack) catch { std.sys.IoError { .. } => fail Fail { msg: "can't read $pack" } }
     if hex_sum(data) != sum { fail Fail { msg: "${r.file} doesn't match its checksum, so it was thrown away" } }
     must(["tar", "-xzf", pack, "-C", work.clone(), "--no-same-owner"])?
-    let program: str = "$work/ttb59-${r.version}/ttb59"
-    let said: str = version_said(program)
-    if said != r.version { fail Fail { msg: if said == "" { "ttb59 ${r.version} doesn't run on this computer" } else { "the package for ${r.version} has version $said" } } }
-    std.sys.Fs.rename(program, "$dir/ttb59") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } }
-    let _ = ttb59.server.write_private("$dir/version", "${conf.channel} ${r.version}")
+    "$work/ttb59-${r.version}/ttb59"
 }
 
 fn staged(conf: Settings) -> str needs { ttb59.sys.Sys, std.sys.Host } {
@@ -165,7 +185,7 @@ pub fn update(far: u8) -> Update needs { ttb59.sys.Sys, std.sys.Host } {
         let base: str = std.sys.Env.var_non_empty("TTB59_UPDATE_URL") ?? FEED
         let nightly: bool = conf.channel == "nightly"
         let said: str = fetch(conf, if nightly { "$base/tags/nightly" } else { "$base/latest" }, "")?
-        let .Some(r) = release_in(said) else { fail Fail { msg: "the latest release has nothing for this system" } }
+        let .Some(r) = release_in(said, BUILD) else { fail Fail { msg: "the latest release has nothing for this system" } }
         found.version = r.version.clone()
         if !takes_over(r.version, ttb59.VERSION, nightly) {
             found.state = "current"

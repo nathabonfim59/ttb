@@ -1,0 +1,186 @@
+/// Copies to and from other machines: each runs in a hidden pane, so it goes on without this
+/// window, and is listed with how far it is.
+namespace ttb59.client
+
+struct Move {
+    /// The hidden pane, or 0 for a job of this program.
+    pane: u64 = 0
+    job: u64 = 0
+    name: str
+    up: bool
+    /// "" while it runs, then how it ended.
+    ended: str = ""
+    said: str = ""
+    /// How far, out of 100, and how fast.
+    far: u64 = 0
+    speed: str = ""
+}
+
+/// How far and how fast, in the last line of what `sftp` shows.
+pub fn progress_in(screen: str) -> (u64, str) {
+    let (far, speed) = (0u64, "")
+    for l in screen.lines() {
+        let w: Vec<str> = l.split(" ")
+        for i in 0..w.len() {
+            if !w[i].ends_with("%") || w[i].len() < 2 { continue }
+            let n: u64 = std.num.parse_u64(w[i][0..w[i].len() - 1]) catch { _ => continue }
+            if n > 100 { continue }
+            far = n
+            speed = ""
+            for k in i + 1..w.len() { if w[k].ends_with("/s") { speed = w[k].clone() } }
+        }
+    }
+    (far, speed)
+}
+
+/// What went wrong, in what `sftp` printed.
+pub fn complaint_in(screen: str) -> str {
+    let last: str = ""
+    for l in screen.lines() {
+        let t: str = l.trim()
+        if t != "" && !t.starts_with("sftp>") && !t.starts_with("to /") && !t.starts_with("Fetching ") && !t.starts_with("Uploading ") && !t.starts_with("Progress meter") && !t.contains("%") { last = t }
+    }
+    if last == "" { "it ended early" } else { last }
+}
+
+fn Ui.moving(u: Ui) -> u64 {
+    let n: u64 = 0
+    for m in u.moves { if m.ended == "" { n += 1 } }
+    n
+}
+
+/// `2 transferring · 64%`, or "".
+fn Ui.moving_line(u: Ui) -> str {
+    let n: u64 = u.moving()
+    if n == 0 { return "" }
+    let all: u64 = 0
+    for m in u.moves { if m.ended == "" { all += m.far } }
+    "$n transferring${if all == 0 { "" } else { " · ${all / n}%" }}"
+}
+
+fn move_line(m: Move) -> str {
+    if m.ended != "" { return m.ended.clone() }
+    if m.pane == 0 { return "…" }
+    "${m.far}%${if m.speed == "" { "" } else { "  ${m.speed}" }}"
+}
+
+fn Ui.moves_page(mut u: Ui) {
+    let at: u64 = if u.finder.open && u.finder.title == "Transfers" { u.finder.at } else { 0 }
+    let all: Vec<Hit> = []
+    let i: u64 = u.moves.len()
+    while i > 0 {
+        i -= 1
+        let m: view Move = u.moves[i]
+        all.push(Hit { label: "${if m.up { "↑" } else { "↓" }} ${m.name}", detail: move_line(m), act: "TransferMenu", arg: "$i" })
+    }
+    if all.is_empty() {
+        u.note = "nothing was transferred yet"
+        return
+    }
+    u.finder = Finder { open: true, mode: "pick", title: "Transfers", all }
+    u.filter_hits()
+    u.finder.at = std.num.min(at, u.finder.hits.len().saturating_sub(1))
+}
+
+/// The actions of the list; false when `name` isn't one.
+fn Ui.moves_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = std.num.parse_u64(arg) ?? 0
+    match name {
+        "ShowTransfers" => u.moves_page(),
+        "TransferMenu" => {
+            if i >= u.moves.len() { return true }
+            u.menu(u.moves[i].name, [(if u.moves[i].ended == "" { "Cancel" } else { "Take It off the List" }, "TransferEnd", arg.clone()), ("Back", "ShowTransfers", "")])
+        },
+        "TransferEnd" => {
+            if i >= u.moves.len() { return true }
+            if u.moves[i].ended != "" {
+                let _ = try u.moves.remove(i)
+            } else {
+                u.moves[i].ended = "cancelled"
+                if u.moves[i].pane != 0 { let _ = l.call("pane.close", "{\"pane\":${u.moves[i].pane}}") catch { Fail { msg, code, lost } => {
+                    if lost { fail Fail { msg, code, lost } }
+                    .Null
+                } } } else { let id: u64 = u.moves[i].job; for j in mut u.carry.jobs { if j.id == id { let _ = j.child.kill_group() } } }
+            }
+            if !u.moves.is_empty() { u.moves_page() }
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// A hidden pane ended.
+fn Ui.move_ended(mut u: Ui, pane: u64, code: u64) {
+    let told: str = ""
+    for m in mut u.moves {
+        if m.pane != pane || m.ended != "" { continue }
+        m.ended = if code == 0 { "done" } else { complaint_in(m.said) }
+        told = if code != 0 { "${m.name}: ${m.ended}" } else if m.up { "${m.name} was uploaded" } else { "${m.name} is in ~/Downloads" }
+    }
+    if told == "" { return }
+    u.note = told
+    u.panel.far.key = ""
+    u.side_stale = true
+    if u.finder.open && u.finder.title == "Transfers" { u.moves_page() }
+}
+
+/// Asks how far they are.
+fn Ui.watch_moves(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let now: u64 = std.sys.Clock.now()
+    if u.moving() == 0 || now < u.moves_at + 400 * MS { return }
+    u.moves_at = now
+    for i in 0..u.moves.len() {
+        if u.moves[i].ended != "" || u.moves[i].pane == 0 { continue }
+        let r: std.json.Value = l.call("pane.capture", "{\"pane\":${u.moves[i].pane}}") catch { Fail { msg, code, lost } => {
+            if lost { fail Fail { msg, code, lost } }
+            continue
+        } }
+        u.moves[i].said = ttb59.server.text(r, "text")
+        let (far, speed) = progress_in(u.moves[i].said)
+        u.moves[i].far = far
+        u.moves[i].speed = speed
+    }
+    u.stale = true
+    if u.finder.open && u.finder.title == "Transfers" { u.moves_page() }
+}
+
+/// Brings a file or folder of the remote workspace to the downloads of this computer. $1 is the
+/// control socket, $2 the folder there and $3 the name, both quoted, $4 the name.
+const FETCH: str = """
+exec 2>&1; d=$$HOME/Downloads; mkdir -p "$$d" && t=$$(mktemp -d "$$d/.ttb59-XXXXXX") || exit 1; trap 'rm -rf "$$t"' EXIT
+{ ssh -S "$$1" -oControlMaster=no -oBatchMode=yes ttb59 "tar -C $$2 -cf - ./$$3" || echo "the other machine couldn't send it" >&3; } 3>"$$t/.why" | tar -C "$$t" --no-same-owner -xf - || exit 1
+[ -s "$$t/.why" ] && { cat "$$t/.why"; exit 1; }
+n=$$4; i=0; while [ -e "$$d/$$n" ] || [ -L "$$d/$$n" ]; do i=$$((i + 1)); n=$$4.$$i; done
+mv -- "$$t/$$4" "$$d/$$n" && echo ok
+"""
+
+fn Ui.bring_home(mut u: Ui, l: Link, path: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if !l.far || l.control == "" {
+        u.note = "this file is on this computer already"
+        return
+    }
+    let name: str = last_part(path)
+    let argv: Vec<str> = ["sh", "-c", FETCH, "sh", l.control.clone(), ttb59.server.quoted(std.path.parent(path) ?? "/"), ttb59.server.quoted(name), name.clone()]
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { e => {
+        u.note = e.text()
+        return
+    } }
+    u.carry.jobs_made += 1
+    u.note = "Downloading $name…"
+    u.moves.push(Move { job: u.carry.jobs_made, name: name.clone(), up: false })
+    u.carry.jobs.push(Job { id: u.carry.jobs_made, child: c, out: std.bytes.Bytes.new(), done: "$name is in ~/Downloads" })
+}
+
+/// The menu of a row over SFTP.
+fn Ui.far_menu(mut u: Ui, act: str, path: str) {
+    let all: Vec<(str, str, str)> = []
+    let real: bool = act.starts_with("far-") && u.panel.at < u.panel.rows.len() && u.panel.rows[u.panel.at].label != "▸ .."
+    if real {
+        all.push(("Open", "SftpKey", "Enter\t$act\t$path"))
+        for x in [("Download", "d"), ("Rename…", "m"), ("Permissions…", "o"), ("Copy Path", "y"), ("Copy as host:path", "Y"), ("Delete…", "x")] { all.push((x.0.clone(), "SftpKey", "${x.1}\t$act\t$path")) }
+    }
+    for x in [("New Folder…", "N"), ("New File…", "n"), ("Upload…", "u"), ("Go to Shell Directory", "g"), ("Refresh", "r"), ("Transfers", "t")] { all.push((x.0.clone(), "SftpKey", "${x.1}\t$act\t$path")) }
+    u.menu(if real { path.clone() } else { "${u.panel.far.host}:${u.panel.far.dir}" }, all)
+}

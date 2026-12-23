@@ -20,6 +20,8 @@ struct Far {
     host: str = ""
     dir: str = ""
     home: str = ""
+    /// Where the shell there is, when it says so.
+    shell: str = ""
     files: Vec<FarFile> = []
     problem: str = ""
     /// The pane and folder `files` are of, and when they were read.
@@ -150,12 +152,13 @@ fn Ui.find_far(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Ho
         argv = ttb59.server.texts(x, "argv")
         u.panel.far.host = ttb59.server.text(x, "target")
     }
+    u.panel.far.shell = ttb59.server.text(st, "remote_folder")
     u.panel.far.args = if argv.is_empty() { [] } else { sftp_args(argv) }
     !u.panel.far.args.is_empty()
 }
 
 fn Ui.far_rows(mut u: Ui, mut l: Link, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } {
-    let dir: str = u.panel.far.left.lookup(u.active) ?? ""
+    let dir: str = u.panel.far.left.lookup(u.active) ?? u.panel.far.shell.clone()
     let key: str = "${u.active} ${u.panel.far.host} $dir"
     let now: u64 = std.sys.Clock.now() / 1000000
     if u.panel.far.key != key || now > u.panel.far.at + FAR_FRESH {
@@ -169,6 +172,7 @@ fn Ui.far_rows(mut u: Ui, mut l: Link, mut rows: Vec<PanelRow>) needs { ttb59.sy
         u.panel.far.at = now
     }
     rows.push(PanelRow { label: "${u.panel.far.host}:${u.panel.far.dir}", color: ACCENT })
+    if u.moving_line() != "" { rows.push(PanelRow { label: u.moving_line(), color: ttb59.vt.PALETTE + 4, act: "moves" }) }
     if u.panel.far.problem != "" { rows.push(PanelRow { label: u.panel.far.problem.clone(), color: ttb59.vt.PALETTE + 1 }) }
     if u.panel.far.dir != "/" && u.panel.far.dir != "" { rows.push(PanelRow { label: "▸ ..", act: "far-dir", arg: std.path.parent(u.panel.far.dir) ?? "/" }) }
     for f in u.panel.far.files {
@@ -272,16 +276,17 @@ fn Ui.far_remove(u: Ui, mut l: Link, top: str) -> str needs { ttb59.sys.Sys, std
     ""
 }
 
-/// A copy runs in a tab of its own, where it shows how far it is and Ctrl-C ends it.
+/// A copy runs in a hidden pane beside the shells, so it is there for a pane of a remote workspace too.
 fn Ui.far_copy(mut u: Ui, mut l: Link, up: bool, from: str, to: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let name: str = last_part(from)
     let quoted: str = far_quote(name)
     // $1 the source, $2 the name it gets first, $3 its real name, $4 the bare name, $5 that name inside quotes.
     let lines: str = if up { "printf 'progress\\nput -rp %s %s\\nrename %s %s\\n' \"$$1\" \"$$2\" \"$$2\" \"$$3\"" } else { "d=$$HOME/Downloads; mkdir -p \"$$d\"; e=; i=0; while [ -e \"$$d/$$4$$e\" ]; do i=$$((i+1)); e=.$$i; done; echo \"to $$d/$$4$$e\" >&2; printf 'progress\\nget -rp %s \"%s/%s%s\"\\n' \"$$1\" \"$$d\" \"$$5\" \"$$e\"" }
-    let argv: Vec<str> = ["/bin/sh", "-c", "c=$$($lines); shift 5; printf '%s\\n' \"$$c\" | LC_ALL=C sftp -b - \"$$@\"; r=$$?; if [ $$r = 0 ]; then echo Done.; else echo \"It failed ($$r).\"; fi; printf 'Enter closes this tab. '; read -r _", "sh", far_quote(from), far_quote("$to.ttb59-part"), far_quote(to), name, quoted[1..quoted.len() - 1].clone()]
+    let argv: Vec<str> = ["/bin/sh", "-c", "c=$$($lines); shift 5; printf '%s\\n' \"$$c\" | LC_ALL=C sftp -b - \"$$@\"; r=$$?; sleep 1; exit $$r", "sh", far_quote(from), far_quote("$to.ttb59-part"), far_quote(to), name.clone(), quoted[1..quoted.len() - 1].clone()]
     for a in u.panel.far.args { argv.push(a.clone()) }
-    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
-    u.panel.focus = false
+    let r: std.json.Value = l.call("run", "{\"rows\":24,\"cols\":100,\"argv\":${std.json.encode(argv)}}")?
+    u.moves.push(Move { pane: ttb59.server.num(r, "pane") ?? 0, name: name.clone(), up })
+    u.note = if up { "Uploading $name…" } else { "Downloading $name…" }
 }
 
 fn Ui.far_letter(mut u: Ui, mut l: Link, s: str, act: str, path: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
@@ -296,7 +301,11 @@ fn Ui.far_letter(mut u: Ui, mut l: Link, s: str, act: str, path: str) needs { tt
             let _ = u.file_act(mut l, "ToggleHiddenFiles", "")?
             u.fill_panel(mut l)?
         },
-        "~" => u.far_go(mut l, "")?,
+        "~" => u.far_go(mut l, if u.panel.far.home == "" { "." } else { u.panel.far.home.clone() })?,
+        "g" => if u.panel.far.shell == "" { u.note = "the shell there doesn't say where it is" } else { u.far_go(mut l, u.panel.far.shell.clone())? },
+        "t" => u.moves_page(),
+        "," => u.far_menu(act, path),
+        "Enter" => u.far_open(mut l, act, path)?,
         "u" => u.ask("Upload which file or folder?", "SftpUpload"),
         "n" => u.ask("Name of the new file", "SftpTouch"),
         "N" => u.ask("Name of the new folder", "SftpMkdir"),
@@ -324,6 +333,10 @@ fn Ui.far_letter(mut u: Ui, mut l: Link, s: str, act: str, path: str) needs { tt
 /// What was asked for in the Files tab, once answered.
 fn Ui.far_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let f: Vec<str> = arg.split("\t")
+    if name == "SftpKey" && f.len() == 3 {
+        u.far_letter(mut l, f[0], f[1], f[2])?
+        return
+    }
     if arg == "" || arg.contains("\n") || u.panel.far.args.is_empty() { return }
     let to: str = joined(u.panel.far.dir, f[0])
     let taken: bool = false

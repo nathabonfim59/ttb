@@ -38,6 +38,7 @@ about the agents there. *Outdated* means that this version of ttb59 writes other
 
 The hooks of Crush, Pi and OpenCode were tried with the real programs; most others are written from their
 documentation. OpenCode installs a package of its own the first time it has a plugin, so its next start is slow.
+Search Everywhere lists past sessions with their agent, age, branch and folder.
 Agents that reported a session go on with it after a restart of the server or the computer.
 
 This adds entries to the agent's own settings file and leaves what is already there. Pi, Oh My Pi and OpenCode get a

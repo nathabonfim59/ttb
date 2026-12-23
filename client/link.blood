@@ -70,7 +70,14 @@ fn far_link(host: str, ask: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } f
     for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB59_ASK") { env.push("$k=$v") } }
     let argv: Vec<str> = ["ssh", "-T", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
     let to: Vec<str> = ssh_args(host)
-    let (control, ours) = control_for(to)
+    // Another window of ours may be signed in there already.
+    let via: str = std.sys.Env.var_non_empty("TTB59_VIA") ?? ""
+    let (control, ours) = if via != "" && (std.sys.Fs.exists(via) ?? false) { (via.clone(), false) } else { control_for(to) }
+    if !ours && control == via && via != "" {
+        argv.push("-S")
+        argv.push(via)
+        argv.push("-oControlMaster=no")
+    }
     if ours {
         argv.push("-oControlMaster=yes")
         argv.push("-oControlPath=$control")

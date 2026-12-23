@@ -6,7 +6,7 @@ set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir -m 700 "$dir/far" "$dir/near" "$dir/bin" "$dir/run"
 unset TTB59_PANE TTB59_WS; export SHELL=/bin/sh HOME="$dir" XDG_RUNTIME_DIR="$dir/run" TTB59_CONFIG_DIR="$dir/conf" PATH="$dir/bin:$PATH"
 near() { TTB59_SOCKET="$dir/near/s.sock" timeout 20 "$t" "$@" 2>&1; }
-far() { TTB59_SOCKET="$dir/far/s.sock" timeout 20 "$t" "$@" 2>&1; }
+far() { HOME="$dir/far" TTB59_SOCKET="$dir/far/s.sock" timeout 20 "$t" "$@" 2>&1; }
 ring=; trap 'near server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; [ -n "$ring" ] && kill $ring 2>/dev/null; sleep 0.3; rm -rf "$dir"' EXIT
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
@@ -56,6 +56,8 @@ check "it is there" "$(far ls)" made-there; check "and remembered as a machine w
 near send $p 'echo typed-ov''er' --enter; sleep 0.5; check "keys go there" "$(far capture "$(far pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | sed 's/.*:/%/')")" typed-over
 sw 'home computer'; see "this computer is in the list" "on this computer"; near send $p --key enter; see "and back" " home [1]"; lacks "without the other name" "$(near capture $p | tail -1)" "· box"
 sw 'over-th'; see "its workspaces are in the switcher" "· box"; near send $p --key enter; see "one step to it, from the keychain" "over-there · box"
+mkdir -p "$dir/far/.claude/projects/x"; printf '{"type":"user","cwd":"/srv/shop","gitBranch":"dev","message":{"content":"paint the shed"}}\n' > "$dir/far/.claude/projects/x/s-77.jsonl"
+near send $p --key C-b; near send $p ' '; sleep 0.6; near send $p 'paint the'; see "sessions over there are found, with branch and age" "claude  now  dev  /srv/shop"; near send $p --key escape
 sw 'New Workspace on This'; near send $p --key enter; sleep 0.4; near send $p third --enter; see "a new one here again" " third "
 
 check "commands use the keychain too" "$(near -m box ls)" over-there

@@ -76,7 +76,7 @@ Done:
 
 Missing:
 
-- [ ] Remote: installing for another system, downloads and *Copy as host:path* in Files, a list of transfers, other bind addresses and descriptions for ports, remote workspaces in their own window, searching sessions and sending diffs there
+- [x] Remote: installing for another system, downloads and *Copy as host:path* in Files, a list of transfers, other bind addresses and descriptions for ports, remote workspaces in their own window, searching sessions and sending diffs there
 - [ ] Color emoji
 - [ ] Completions for the values of flags
 - [x] Settings: recording shortcuts, resetting them, showing only what was changed, choosing a font

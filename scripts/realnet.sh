@@ -34,10 +34,10 @@ ok "doctor there" "$(N -m far1 doctor)" "agent hooks     unknown"
 # password login through Search Everywhere, then the Files tab
 O new $d >/dev/null; a=%$(O pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 O new $d >/dev/null; b=%$(O pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
-python3 -I - $d/o/s.sock ${a#%} <<'P'
+python3 -I - $d/o/s.sock ${a#%} ${b#%} <<'P'
 import socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(5)
-s.sendall(b'{"id":1,"method":"pane.resize","params":{"pane":%s,"rows":30,"cols":140}}\n' % sys.argv[2].encode()); s.recv(4096)
+for p in sys.argv[2:]: s.sendall(b'{"id":1,"method":"pane.resize","params":{"pane":%s,"rows":30,"cols":140}}\n' % p.encode()); s.recv(4096)
 P
 N new $d --name home >/dev/null; O send $a "env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$d/n/s.sock $t attach home" --enter; sleep 1.5
 O send $a --key C-b; O send $a ' '; sleep 0.6; O send $a pwbox; sleep 0.6; O send $a --key enter; for _ in $(seq 40); do sleep 0.2; O capture $a | grep -q "assword:" && break; done
@@ -50,13 +50,15 @@ O send $a 'edited-'; O send $a --key C-s; sleep 1.5; ok "and is saved over there
 # ports: an ssh tab forwards what it is told, a remote workspace what its programs listen on
 web() { curl -s -m 3 "http://localhost:$1/" | grep -c '<h1>Directory listing'; }
 (cd $d && exec python3 -m http.server 8124 --bind 127.0.0.1 >/dev/null 2>&1) & here=$!
-O send $b "env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$d/n/s.sock $t -m far1 attach test" --enter; sleep 1.5
+O send $b "env -u TTB59_PANE -u TTB59_WS HOME=$d TTB59_SOCKET=$d/n/s.sock $t -m far1 attach test" --enter; sleep 1.5
 ok "ls names who shows it" "$(N -m far1 ls)" "terminal on "
 O send $b 'cd /usr; for p in 8123 8124; do python3 -m http.server $p --bind 127.0.0.1 >/dev/null 2>&1 & done' --enter
 for _ in $(seq 40); do sleep 0.25; O capture $b | grep -q 'at http://localhost:18124' && break; done
 ok "a port of the remote workspace is said to be here" "$(O capture $b)" "at http://localhost:"
 ok "and is" "$(web 8123)" 1; ok "another number when it is taken here" "$(curl -s -m 3 localhost:18124/ | grep -c 'share/')" 1
-O send $a --key escape; O send $a --key C-b; O send $a i; sleep 1.5; ok "an ssh tab lists what listens there" "$(O capture $a)" 8123
+F mkdir -p "/home/far/a b"; echo far-away | F tee "/home/far/a b/it's here" >/dev/null; O send $b 'cd; clear' --enter; sleep 0.6; O send $b --key C-b; O send $b e; sleep 1.5; O send $b d
+for _ in $(seq 20); do sleep 0.2; [ -e "$d/Downloads/a b" ] && break; done; ok "a folder of a remote workspace is downloaded" "$(cat "$d/Downloads/a b/it's here" 2>&1; O capture $b)" far-away; O send $b --key escape
+O send $a --key escape; sleep 0.4; O send $a --key C-b; O send $a i; sleep 1.5; ok "an ssh tab lists what listens there" "$(O capture $a)" 8123
 O send $a +; sleep 0.4; O send $a 8200:8123; O send $a --key enter; sleep 1; ok "and forwards a port" "$(O capture $a)" "8123 → localhost:8200"; ok "that works" "$(web 8200)" 1
 [ "$1" = files ] && { F pkill -f 'http.server 8123'; sleep 4; ok "a port that closed is let go of" "$(web 8123)" 0; }
 # going there in the same window, with the password asked in a sheet
@@ -65,6 +67,7 @@ for _ in $(seq 40); do sleep 0.2; O capture $a | grep -q "╭.*assword:" && brea
 O send $a "$pw" --enter; kept; for _ in $(seq 40); do sleep 0.2; O capture $a | grep -q "pwbox:8124 is at\|over · pwbox" && break; done; O send $a --key enter; sleep 0.5; ok "and the workspace there shows" "$(O capture $a)" "over · pwbox"
 O send $a 'whoami' --enter; sleep 1; ok "with a shell of that user" "$(O capture $a | grep -A1 whoami)" far
 ok "a command without a terminal gives up" "$(N -m pwbox ls </dev/null)" "ermission denied"
+ok "unless it may use the connection of a window" "$(for c in $d/n/ssh-*; do TTB59_VIA=$c N -m pwbox ls </dev/null; done)" "over"
 kill $here
 [ "$1" = files ] && { ok "one password login for each connection" "$(sudo grep -cE 'Accepted (password|keyboard)' $d/sshd.log)" 2; exit $bad; }
 # two clients of the other machine: a terminal on link 1, a window on link 2
