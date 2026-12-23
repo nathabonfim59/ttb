@@ -25,6 +25,9 @@ pub struct Doc {
     source: Vec<str> = []
     /// The rows of a rendered page.
     page: Vec<ttb59.vt.Row> = []
+    /// The pictures in it, and what tells their pieces from an earlier document's.
+    pics: Vec<Shown> = []
+    gen: u32 = 0
     /// The width of a column of a split diff.
     half: u64 = 0
     /// The text as it is on disk.
@@ -320,13 +323,13 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     if at < u.doc.left { u.doc.left = at }
     if at >= u.doc.left + room { u.doc.left = at - room + 1 }
     for r in 0..h + 1 { for c in x..x + w { rows[r].cells[c] = ttb59.vt.Cell {} } }
-    put(mut rows, 0, x + 1, w - 2, "${u.doc.title}${if u.doc.dirty { " ●" } else { "" }}   ${if edit { "^S save  ^F find  ^Z undo  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "page" || u.doc.kind == "diff" { "^O other view  Esc close" } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show commit  Esc close" } else { "Esc close" }}", ACCENT, ttb59.vt.BOLD)
+    put(mut rows, 0, x + 1, w - 2, "${u.doc.title}${if u.doc.dirty { " ●" } else { "" }}   ${if edit { "^S save  ^F find  ^Z undo  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "page" || u.doc.kind == "picture" || u.doc.kind == "diff" { "^O other view  Esc close" } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show commit  Esc close" } else { "Esc close" }}", ACCENT, ttb59.vt.BOLD)
     let tones: Vec<Vec<u32>> = if edit { u.doc.tones(u.doc.top, h) } else { [] }
     for r in 0..h {
         let i: u64 = u.doc.top + r
         if i >= u.doc.lines.len() { break }
         if edit { put(mut rows, r + 1, x, gutter, "${i + 1}", 0, ttb59.vt.DIM) }
-        let colors: Vec<u32> = if u.doc.kind == "split" { split_colors(u.doc.lines[i], u.doc.half) } else if u.doc.kind == "page" || u.doc.kind == "hex" { [] } else if r < tones.len() { tones[r].clone() } else { colored(u.doc.lines[i], u.doc.kind) }
+        let colors: Vec<u32> = if u.doc.kind == "split" { split_colors(u.doc.lines[i], u.doc.half) } else if u.doc.kind == "page" || u.doc.kind == "picture" || u.doc.kind == "hex" { [] } else if r < tones.len() { tones[r].clone() } else { colored(u.doc.lines[i], u.doc.kind) }
         let col: u64 = 0
         let k: u64 = 0
         for ch in u.doc.lines[i].chars() {
@@ -340,7 +343,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
             k += 1
             if col >= u.doc.left + room { break }
         }
-        if u.doc.kind == "page" && i < u.doc.page.len() {
+        if (u.doc.kind == "page" || u.doc.kind == "picture") && i < u.doc.page.len() {
             for c in 0..std.num.min(u.doc.page[i].cells.len().saturating_sub(u.doc.left), room) {
                 let cell: ttb59.vt.Cell = u.doc.page[i].cells[u.doc.left + c]
                 cell.link = 0
@@ -350,7 +353,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         if u.doc.kind == "hex" { if i == u.doc.row && u.doc.focus {
             let (from, n) = u.doc.twin()
             for c in from..from + n { if c >= u.doc.left && c < u.doc.left + room { rows[r + 1].cells[x + gutter + c - u.doc.left].attr |= ttb59.vt.INVERSE } }
-        } } else if !edit && i == u.doc.row && u.doc.focus { for c in x..x + w { rows[r + 1].cells[c].attr |= ttb59.vt.INVERSE } }
+        } } else if !edit && u.doc.kind != "picture" && i == u.doc.row && u.doc.focus { for c in x..x + w { rows[r + 1].cells[c].attr |= ttb59.vt.INVERSE } }
     }
     (u.doc.row - u.doc.top + 1, x + gutter + at - u.doc.left)
 }
@@ -370,14 +373,23 @@ fn Ui.open_file(mut u: Ui, mut l: Link, path: str, line: u64) needs { ttb59.sys.
     let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
     let valid: Result<str, str> = try { Result.Ok(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => Result.Err("") }
     if valid.ok() is .Some(text) && !bytes.contains(0) && !u.as_bytes {
-        let root: str = "${u.root()}/"
-        u.doc = text_doc("file", if path.starts_with(root) { path[root.len()..path.len()].clone() } else { path.clone() }, path, text)
+        u.doc = text_doc("file", u.shown_name(path), path, text)
         u.doc.move_by(true, line.saturating_sub(1))
         u.panel.focus = false
+        // A drawing opens as one, a page only when the setting says so.
+        if is_picture(path) || (u.conf.md_preview && line <= 1 && has_look(path)) { let _ = u.show_look([]) }
     } else {
-        u.doc = byte_doc(path, bytes)
+        let title: str = u.shown_name(path)
+        u.doc = Doc { open: true, kind: "file", title, path: path.clone(), lines: [""] }
+        if u.as_bytes || !is_picture(path) || !u.show_look(bytes) { u.doc = byte_doc(path, bytes) }
         u.panel.focus = false
     }
+}
+
+/// A path as titles show it, from the repository where it is in one.
+fn Ui.shown_name(u: Ui, path: str) -> str {
+    let root: str = "${u.root()}/"
+    if path.starts_with(root) { path[root.len()..path.len()].clone() } else { path.clone() }
 }
 
 /// Keys while a document is open.
@@ -403,8 +415,8 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             continue
         }
         if b[i] == 15 {
-            let page_of: bool = u.doc.path.ends_with(".md") || u.doc.path.ends_with(".markdown") || u.doc.path.ends_with(".mdx")
-            if u.doc.kind == "hex" || (u.doc.kind == "file" && !page_of) { u.swap_bytes(mut l)? } else { u.other_view() }
+            let page_of: bool = has_look(u.doc.path)
+            if u.doc.kind == "hex" || (u.doc.kind == "picture" && u.doc.source.is_empty()) || (u.doc.kind == "file" && !page_of) { u.swap_bytes(mut l)? } else { u.other_view() }
             i += 1
             continue
         }

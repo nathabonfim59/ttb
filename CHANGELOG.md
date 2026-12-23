@@ -7,6 +7,7 @@
 - Ports that programs of a remote workspace listen on come out on this machine by themselves. In an `ssh` tab, the
   Info page forwards them on a key press. Ctrl-click on a `localhost` address of another machine works.
 - Files that aren't text can be edited byte by byte, and Ctrl-O shows any file that way.
+- Pictures and Mermaid flowcharts open as such, also inside rendered Markdown.
 - Search Everywhere finds past Codex sessions too, and resumes them.
 - Tabs can be dragged in the sidebar, and one where something happened while you were elsewhere is marked.
 - Pinned groups in the sidebar, by name or for a folder. Groups fold, and tabs and groups have a menu on right click.

@@ -40,6 +40,7 @@ at once.
 | `new_tab_position` | `"after-current"` | or `end` |
 | `diff_view` | `"split"` | or `unified` |
 | `document_layout`, `document_ratio` | `"dock"`, `0.5` | files beside the terminal, or `fill` |
+| `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |
 | `copy_on_select` | `false` | |
 | `mouse_scroll_multiplier` | `1` | |

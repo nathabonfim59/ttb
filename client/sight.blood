@@ -1,0 +1,187 @@
+/// Pictures and Mermaid diagrams in the document view. A diagram's shapes are a picture and its
+/// words are text on top, so they stay sharp in a terminal too.
+namespace ttb59.client
+
+/// Marks a piece that belongs to the document rather than to a pane.
+const OF_DOC: u32 = 0x8000_0000
+/// What one column and row stand for in a diagram; its letters are 7.8 wide at this font size.
+const UNIT_W: f32 = 7.8
+const UNIT_H: f32 = 15.6
+const DIAGRAM_FONT: f32 = 13.0
+
+pub fn is_picture(path: str) -> bool {
+    let p: str = lowered(path)
+    for end in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg"] { if p.ends_with(end) { return true } }
+    false
+}
+
+/// A file with a rendered look next to its text.
+fn has_look(path: str) -> bool {
+    let p: str = lowered(path)
+    for end in [".md", ".markdown", ".mdx", ".svg", ".mmd", ".mermaid"] { if p.ends_with(end) { return true } }
+    false
+}
+
+fn lowered(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        let u: u32 = c
+        out.push(std.text.from_scalar(if u >= 'A' && u <= 'Z' { u + 32 } else { u }))
+    }
+    out
+}
+
+/// The pixels of a picture file; empty when it can't be read.
+pub fn picture_in(path: str, bytes: [u8]) -> image.Image {
+    let p: str = lowered(path)
+    if p.ends_with(".svg") {
+        let vp: svg.Viewport = svg.probe_svg_viewport(bytes, 0, 0) catch { _ => return nothing() }
+        if vp.width > 4096 || vp.height > 4096 { return drawn(bytes, 2048, 0) }
+        // Small drawings gain from being drawn larger than they say.
+        return drawn(bytes, if vp.width < 1024 { vp.width * 2 } else { vp.width }, 0)
+    }
+    if p.ends_with(".ico") {
+        let .Some(part) = largest_icon(bytes) else { return nothing() }
+        return image.decode(bytes[part.0..part.0 + part.1], image.Caps.default()) catch { _ => nothing() }
+    }
+    image.decode(bytes, image.Caps.default()) catch { _ => nothing() }
+}
+
+/// Where the largest picture in an icon file is, when it is a PNG.
+fn largest_icon(b: [u8]) -> Option<(u64, u64)> {
+    if b.len() < 6 { return .None }
+    let best: Option<(u64, u64)> = .None
+    let size: u64 = 0
+    for i in 0..b[4].to_u64() {
+        let e: u64 = 6 + i * 16
+        if e + 16 > b.len() { break }
+        let w: u64 = if b[e] == 0 { 256 } else { b[e].to_u64() }
+        let n: u64 = std.bytes.load_u32_le(b, e + 8).to_u64()
+        let at: u64 = std.bytes.load_u32_le(b, e + 12).to_u64()
+        if w <= size || n < 8 || at > b.len() || n > b.len() - at || b[at + 1] != 'P' { continue }
+        size = w
+        best = .Some((at, n))
+    }
+    best
+}
+
+fn drawn(bytes: [u8], w: u64, h: u64) -> image.Image {
+    let s: svg.Surface = svg.render(bytes, w, h) catch { _ => return nothing() }
+    image.Image { w: s.width.to_u32(), h: s.height.to_u32(), pixels: s.pixels.clone() }
+}
+
+fn shown(whole: image.Image, cols: u64, rows: u64) -> Shown { Shown { key: "", whole: whole.clone(), cols, rows, part_w: 1.0, part_h: 1.0, fit: nothing(), cell: (0, 0) } }
+
+/// Rows whose cells are the pieces of a document's picture.
+fn piece_rows(id: u32, cols: u64, rows: u64) -> Vec<ttb59.vt.Row> {
+    let out: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(rows, cols)
+    for r in 0..rows { for c in 0..cols { out[r].cells[c] = ttb59.vt.Cell { ch: PIECE, fg: OF_DOC | id, bg: ((r << 16) | c).to_u32() } } }
+    out
+}
+
+/// Columns and rows a picture takes: its own size, or less so that it fits.
+pub fn fitting(w: u64, h: u64, cols: u64, rows: u64) -> (u64, u64) {
+    let (cw, ch) = (w.to_f64() / ttb59.vt.CELL_W.to_f64(), h.to_f64() / ttb59.vt.CELL_H.to_f64())
+    let k: f64 = std.f64.min(1.0, std.f64.min(cols.to_f64() / cw, rows.to_f64() / ch))
+    (std.num.clamp((cw * k).round().to_u64(), 1, cols), std.num.clamp((ch * k).round().to_u64(), 1, rows))
+}
+
+/// A diagram as rows, and its picture; `.None` for one that can't be drawn here.
+pub fn diagram(source: str, width: u64, id: u32, t: Theme) -> Option<(Vec<ttb59.vt.Row>, Shown)> {
+    let style: mermaid.Style = if contrast(t.back, 0) < contrast(t.back, 0xffffff) { mermaid.Style.dark() } else { mermaid.Style.light() }
+    style.font_pt = DIAGRAM_FONT
+    style.edge_font_pt = DIAGRAM_FONT
+    style.title_font_pt = DIAGRAM_FONT
+    style.max_width = width.to_f32() * UNIT_W
+    style.min_scale = 1.0
+    style.padding = 8.0
+    let chart: mermaid.Diagram = mermaid.parse(source) catch { _ => return .None }
+    let scene: mermaid.Scene = mermaid.layout(chart, style) catch { _ => return .None }
+    let cols: u64 = (scene.width / UNIT_W).ceil().to_u64()
+    let rows: u64 = (scene.height / UNIT_H).ceil().to_u64()
+    if cols == 0 || rows == 0 || cols > 400 || rows > 400 { return .None }
+    let im: image.Image = drawn(std.bytes.of_str(mermaid.to_svg(scene, style)), std.num.min(cols * 16, 4096), 0)
+    if im.w == 0 { return .None }
+    let out: Vec<ttb59.vt.Row> = piece_rows(id, cols, rows)
+    for l in scene.labels {
+        let n: u64 = 0
+        for c in l.text.chars() { n += ttb59.vt.char_width(c).to_u64() }
+        let middle: f32 = (l.x + l.w / 2.0) / UNIT_W
+        let at: f32 = match l.align { .Left => l.x / UNIT_W, _ => middle - n.to_f32() / 2.0 }
+        let r: u64 = std.num.min(std.f32.max((l.y + l.h / 2.0) / UNIT_H, 0.0).to_u64(), rows - 1)
+        let c0: u64 = std.f32.max(at.round(), 0.0).to_u64()
+        // The color the shape has there, beside the first letter.
+        let px: u64 = std.num.min((c0.to_f32() * UNIT_W / scene.width * im.w.to_f32()).to_u64(), im.w.to_u64() - 1)
+        let py: u64 = std.num.min(((r.to_f32() + 0.5) * UNIT_H / scene.height * im.h.to_f32()).to_u64(), im.h.to_u64() - 1)
+        let i: u64 = (py * im.w.to_u64() + px) * 4
+        let under: u32 = if im.pixels[i + 3] < 128 { t.back } else { (im.pixels[i].to_u32() << 16) | (im.pixels[i + 1].to_u32() << 8) | im.pixels[i + 2].to_u32() }
+        let ink: u32 = if contrast(t.front, under) >= contrast(t.back, under) { t.front } else { t.back }
+        let k: u64 = c0
+        for ch in l.text.chars() {
+            let w: u8 = ttb59.vt.char_width(ch)
+            if w == 0 || k + w.to_u64() > cols { continue }
+            out[r].cells[k] = ttb59.vt.Cell { ch, fg: ttb59.vt.RGB | ink, bg: ttb59.vt.RGB | under, width: w }
+            if w == 2 { out[r].cells[k + 1] = ttb59.vt.Cell { ch: 0, width: 0 } }
+            k += w.to_u64()
+        }
+    }
+    .Some((out, shown(im, cols, rows)))
+}
+
+/// Markdown with its Mermaid blocks drawn; one that can't be stays code.
+fn Doc.pages(mut d: Doc, source: str, width: u64, t: Theme) {
+    d.page.clear()
+    d.pics.clear()
+    let plain: str = ""
+    let block: str = ""
+    let inside: bool = false
+    for l in source.split("\n") {
+        let bare: str = l.trim()
+        if !inside && (bare == "```mermaid" || bare == "~~~mermaid") {
+            inside = true
+            block = ""
+        } else if inside && (bare == "```" || bare == "~~~") {
+            inside = false
+            if d.pics.len() < 32 && diagram(block, width, d.gen | d.pics.len().to_u32(), t) is .Some(got) {
+                if plain.trim() != "" { for r in markdown(plain, width) { d.page.push(r.clone()) } }
+                plain = ""
+                d.page.push(ttb59.vt.blank_rows(1, width)[0].clone())
+                for r in got.0 { d.page.push(r.clone()) }
+                d.page.push(ttb59.vt.blank_rows(1, width)[0].clone())
+                d.pics.push(got.1.clone())
+            } else { plain.push("```mermaid\n$block```\n") }
+        } else if inside { block.push("$l\n") } else { plain.push("$l\n") }
+    }
+    if inside { plain.push("```mermaid\n$block") }
+    if plain.trim() != "" || d.page.is_empty() { for r in markdown(plain, width) { d.page.push(r.clone()) } }
+}
+
+/// Shows what a file looks like in place of its text. `whole` has the bytes of one that isn't text.
+fn Ui.show_look(mut u: Ui, whole: [u8]) -> bool {
+    let width: u64 = std.num.max(u.doc_cols().saturating_sub(3), 20)
+    let text: str = if whole.len() == 0 { u.doc.text() } else { "" }
+    u.pic_gen = (u.pic_gen + 1) % 0x7fffff
+    u.doc.gen = u.pic_gen << 8
+    let p: str = lowered(u.doc.path)
+    if is_picture(p) {
+        let im: image.Image = if whole.len() == 0 { picture_in(p, std.bytes.of_str(text)) } else { picture_in(p, whole) }
+        if im.w == 0 || im.h == 0 { return false }
+        let (cols, rows) = fitting(im.w.to_u64(), im.h.to_u64(), width, std.num.max(u.rows, 5) - 3)
+        u.doc.page = piece_rows(u.doc.gen, cols, rows)
+        u.doc.pics = [shown(im, cols, rows)]
+        if !p.ends_with(".svg") { u.doc.title = "${u.doc.title}  ${im.w} × ${im.h}" }
+        u.doc.kind = "picture"
+    } else if p.ends_with(".mmd") || p.ends_with(".mermaid") {
+        let .Some(got) = diagram(text, width, u.doc.gen, u.theme) else { return false }
+        u.doc.page = got.0.clone()
+        u.doc.pics = [got.1.clone()]
+        u.doc.kind = "picture"
+    } else {
+        u.doc.pages(text, width, u.theme)
+        u.doc.kind = "page"
+    }
+    if whole.len() == 0 { u.doc.source = u.doc.lines.clone() }
+    u.doc.lines.clear()
+    for r in u.doc.page { u.doc.lines.push(if u.doc.kind == "picture" { "" } else { r.text().replace(std.text.from_scalar(PIECE), " ") }) }
+    true
+}

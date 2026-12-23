@@ -2,7 +2,7 @@
 
 A terminal workbench whose shells outlive its windows, written in [Blood](https://blood-lang.org)
 with the standard library, libc and some of Blood's own packages (terminal engine, pictures,
-regular expressions, markdown, fuzzy search, syntax colors). It is one binary that needs only libc.
+regular expressions, markdown, fuzzy search, syntax colors, SVG and Mermaid). It is one binary that needs only libc.
 
 > [!WARNING]
 > **Early.** Linux only for now; the table below says what is still missing.
@@ -60,7 +60,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past Claude Code and Codex sessions, ssh hosts | Sessions of other agents |
 | Sidebar by repository or in pinned groups, with branch and agent status, or only the agents; find in the scrollback | |
 | Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests through `gh` | |
-| A small editor with undo and find, diffs in one or two columns, rendered markdown, and any file byte by byte | |
+| A small editor with undo and find, diffs in one or two columns, rendered Markdown with Mermaid flowcharts, pictures, and any file byte by byte | |
 | At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish brings its own | Other shells |
 | Themes (12, or your own YAML), `config.json`, settings and shortcut pages | Languages other than English |
 | Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, a tray icon with the agents, input methods (not yet tried with a real one) | |

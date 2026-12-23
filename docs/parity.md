@@ -39,7 +39,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 ## Files
 
-- [ ] Pictures and Mermaid diagrams in the viewer
+- [ ] Mermaid diagrams other than flowcharts
 - [ ] Opening links with a command of your own
 - [ ] Soft wrap in the editor
 - [ ] Deleting folders with what is in them over SFTP
