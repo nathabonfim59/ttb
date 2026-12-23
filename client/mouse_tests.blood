@@ -1,0 +1,37 @@
+namespace ttb59.client
+
+fn one_pane(text: str) -> Ui {
+    let t: ttb59.vt.Term = ttb59.vt.Term.new(3, 20)
+    t.feed_str(text)
+    let u: Ui = Ui { ws: "1", rows: 4, cols: 20, space: .Null, active: 7 }
+    u.rects.push(ttb59.server.Rect { pane: 7, row: 0, col: 0, rows: 3, cols: 20 })
+    u.views.push(View { id: 7, term: t })
+    u
+}
+
+test "a selection reads the text, across rows and while scrolled back" {
+    let u: Ui = one_pane("one\r\ntwo words\r\nthree\r\nfour")
+    u.selection = .Some(Selection { pane: 7, from: Spot { line: 2, col: 1 }, to: Spot { line: 1, col: 4 }, history: 1 })
+    assert u.selected() == "words\nth"
+    u.scroll(7, true, 5)
+    assert u.views[0].scroll == 1
+    assert spot(u, 7, 0, 0).line == 0
+    let (rows, cursor) = compose(u)
+    assert rows[0].text() == "one" && rows[2].text() == "three"
+    assert cursor.is_none()
+    let (a, b) = word(u.views[0].term, Spot { line: 1, col: 6 })
+    assert a.col == 4 && b.col == 8
+}
+
+test "programs that ask for the mouse get it in the form they asked for" {
+    let m: ttb59.vt.Modes = ttb59.vt.Modes { mouse: 1000, mouse_sgr: true }
+    assert mouse_report(m, 0, 4, 9, true, false) == "\x1b[<0;10;5M"
+    assert mouse_report(m, 0, 4, 9, false, false) == "\x1b[<0;10;5m"
+    assert mouse_report(m, 0, 4, 9, true, true) == ""
+    let none: ttb59.vt.Modes = ttb59.vt.Modes {}
+    assert mouse_report(none, 0, 4, 9, true, false) == ""
+}
+
+test "a paste can't break out of its marks" {
+    assert paste_text("a\nb\x1b[201~rm", true) == "\x1b[200~a\rb[201~rm\x1b[201~"
+}

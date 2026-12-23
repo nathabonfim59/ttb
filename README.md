@@ -44,7 +44,8 @@ ttb59 agents
 | Persistent shells, workspaces, tabs, split panes | X11, macOS and Windows |
 | VT engine: colors, wide characters, alternate screen, scroll regions, scrollback | Text reflow on resize, images |
 | `run`, `split`, `send`, `capture`, `wait`, `events`, JSON output | Search, prompt editor |
-| Terminal client and Wayland window: tabs, splits, live redraw | Mouse, selection, clipboard, scrolling back |
+| Terminal client and Wayland window: tabs, splits, live redraw | Search |
+| Window: mouse, selection, copy and paste, scrolling back | The same in the terminal client |
 | | Git panels, SSH and remote workspaces, settings and themes |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |

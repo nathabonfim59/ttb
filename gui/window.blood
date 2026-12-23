@@ -31,7 +31,21 @@ struct Window {
     open: bool = true
     typed: str = ""
     cursor_keys: bool = false
+    clip: Clipboard = Clipboard {}
+    serial: u32 = 0
+    pointer: u32 = 0
+    shapes: u32 = 0
+    shape: u32 = 0
+    x: f64 = 0.0
+    y: f64 = 0.0
+    left: bool = false
+    acts: Vec<Act> = []
+    /// Wheel movement not yet worth a row.
+    wheel: f64 = 0.0
 }
+
+@derive(Copy)
+enum Act { Press(u32), Release, Move, Wheel(f64), Copy, Paste, Page(bool) }
 
 fn Window.bind(mut w: Window, name: u32, iface: str, version: u32) -> u32 {
     let id: u32 = w.conn.new_id()
@@ -46,6 +60,7 @@ fn Window.scale(w: Window) -> u64 {
 }
 
 fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
+    if w.clip.event(mut w.conn, mut m) { return }
     if w.buffers.contains(m.obj) {
         w.conn.send(m.obj, 0, args())
         let _ = w.buffers.remove(m.obj)
@@ -60,6 +75,8 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
             "xdg_wm_base" => w.base = w.bind(name, iface, 1),
             "zxdg_decoration_manager_v1" => w.decor = w.bind(name, iface, 1),
             "wl_seat" => if w.seat == 0 { w.seat = w.bind(name, iface, std.num.min(version, 4)) },
+            "wl_data_device_manager" => w.clip.manager = w.bind(name, iface, 1),
+            "wp_cursor_shape_manager_v1" => w.shapes = w.bind(name, iface, 1),
             "wl_output" => {
                 let o: u32 = w.bind(name, iface, std.num.min(version, 2))
                 w.outputs.insert(o, 1)
@@ -83,7 +100,10 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
         if m.op == 1 { w.open = false }
     } else if m.obj == w.seat {
         if m.op != 0 { return }
-        let has: bool = m.u32() & 2 != 0
+        let caps: u32 = m.u32()
+        let has: bool = caps & 2 != 0
+        w.point(caps & 1 != 0)
+        w.clip.start(mut w.conn, w.seat)
         if has && w.keyboard == 0 {
             w.keyboard = w.conn.new_id()
             w.conn.send(w.seat, 1, args().u32(w.keyboard))
@@ -97,7 +117,91 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
             w.outputs.insert(m.obj, m.i32())
             w.resized = true
         }
-    } else if m.obj == w.keyboard { w.key(mut m, now) }
+    } else if m.obj == w.keyboard { w.key(mut m, now) } else if m.obj == w.pointer { w.pointed(mut m) }
+}
+
+fn Window.point(mut w: Window, has: bool) {
+    if !has { w.pointer = 0 }
+    if !has || w.pointer != 0 { return }
+    w.pointer = w.conn.new_id()
+    w.conn.send(w.seat, 0, args().u32(w.pointer))
+    if w.shapes != 0 {
+        w.shape = w.conn.new_id()
+        w.conn.send(w.shapes, 1, args().u32(w.shape).u32(w.pointer))
+    }
+}
+
+fn Window.pointed(mut w: Window, mut m: Msg) {
+    match m.op {
+        0 => {
+            let serial: u32 = m.u32()
+            let _ = m.u32()
+            w.x = m.fixed()
+            w.y = m.fixed()
+            // 9 is the text cursor.
+            if w.shape != 0 { w.conn.send(w.shape, 1, args().u32(serial).u32(9)) }
+        },
+        2 => {
+            let _ = m.u32()
+            w.x = m.fixed()
+            w.y = m.fixed()
+            if w.left { w.acts.push(.Move) }
+        },
+        3 => {
+            w.serial = m.u32()
+            let _ = m.u32()
+            let code: u32 = m.u32()
+            let down: bool = m.u32() == 1
+            let button: u32 = match code {
+                0x110 => 0,
+                0x112 => 1,
+                0x111 => 2,
+                _ => return,
+            }
+            w.left = down
+            w.acts.push(if down { .Press(button) } else { .Release })
+        },
+        4 => {
+            let _ = m.u32()
+            if m.u32() == 0 { w.acts.push(.Wheel(m.fixed())) }
+        },
+        _ => {},
+    }
+}
+
+/// Carries out what the pointer and the shortcuts asked for.
+fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f: Face, scale: u64, mut clicks: (u64, u64, u64, u32)) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let row: u64 = (w.y.max(0.0) * scale.to_f64()).to_u64().saturating_sub(PAD) / f.cell_h
+    let col: u64 = (w.x.max(0.0) * scale.to_f64()).to_u64().saturating_sub(PAD) / f.cell_w
+    for a in std.mem.replace(mut w.acts, []) {
+        match a {
+            .Press(b) => {
+                let now: u64 = std.sys.Clock.now()
+                let again: bool = clicks.1 == row && clicks.2 == col && now - clicks.0 < 400000000
+                clicks = (now, row, col, if again { clicks.3 % 3 + 1 } else { 1 })
+                u.press(mut l, b, row, col, clicks.3, w.keys.shifted())?
+            },
+            .Move => u.drag(mut l, row, col)?,
+            .Release => u.release(mut l, row, col)?,
+            .Wheel(by) => {
+                w.wheel += by
+                let rows: u64 = (w.wheel.abs() / 5.0).to_u64()
+                if rows > 0 {
+                    u.wheel(mut l, row, col, w.wheel < 0.0, rows)?
+                    w.wheel = 0.0
+                }
+            },
+            .Copy => w.clip.offer_text(mut w.conn, u.selected(), w.serial),
+            .Paste => {
+                let text: str = w.clip.read(mut w.conn)?
+                if text != "" { u.paste(mut l, text)? }
+            },
+            .Page(up) => {
+                let pane: u64 = u.active
+                u.scroll(pane, up, std.num.max(u.rows, 4) - 3)
+            },
+        }
+    }
 }
 
 fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
@@ -108,10 +212,19 @@ fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
         },
         2 => w.held = .None,
         3 => {
-            let _ = m.u32()
+            w.serial = m.u32()
             let _ = m.u32()
             let code: u32 = m.u32()
-            if m.u32() == 1 {
+            let down: bool = m.u32() == 1
+            let what: str = if down { w.keys.shortcut(code) } else { "" }
+            if what != "" {
+                w.held = .None
+                w.acts.push(match what {
+                    "copy" => .Copy,
+                    "paste" => .Paste,
+                    _ => .Page(what == "up"),
+                })
+            } else if down {
                 let s: str = w.keys.bytes(code, w.cursor_keys)
                 if s != "" {
                     w.typed.push(s)
@@ -196,6 +309,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
     let scale: u64 = 1
     let shown: Vec<ttb59.vt.Row> = []
     let cursor_was: Option<(u64, u64)> = .None
+    let clicks: (u64, u64, u64, u32) = (0, 0, 0, 0)
     while w.open {
         if w.resized {
             w.resized = false
@@ -252,6 +366,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
             w.again = now + 33000000
             w.typed.push(w.keys.bytes(code, w.cursor_keys))
         }
+        w.act(mut u, mut l, f, scale, mut clicks)?
         if w.typed != "" {
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
             if !ttb59.client.on_keys(mut u, mut l, bytes)? { break }

@@ -1,0 +1,214 @@
+/// What the pointer does to a workspace: focus, selection, scrolling back, or a report to the
+/// program that asked for the mouse.
+namespace ttb59.client
+
+@derive(Copy, Eq)
+pub struct Spot {
+    /// Counted from the oldest row of scrollback.
+    pub line: u64
+    pub col: u64
+}
+
+@derive(Copy)
+pub struct Selection {
+    pub pane: u64
+    pub from: Spot
+    pub to: Spot
+    /// Rows of scrollback when it was made; fewer now means the rows it names are gone.
+    history: u64
+}
+
+fn before(a: Spot, b: Spot) -> bool { a.line < b.line || (a.line == b.line && a.col < b.col) }
+
+fn Selection.holds(s: Selection, p: Spot) -> bool {
+    let (a, b) = if before(s.from, s.to) { (s.from, s.to) } else { (s.to, s.from) }
+    !before(p, a) && !before(b, p)
+}
+
+/// The row of a terminal `line` rows from the oldest one.
+fn row_at(t: ttb59.vt.Term, line: u64) -> Option<ttb59.vt.Row> {
+    if line < t.history.len() { return .Some(t.history[line].clone()) }
+    let r: u64 = line - t.history.len()
+    if r < t.rows { .Some(t.grid[r].clone()) } else { .None }
+}
+
+/// The pane under a cell, and the cell's place inside it.
+fn pane_at(u: Ui, row: u64, col: u64) -> Option<(u64, u64, u64)> {
+    for r in u.rects { if row >= r.row && row < r.row + r.rows && col >= r.col && col < r.col + r.cols { return .Some((r.pane, row - r.row, col - r.col)) } }
+    .None
+}
+
+fn spot(u: Ui, pane: u64, row: u64, col: u64) -> Spot {
+    for v in u.views { if v.id == pane { return Spot { line: v.term.history.len() + row - std.num.min(v.scroll, v.term.history.len()), col } } }
+    Spot { line: row, col }
+}
+
+/// The selected text; wrapped rows are joined.
+pub fn Ui.selected(u: Ui) -> str {
+    let .Some(s) = u.selection else { return "" }
+    let (a, b) = if before(s.from, s.to) { (s.from, s.to) } else { (s.to, s.from) }
+    let out: str = ""
+    for v in u.views {
+        if v.id != s.pane || v.term.history.len() < s.history { continue }
+        for line in a.line..b.line + 1 {
+            let .Some(row) = row_at(v.term, line) else { break }
+            let first: u64 = if line == a.line { a.col } else { 0 }
+            let end: u64 = if line == b.line { std.num.min(b.col + 1, row.cells.len()) } else { row.cells.len() }
+            let part: ttb59.vt.Row = ttb59.vt.Row { cells: if first < end { row.cells.slice(first, end) } else { [] }, wrapped: row.wrapped && line != b.line }
+            out.push(part.text())
+            if line != b.line && !row.wrapped { out.push("\n") }
+        }
+    }
+    out
+}
+
+/// The word around a cell.
+fn word(t: ttb59.vt.Term, at: Spot) -> (Spot, Spot) {
+    let .Some(row) = row_at(t, at.line) else { return (at, at) }
+    if at.col >= row.cells.len() || !wordy(row.cells[at.col].ch) { return (at, at) }
+    let a: u64 = at.col
+    let b: u64 = at.col
+    while a > 0 && wordy(row.cells[a - 1].ch) { a -= 1 }
+    while b + 1 < row.cells.len() && wordy(row.cells[b + 1].ch) { b += 1 }
+    (Spot { line: at.line, col: a }, Spot { line: at.line, col: b })
+}
+
+fn wordy(c: u32) -> bool {
+    if c == 0 { return true }
+    if c >= 128 { return c != 0x2502 && c != 0x2500 }
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c == '.' || c == '/' || c == '~' || c == ':' || c == '@' || c == '%' || c == '+' || c == '='
+}
+
+/// How a mouse event looks to the program in the pane, "" when it didn't ask for one.
+pub fn mouse_report(m: ttb59.vt.Modes, button: u32, row: u64, col: u64, press: bool, motion: bool) -> str {
+    if m.mouse == 0 || (motion && m.mouse < 1002) || (!press && m.mouse == 9) { return "" }
+    let code: u32 = button + (if motion { 32 } else { 0 })
+    if m.mouse_sgr { return "\x1b[<$code;${col + 1};${row + 1}${if press { "M" } else { "m" }}" }
+    if row > 222 || col > 222 { return "" }
+    let s: str = "\x1b[M"
+    // The old form can only send ASCII safely as text, so far cells are left out.
+    if row > 94 || col > 94 { return "" }
+    // Each is below 128, so one character is one byte.
+    s.push(std.text.from_scalar(32 + (if press { code } else { 3 })))
+    s.push(std.text.from_scalar(33 + col.to_u32()))
+    s.push(std.text.from_scalar(33 + row.to_u32()))
+    s
+}
+
+/// The tab whose label covers a column of the status row.
+fn tab_at(u: Ui, col: u64) -> Option<u64> {
+    let x: u64 = std.text.char_count(ttb59.server.text(u.space, "name")) + 2
+    if u.space.get_view("tabs") is .Some(tabs) {
+        for i in 0..tabs.len() {
+            let .Some(t) = tabs.at_view(i) else { break }
+            let w: u64 = std.text.char_count(tab_label(t, i)) + 2
+            if col >= x && col < x + w { return ttb59.server.num(t, "id") }
+            x += w
+        }
+    }
+    .None
+}
+
+/// A press of a button: 0 left, 1 middle, 2 right. `count` is 2 for a double click.
+pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: u32, force: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.dragging = false
+    if row + 1 >= u.rows {
+        if tab_at(u, col) is .Some(tab) { let _ = l.call("tab.select", "{\"tab\":$tab}")? }
+        return
+    }
+    let .Some(at) = pane_at(u, row, col) else { return }
+    if at.0 != u.active {
+        u.active = at.0
+        let _ = l.call("pane.focus", "{\"pane\":${at.0}}")?
+    }
+    for i in 0..u.views.len() {
+        if u.views[i].id != at.0 { continue }
+        let report: str = if force { "" } else { mouse_report(u.views[i].term.modes, button, at.1, at.2, true, false) }
+        if report != "" {
+            u.held_button = .Some(button)
+            send_keys(u, mut l, std.bytes.of_str(report))?
+            return
+        }
+        if button != 0 { return }
+        let here: Spot = spot(u, at.0, at.1, at.2)
+        u.selection = .None
+        u.dragging = true
+        u.anchor = here
+        if count >= 2 {
+            let (a, b) = if count == 2 { word(u.views[i].term, here) } else { (Spot { line: here.line, col: 0 }, Spot { line: here.line, col: u.views[i].term.cols - 1 }) }
+            u.selection = .Some(Selection { pane: at.0, from: a, to: b, history: u.views[i].term.history.len() })
+        }
+    }
+}
+
+/// The pointer moved with a button down.
+pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    for r in u.rects {
+        if r.pane != u.active { continue }
+        let y: u64 = std.num.min(row.saturating_sub(r.row), r.rows - 1)
+        let x: u64 = std.num.min(col.saturating_sub(r.col), r.cols - 1)
+        for i in 0..u.views.len() {
+            if u.views[i].id != u.active { continue }
+            if u.held_button is .Some(b) {
+                let s: str = mouse_report(u.views[i].term.modes, b, y, x, true, true)
+                send_keys(u, mut l, std.bytes.of_str(s))?
+            } else if u.dragging {
+                let to: Spot = spot(u, u.active, y, x)
+                if to != u.anchor || u.selection.is_some() { u.selection = .Some(Selection { pane: u.active, from: u.anchor, to, history: u.views[i].term.history.len() }) }
+            }
+        }
+    }
+}
+
+pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.dragging = false
+    let .Some(b) = u.held_button else { return }
+    u.held_button = .None
+    for r in u.rects {
+        if r.pane != u.active { continue }
+        for i in 0..u.views.len() {
+            if u.views[i].id != u.active { continue }
+            let s: str = mouse_report(u.views[i].term.modes, b, std.num.min(row.saturating_sub(r.row), r.rows - 1), std.num.min(col.saturating_sub(r.col), r.cols - 1), false, false)
+            send_keys(u, mut l, std.bytes.of_str(s))?
+        }
+    }
+}
+
+/// Turns the wheel over a cell by whole rows.
+pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let .Some(at) = pane_at(u, row, col) else { return }
+    for i in 0..u.views.len() {
+        if u.views[i].id != at.0 { continue }
+        let m: ttb59.vt.Modes = u.views[i].term.modes
+        let one: str = mouse_report(m, if up { 64 } else { 65 }, at.1, at.2, true, false)
+        // A full-screen program without the mouse scrolls with its arrow keys.
+        if one == "" && m.alternate { one = if up { if m.cursor_keys { "\x1bOA" } else { "\x1b[A" } } else if m.cursor_keys { "\x1bOB" } else { "\x1b[B" } }
+        if one == "" {
+            u.scroll(at.0, up, rows)
+            return
+        }
+        let all: str = ""
+        for _ in 0..rows { all.push(one) }
+        let _ = l.call("pane.send", "{\"pane\":${at.0},\"data\":\"${std.enc.base64_str(std.bytes.of_str(all), .Standard)}\"}")?
+    }
+}
+
+pub fn Ui.scroll(mut u: Ui, pane: u64, up: bool, rows: u64) {
+    for v in mut u.views {
+        if v.id != pane || v.term.modes.alternate { continue }
+        v.scroll = if up { std.num.min(v.scroll + rows, v.term.history.len()) } else { v.scroll.saturating_sub(rows) }
+    }
+}
+
+/// Text on its way into the active pane. A program that knows pastes gets it marked as one, and the
+/// text can't end the mark early.
+pub fn Ui.paste(mut u: Ui, mut l: Link, text: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let marked: bool = false
+    for v in u.views { if v.id == u.active { marked = v.term.modes.bracketed_paste } }
+    send_keys(u, mut l, std.bytes.of_str(paste_text(text, marked)))?
+}
+
+pub fn paste_text(text: str, marked: bool) -> str {
+    let clean: str = text.replace("\x1b", "").replace("\r\n", "\r").replace("\n", "\r")
+    if marked { "\x1b[200~$clean\x1b[201~" } else { clean }
+}

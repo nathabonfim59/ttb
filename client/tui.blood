@@ -7,6 +7,8 @@ const HELP: str = " ^B then: c new tab  n/p next/previous  % split right  \" spl
 struct View {
     id: u64
     term: ttb59.vt.Term
+    /// Rows scrolled back.
+    scroll: u64 = 0
 }
 
 struct Ui {
@@ -21,6 +23,11 @@ struct Ui {
     /// Rows as last drawn, so only what changed is sent.
     shown: Vec<str> = []
     stale: bool = true
+    selection: Option<Selection> = .None
+    dragging: bool = false
+    anchor: Spot = Spot { line: 0, col: 0 }
+    /// The button a program was told about.
+    held_button: Option<u32> = .None
 }
 
 fn node_of(v: std.json.Value) -> ttb59.server.Node {
@@ -111,6 +118,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
     u.active = active
     u.stale = true
     u.views.clear()
+    u.selection = .None
     for r in rects {
         let _ = l.call("pane.resize", "{\"pane\":${r.pane},\"rows\":${r.rows},\"cols\":${r.cols}}") catch { Fail { .. } => continue }
         let got: std.json.Value = l.call("pane.capture", "{\"pane\":${r.pane},\"replay\":true}") catch { Fail { .. } => continue }
@@ -133,7 +141,11 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool {
         let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(v, "data")), .Standard) catch { std.Malformed { .. } => [] }
         for w in mut u.views {
             if w.id != id { continue }
+            let old: u64 = w.term.history.len()
             w.term.feed(bytes)
+            // What is being read stays in place while more is printed.
+            if w.scroll > 0 { w.scroll = std.num.min(w.scroll + w.term.history.len().saturating_sub(old), w.term.history.len()) }
+            if w.term.history.len() < old { u.selection = .None }
             // The daemon already answered these.
             w.term.replies.clear()
             w.term.events.clear()
@@ -149,6 +161,9 @@ fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb59.sys.Sys, std.sys.Hos
 
 /// False when the user leaves.
 fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    // Typing goes to the live screen.
+    for v in mut u.views { if v.id == u.active { v.scroll = 0 } }
+    u.selection = .None
     let from: u64 = 0
     for i in 0..bytes.len() {
         if u.prefix {
@@ -190,14 +205,18 @@ fn shortcut(u: Ui, mut l: Link, key: u8) -> bool needs { ttb59.sys.Sys, std.sys.
     true
 }
 
+fn tab_label(t: std.json.Value, i: u64) -> str {
+    let name: str = ttb59.server.text(t, "name")
+    if name == "" { "${i + 1}" } else { "${i + 1} $name" }
+}
+
 fn status_row(u: Ui) -> ttb59.vt.Row {
     let s: str = " ${ttb59.server.text(u.space, "name")} "
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
     if u.prefix { s = HELP } else if u.space.get_view("tabs") is .Some(tabs) {
         for i in 0..tabs.len() {
             let .Some(t) = tabs.at_view(i) else { break }
-            let name: str = ttb59.server.text(t, "name")
-            let label: str = if name == "" { "${i + 1}" } else { "${i + 1} $name" }
+            let label: str = tab_label(t, i)
             s.push(if ttb59.server.num(t, "id") == Option.Some(current) { "[$label]" } else { " $label " })
         }
     }
@@ -219,9 +238,15 @@ pub fn compose(u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
         for w in u.views {
             if w.id != x.pane { continue }
             for r in 0..std.num.min(x.rows, w.term.rows) {
-                for c in 0..std.num.min(x.cols, w.term.cols) { rows[x.row + r].cells[x.col + c] = w.term.grid[r].cells[c] }
+                let line: u64 = w.term.history.len() + r - std.num.min(w.scroll, w.term.history.len())
+                let .Some(row) = row_at(w.term, line) else { continue }
+                for c in 0..x.cols {
+                    let cell: ttb59.vt.Cell = if c < row.cells.len() { row.cells[c] } else { ttb59.vt.Cell {} }
+                    if u.selection is .Some(s) && s.pane == x.pane && s.holds(Spot { line, col: c }) { cell.attr ^= ttb59.vt.INVERSE }
+                    rows[x.row + r].cells[x.col + c] = cell
+                }
             }
-            if x.pane == u.active && w.term.modes.cursor_visible { cursor = .Some((x.row + w.term.cur.row, x.col + w.term.cur.col)) }
+            if x.pane == u.active && w.term.modes.cursor_visible && w.scroll == 0 { cursor = .Some((x.row + w.term.cur.row, x.col + w.term.cur.col)) }
         }
     }
     rows[u.rows - 1] = status_row(u)

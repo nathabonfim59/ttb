@@ -1,0 +1,103 @@
+/// Copy and paste over the Wayland data device.
+namespace ttb59.gui
+
+const TEXT: str = "text/plain;charset=utf-8"
+const MAX_PASTE: u64 = 16777216
+
+struct Clipboard {
+    manager: u32 = 0
+    device: u32 = 0
+    /// Our own offer, while the selection is ours.
+    source: u32 = 0
+    ours: str = ""
+    /// What another program offers, and whether it is text.
+    offer: u32 = 0
+    fresh: u32 = 0
+    fresh_text: str = ""
+    kind: str = ""
+}
+
+fn Clipboard.start(mut b: Clipboard, mut c: Conn, seat: u32) {
+    if b.manager == 0 || seat == 0 || b.device != 0 { return }
+    b.device = c.new_id()
+    c.send(b.manager, 1, args().u32(b.device).u32(seat))
+}
+
+/// True when the event was the clipboard's.
+fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { ttb59.sys.Sys } {
+    if m.obj == 0 { return false }
+    if m.obj == b.device {
+        if m.op == 0 {
+            b.fresh = m.u32()
+            b.fresh_text = ""
+        }
+        if m.op == 5 {
+            if b.offer != 0 { c.send(b.offer, 2, args()) }
+            b.offer = m.u32()
+            b.kind = if b.offer != 0 && b.offer == b.fresh { b.fresh_text.clone() } else { "" }
+            b.fresh = 0
+        }
+        return true
+    }
+    if m.obj == b.fresh {
+        if m.op == 0 {
+            let kind: str = m.text()
+            if kind == TEXT || (b.fresh_text == "" && (kind == "UTF8_STRING" || kind == "text/plain")) { b.fresh_text = kind }
+        }
+        return true
+    }
+    if m.obj == b.source {
+        if m.op == 1 {
+            let fd: i32 = c.take_fd()
+            let text: Vec<u8> = std.bytes.of_str(b.ours)
+            let at: u64 = 0
+            ttb59.sys.set_nonblocking(fd)
+            // A reader that stalls for a second loses the rest.
+            while at < text.len() {
+                let .Some(n) = ttb59.sys.write_some(fd, text.view_of()[at..text.len()]) else { break }
+                if n == 0 && !ttb59.sys.wait_one(fd, ttb59.sys.POLLOUT, 1000) { break }
+                at += n
+            }
+            ttb59.sys.close(fd)
+        }
+        if m.op == 2 {
+            c.send(b.source, 1, args())
+            b.source = 0
+            b.ours = ""
+        }
+        return true
+    }
+    m.obj == b.offer
+}
+
+fn Clipboard.offer_text(mut b: Clipboard, mut c: Conn, text: str, serial: u32) {
+    if b.device == 0 || text == "" { return }
+    let old: u32 = b.source
+    b.source = c.new_id()
+    b.ours = text.clone()
+    c.send(b.manager, 0, args().u32(b.source))
+    for kind in [TEXT, "UTF8_STRING", "text/plain"] { c.send(b.source, 0, args().text(kind)) }
+    c.send(b.device, 1, args().u32(b.source).u32(serial))
+    if old != 0 { c.send(old, 1, args()) }
+}
+
+/// The text on the clipboard. Another program gets two seconds between pieces to hand it over.
+fn Clipboard.read(b: Clipboard, mut c: Conn) -> str needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+    if b.source != 0 { return b.ours.clone() }
+    if b.offer == 0 || b.kind == "" { return "" }
+    let (ours, theirs) = ttb59.sys.pipe_ends() catch { e => fail ttb59.client.Fail { msg: e.text() } }
+    defer ttb59.sys.close(ours)
+    c.send_fd(b.offer, 1, args().text(b.kind), theirs) catch {
+        ttb59.client.Fail { msg, code } => {
+            ttb59.sys.close(theirs)
+            fail ttb59.client.Fail { msg: msg.clone(), code }
+        }
+    }
+    ttb59.sys.close(theirs)
+    ttb59.sys.set_nonblocking(ours)
+    let got: std.bytes.Bytes = std.bytes.Bytes.new()
+    while got.len() < MAX_PASTE && ttb59.sys.wait_one(ours, ttb59.sys.POLLIN, 2000) {
+        if ttb59.sys.read_some(ours, mut got, 65536) is .Closed { break }
+    }
+    std.text.from_utf8_lossy(got.view_of())
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The window under a headless sway: it opens, takes keys and shows them. Needs sway, grim and wtype.
+# The window under a headless sway: it opens, takes keys and shows them. Needs sway, grim, wtype
+# and wl-clipboard.
 # Usage: scripts/window.sh bin/ttb59 [picture.png]
 set -uo pipefail
 t=$(realpath "$1"); pic=${2:-/dev/null}; dir=$(mktemp -d); chmod 700 "$dir"
@@ -25,5 +26,8 @@ keys -M ctrl b -m ctrl; keys '%'; sleep 0.8
 check "ctrl-b % splits" "$("$t" ls --json)" '"Split"'
 keys 'ls --color /'; keys -k Return; sleep 0.5
 grim "$dir/shot.png" && [ "$pic" != /dev/null ] && cp "$dir/shot.png" "$pic"
+printf 'echo pasted-%s' "$(printf 'x\nid')" | wl-copy; sleep 0.3
+keys -M ctrl -M shift v -m shift -m ctrl; sleep 0.6
+check "ctrl-shift-v pastes" "$(for q in $("$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2); do "$t" capture %$q; done)" pasted-x
 check "it draws something" "$(stat -c %s "$dir/shot.png" 2>/dev/null | awk '$1>6000{print "big"}')" big
 exit $bad
