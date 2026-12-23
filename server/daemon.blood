@@ -25,6 +25,14 @@ struct Pane {
     /// Printed something since its screen was last written to disk.
     dirty: bool = true
     agent: Option<Agent> = .None
+    /// Printed something since its screen was last read for what an agent shows, and when that was.
+    look_due: bool = false
+    looked_at: u64 = 0
+    /// Since when an agent that worked shows nothing of it.
+    quiet_at: u64 = 0
+    /// The program that was in front then, and the agent it is.
+    front_pid: i32 = 0
+    front_agent: str = ""
     /// What was in front of the terminal when a prompt was last announced.
     prompt_front: i32 = 0
     /// Typed at the first prompt, or after a while if none is announced.
@@ -120,6 +128,7 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
         let _ = ttb59.sys.wait(mut fds, 500)
         accept_all(mut d)
         pump_panes(mut d)
+        watch(mut d)
         pump_conns(mut d)
         reap(mut d)
         if std.sys.Clock.now() - d.saved_at > SAVE_EVERY { save(mut d) }
@@ -171,6 +180,7 @@ fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys } {
         if got.is_empty() { continue }
         d.panes[i].term.feed(got.view_of())
         d.panes[i].dirty = true
+        d.panes[i].look_due = true
         let answers: std.bytes.Bytes = std.mem.replace(mut d.panes[i].term.replies, std.bytes.Bytes.new())
         d.panes[i].input.push_bytes(answers.view_of())
         let id: u64 = d.panes[i].id
@@ -443,17 +453,19 @@ fn pane_json(d: Daemon, p: Pane) -> str {
 }
 
 /// What runs in the pane as an agent: what it reported, or at least that it is there.
-fn agent_json(p: Pane) -> str needs { ttb59.sys.PtySys, std.sys.Host } {
+fn agent_json(p: Pane, exited: bool) -> str needs { ttb59.sys.PtySys, std.sys.Host } {
+    let rest: str = "\"title\":${std.json.encode(p.term.title)},\"workspace\":${p.ws},\"cwd\":${std.json.encode(p.cwd)}"
     let front: i32 = p.pty.foreground()
     let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_behind(command_line(front)) }
     if p.agent is .Some(a) {
         // Back at the shell, whatever the agent said last is over.
-        if front != p.pty.pid || !p.at_prompt.is_some() {
-            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${a.status.name()}\",\"message\":${std.json.encode(a.message)},\"session_id\":${std.json.encode(a.session)},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)}}"
+        let over: bool = front == p.pty.pid && p.at_prompt.is_some()
+        if !over || (exited && running == "") {
+            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)}}"
         }
     }
     if running == "" { return "null" }
-    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"session_id\":\"\",\"for_secs\":0}"
+    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"handled\":false,$rest,\"session_id\":\"\",\"for_secs\":0}"
 }
 
 /// Where the pane's front program really runs, as the inside of a JSON object.
@@ -697,7 +709,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                         host = remote(command_line(p.pty.foreground()))
                         if label == "" && p.at_prompt != Option.Some(true) { label = p.term.title.clone() }
                     }
-                    let a: std.json.Value = std.json.Value.parse(agent_json(p)) ?? .Null
+                    let a: std.json.Value = std.json.Value.parse(agent_json(p, false)) ?? .Null
                     if text(a, "agent") != "" {
                         let nth: u64 = 0
                         for k in 0..ids.len() { if ids[k] == p.id { nth = k + 1 } }
@@ -776,22 +788,34 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                             if agent_behind(words) == name { argv = words }
                         } }
                     }
-                    d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), session: text(v, "session"), since, argv })
+                    d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), session: text(v, "session"), since, argv, handled: same && (if d.panes[at].agent is .Some(a) { a.handled } else { false }) })
                     if !same { broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[at].id},\"agent\":${std.json.encode(name)},\"status\":\"${s.name()}\",\"message\":${std.json.encode(text(v, "message"))}}") }
                 },
                 .None => d.panes[at].agent = .None,
             }
             "true"
         },
+        "agent.handled" => {
+            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            if d.panes[at].agent is .Some(a) && !a.handled {
+                let next: Agent = a.clone()
+                next.handled = true
+                d.panes[at].agent = .Some(next)
+                broadcast(mut d, "{\"event\":\"handled\",\"pane\":${d.panes[at].id}}")
+            }
+            "true"
+        },
         "agent.line" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
-            let there: bool = agent_json(d.panes[at]) != "null"
+            let there: bool = agent_json(d.panes[at], false) != "null"
             if d.panes[at].agent is .Some(a) && there { "{\"session\":${std.json.encode(a.session)},\"resume\":${std.json.encode(resume_line(a, false))},\"fork\":${std.json.encode(resume_line(a, true))}}" } else { "{\"session\":\"\",\"resume\":\"\",\"fork\":\"\"}" }
         },
         "agent.list" => {
             let all: Vec<str> = []
+            let ws: u64 = num(v, "ws") ?? 0
             for p in d.panes {
-                let a: str = agent_json(p)
+                if ws != 0 && p.ws != ws { continue }
+                let a: str = agent_json(p, flag(v, "exited"))
                 if a != "null" { all.push(a) }
             }
             "{\"agents\":[${std.text.join(all, ",")}]}"
@@ -839,7 +863,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let blind: bool = host != "" && d.panes[at].prompt_front != front
             let free: bool = !blind && (d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid))
             let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
-            "{\"free\":$free,\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at])}}"
+            "{\"free\":$free,\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
         },
         // One command on its own terminal, its output streamed to whoever asked.
         "run" => {

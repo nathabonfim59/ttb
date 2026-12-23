@@ -56,6 +56,7 @@ at once.
 | `scrollback_limit` | `10000` | lines, for new panes |
 | `notify_on_command_finish` | `"unfocused"` | or `never`, `always` |
 | `notify_threshold_secs` | `10` | shorter commands stay quiet |
+| `open_in_inbox` | `false` | start with the agent inbox |
 | `restore_agent_sessions` | `true` | resume agents after a restart |
 | `keybinding_preset` | `"default"` | `tmux` makes Ctrl-B a prefix in the window |
 | `prefix` | `"ctrl-b"` | the prefix, Ctrl and a letter; in a terminal too |

@@ -101,6 +101,9 @@ SelectAll|Select All|Terminal|
 ScrollPageUp|Scroll Page Up|Terminal|shift-pageup
 ScrollPageDown|Scroll Page Down|Terminal|shift-pagedown
 NextAttention|Go to Next Agent Needing Attention|Agents|ctrl-shift-u
+ToggleAgentVision|Agent Inbox|Agents|ctrl-shift-y
+ToggleAgentBoard|Agent Kanban|Agents|ctrl-alt-shift-y
+MarkAgentHandled|Mark Agent Handled|Agents|ctrl-alt-shift-u
 SendSelection|Send Selection to Agent|Agents|
 SendDiff|Send Git Diff for Review|Agents|
 ForkAgentSession|Fork Agent Session|Agents|
@@ -244,6 +247,8 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
     let q: str = std.json.encode(arg)
     let active: u64 = u.active
     if arg == "" && (name == "ClosePane" || name.starts_with("CloseT") || name == "CloseOtherTabs" || name == "DeleteWorkspace") { if u.asks_first(mut l, name)? { return true } }
+    // These show in the tabs.
+    if u.inbox.open && (name == "NewTab" || name == "ReopenClosedTab" || name == "SplitRight" || name == "SplitDown" || name == "ZoomPane") { u.show_inbox(mut l, false, false)? }
     if name.starts_with("SelectWorkspace") {
         let n: u64 = std.num.parse_u64(name[15..name.len()]) catch { _ => 0 }
         let r: std.json.Value = l.call("ws.list", "{}")?
@@ -469,18 +474,12 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             u.selection = .Some(Selection { pane: active, from: Spot { line: 0, col: 0 }, to: Spot { line: v.term.old() + v.term.rows - 1, col: v.term.cols - 1 }, history: v.term.old() })
         },
         "ScrollPageUp" | "ScrollPageDown" => u.scroll(active, name == "ScrollPageUp", std.num.max(u.rows, 4) - 3),
-        "NextAttention" => {
-            let r: std.json.Value = l.call("agent.list", "{}")?
-            let found: bool = false
-            if r.get_view("agents") is .Some(xs) { for i in 0..xs.len() {
-                let .Some(x) = xs.at_view(i) else { break }
-                let s: str = ttb59.server.text(x, "status")
-                let pane: u64 = ttb59.server.num(x, "pane") ?? 0
-                if found || pane == active || (s != "waiting" && s != "done") { continue }
-                found = true
-                u.go_pane(mut l, pane)?
-            } }
-            if !found { u.note = "no agent needs you" }
+        "NextAttention" => u.next_needy(mut l)?,
+        "ToggleAgentVision" => u.show_inbox(mut l, !u.inbox.open, false)?,
+        "ToggleAgentBoard" => u.show_inbox(mut l, true, !u.inbox.board)?,
+        "MarkAgentHandled" => {
+            let at: u64 = if u.inbox.open { u.inbox.at } else { active }
+            u.mark_handled(mut l, at)?
         },
         "SendSelection" | "SendDiff" => u.to_agent(mut l, name == "SendDiff")?,
         "CopyText" => u.to_copy = u.selected(),
@@ -491,6 +490,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
 }
 
 fn Ui.go(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.inbox.open = false
     let now: u64 = u.current()
     if tab != now {
         u.last_tab = now

@@ -86,6 +86,9 @@ struct Ui {
     lifted: u64 = 0
     over: bool = false
     pointer: Spot = Spot { line: 0, col: 0 }
+    /// The agents' views, and the pane laid out for them.
+    inbox: Inbox = Inbox {}
+    shown_pane: u64 = 0
     /// Tabs by when they were last in front, the ones left zoomed, and what is known of each.
     recent: Vec<u64> = []
     zoomed: Vec<u64> = []
@@ -135,7 +138,8 @@ struct Ui {
 pub fn ui(space: std.json.Value, rows: u64, cols: u64) -> Ui needs { std.sys.Host } {
     let conf: Settings = load_settings()
     let theme: Theme = theme_named(conf.theme)
-    Ui { ws: "${ttb59.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme }
+    let inbox: bool = conf.open_inbox
+    Ui { ws: "${ttb59.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox } }
 }
 
 fn node_of(v: std.json.Value) -> ttb59.server.Node {
@@ -280,7 +284,11 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
     u.recent.retain { t => t != current }
     let _ = try u.recent.insert(0, current)
     let active: u64 = 0
-    if u.space.get_view("tabs") is .Some(tabs) {
+    if u.inbox.open {
+        active = u.inbox.at
+        u.shown_pane = active
+        if active != 0 && !u.inbox.board && u.laid.cols > 0 { ttb59.server.layout(.Leaf(active), u.laid.row, u.laid.col, u.laid.rows, u.laid.cols, mut rects) }
+    } else if u.space.get_view("tabs") is .Some(tabs) {
         for i in 0..tabs.len() {
             let .Some(t) = tabs.at_view(i) else { break }
             if ttb59.server.num(t, "id") != Option.Some(current) { continue }
@@ -328,7 +336,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
         }
     }
     u.notice(kind, v)
-    if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" { u.side_stale = true }
+    if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" || kind == "handled" { u.side_stale = true }
     if kind == "command_end" { u.past_stale = true }
     if kind == "detached" { u.gone = true }
     kind == "layout" || kind == "detached"
@@ -425,6 +433,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
         u.find_keys(bytes)
         return true
     }
+    if u.inbox.open && !u.prefix && !(u.prefixed && bytes.len() > 0 && bytes[0] == start) { if u.inbox_keys(mut l, bytes)? { return true } }
     if !u.prefix && !(u.prefixed && bytes.len() > 0 && bytes[0] == start) {
         if u.panel.focus && u.panel_width() > 0 {
             u.panel_keys(mut l, bytes)?
@@ -519,6 +528,8 @@ fn prefixed_action(b: [u8], mut i: u64) -> str {
         'L' => "ResizePaneRight",
         ',' => "RenameTab",
         '$' => "RenameWorkspace",
+        'A' => "ToggleAgentVision",
+        'B' => "ToggleAgentBoard",
         'i' => "ShowRightPanelInfo",
         'e' => "ShowRightPanelFiles",
         'f' => "ShowRightPanelSearch",
@@ -556,6 +567,8 @@ fn status_row(u: Ui) -> ttb59.vt.Row {
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(1, u.cols)
     for c in mut rows[0].cells { c.attr = ttb59.vt.INVERSE }
     put(mut rows, 0, 0, u.cols, s, 0, ttb59.vt.INVERSE)
+    let need: str = u.needy_text()
+    if need != "" && s.len() + need.len() + 2 < u.cols { put(mut rows, 0, u.cols - need.len(), need.len(), need, 0, ttb59.vt.INVERSE | ttb59.vt.BOLD) }
     rows[0].clone()
 }
 
@@ -590,7 +603,10 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
     u.draw_landing(mut rows)
     u.draw_strip(mut rows)
     u.draw_badge(mut rows)
-    u.draw_side(mut rows)
+    if u.inbox.open {
+        u.draw_inbox(mut rows)
+        if !u.inbox.reading { cursor = .None }
+    } else { u.draw_side(mut rows) }
     if u.doc.open {
         let p: (u64, u64) = u.draw_doc(mut rows)
         if u.doc.focus || u.doc_room() == 0 { cursor = .Some(p) }

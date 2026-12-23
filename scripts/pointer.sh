@@ -47,4 +47,11 @@ echo '{"tab_group_shortcuts": true}' > "$dir/conf/config.json"; git init -q "$di
 keys -M alt -M shift 2 -m shift -m alt; sleep 0.4; check "alt-shift-2 goes to the tab last used in the second group" "$(front)" "$three"
 keys -M alt 1 -m alt; sleep 0.4; check "and alt-1 to the first tab of that group" "$(front)" "$two"
 check "the window is still there" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
+# The agents' inbox, with a stand-in that asks and has no hooks.
+printf '#!%s\nimport time\nprint("\\033[2J\\033[HRun the tests?\\n❯ 1. Yes\\n  2. No", flush=True)\ntime.sleep(60)\n' "$(command -v python3)" > "$dir/aider"; chmod +x "$dir/aider"
+"$t" send $p --key C-c; "$t" send $p "$dir/aider" --enter; "$t" wait $p --until waiting --timeout 5 >/dev/null; "$t" send "$q" --key C-c; "$t" send "$q" "$dir/aider" --enter; "$t" wait "$q" --until waiting --timeout 5 >/dev/null; sleep 0.4
+size() { "$t" pane ls --json | grep -o "\"pane\":${1#%},.*" | grep -o '"cols":[0-9]*' | head -1; }
+was=$(size $p); keys -M ctrl -M shift y -m shift -m ctrl; sleep 0.6; grim "$pics/inbox.png"
+check "a key opens the inbox with an agent's terminal" "$([ "$(size $p)" != "$was" ] && echo laid)" laid
+keys -M ctrl -M alt -M shift y -m shift -m alt -m ctrl; sleep 0.4; grim "$pics/board.png"
 exit $bad

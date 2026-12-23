@@ -64,9 +64,10 @@ fn tab_rows(t: std.json.Value, agents: bool, mut out: Vec<SideRow>) {
 
 /// Pinned groups in their order, then the other tabs by repository, a group where its first tab is;
 /// tabs outside any repository last. `auto` off puts those in one flat list.
-pub fn side_rows(view_of: std.json.Value, agents: bool, auto: bool) -> Vec<SideRow> {
+pub fn side_rows(view_of: std.json.Value, agents: bool, auto: bool) -> Vec<SideRow> { rows_folded(view_of, agents, auto, ttb59.server.texts(view_of, "folded")) }
+
+fn rows_folded(view_of: std.json.Value, agents: bool, auto: bool, folded: Vec<str>) -> Vec<SideRow> {
     let tabs: Vec<std.json.Value> = list_in(view_of, "tabs")
-    let folded: Vec<str> = ttb59.server.texts(view_of, "folded")
     let out: Vec<SideRow> = []
     let pinned: Vec<u64> = []
     for g in list_in(view_of, "groups") {
@@ -111,7 +112,13 @@ fn Ui.side_row(u: Ui, row: u64) -> Option<SideRow> {
 }
 
 /// Columns the sidebar takes, its line included; none when the space is needed for panes.
-fn Ui.side_width(u: Ui) -> u64 { if u.conf.sidebar && !u.conf.tabs_top && u.cols >= u.conf.side_cols + 40 { u.conf.side_cols } else { 0 } }
+fn Ui.side_width(u: Ui) -> u64 {
+    if u.inbox.open {
+        let (left, wide) = u.inbox_columns()
+        return std.num.min(left + wide, u.cols)
+    }
+    if u.conf.sidebar && !u.conf.tabs_top && u.cols >= u.conf.side_cols + 40 { u.conf.side_cols } else { 0 }
+}
 
 fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     let w: u64 = u.side_width()
@@ -165,6 +172,8 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
     u.watch_ports(mut l)?
     if u.past_stale && u.conf.prompt_editor { u.read_past(mut l)? }
     let now: u64 = std.sys.Clock.now()
+    // Ages go on by themselves.
+    if u.inbox.open && now > u.side_at + 5000 * MS { u.side_stale = true }
     if !u.side_stale || now - u.side_at < 500 * MS { return }
     u.side_stale = false
     u.side_at = now
@@ -175,6 +184,13 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
     for t in list_in(seen_now, "tabs") { tab_rows(t, false, mut all) }
     u.names.clear()
     for x in all { u.names.insert(x.tab, x.clone()) }
+    u.fill_inbox(mut l, rows_folded(seen_now, false, u.conf.auto_groups, []))
+    u.settle_inbox(mut l)?
+    // A finished turn is dealt with once it was on screen.
+    if !u.inbox.open && u.focused { for e in u.inbox.all { if e.pane == u.active && e.status == "done" && e.needs() {
+        u.mark_handled(mut l, e.pane)?
+        break
+    } } }
     u.side_top = std.num.min(u.side_top, u.side.len().saturating_sub(1))
     // One question per folder.
     let seen: Map<str, str> = Map.new()

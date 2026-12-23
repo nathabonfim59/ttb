@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An inbox with the agents that need you and their live terminals (Ctrl-Shift-Y), and a board (Ctrl-Alt-Shift-Y).
+- The status of agents without hooks is read from what they show.
 - `-m HOST attach` and `-m HOST window` keep their place when the connection is lost, and connect again.
 - A pane that ends at the wrong moment no longer closes the client.
 - Ports that programs of a remote workspace listen on come out on this machine by themselves. In an `ssh` tab, the

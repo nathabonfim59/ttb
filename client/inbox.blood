@@ -1,0 +1,451 @@
+/// The agents of a workspace instead of its tabs: an inbox with the live terminal of one of them,
+/// and a board with a column for each status.
+namespace ttb59.client
+
+const PROJECTS: u64 = 24
+const COLUMNS: str = "Waiting Working Done Idle Exited"
+
+/// An agent in a pane.
+pub struct Entry {
+    pub pane: u64
+    pub tab: u64 = 0
+    pub agent: str = ""
+    pub title: str = ""
+    pub status: str = ""
+    /// What it asks or said.
+    pub reason: str = ""
+    /// The group of the sidebar its tab is in.
+    pub project: str = ""
+    pub secs: u64 = 0
+    pub handled: bool = false
+    /// Which pane of its tab it is, and how many there are.
+    pub nth: u64 = 1
+    pub of: u64 = 1
+}
+
+struct Inbox {
+    open: bool = false
+    board: bool = false
+    /// Every agent of the workspace.
+    all: Vec<Entry> = []
+    projects: Vec<str> = []
+    /// Only this project, and only what matches this.
+    project: str = ""
+    query: str = ""
+    typing: bool = false
+    /// The pane picked, and whether keys go to it.
+    at: u64 = 0
+    reading: bool = false
+    /// The agents that need nothing show too.
+    others: bool = false
+}
+
+/// Whether someone should look at it.
+pub fn Entry.needs(e: Entry) -> bool { !e.handled && (e.status == "waiting" || e.status == "done") }
+
+pub fn aged(secs: u64) -> str {
+    if secs < 60 { return "${secs}s" }
+    if secs < 3600 { return "${secs / 60}m" }
+    if secs < 86400 { "${secs / 3600}h" } else { "${secs / 86400}d" }
+}
+
+fn column_of(status: str) -> u64 {
+    match status {
+        "waiting" => 0,
+        "working" => 1,
+        "done" => 2,
+        "exited" => 4,
+        _ => 3,
+    }
+}
+
+/// Those that need someone first, the longest waiting on top, then finished turns, then the rest.
+pub fn sort_entries(mut all: Vec<Entry>) {
+    all.sort_by { a, b => {
+        let x: u64 = if !a.needs() { 2 } else if a.status == "waiting" { 0 } else { 1 }
+        let y: u64 = if !b.needs() { 2 } else if b.status == "waiting" { 0 } else { 1 }
+        if x != y { x.cmp(y) } else if x < 2 && a.secs != b.secs { b.secs.cmp(a.secs) } else { a.pane.cmp(b.pane) }
+    } }
+}
+
+/// What fits the project and the search.
+fn Inbox.fitting(b: Inbox) -> Vec<Entry> {
+    let q: str = std.text.ascii_lower_str(b.query)
+    let out: Vec<Entry> = []
+    for e in b.all {
+        if b.project != "" && e.project != b.project { continue }
+        if q != "" && !std.text.ascii_lower_str("${e.title} ${e.agent} ${e.project} ${e.reason}").contains(q) { continue }
+        out.push(e.clone())
+    }
+    out
+}
+
+/// The entries of the list as it shows, and how many are folded away.
+pub fn Inbox.listed(b: Inbox) -> (Vec<Entry>, u64) {
+    let out: Vec<Entry> = []
+    let more: u64 = 0
+    for e in b.fitting() { if e.needs() || b.others || b.query != "" || (b.reading && e.pane == b.at) { out.push(e.clone()) } else { more += 1 } }
+    (out, more)
+}
+
+/// Reads the agents again. `groups` are the sidebar's rows with nothing folded.
+fn Ui.fill_inbox(mut u: Ui, mut l: Link, groups: Vec<SideRow>) needs { ttb59.sys.Sys, std.sys.Host } {
+    let r: std.json.Value = l.call("agent.list", "{\"ws\":${u.ws},\"exited\":true}") catch { Fail { .. } => return }
+    let project: Map<u64, str> = Map.new()
+    let now: str = ""
+    u.inbox.projects.clear()
+    for x in groups {
+        if x.tab == 0 { now = x.label.clone() } else {
+            let name: str = if now != "" { now.clone() } else if x.cwd != "" { ttb59.server.leaf(x.cwd) } else { "Ungrouped" }
+            project.insert(x.tab, name)
+        }
+    }
+    let all: Vec<Entry> = []
+    for a in list_in(r, "agents") {
+        let pane: u64 = ttb59.server.num(a, "pane") ?? 0
+        let tab: u64 = u.tab_with(pane)
+        // Panes no tab holds can't be shown.
+        let .Some(root) = u.root_of(tab) else { continue }
+        let ids: Vec<u64> = []
+        root.panes(mut ids)
+        let e: Entry = Entry { pane, tab, agent: ttb59.server.text(a, "agent"), title: ttb59.server.text(a, "title"), status: ttb59.server.text(a, "status"), reason: ttb59.server.text(a, "message").replace("\n", " "), secs: ttb59.server.num(a, "for_secs") ?? 0, of: ids.len() }
+        e.handled = a.get_view("handled") is .Some(h) && (h.as_bool() ?? false)
+        if e.title == "" { e.title = u.tab_row(tab).label }
+        if e.title == "" { e.title = e.agent.clone() }
+        e.project = project.lookup(tab) ?? "Ungrouped"
+        for i in 0..ids.len() { if ids[i] == pane { e.nth = i + 1 } }
+        if !u.inbox.projects.contains(e.project) { u.inbox.projects.push(e.project.clone()) }
+        all.push(e)
+    }
+    sort_entries(mut all)
+    u.inbox.all = all
+}
+
+/// The number of agents that need someone.
+fn Ui.needy(u: Ui) -> u64 {
+    let n: u64 = 0
+    for e in u.inbox.all { if e.needs() { n += 1 } }
+    n
+}
+
+/// What the status line says about them, "" when there is nothing to say.
+fn Ui.needy_text(u: Ui) -> str {
+    let n: u64 = u.needy()
+    if n == 0 { "" } else if n == 1 { " 1 agent needs you " } else { " $n agents need you " }
+}
+
+/// Keeps something picked that shows, and its terminal on screen.
+fn Ui.settle_inbox(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.inbox.open { return }
+    let was: u64 = u.inbox.at
+    let all: Vec<Entry> = if u.inbox.board { u.inbox.fitting() } else { u.inbox.listed().0 }
+    if !all.any({ e => e.pane == was }) {
+        u.inbox.at = if all.is_empty() { 0 } else { all[0].pane }
+        u.inbox.reading = false
+    }
+    if u.inbox.at != u.shown_pane { arrange(mut u, mut l)? }
+}
+
+/// Goes in or out of the agents' views.
+fn Ui.show_inbox(mut u: Ui, mut l: Link, open: bool, board: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if open && u.doc.open {
+        if u.doc.dirty {
+            u.note = "${u.doc.title} has unsaved changes"
+            return
+        }
+        u.doc = Doc {}
+    }
+    if open && !u.inbox.open { u.inbox.at = u.active }
+    u.inbox.open = open
+    u.inbox.board = board
+    u.inbox.reading = false
+    u.inbox.typing = false
+    u.panel.focus = false
+    u.zoom = false
+    u.side_stale = true
+    u.side_at = 0
+    u.shown_pane = 0
+    u.settle_inbox(mut l)?
+    arrange(mut u, mut l)?
+}
+
+fn Ui.pick(mut u: Ui, mut l: Link, pane: u64, reading: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.inbox.at = pane
+    u.inbox.reading = reading && pane != 0
+    u.settle_inbox(mut l)?
+}
+
+fn Ui.mark_handled(mut u: Ui, mut l: Link, pane: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if pane == 0 { return }
+    let _ = l.call("agent.handled", "{\"pane\":$pane}")?
+    for e in mut u.inbox.all { if e.pane == pane { e.handled = true } }
+    u.side_stale = true
+}
+
+/// To the next agent that needs someone. Among the agents the one in front is done with; elsewhere
+/// they take turns.
+fn Ui.next_needy(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.inbox.open {
+        let now: u64 = u.inbox.at
+        u.mark_handled(mut l, now)?
+        for e in u.inbox.all { if e.pane != now && e.needs() {
+            let to: u64 = e.pane
+            if !u.inbox.fitting().any({ x => x.pane == to }) {
+                u.inbox.project = ""
+                u.inbox.query = ""
+            }
+            u.inbox.board = false
+            u.pick(mut l, to, true)?
+            return
+        } }
+        u.note = "no other agent needs you"
+        return
+    }
+    let r: std.json.Value = l.call("agent.list", "{}")?
+    let all: Vec<Entry> = []
+    for a in list_in(r, "agents") { all.push(Entry { pane: ttb59.server.num(a, "pane") ?? 0, status: ttb59.server.text(a, "status"), secs: ttb59.server.num(a, "for_secs") ?? 0, handled: a.get_view("handled") is .Some(h) && (h.as_bool() ?? false) }) }
+    sort_entries(mut all)
+    all.retain { e => e.needs() }
+    if all.is_empty() || (all.len() == 1 && all[0].pane == u.active) {
+        u.note = "no agent needs you"
+        return
+    }
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i].pane == u.active { at = (i + 1) % all.len() } }
+    let to: Entry = all[at].clone()
+    u.go_pane(mut l, to.pane)?
+    // Seen now; a question stays until it is answered.
+    if to.status == "done" { u.mark_handled(mut l, to.pane)? }
+}
+
+/// Keys while the agents' views are open and no terminal has them; true when it was one of theirs.
+fn Ui.inbox_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.inbox.reading {
+        if b.len() != 1 || b[0] != 27 { return false }
+        u.inbox.reading = false
+        return true
+    }
+    let i: u64 = 0
+    while i < b.len() {
+        let k: Key = next_key(b, mut i)
+        if u.inbox.typing {
+            match k {
+                .Text(s) => u.inbox.query.push(s),
+                .Backspace => if u.inbox.query != "" { u.inbox.query = u.inbox.query[0..u.inbox.query.floor_char_boundary(u.inbox.query.len() - 1)].clone() },
+                .Clear => u.inbox.query = "",
+                .Enter | .Down => u.inbox.typing = false,
+                .Escape => {
+                    u.inbox.typing = false
+                    u.inbox.query = ""
+                },
+                _ => {},
+            }
+            u.settle_inbox(mut l)?
+            continue
+        }
+        match k {
+            .Up => u.step_entry(mut l, false)?,
+            .Down => u.step_entry(mut l, true)?,
+            .Left => u.step_column(mut l, false)?,
+            .Right => u.step_column(mut l, true)?,
+            .Enter => {
+                u.inbox.board = false
+                let at: u64 = u.inbox.at
+                u.pick(mut l, at, true)?
+                arrange(mut u, mut l)?
+            },
+            .Escape => {
+                u.show_inbox(mut l, false, false)?
+                return true
+            },
+            .Text(s) => match s {
+                "j" => u.step_entry(mut l, true)?,
+                "k" => u.step_entry(mut l, false)?,
+                "h" => u.step_column(mut l, false)?,
+                "l" => u.step_column(mut l, true)?,
+                "]" => u.step_project(mut l, true)?,
+                "[" => u.step_project(mut l, false)?,
+                "/" => u.inbox.typing = true,
+                "o" => {
+                    u.inbox.others = !u.inbox.others
+                    u.settle_inbox(mut l)?
+                },
+                "m" => {
+                    let at: u64 = u.inbox.at
+                    u.mark_handled(mut l, at)?
+                },
+                "b" => u.show_inbox(mut l, true, !u.inbox.board)?,
+                "q" => {
+                    u.show_inbox(mut l, false, false)?
+                    return true
+                },
+                _ => {},
+            },
+            _ => {},
+        }
+    }
+    true
+}
+
+fn Ui.step_entry(mut u: Ui, mut l: Link, down: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let all: Vec<Entry> = if u.inbox.board { u.inbox.fitting() } else { u.inbox.listed().0 }
+    if u.inbox.board {
+        let col: u64 = 0
+        for e in all { if e.pane == u.inbox.at { col = column_of(e.status) } }
+        all.retain { e => column_of(e.status) == col }
+    }
+    for i in 0..all.len() {
+        if all[i].pane != u.inbox.at { continue }
+        let to: u64 = if down { std.num.min(i + 1, all.len() - 1) } else { i.saturating_sub(1) }
+        u.pick(mut l, all[to].pane, false)?
+        return
+    }
+}
+
+/// To the next column of the board that has a card.
+fn Ui.step_column(mut u: Ui, mut l: Link, right: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.inbox.board { return }
+    let all: Vec<Entry> = u.inbox.fitting()
+    let col: u64 = 0
+    for e in all { if e.pane == u.inbox.at { col = column_of(e.status) } }
+    while if right { col < 4 } else { col > 0 } {
+        col = if right { col + 1 } else { col - 1 }
+        for e in all { if column_of(e.status) == col {
+            u.pick(mut l, e.pane, false)?
+            return
+        } }
+    }
+}
+
+fn Ui.step_project(mut u: Ui, mut l: Link, next: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let n: u64 = u.inbox.projects.len() + 1
+    let at: u64 = 0
+    for i in 0..u.inbox.projects.len() { if u.inbox.projects[i] == u.inbox.project { at = i + 1 } }
+    at = (at + (if next { 1 } else { n - 1 })) % n
+    u.inbox.project = if at == 0 { "" } else { u.inbox.projects[at - 1].clone() }
+    u.settle_inbox(mut l)?
+}
+
+/// Columns of the list of projects, and of the list of agents beside it.
+fn Ui.inbox_columns(u: Ui) -> (u64, u64) {
+    if u.inbox.board { return (0, u.cols) }
+    let left: u64 = if u.cols >= 100 { PROJECTS } else { 0 }
+    (left, std.num.clamp(u.cols / 3, 24, 46))
+}
+
+fn Ui.draw_entry(u: Ui, mut rows: Vec<ttb59.vt.Row>, row: u64, x: u64, w: u64, e: Entry) {
+    let on: bool = e.pane == u.inbox.at
+    let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
+    for r in row..std.num.min(row + 2, u.rows - 1) { for c in x..x + w { rows[r].cells[c].attr = attr } }
+    let age: str = if e.status == "waiting" || e.status == "done" { aged(e.secs) } else { "" }
+    if row + 1 >= u.rows { return }
+    put(mut rows, row, x + 1, 1, "●", if on { 0 } else if e.status == "exited" { ttb59.vt.PALETTE + 8 } else { status_color(e.status) }, attr)
+    put(mut rows, row, x + 3, w.saturating_sub(5 + age.len()), e.title, 0, if e.needs() { attr | ttb59.vt.BOLD } else { attr })
+    put(mut rows, row, x + w - 1 - age.len(), age.len(), age, 0, if on { attr } else { ttb59.vt.DIM })
+    if row + 2 >= u.rows { return }
+    let what: str = if e.reason != "" { e.reason.clone() } else { e.status.clone() }
+    let _ = put(mut rows, row + 1, x + 3, w.saturating_sub(4), if w < 34 && e.reason != "" { what } else { "${e.agent}${if e.of > 1 { " · pane ${e.nth}/${e.of}" } else { "" }} · $what" }, 0, if on { attr } else { ttb59.vt.DIM })
+}
+
+fn Ui.draw_inbox(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+    if !u.inbox.open || u.rows < 6 || u.cols < 40 { return }
+    let (left, wide) = u.inbox_columns()
+    let end: u64 = std.num.min(left + wide, u.cols)
+    for r in 0..u.rows - 1 { for c in 0..end { rows[r].cells[c] = if (c + 1 == left || c + 1 == end) && !u.inbox.board { ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } else { ttb59.vt.Cell {} } } }
+    // The head: which view, and the search.
+    let c: u64 = left + 1
+    for name in ["Inbox", "Kanban"] {
+        let on: bool = (name == "Kanban") == u.inbox.board
+        c += put(mut rows, 0, c, 8, name, 0, if on { ttb59.vt.BOLD | ttb59.vt.UNDERLINE } else { ttb59.vt.DIM }) + 2
+    }
+    let hint: str = if u.inbox.typing { "/${u.inbox.query}█" } else if u.inbox.query != "" { "/${u.inbox.query}" } else { "/ search" }
+    put(mut rows, 0, c + 1, end.saturating_sub(c + 3), hint, if u.inbox.typing { ACCENT } else { 0 }, if u.inbox.typing { 0 } else { ttb59.vt.DIM })
+    if left > 0 {
+        put(mut rows, 0, 1, left - 3, "Projects", 0, ttb59.vt.BOLD)
+        for i in 0..u.inbox.projects.len() + 1 {
+            if i + 2 >= u.rows { break }
+            let name: str = if i == 0 { "" } else { u.inbox.projects[i - 1].clone() }
+            let attr: u16 = if name == u.inbox.project { ttb59.vt.INVERSE } else { 0 }
+            for k in 0..left - 1 { rows[i + 1].cells[k].attr = attr }
+            put(mut rows, i + 1, 2, left - 7, if i == 0 { "All in workspace" } else { name.clone() }, 0, attr)
+            let n: u64 = 0
+            for e in u.inbox.all { if e.needs() && (i == 0 || e.project == name) { n += 1 } }
+            if n > 0 { put(mut rows, i + 1, left - 4, 2, "$n", if attr == 0 { ttb59.vt.PALETTE + 3 } else { 0 }, attr) }
+        }
+    }
+    if u.inbox.board {
+        u.draw_board(mut rows)
+        return
+    }
+    let (all, more) = u.inbox.listed()
+    let r: u64 = 1
+    for i in u.first_entry(all)..all.len() {
+        if r + 2 >= u.rows { break }
+        u.draw_entry(mut rows, r, left, wide - 1, all[i])
+        r += 2
+    }
+    if all.is_empty() { put(mut rows, r, left + 1, wide - 3, if u.inbox.all.is_empty() { "No agent is running" } else { "No agent needs you" }, 0, ttb59.vt.DIM) }
+    if r + 3 < u.rows && (more > 0 || u.inbox.others) { let _ = put(mut rows, if all.is_empty() { r + 2 } else { r + 1 }, left + 1, wide - 3, if u.inbox.others { "▾ Other agents" } else { "▸ Other agents ($more)" }, 0, ttb59.vt.DIM) }
+}
+
+/// The first entry on screen, so that the one picked shows.
+fn Ui.first_entry(u: Ui, all: Vec<Entry>) -> u64 {
+    let room: u64 = std.num.max((u.rows - 2) / 2, 1)
+    for i in 0..all.len() { if all[i].pane == u.inbox.at { return (i + 1).saturating_sub(room) } }
+    0
+}
+
+fn Ui.draw_board(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+    let w: u64 = u.cols / 5
+    let all: Vec<Entry> = u.inbox.fitting()
+    for k in 0..5u64 {
+        let cards: Vec<Entry> = []
+        for e in all { if column_of(e.status) == k { cards.push(e.clone()) } }
+        put(mut rows, 2, k * w + 1, w - 2, "${COLUMNS.split(" ")[k]} ${cards.len()}", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { 0 }, ttb59.vt.BOLD)
+        let room: u64 = std.num.max(u.rows.saturating_sub(5) / 3, 1)
+        let first: u64 = 0
+        for i in 0..cards.len() { if cards[i].pane == u.inbox.at { first = (i + 1).saturating_sub(room) } }
+        let r: u64 = 4
+        for i in first..cards.len() {
+            if r + 2 >= u.rows { break }
+            u.draw_entry(mut rows, r, k * w, w - 1, cards[i])
+            r += 3
+        }
+    }
+}
+
+/// A click in the agents' views, left of the terminal.
+fn Ui.inbox_click(mut u: Ui, mut l: Link, row: u64, col: u64, twice: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let (left, wide) = u.inbox_columns()
+    u.inbox.reading = false
+    if row == 0 && col >= left {
+        if col < left + 7 { u.show_inbox(mut l, true, false)? } else if col < left + 15 { u.show_inbox(mut l, true, true)? } else { u.inbox.typing = true }
+        return
+    }
+    if col < left {
+        if row == 0 || row > u.inbox.projects.len() + 1 { return }
+        u.inbox.project = if row == 1 { "" } else { u.inbox.projects[row - 2].clone() }
+        u.settle_inbox(mut l)?
+        return
+    }
+    if u.inbox.board {
+        let w: u64 = u.cols / 5
+        let cards: Vec<Entry> = []
+        for e in u.inbox.fitting() { if column_of(e.status) == col / w { cards.push(e.clone()) } }
+        let room: u64 = std.num.max(u.rows.saturating_sub(5) / 3, 1)
+        let first: u64 = 0
+        for i in 0..cards.len() { if cards[i].pane == u.inbox.at { first = (i + 1).saturating_sub(room) } }
+        if row < 4 || (row - 4) / 3 + first >= cards.len() { return }
+        let to: u64 = cards[(row - 4) / 3 + first].pane
+        if twice { u.inbox.board = false }
+        u.pick(mut l, to, twice)?
+        if twice { arrange(mut u, mut l)? }
+        return
+    }
+    let (all, _) = u.inbox.listed()
+    let i: u64 = (row - 1) / 2 + u.first_entry(all)
+    if i < all.len() { u.pick(mut l, all[i].pane, false)? } else {
+        u.inbox.others = !u.inbox.others
+        u.settle_inbox(mut l)?
+    }
+}

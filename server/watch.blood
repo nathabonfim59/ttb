@@ -1,0 +1,118 @@
+/// The status of agents that don't report one, read from what they show.
+namespace ttb59.server
+
+const LOOK_EVERY: u64 = 300
+/// How long nothing has to show before a turn counts as over: screens are redrawn in steps.
+const QUIET_FOR: u64 = 1200
+
+pub enum Look {
+    Working
+    /// With what it asks.
+    Waiting(str)
+    Quiet
+}
+
+fn has_any(s: str, words: Vec<str>) -> bool {
+    for w in words { if s.contains(w) { return true } }
+    false
+}
+
+fn spins(c: u32) -> bool { c > 0x2800 && c < 0x2900 }
+
+/// A menu's marked choice, `❯ 1. Yes`.
+fn chosen(line: str) -> bool {
+    let c: Vec<u32> = []
+    for x in line.chars() {
+        let u: u32 = x
+        // A border or the space before it.
+        if c.is_empty() && (u == 32 || u == '|' || (u >= 0x2500 && u < 0x2580)) { continue }
+        c.push(u)
+        if c.len() == 4 { break }
+    }
+    c.len() == 4 && (c[0] == 0x276f || c[0] == 0x203a || c[0] == '>' || c[0] == 0x25cf) && c[1] == 32 && c[2] >= '1' && c[2] <= '9' && (c[3] == '.' || c[3] == ')')
+}
+
+/// Reads a screen, given as its lines, and the title.
+pub fn look(lines: Vec<str>, title: str) -> Look {
+    let last: Vec<str> = []
+    let i: u64 = lines.len()
+    while i > 0 && last.len() < 20 {
+        i -= 1
+        if lines[i].trim() != "" { last.push(lines[i].trim()) }
+    }
+    // `last` begins at the bottom.
+    let asks: bool = false
+    for k in 0..last.len() {
+        let s: str = std.text.ascii_lower_str(last[k])
+        if k < 14 && chosen(last[k]) { asks = true }
+        if k < 14 && has_any(s, ["allow once", "yes, and don't ask", "enter to select", "enter to confirm"]) { asks = true }
+        if k < 3 && has_any(s, ["(y/n)", "[y/n]", "(y)es/(n)o", "(yes/no)"]) { asks = true }
+    }
+    if asks {
+        for s in last { if s.contains("?") {
+            let q: str = s.clone()
+            while q != "" && ("│┃|╎".contains(q[0..std.text.decode_char(q, 0).len])) { q = q[std.text.decode_char(q, 0).len..q.len()].trim() }
+            while q.ends_with("│") || q.ends_with("┃") { q = q[0..q.len() - 3].trim() }
+            return .Waiting(q)
+        } }
+        return .Waiting("")
+    }
+    for c in title.chars() {
+        if spins(c) { return .Working }
+        break
+    }
+    for s in last {
+        if has_any(std.text.ascii_lower_str(s), ["to interrupt", "esc to cancel", "esc interrupt", "esc to stop"]) { return .Working }
+        for c in s.chars() {
+            if spins(c) { return .Working }
+            break
+        }
+    }
+    .Quiet
+}
+
+/// Looks at the panes that printed something.
+fn watch(mut d: Daemon) needs { ttb59.sys.PtySys, std.sys.Host } {
+    let now: u64 = std.sys.Clock.now()
+    for i in 0..d.panes.len() {
+        if !d.panes[i].look_due || d.panes[i].ended || now < d.panes[i].looked_at + LOOK_EVERY * MS { continue }
+        d.panes[i].looked_at = now
+        d.panes[i].look_due = false
+        let front: i32 = d.panes[i].pty.foreground()
+        if front <= 0 || (front == d.panes[i].pty.pid && d.panes[i].argv.len() == 1) { continue }
+        if front != d.panes[i].front_pid || d.panes[i].front_agent == "" {
+            d.panes[i].front_pid = front
+            d.panes[i].front_agent = agent_behind(command_line(front))
+        }
+        let name: str = d.panes[i].front_agent.clone()
+        if name == "" { continue }
+        let was: Status = Status.Idle
+        if d.panes[i].agent is .Some(a) && a.name == name {
+            // It says so itself, except that this one has no way to say that it asks.
+            if !a.seen && name != "antigravity" { continue }
+            was = a.status
+        }
+        let shown: Look = look(d.panes[i].term.screen_text().split("\n"), d.panes[i].term.title)
+        let (next, message) = match shown {
+            .Working => (Status.Working, ""),
+            .Waiting(q) => (Status.Waiting, q.clone()),
+            .Quiet => (if was == Status.Working || was == Status.Waiting { Status.Done } else { was }, ""),
+        }
+        if next == Status.Done && was != Status.Done {
+            if d.panes[i].quiet_at == 0 { d.panes[i].quiet_at = now }
+            if now < d.panes[i].quiet_at + QUIET_FOR * MS {
+                d.panes[i].look_due = true
+                continue
+            }
+        }
+        d.panes[i].quiet_at = 0
+        let known: bool = false
+        if d.panes[i].agent is .Some(a) && a.name == name { known = true }
+        if known && next == was { continue }
+        let session: str = if d.panes[i].agent is .Some(a) && known { a.session.clone() } else { "" }
+        let hooked: bool = if d.panes[i].agent is .Some(a) && known { !a.seen } else { false }
+        if hooked && next != Status.Waiting && was != Status.Waiting { continue }
+        d.panes[i].agent = .Some(Agent { name: name.clone(), status: next, message: message.clone(), session, since: now, argv: command_line(front), seen: !hooked })
+        broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[i].id},\"agent\":${std.json.encode(name)},\"status\":\"${next.name()}\",\"message\":${std.json.encode(message)}}")
+    }
+}

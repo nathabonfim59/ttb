@@ -16,7 +16,9 @@ ttb59 events                           # everything that happens, a JSON object 
 `ttb59 agents` lists running agents, and the sidebar marks the ones that work, wait for you or are done.
 The window also has a tray icon that turns amber when an agent waits. Its menu lists the agents, and a click shows one.
 On GNOME the tray needs the AppIndicator extension.
-For exact status, let them report it:
+
+Without any setup, the status comes from what an agent shows: its spinner, its "esc to interrupt" line, and the
+menus it asks with. That is a good guess, not more. For exact status, let them report it:
 
 ```sh
 ttb59 hooks install          # Claude Code
@@ -26,6 +28,30 @@ ttb59 hooks remove all
 
 This adds entries to the agent's own settings file and leaves what is already there. Codex asks you to
 trust new hooks before it runs them.
+
+## The inbox and the board
+
+Ctrl-Shift-Y, or Ctrl-B `A`, shows the agents of the workspace instead of its tabs, with the live terminal of the one
+picked. Those that wait for you come first, the longest wait on top, then finished turns you have not seen.
+**Other agents** has the rest. Ctrl-Alt-Shift-Y, or Ctrl-B `B`, shows the same agents as a board with the columns
+Waiting, Working, Done, Idle and Exited.
+
+| Key | Does |
+| --- | --- |
+| Up, Down, `j`, `k` | another agent |
+| Left, Right, `h`, `l` | another column of the board |
+| Enter | type in its terminal; on the board, open it in the inbox |
+| Esc | back to the list; from the list, back to the tabs |
+| `[`, `]` | another project: the groups of the sidebar |
+| `/` | search titles, agents, projects and questions |
+| `m`, or Ctrl-Alt-Shift-U | you dealt with this one; it comes back when something new happens |
+| `o` | show or fold the other agents |
+| `b` | the board and back |
+
+In a terminal of the inbox, Esc goes back to the list, so it does not reach the agent.
+Ctrl-Shift-U goes to the next agent that needs you. In the inbox it also marks the one you leave as dealt with.
+The right end of the status line says how many need you; a click there opens the inbox. `open_in_inbox` in the
+settings starts with it.
 
 ## The skill
 
