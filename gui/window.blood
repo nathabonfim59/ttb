@@ -62,6 +62,7 @@ struct Window {
     entry: u32 = 0
     hidden: bool = false
     desk: Desk
+    voice: Voice
     /// For coming to the front when a notification is clicked.
     activation: u32 = 0
     x: f64 = 0.0
@@ -612,7 +613,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str, then: str) needs { ttb
     if fonts.is_empty() { fail ttb59.client.Fail { msg: "no TrueType monospace font found (set TTB59_FONT to one)" } }
     let language: str = std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LC_CTYPE") ?? std.sys.Env.var("LANG") ?? ""
     let wayland: bool = std.sys.Env.var_non_empty("WAYLAND_DISPLAY").is_some() || std.sys.Env.var_non_empty("DISPLAY").is_none()
-    let w: Window = Window { conn: over(-1), desk: desk(conf.tray), outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")), bound: ttb59.client.bindings(conf.keys, conf.group_keys) }
+    let w: Window = Window { conn: over(-1), desk: desk(conf.tray), voice: voice(), outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")), bound: ttb59.client.bindings(conf.keys, conf.group_keys) }
     if conf.keep_size && saved_size() is .Some(s) {
         w.w = s.0
         w.h = s.1
@@ -687,6 +688,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str, then: str) needs { ttb
         l.fd = -1
         w.linger()
     }
+    w.voice.bus.close()
     w.desk.bus.close()
 }
 
@@ -811,6 +813,14 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
             let (cw, ch) = if !g.is_empty() { (g[0].cell_w, g[0].cell_h) } else { (f.cell_w, f.cell_h) }
             if w.on_win() { ttb59.sys.place_input(w.win[0].hwnd, PAD + c.1 * cw, PAD + c.0 * ch) }
             w.ime.place(mut w.conn, (PAD + c.1 * cw) / cv.scale, (PAD + c.0 * ch) / cv.scale, cw / cv.scale, ch / cv.scale)
+        }
+        if w.voice.on() || w.voice.asked_for {
+            let (cw, ch) = if !g.is_empty() { (g[0].cell_w, g[0].cell_h) } else { (f.cell_w, f.cell_h) }
+            w.voice.cell = (cw.to_f64() / cv.scale.to_f64(), ch.to_f64() / cv.scale.to_f64())
+            w.voice.pad = PAD.to_f64() / cv.scale.to_f64()
+            w.voice.size = (w.w.to_i32(), w.h.to_i32())
+            let all: Vec<ttb59.client.Spoken> = u.spoken()
+            if w.on_mac() { w.voice.tell_mac(w.mac[0].view, all, w.focused) } else if w.on_win() { w.voice.tell_win(w.win[0].hwnd, all, w.focused) } else { w.voice.tell(all, w.focused) }
         }
         if !u.lit { cursor = .None }
         let changed: (u64, u64) = (0, 0)
@@ -968,11 +978,13 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             u.note = "The new version didn't open its window, so the old one is back"
         }
         w.desk.bus.send()
+        w.voice.bus.send()
         let fds: Vec<ttb59.sys.PollFd> = [
             ttb59.sys.PollFd { fd: w.conn.fd, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
             // A negative one is passed over.
             ttb59.sys.PollFd { fd: w.desk.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
+            ttb59.sys.PollFd { fd: w.voice.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
         ]
         if l.events.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let ms: i32 = u.nap(if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })
             if w.on_mac() { w.wait_mac(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now())? } else if w.on_win() { w.wait_win(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now()) } else { let _ = ttb59.sys.wait(mut fds, ms) }
@@ -1037,6 +1049,12 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             let r: std.json.Value = l.call("agent.list", "{}") catch { ttb59.client.Fail { .. } => .Null }
             w.desk.agents_are(r, u.conf.notify)
             if w.on_mac() { w.mac[0].show_item(w.desk) } else if w.on_win() { w.show_tray() }
+        }
+        if w.desk.readers != "" { w.voice.join(std.mem.replace(mut w.desk.readers, "")) }
+        w.voice.pump()
+        for at in std.mem.replace(mut w.voice.pressed, []) {
+            u.press(mut l, 0, at.0, at.1, 1, false) catch { e => u.survive(e)? }
+            u.release(mut l, at.0, at.1) catch { e => u.survive(e)? }
         }
         if w.desk.scheme is .Some(dark) && u.system_dark != Option.Some(dark) { u.set_dark(dark) }
         for d in w.desk.pump() {

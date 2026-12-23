@@ -78,6 +78,20 @@ try {
   Start-Sleep 1; Line 'echo copy-me; Start-Sleep 1; Clear-Host; echo word-one'
   Start-Sleep 1; Keys $C $S 0x50; [U]::Type('theme'); Start-Sleep -Milliseconds 500; Shot search; Keys 13; [U]::Type('nord'); Start-Sleep -Milliseconds 500; Keys 13; Start-Sleep 1
   Check "search everywhere changes the theme" (Get-Content -Raw "$dir\conf\config.json") '"theme_preset": "nord"'
+  # A screen reader's view through UI Automation. The first question says that something listens.
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+  $every = [Windows.Automation.Condition]::TrueCondition; $deep = [Windows.Automation.TreeScope]::Descendants
+  function Told { $a = [Windows.Automation.AutomationElement]::FromHandle($w); @($a.FindAll($deep, $every)) }
+  function Say($xs) { ($xs | ForEach-Object { $c = $_.Current; "$($c.ControlType.ProgrammaticName -replace 'ControlType.') '$($c.Name)'$(if ($c.HasKeyboardFocus) { ' [focused]' }) $($c.BoundingRectangle)" }) -join "`n" }
+  Told | Out-Null; Start-Sleep 1; $all = Say (Told); $all
+  Check "a reader finds the tabs" ($all -match "List 'Tabs'") True; Check "and the terminal, which has the keys" ($all -match "Document '.*\[focused\]") True
+  $doc = Told | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Document' } | Select-Object -First 1
+  Check "with its text" ($doc.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value) "word-one"
+  $n = @(Panes).Count; Keys $C $S 0x50; [U]::Type('new tab'); Start-Sleep 1
+  $one = Told | Where-Object { $_.Current.Name -match '^New Tab(,|$)' } | Select-Object -First 1; Check "the search and its rows" $one.Current.ControlType.ProgrammaticName ListItem
+  Check "the row that is picked has the keys" ([Windows.Automation.AutomationElement]::FocusedElement.Current.Name) "New Tab"
+  $one.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2; Check "a press does what a click does" (@(Panes).Count - $n) 1
+  Line 'exit'; Start-Sleep 2; Check "and the tab goes again" (@(Panes).Count - $n) 0
   Keys $C 0xBC; Start-Sleep -Milliseconds 500; Shot settings; Keys 27
   # A double click on the first word of the screen, in the row below the frame.
   Set-Clipboard none; At 270 15; [U]::Mouse(2, 0); [U]::Mouse(4, 0); [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep -Milliseconds 400; Keys $C $S 0x43; Shot selected

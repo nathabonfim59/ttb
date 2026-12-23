@@ -1,0 +1,413 @@
+/// What screen readers ask the window on Windows: a provider for UI Automation. Everywhere else these do nothing.
+///
+/// What is on the screen is kept as one text in the window's properties, and each object given out only
+/// knows its window and its id. An object has five faces, each a table of functions and the address of
+/// the object: Simple, Fragment, FragmentRoot, Invoke and Value. Behind them are a count of its users,
+/// its window and its id. All calls come on the window's own thread.
+namespace ttb59.sys
+
+/// A press through the reader, with the id in the message.
+pub const TOLD_PRESS: u32 = 0x8005
+/// A reader asked for the first time.
+pub const TOLD_READER: u32 = 0x8006
+
+const OK: u32 = 0
+const NO_FACE: u32 = 0x8000_4002
+const GONE: u32 = 0x8004_0201
+const REFUSED: u32 = 0x8007_0005
+const USERS: u64 = 80
+const FACES: [(u64, u64); 6] = [
+    (0x0000_0000_0000_0000, 0x4600_0000_0000_00c0), (0x4332_86fd_d6dd_68d1, 0x4cd2_a2de_be9a_6686), (0x439c_8359_f706_3da8, 0x877d_9a29_c5bb_9792),
+    (0x40a9_ab8f_620c_e2a5, 0x589b_5975_3cde_cb86), (0x47a2_e18e_54fc_b24b, 0xa299_75e7_cbec_d3b4), (0x4201_6fb3_c793_5180, 0x4af6_db3a_f77d_74b1),
+]
+
+/// A thing on the screen, in pixels of the window. `kind` is the system's number for it.
+pub struct Part {
+    pub id: u64
+    pub inside: u64
+    pub kind: u32
+    pub name: str
+    pub more: str = ""
+    pub on: bool = false
+    pub focus: bool = false
+    pub acts: bool = false
+    pub written: bool = false
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub w: u64 = 0
+    pub h: u64 = 0
+}
+
+fn flat(s: str) -> str { s.replace("\t", " ").replace("\n", "\x01") }
+
+fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+pub fn parts_text(all: Vec<Part>) -> str {
+    let s: str = ""
+    for p in all { s.push("${p.id}\t${p.inside}\t${p.kind}\t${bit(p.on)}\t${bit(p.focus)}\t${bit(p.acts)}\t${bit(p.written)}\t${p.x}\t${p.y}\t${p.w}\t${p.h}\t${flat(p.name)}\t${flat(p.more)}\n") }
+    s
+}
+
+pub fn parts_of(s: str) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for line in s.split("\n") {
+        let f: Vec<str> = line.split("\t")
+        if f.len() != 13 { continue }
+        let n: Vec<u64> = []
+        for i in 0..11u64 { n.push(std.num.parse_u64(f[i]) ?? 0) }
+        out.push(Part { id: n[0], inside: n[1], kind: n[2].to_u32(), on: n[3] == 1, focus: n[4] == 1, acts: n[5] == 1, written: n[6] == 1, x: n[7], y: n[8], w: n[9], h: n[10], name: f[11].clone(), more: f[12].replace("\x01", "\n") })
+    }
+    out
+}
+
+fn word_at(p: u64) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        let v: Vec<u64> = [0]
+        let _ = Sys.u_peek64(mut v.items.slice_mut(0, 1), p, 8)
+        return v[0]
+    }
+    0
+}
+
+fn put_word(p: u64, v: u64) needs { Sys } {
+    if std.os.target() is .Windows {
+        let b: std.bytes.Bytes = std.bytes.Bytes.new()
+        b.push_u64_le(v)
+        let _ = Sys.u_poke(p, b.view_of(), 8)
+    }
+}
+
+fn base_of(me: u64) -> u64 needs { Sys } { word_at(me + 8) }
+fn window_of(me: u64) -> u64 needs { Sys } { word_at(base_of(me) + USERS + 8) }
+fn id_of(me: u64) -> u64 needs { Sys } { word_at(base_of(me) + USERS + 16) }
+
+fn parts_in(win: u64) -> Vec<Part> needs { Sys } {
+    if std.os.target() is .Windows {
+        let p: u64 = Sys.a_get_prop(win, wide("ttb59.parts"))
+        if p == 0 { return [] }
+        let n: u64 = word_at(p)
+        let b: Vec<u8> = std.Vec.filled(n, 0u8)
+        let _ = Sys.u_peek8(mut b.items.slice_mut(0, n), p + 8, n)
+        return parts_of(std.text.from_utf8_lossy(b))
+    }
+    []
+}
+
+fn part_in(win: u64, id: u64) -> Option<Part> needs { Sys } {
+    for p in parts_in(win) { if p.id == id { return .Some(p.clone()) } }
+    .None
+}
+
+/// The tables, made once for a window and never let go: an object may outlive it.
+fn tables(win: u64) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        let was: u64 = Sys.a_get_prop(win, wide("ttb59.tables"))
+        if was != 0 { return was }
+        let (q, a, r) = (Sys.a_face_cb().raw(), Sys.a_keep_cb().raw(), Sys.a_drop_cb().raw())
+        let all: [u64; 32] = [
+            q, a, r, Sys.a_options_cb().raw(), Sys.a_pattern_cb().raw(), Sys.a_property_cb().raw(), Sys.a_host_cb().raw(), 0,
+            q, a, r, Sys.a_navigate_cb().raw(), Sys.a_runtime_cb().raw(), Sys.a_bounds_cb().raw(), Sys.a_none_cb().raw(), Sys.a_press_cb().raw(), Sys.a_root_cb().raw(),
+            q, a, r, Sys.a_point_cb().raw(), Sys.a_focus_cb().raw(),
+            q, a, r, Sys.a_press_cb().raw(),
+            q, a, r, Sys.a_set_cb().raw(), Sys.a_value_cb().raw(), Sys.a_locked_cb().raw(),
+        ]
+        let p: u64 = Sys.u_alloc(0x40, 32 * 8)
+        for i in 0..32u64 { put_word(p + i * 8, all[i]) }
+        let _ = Sys.a_set_prop(win, wide("ttb59.tables"), p)
+        return p
+    }
+    0
+}
+
+/// A new object with one user; id 0 is the window itself.
+fn provider(win: u64, id: u64) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        let t: u64 = tables(win)
+        let p: u64 = Sys.u_alloc(0x40, 104)
+        let at: [u64; 5] = [0, 8, 17, 22, 26]
+        for i in 0..5u64 {
+            put_word(p + i * 16, t + at[i] * 8)
+            put_word(p + i * 16 + 8, p)
+        }
+        put_word(p + USERS, 1)
+        put_word(p + USERS + 8, win)
+        put_word(p + USERS + 16, id)
+        return p
+    }
+    0
+}
+
+@c_fn("ttb_a_face")
+pub fn a_face(me: u64, kind: u64, out: u64) -> u32 { provide { Sys } {
+    let (a, b) = (word_at(kind), word_at(kind + 8))
+    let base: u64 = base_of(me)
+    put_word(out, 0)
+    for i in 0..6u64 {
+        if FACES[i].0 != a || FACES[i].1 != b { continue }
+        let id: u64 = id_of(me)
+        if i == 3 && id != 0 { return NO_FACE }
+        if i >= 4 {
+            let .Some(p) = part_in(window_of(me), id) else { return NO_FACE }
+            if (i == 4 && !p.acts) || (i == 5 && !p.written) { return NO_FACE }
+        }
+        put_word(base + USERS, word_at(base + USERS) + 1)
+        put_word(out, base + (if i == 0 { 0 } else { (i - 1) * 16 }))
+        return OK
+    }
+    NO_FACE
+} }
+
+@c_fn("ttb_a_keep")
+pub fn a_keep(me: u64) -> u32 { provide { Sys } {
+    let n: u64 = word_at(base_of(me) + USERS) + 1
+    put_word(base_of(me) + USERS, n)
+    n.to_u32()
+} }
+
+@c_fn("ttb_a_drop")
+pub fn a_drop(me: u64) -> u32 { provide { Sys } { let_provider_go(base_of(me)) } }
+
+fn let_provider_go(base: u64) -> u32 needs { Sys } {
+    let n: u64 = word_at(base + USERS).saturating_sub(1)
+    put_word(base + USERS, n)
+    if n == 0 { if std.os.target() is .Windows { let _ = Sys.u_free(base) } }
+    n.to_u32()
+}
+
+/// On the server's side, called on the thread it was made on.
+@c_fn("ttb_a_options")
+pub fn a_options(me: u64, out: u64) -> u32 { provide { Sys } {
+    put_half(out, 0x22)
+    OK
+} }
+
+fn put_half(p: u64, v: u32) needs { Sys } {
+    if std.os.target() is .Windows {
+        let b: std.bytes.Bytes = std.bytes.Bytes.new()
+        b.push_u32_le(v)
+        let _ = Sys.u_poke(p, b.view_of(), 4)
+    }
+}
+
+@c_fn("ttb_a_pattern")
+pub fn a_pattern(me: u64, which: u32, out: u64) -> u32 { provide { Sys } {
+    put_word(out, 0)
+    let .Some(p) = part_in(window_of(me), id_of(me)) else { return OK }
+    let base: u64 = base_of(me)
+    let face: u64 = if which == 10000 && p.acts { 48 } else if which == 10002 && p.written { 64 } else { return OK }
+    put_word(base + USERS, word_at(base + USERS) + 1)
+    put_word(out, base + face)
+    OK
+} }
+
+fn text_for(s: str) -> u64 needs { Sys } {
+    if std.os.target() is .Windows { return Sys.a_text(wide(s)) }
+    0
+}
+
+@c_fn("ttb_a_property")
+pub fn a_property(me: u64, which: u32, out: u64) -> u32 { provide { Sys } {
+    for i in 0..3u64 { put_word(out + i * 8, 0) }
+    let id: u64 = id_of(me)
+    let p: Part = Part { id: 0, inside: 0, kind: 50032, name: "ttb59" }
+    if id != 0 {
+        let .Some(x) = part_in(window_of(me), id) else { return GONE }
+        p = x
+    }
+    match which {
+        30003 => {
+            put_word(out, 3)
+            put_half(out + 8, p.kind)
+        },
+        30005 | 30011 => {
+            put_word(out, 8)
+            put_word(out + 8, text_for(if which == 30005 { p.name } else { "$id" }))
+        },
+        // Has the keys, can have them, works, matters.
+        30008 | 30009 | 30010 | 30016 | 30017 => {
+            put_word(out, 11)
+            let yes: bool = match which {
+                30008 => p.focus,
+                30009 => p.acts || p.written,
+                _ => true,
+            }
+            put_half(out + 8, if yes { 0xffff } else { 0 })
+        },
+        _ => {},
+    }
+    OK
+} }
+
+@c_fn("ttb_a_host")
+pub fn a_host(me: u64, out: u64) -> u32 { provide { Sys } {
+    put_word(out, 0)
+    if id_of(me) != 0 { return OK }
+    if std.os.target() is .Windows { return Sys.a_window_host(window_of(me), out) }
+    OK
+} }
+
+@c_fn("ttb_a_navigate")
+pub fn a_navigate(me: u64, way: u32, out: u64) -> u32 { provide { Sys } {
+    put_word(out, 0)
+    let (win, id) = (window_of(me), id_of(me))
+    let all: Vec<Part> = parts_in(win)
+    if id == 0 && way < 3 { return OK }
+    let above: u64 = 0
+    for p in all { if p.id == id { above = p.inside } }
+    if way == 0 {
+        put_word(out, provider(win, above) + 16)
+        return OK
+    }
+    let near: Vec<u64> = []
+    for p in all { if p.inside == (if way >= 3 { id } else { above }) { near.push(p.id) } }
+    let found: u64 = 0
+    if way == 3 && !near.is_empty() { found = near[0] }
+    if way == 4 && !near.is_empty() { found = near[near.len() - 1] }
+    if way < 3 { for i in 0..near.len() { if near[i] == id {
+        if way == 1 && i + 1 < near.len() { found = near[i + 1] }
+        if way == 2 && i > 0 { found = near[i - 1] }
+    } } }
+    if found != 0 { put_word(out, provider(win, found) + 16) }
+    OK
+} }
+
+@c_fn("ttb_a_runtime")
+pub fn a_runtime(me: u64, out: u64) -> u32 { provide { Sys } {
+    put_word(out, 0)
+    let id: u64 = id_of(me)
+    if id == 0 { return OK }
+    if std.os.target() is .Windows {
+        // 3 says that the window's own id goes in front.
+        let a: u64 = Sys.a_array(3, 0, 2)
+        let _ = Sys.a_array_put(a, [0u32], [3u32])
+        let _ = Sys.a_array_put(a, [1u32], [id.to_u32()])
+        put_word(out, a)
+    }
+    OK
+} }
+
+fn corner(win: u64) -> (f64, f64) needs { Sys } {
+    if std.os.target() is .Windows {
+        let p: Vec<u32> = [0, 0]
+        let _ = Sys.a_to_screen(win, mut p.items.slice_mut(0, 2))
+        return (near(p[0]).to_f64(), near(p[1]).to_f64())
+    }
+    (0.0, 0.0)
+}
+
+@c_fn("ttb_a_bounds")
+pub fn a_bounds(me: u64, out: u64) -> u32 { provide { Sys } {
+    let win: u64 = window_of(me)
+    let (x, y) = corner(win)
+    let (w, h) = client_size(win)
+    let r: (f64, f64, f64, f64) = (x, y, w.to_f64(), h.to_f64())
+    if part_in(win, id_of(me)) is .Some(p) { r = (x + p.x.to_f64(), y + p.y.to_f64(), p.w.to_f64(), p.h.to_f64()) }
+    put_word(out, r.0.to_bits())
+    put_word(out + 8, r.1.to_bits())
+    put_word(out + 16, r.2.to_bits())
+    put_word(out + 24, r.3.to_bits())
+    OK
+} }
+
+@c_fn("ttb_a_none")
+pub fn a_none(me: u64, out: u64) -> u32 { provide { Sys } {
+    put_word(out, 0)
+    OK
+} }
+
+/// The focus and a press are the same here: both do what a click does.
+@c_fn("ttb_a_press")
+pub fn a_press(me: u64) -> u32 { provide { Sys } {
+    if std.os.target() is .Windows { let _ = Sys.u_post(window_of(me), TOLD_PRESS, id_of(me), 0) }
+    OK
+} }
+
+@c_fn("ttb_a_root")
+pub fn a_root(me: u64, out: u64) -> u32 { provide { Sys } {
+    put_word(out, provider(window_of(me), 0) + 32)
+    OK
+} }
+
+@c_fn("ttb_a_point")
+pub fn a_point(me: u64, x: f64, y: f64, out: u64) -> u32 { provide { Sys } {
+    let win: u64 = window_of(me)
+    let (left, top) = corner(win)
+    let found: u64 = 0
+    for p in parts_in(win) { if x - left >= p.x.to_f64() && x - left < (p.x + p.w).to_f64() && y - top >= p.y.to_f64() && y - top < (p.y + p.h).to_f64() { found = p.id } }
+    put_word(out, provider(win, found) + 16)
+    OK
+} }
+
+@c_fn("ttb_a_focus")
+pub fn a_focus(me: u64, out: u64) -> u32 { provide { Sys } {
+    put_word(out, 0)
+    for p in parts_in(window_of(me)) { if p.focus {
+        put_word(out, provider(window_of(me), p.id) + 16)
+        return OK
+    } }
+    OK
+} }
+
+@c_fn("ttb_a_set")
+pub fn a_set(me: u64, text: u64) -> u32 { REFUSED }
+
+@c_fn("ttb_a_value")
+pub fn a_value(me: u64, out: u64) -> u32 { provide { Sys } {
+    let s: str = if part_in(window_of(me), id_of(me)) is .Some(p) { p.more.clone() } else { "" }
+    put_word(out, text_for(s))
+    OK
+} }
+
+@c_fn("ttb_a_locked")
+pub fn a_locked(me: u64, out: u64) -> u32 { provide { Sys } {
+    put_half(out, 1)
+    OK
+} }
+
+/// The answer to WM_GETOBJECT when it is UI Automation that asks.
+fn answer_reader(win: u64, w: u64, l: u64) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        // For the thread of the window; done already it only counts.
+        if Sys.a_get_prop(win, wide("ttb59.tables")) == 0 {
+            let _ = Sys.u_ole(0)
+            let _ = Sys.u_post(win, TOLD_READER, 0, 0)
+        }
+        let p: u64 = provider(win, 0)
+        let r: u64 = Sys.a_return(win, w, l, p)
+        let _ = let_provider_go(p)
+        return r
+    }
+    0
+}
+
+/// What is on the screen now. Says so when the things are others, and when another one has the keys.
+pub fn tell_reader(win: u64, all: Vec<Part>, others: bool, focus: u64) needs { Sys } {
+    if std.os.target() is .Windows {
+        let b: Vec<u8> = std.bytes.of_str(parts_text(all))
+        let p: u64 = Sys.u_alloc(0x40, b.len() + 8)
+        if p == 0 { return }
+        put_word(p, b.len())
+        let _ = Sys.u_poke(p + 8, b, b.len())
+        let was: u64 = Sys.a_get_prop(win, wide("ttb59.parts"))
+        let _ = Sys.a_set_prop(win, wide("ttb59.parts"), p)
+        if was != 0 { let _ = Sys.u_free(was) }
+        if Sys.a_listening() == 0 { return }
+        if others {
+            let root: u64 = provider(win, 0)
+            // 2: what is in it is no longer valid.
+            let _ = Sys.a_changed(root, 2, 0, 0)
+            let _ = let_provider_go(root)
+        }
+        if focus != 0 {
+            let one: u64 = provider(win, focus)
+            let _ = Sys.a_event(one, 20005)
+            let _ = let_provider_go(one)
+        }
+    }
+}
+
+test "parts come back as they were" {
+    let all: Vec<Part> = [Part { id: 7, inside: 2, kind: 50004, name: "a\tb", more: "one\ntwo", focus: true, written: true, x: 3, w: 40 }, Part { id: 8, inside: 0, kind: 50000, name: "", acts: true }]
+    let back: Vec<Part> = parts_of(parts_text(all))
+    assert back.len() == 2 && back[0].id == 7 && back[0].name == "a b" && back[0].more == "one\ntwo" && back[0].focus && !back[0].acts && back[0].w == 40 && back[1].acts && back[1].name == ""
+}

@@ -7,7 +7,7 @@ for a in claude codex qwen qodercli codebuddy droid pi omp copilot gemini cursor
 printf '#!/bin/sh\n[ "$1 $2" = "session list" ] && { sleep 1; cat "$HOME/opencode.json"; exit; }\necho "[opencode $*]"; exec sleep 30\n' > "$fake/bin/opencode"; chmod +x "$fake/bin/"*; ln -s "$real" "$fake/bin/ttb59"; export PATH="$fake/bin:$PATH"
 . "$here/inside.sh"
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT
-unset CLAUDE_CONFIG_DIR CODEX_HOME QODER_CONFIG_DIR PI_CODING_AGENT_DIR KIMI_CODE_HOME
+unset CLAUDE_CONFIG_DIR CODEX_HOME QODER_CONFIG_DIR PI_CODING_AGENT_DIR KIMI_CODE_HOME COPILOT_HOME
 h=$HOME; r=$dir/repo; put() { mkdir -p "$(dirname "$h/$1")"; cat > "$h/$1"; }
 echo '{"type":"user","cwd":"'$r'","gitBranch":"dev","message":{"content":"sheds by claude"}}' | put .claude/projects/x/c-1.jsonl
 printf '%s\n' '{"type":"session_meta","payload":{"id":"x-1","cwd":"'$r'"}}' '{"type":"event_msg","payload":{"type":"user_message","message":"sheds by codex"}}' | put .codex/sessions/2026/12/23/r.jsonl

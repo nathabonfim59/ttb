@@ -25,6 +25,8 @@ struct Desk {
     mine: bool = false
     /// Something shows it.
     pub up: bool = false
+    /// Where screen readers are to be told, once one is there.
+    pub readers: str = ""
     looked: u64 = 0
     /// Calls still out, and what for.
     asked: Map<u32, str>
@@ -64,6 +66,8 @@ fn desk(tray: bool) -> Desk needs { ttb59.sys.Sys, std.sys.Host } {
     p.text("org.freedesktop.appearance")
     p.text("color-scheme")
     d.ask("scheme", "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings.Read", "ss", p)
+    d.listen("type='signal',path='/org/a11y/bus',member='PropertiesChanged'")
+    d.ask_readers()
     if tray {
         let q: Pack = pack()
         q.text(ONE_ICON)
@@ -72,6 +76,14 @@ fn desk(tray: bool) -> Desk needs { ttb59.sys.Sys, std.sys.Host } {
         d.ask("icon", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.RequestName", "su", q)
     }
     d
+}
+
+/// Asks whether something listens to what programs say of themselves.
+fn Desk.ask_readers(mut d: Desk) {
+    let p: Pack = pack()
+    p.text("org.a11y.Status")
+    p.text("IsEnabled")
+    d.ask("read", "org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties.Get", "ss", p)
 }
 
 fn Desk.register(mut d: Desk) {
@@ -302,11 +314,14 @@ pub fn Desk.pump(mut d: Desk) -> Vec<(str, str)> needs { ttb59.sys.Sys } {
                     continue
                 }
                 if what == "shows" { d.up = true }
+                if what == "read" && m.arg(0).num() == 1 { d.ask("readers", "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus.GetAddress", "", no_args()) }
+                if what == "readers" { d.readers = m.arg(0).str() }
                 if what == "scheme" { d.scheme_is(m.arg(0)) }
                 if what == "icon" && m.arg(0).num() == 1 { d.register() }
                 if what.starts_with("note ") { d.shown.insert(m.arg(0).num().to_u32(), std.num.parse_u64(what[5..what.len()]) ?? 0) }
             },
             4 => match m.member {
+                "PropertiesChanged" if m.path == "/org/a11y/bus" => d.ask_readers(),
                 "NameAcquired" if m.arg(0).str() == ONE_ICON => if !d.mine { d.register() },
                 "NameOwnerChanged" if m.arg(0).str() == WATCHER && m.arg(2).str() == "" => d.up = false,
                 "NameOwnerChanged" if m.arg(0).str() == WATCHER => if d.mine && m.arg(2).str() != "" { d.register() },

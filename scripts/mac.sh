@@ -61,6 +61,16 @@ check "arrows and function keys" "$(all)" '^[[D^[OP'
 events 'keystroke "c" using control down'; sleep 0.3
 events 'keystroke "p" using command down'; sleep 0.5; text theme; sleep 0.4; shot search; events 'key code 36'; sleep 0.4; text nord; sleep 0.4; events 'key code 36'; sleep 0.8
 check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
+# A screen reader's view, asked twice: the first question says that something listens.
+if [ -n "$win" ]; then
+    reader() { timeout 25 osascript -l JavaScript "$(dirname "$0")/reader.js" "$win" "$@" 2>&1; }
+    reader >/dev/null; sleep 0.8; all=$(reader); echo "$all" | cut -c1-160 | head -30
+    check "a reader finds the tabs" "$all" "AXList 'Tabs'"; check "and the terminal with its text" "$all" "AXTextArea"
+    n=$(panes | wc -l); events 'keystroke "p" using command down'; sleep 0.5; text 'new tab'; sleep 0.6
+    check "the search and its rows" "$(reader)" "AXButton 'New Tab"
+    reader 'New Tab'; sleep 1.2; check "a press does what a click does" "$(($(panes | wc -l) - n))" 1; events 'keystroke "w" using command down'; sleep 0.8; events 'key code 36'; sleep 0.5
+    echo "panes: $n, $(panes | wc -l)"
+fi
 events 'keystroke "," using command down'; sleep 0.8; shot settings; events 'key code 53'; sleep 0.3
 line 'echo copy-me'; events 'keystroke "a" using command down'; events 'keystroke "c" using command down'; sleep 0.5
 check "cmd-c copies" "$(pbpaste)" copy-me
