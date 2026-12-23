@@ -1,0 +1,58 @@
+namespace ttb59.client
+
+test "keys can be added, replaced and taken away" {
+    let own: std.json.Value = std.json.Value.parse("{\"NewTab\":\"Shift-Ctrl-Y\",\"SplitRight\":[\"alt-d\"],\"ZoomPane\":\"\",\"NextTab\":7}") ?? .Null
+    let b: Map<str, str> = bindings(own)
+    assert b.lookup("ctrl-shift-t") == Option.Some("NewTab")
+    assert b.lookup("ctrl-shift-y") == Option.Some("NewTab")
+    assert b.lookup("ctrl-shift-d").is_none() && b.lookup("alt-d") == Option.Some("SplitRight")
+    assert b.lookup("ctrl-shift-enter").is_none()
+    assert chord("ctrl--") == "ctrl--" && chord("secondary-shift-p") == "ctrl-shift-p" && chord("foo-x") == ""
+}
+
+test "matching prefers the start of words" {
+    assert match_score("spr", "Split Right") > match_score("spr", "Rasp core")
+    assert match_score("xyz", "Split Right") < 0
+    assert match_score("tab new", "New Tab") >= 0
+    assert looks_like_host("me@box:22") && looks_like_host("ssh -p 1 box") && !looks_like_host("box")
+}
+
+test "finds text in the scrollback and on screen" {
+    let t: ttb59.vt.Term = ttb59.vt.Term.new(2, 20)
+    t.feed_str("Error one\r\nfine\r\nan error\r\nend")
+    let hits: Vec<Spot> = find_all(t, "error", false)
+    assert hits.len() == 2 && hits[0].line == 0 && hits[1].line == 2 && hits[1].col == 3
+    assert find_all(t, "error", true).len() == 1
+}
+
+test "the nearest pane in a direction" {
+    let r: Vec<ttb59.server.Rect> = [
+        ttb59.server.Rect { pane: 1, row: 0, col: 0, rows: 20, cols: 40 },
+        ttb59.server.Rect { pane: 2, row: 0, col: 41, rows: 9, cols: 39 },
+        ttb59.server.Rect { pane: 3, row: 10, col: 41, rows: 10, cols: 39 },
+    ]
+    assert neighbour(r, 1, "Right") == 2 && neighbour(r, 3, "Left") == 1 && neighbour(r, 3, "Up") == 2 && neighbour(r, 1, "Up") == 0
+}
+
+test "reads hosts, sessions and themes" {
+    assert ssh_hosts("Host box dev\n  HostName 10.0.0.1\nHost *\n  User me\n").len() == 2
+    let s: Option<Hit> = session_of("id-1", "{\"type\":\"user\",\"cwd\":\"/w\",\"message\":{\"role\":\"user\",\"content\":\"fix it\"}}\n{\"cut")
+    assert s is .Some(h) && h.label == "fix it" && h.arg == "id-1\t/w"
+    assert built_in().len() == 12
+    for t in built_in() { assert t.ansi.len() == 16 }
+    let y: str = "name: \"Mine\"\nbackground: { top: \"#010203\", bottom: \"#ffffff\" }\nforeground: \"#ffffff\"\naccent: \"#00ff00\"\nansi:\n  normal: [\"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000001\"]\n  bright: [\"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000000\", \"#000002\"]\n"
+    assert theme_from("m", y) is .Ok(t) && t.back == 0x010203 && t.name == "Mine" && t.ansi[15] == 2 && t.cursor == 0x00ff00
+    assert theme_from("m", "background: \"#000000\"") is .Err(_)
+}
+
+test "one setting changes, the rest stays" {
+    let v: std.json.Value = std.json.Value.parse("{\"font_size\":900,\"other\":{\"a\":1}}") ?? .Null
+    assert settings_of(v).font_size == 256.0
+    assert with_key(v, "theme_preset", std.json.Value.parse("\"nord\"") ?? .Null).encode() == "{\"font_size\":900,\"other\":{\"a\":1},\"theme_preset\":\"nord\"}"
+}
+
+test "tabs sit under their repository" {
+    let v: std.json.Value = std.json.Value.parse("{\"tabs\":[{\"id\":1,\"label\":\"a\",\"repo\":\"\"},{\"id\":2,\"label\":\"b\",\"repo\":\"/x/api\"},{\"id\":3,\"label\":\"c\",\"repo\":\"\"}]}") ?? .Null
+    let r: Vec<SideRow> = side_rows(v)
+    assert r.len() == 5 && r[0].label == "api" && r[1].tab == 2 && r[2].label == "Ungrouped" && r[4].tab == 3
+}

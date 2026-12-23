@@ -1,0 +1,35 @@
+/// Which repository and branch a folder is in, read from git's own files.
+namespace ttb59.server
+
+pub struct Place {
+    /// The main checkout, also for a linked worktree; "" outside a repository.
+    pub repo: str = ""
+    pub branch: str = ""
+}
+
+pub fn place_of(cwd: str) -> Place needs { std.sys.Fs } {
+    let dir: str = cwd.clone()
+    for _ in 0..64 {
+        let dot: str = "$dir/.git"
+        let head: str = std.sys.Fs.read_text("$dot/HEAD") catch { _ => "" }
+        if head != "" { return Place { repo: dir, branch: branch_in(head) } }
+        let link: str = std.sys.Fs.read_text(dot) catch { _ => "" }
+        if link.starts_with("gitdir: ") {
+            let own: str = link[8..link.len()].trim()
+            let main: u64 = own.find("/.git/worktrees/") catch { NotFound { .. } => own.len() }
+            // Anything else, like a submodule, is a repository of its own.
+            return Place { repo: if main < own.len() { own[0..main].clone() } else { dir }, branch: branch_in(std.sys.Fs.read_text("$own/HEAD") catch { _ => "" }) }
+        }
+        let up: str = std.path.parent(dir) catch { NotFound { .. } => return Place {} }
+        if up == dir || up == "" { return Place {} }
+        dir = up
+    }
+    Place {}
+}
+
+/// A detached head shows the start of its commit.
+fn branch_in(head: str) -> str {
+    let h: str = head.trim()
+    if h.starts_with("ref: refs/heads/") { return h[16..h.len()].clone() }
+    h[0..std.num.min(h.len(), 8)].clone()
+}

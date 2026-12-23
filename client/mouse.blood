@@ -112,6 +112,17 @@ fn tab_at(u: Ui, col: u64) -> Option<u64> {
 /// A press of a button: 0 left, 1 middle, 2 right. `count` is 2 for a double click.
 pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: u32, force: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.dragging = false
+    if u.finder.open {
+        u.finder.open = false
+        return
+    }
+    if row + 1 < u.rows && col + 1 < u.side_width() {
+        if row < u.side.len() && u.side[row].tab != 0 && button == 0 {
+            let to: u64 = u.side[row].tab
+            u.go(mut l, to)?
+        }
+        return
+    }
     if row + 1 >= u.rows {
         if tab_at(u, col) is .Some(tab) { let _ = l.call("tab.select", "{\"tab\":$tab}")? }
         return
@@ -211,4 +222,50 @@ pub fn Ui.paste(mut u: Ui, mut l: Link, text: str) needs { ttb59.sys.Sys, std.sy
 pub fn paste_text(text: str, marked: bool) -> str {
     let clean: str = text.replace("\x1b", "").replace("\r\n", "\r").replace("\n", "\r")
     if marked { "\x1b[200~$clean\x1b[201~" } else { clean }
+}
+
+/// A mouse event as a terminal reports it.
+@derive(Copy, Eq)
+pub struct MouseEvent {
+    pub button: u32
+    pub row: u64
+    pub col: u64
+    pub press: bool
+}
+
+/// Reads the report at `at` and moves past it; `.None` leaves `at` alone.
+pub fn mouse_event(b: [u8], mut at: u64) -> Option<MouseEvent> {
+    if at + 6 > b.len() || b[at] != 27 || b[at + 1] != '[' || b[at + 2] != '<' { return .None }
+    let n: Vec<u64> = [0]
+    let i: u64 = at + 3
+    while i < b.len() {
+        let c: u8 = b[i]
+        i += 1
+        let k: u64 = n.len() - 1
+        if c >= '0' && c <= '9' { if n[k] < 100000 { n[k] = n[k] * 10 + (c - '0').to_u64() } } else if c == ';' { n.push(0) } else {
+            if (c != 'M' && c != 'm') || n.len() != 3 || n[1] == 0 || n[2] == 0 { return .None }
+            at = i
+            return .Some(MouseEvent { button: n[0].to_u32(), col: n[1] - 1, row: n[2] - 1, press: c == 'M' })
+        }
+    }
+    .None
+}
+
+/// What the terminal around the client said about the mouse.
+fn Ui.mouse(mut u: Ui, mut l: Link, e: MouseEvent, mut clicks: (u64, u64, u64, u32)) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let kind: u32 = e.button & 3
+    if e.button & 64 != 0 { u.wheel(mut l, e.row, e.col, kind == 0, 3)? } else if e.button & 32 != 0 { u.drag(mut l, e.row, e.col)? } else if e.press {
+        let now: u64 = std.sys.Clock.now()
+        let again: bool = clicks.1 == e.row && clicks.2 == e.col && now - clicks.0 < 400 * MS
+        clicks = (now, e.row, e.col, if again { clicks.3 % 3 + 1 } else { 1 })
+        u.press(mut l, kind, e.row, e.col, clicks.3, false)?
+    } else {
+        u.release(mut l, e.row, e.col)?
+        // The terminal outside has the clipboard.
+        let s: str = u.selected()
+        if s != "" {
+            write_tty("\x1b]52;c;${std.enc.base64_str(std.bytes.of_str(s), .Standard)}\x07")
+            u.note = "copied"
+        }
+    }
 }

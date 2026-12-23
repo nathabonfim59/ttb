@@ -1,0 +1,89 @@
+/// The sidebar: the workspace's tabs under the repository they are in, with branch and agent.
+namespace ttb59.client
+
+const ACCENT: u32 = 0x0100_0004
+
+struct SideRow {
+    /// 0 for the header of a group.
+    tab: u64
+    label: str
+    branch: str = ""
+    cwd: str = ""
+    status: str = ""
+}
+
+/// Writes text into cells, cut at `width`; answers the columns used.
+fn put(mut rows: Vec<ttb59.vt.Row>, row: u64, col: u64, width: u64, text: str, fg: u32, attr: u16) -> u64 {
+    if row >= rows.len() { return 0 }
+    let c: u64 = col
+    for ch in text.chars() {
+        let w: u64 = ttb59.vt.char_width(ch).to_u64()
+        if w == 0 || ch < 32 { continue }
+        if c + w > col + width || c + w > rows[row].cells.len() { break }
+        rows[row].cells[c] = ttb59.vt.Cell { ch, fg, bg: rows[row].cells[c].bg, attr, width: w.to_u8() }
+        if w == 2 { rows[row].cells[c + 1] = ttb59.vt.Cell { ch: 0, width: 0, attr } }
+        c += w
+    }
+    c - col
+}
+
+/// Tabs in their groups, a group where its first tab is; tabs outside any repository last.
+pub fn side_rows(view_of: std.json.Value) -> Vec<SideRow> {
+    let groups: Vec<str> = []
+    let tabs: Vec<std.json.Value> = []
+    if view_of.get_view("tabs") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { tabs.push(x.to_owned()) } } }
+    for t in tabs {
+        let g: str = ttb59.server.text(t, "repo")
+        if g != "" && !groups.contains(g) { groups.push(g) }
+    }
+    groups.push("")
+    let out: Vec<SideRow> = []
+    for g in groups {
+        let first: bool = true
+        for t in tabs {
+            if ttb59.server.text(t, "repo") != g { continue }
+            if first && (g != "" || groups.len() > 1) { out.push(SideRow { tab: 0, label: if g == "" { "Ungrouped" } else { g.split("/")[g.split("/").len() - 1].clone() } }) }
+            first = false
+            out.push(SideRow { tab: ttb59.server.num(t, "id") ?? 0, label: ttb59.server.text(t, "label"), branch: ttb59.server.text(t, "branch"), cwd: ttb59.server.text(t, "cwd"), status: ttb59.server.text(t, "status") })
+        }
+    }
+    out
+}
+
+/// Columns the sidebar takes, its line included; none when the space is needed for panes.
+fn Ui.side_width(u: Ui) -> u64 { if u.conf.sidebar && u.cols >= u.conf.side_cols + 40 { u.conf.side_cols } else { 0 } }
+
+fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+    let w: u64 = u.side_width()
+    if w == 0 { return }
+    let height: u64 = u.rows - 1
+    for r in 0..height { for c in 0..w - 1 { rows[r].cells[c] = ttb59.vt.Cell {} } }
+    for i in 0..std.num.min(u.side.len(), height) {
+        let x: view SideRow = u.side[i]
+        if x.tab == 0 {
+            put(mut rows, i, 1, w - 3, x.label, 0, ttb59.vt.DIM | ttb59.vt.BOLD)
+            continue
+        }
+        let on: bool = x.tab == u.current()
+        let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
+        for c in 0..w - 1 { rows[i].cells[c].attr = attr }
+        let color: u32 = match x.status {
+            "working" => ttb59.vt.PALETTE + 4,
+            "waiting" => ttb59.vt.PALETTE + 3,
+            "done" => ttb59.vt.PALETTE + 2,
+            _ => 0,
+        }
+        if x.status != "" { put(mut rows, i, 1, 1, "●", color, attr) }
+        let used: u64 = put(mut rows, i, 3, w - 5, x.label, 0, attr)
+        if x.branch != "" && used + 8 < w { put(mut rows, i, 4 + used, w - 6 - used, x.branch, 0, attr | ttb59.vt.DIM) }
+    }
+}
+
+/// Brings the sidebar up to date when something happened, at most twice a second.
+pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let now: u64 = std.sys.Clock.now()
+    if !u.side_stale || now - u.side_at < 500 * MS { return }
+    u.side_stale = false
+    u.side_at = now
+    u.side = side_rows(l.call("ws.view", "{\"ws\":\"${u.ws}\"}") catch { Fail { .. } => return })
+}

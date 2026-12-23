@@ -1,0 +1,113 @@
+/// Finding text in a pane's screen and scrollback.
+namespace ttb59.client
+
+pub struct Find {
+    pub open: bool = false
+    pub query: str = ""
+    pub cased: bool = false
+    pane: u64 = 0
+    pub hits: Vec<Spot> = []
+    at: u64 = 0
+}
+
+fn folded(c: u32, cased: bool) -> u32 { if !cased && c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// Every place `query` starts, oldest first.
+pub fn find_all(t: ttb59.vt.Term, query: str, cased: bool) -> Vec<Spot> {
+    let want: Vec<u32> = []
+    for c in query.chars() { want.push(folded(c, cased)) }
+    let out: Vec<Spot> = []
+    if want.is_empty() { return out }
+    for line in 0..t.history.len() + t.rows {
+        let row: view ttb59.vt.Row = if line < t.history.len() { t.history[line] } else { t.grid[line - t.history.len()] }
+        let n: u64 = row.cells.len()
+        for col in 0..n {
+            if folded(row.cells[col].ch, cased) != want[0] { continue }
+            let c: u64 = col
+            let k: u64 = 0
+            while k < want.len() && c < n && folded(row.cells[c].ch, cased) == want[k] {
+                c += std.num.max(row.cells[c].width.to_u64(), 1)
+                k += 1
+            }
+            if k == want.len() { out.push(Spot { line, col }) }
+        }
+    }
+    out
+}
+
+fn Ui.find_again(mut u: Ui) {
+    u.find.pane = u.active
+    u.find.hits.clear()
+    for v in u.views { if v.id == u.active { u.find.hits = find_all(v.term, u.find.query, u.find.cased) } }
+    // The newest match is the likely one.
+    u.find.at = u.find.hits.len().saturating_sub(1)
+    u.find_show()
+}
+
+/// Scrolls so the current match is on screen.
+fn Ui.find_show(mut u: Ui) {
+    if u.find.at >= u.find.hits.len() { return }
+    let line: u64 = u.find.hits[u.find.at].line
+    for v in mut u.views {
+        if v.id != u.find.pane { continue }
+        let old: u64 = v.term.history.len()
+        let top: u64 = old - std.num.min(v.scroll, old)
+        if line >= top && line < top + v.term.rows { continue }
+        v.scroll = if line >= old { 0 } else { std.num.min(old - line + v.term.rows / 2, old) }
+    }
+}
+
+fn Ui.find_step(mut u: Ui, next: bool) {
+    let n: u64 = u.find.hits.len()
+    if n == 0 { return }
+    u.find.at = (u.find.at + (if next { 1 } else { n - 1 })) % n
+    u.find_show()
+}
+
+fn Ui.find_keys(mut u: Ui, b: [u8]) {
+    let i: u64 = 0
+    while i < b.len() && u.find.open {
+        match next_key(b, mut i) {
+            .Escape => u.find = Find {},
+            .Enter | .Up => u.find_step(false),
+            .Down => u.find_step(true),
+            .Tab => {
+                u.find.cased = !u.find.cased
+                u.find_again()
+            },
+            .Backspace => {
+                let q: str = u.find.query.clone()
+                if q != "" { u.find.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
+                u.find_again()
+            },
+            .Clear => {
+                u.find.query = ""
+                u.find_again()
+            },
+            .Text(s) => {
+                u.find.query.push(s)
+                u.find_again()
+            },
+            _ => {},
+        }
+    }
+}
+
+fn Ui.find_text(u: Ui) -> str {
+    let n: u64 = u.find.hits.len()
+    " Find: ${u.find.query}▏ ${if u.find.query == "" { "" } else if n == 0 { "no match" } else { "${u.find.at + 1}/$n" }}   Enter older  ↓ newer  Tab ${if u.find.cased { "any case" } else { "match case" }}  Esc close"
+}
+
+/// Marks the matches of a pane drawn at `x`, whose top row is `top`.
+fn Ui.draw_hits(u: Ui, mut rows: Vec<ttb59.vt.Row>, x: ttb59.server.Rect, top: u64) {
+    if !u.find.open || u.find.pane != x.pane { return }
+    let len: u64 = std.text.char_count(u.find.query)
+    for i in 0..u.find.hits.len() {
+        let s: Spot = u.find.hits[i]
+        if s.line < top || s.line >= top + x.rows { continue }
+        for c in s.col..std.num.min(s.col + len, x.cols) {
+            rows[x.row + s.line - top].cells[x.col + c].fg = ttb59.vt.PALETTE
+            rows[x.row + s.line - top].cells[x.col + c].bg = ttb59.vt.PALETTE + (if i == u.find.at { 11 } else { 3 })
+        }
+    }
+}

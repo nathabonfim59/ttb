@@ -46,9 +46,12 @@ ttb59 agents
 | Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | Prompt editor |
 | Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | Changes and diffs |
 | A skill for coding agents: `ttb59 skill install` | |
-| Terminal client and Wayland window: tabs, splits, live redraw | Search |
-| Window: mouse, selection, copy and paste, scrolling back | The same in the terminal client |
-| | Git panels, SSH and remote workspaces, settings and themes |
+| Terminal client and Wayland window: tabs, splits, zoom, resize, swap | Pinned groups, drag and drop |
+| Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past Claude Code sessions, ssh hosts | Sessions of other agents |
+| Sidebar by repository with branch and agent status; find in the scrollback | Side panel: files, changes, search |
+| Themes (12, or your own YAML), `config.json`, keybindings | A settings page |
+| Mouse, selection, copy and paste, scrolling back | |
+| | SFTP, port forwarding and remote workspaces |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |
 | Agents: detection, live status, `wait --until done`, hooks for Claude Code | Hooks for the other agents |

@@ -2,7 +2,6 @@
 /// terminal client.
 namespace ttb59.gui
 
-const FONT_SIZE: f64 = 15.0
 const PAD: u64 = 6
 
 struct Window {
@@ -40,12 +39,16 @@ struct Window {
     y: f64 = 0.0
     left: bool = false
     acts: Vec<Act> = []
+    /// Actions asked for by name.
+    todo: Vec<str> = []
+    bound: Map<str, str>
+    full: bool = false
     /// Wheel movement not yet worth a row.
     wheel: f64 = 0.0
 }
 
 @derive(Copy)
-enum Act { Press(u32), Release, Move, Wheel(f64), Copy, Paste, Page(bool) }
+enum Act { Press(u32), Release, Move, Wheel(f64) }
 
 fn Window.bind(mut w: Window, name: u32, iface: str, version: u32) -> u32 {
     let id: u32 = w.conn.new_id()
@@ -182,26 +185,42 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
                 u.press(mut l, b, row, col, clicks.3, w.keys.shifted())?
             },
             .Move => u.drag(mut l, row, col)?,
-            .Release => u.release(mut l, row, col)?,
+            .Release => {
+                u.release(mut l, row, col)?
+                if u.conf.copy_on_select { w.clip.offer_text(mut w.conn, u.selected(), w.serial) }
+            },
             .Wheel(by) => {
                 w.wheel += by
-                let rows: u64 = (w.wheel.abs() / 5.0).to_u64()
+                let rows: u64 = (w.wheel.abs() * u.conf.scroll / 5.0).to_u64()
                 if rows > 0 {
                     u.wheel(mut l, row, col, w.wheel < 0.0, rows)?
                     w.wheel = 0.0
                 }
             },
-            .Copy => w.clip.offer_text(mut w.conn, u.selected(), w.serial),
-            .Paste => {
-                let text: str = w.clip.read(mut w.conn)?
-                if text != "" { u.paste(mut l, text)? }
-            },
-            .Page(up) => {
-                let pane: u64 = u.active
-                u.scroll(pane, up, std.num.max(u.rows, 4) - 3)
-            },
         }
     }
+}
+
+/// Runs an action, the window's own ones here; false when it means closing.
+fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    match name {
+        "CopyText" => w.clip.offer_text(mut w.conn, u.selected(), w.serial),
+        "PasteText" => {
+            let text: str = w.clip.read(mut w.conn)?
+            if text != "" { if u.finder.open || u.find.open { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str(text.replace("\n", " ")))? } else { u.paste(mut l, text)? } }
+        },
+        "FontSizeUp" | "FontSizeDown" | "FontSizeReset" => {
+            u.conf.font_size = if name == "FontSizeReset" { 15.0 } else { std.f64.clamp(u.conf.font_size + (if name == "FontSizeUp" { 1.0 } else { -1.0 }), 4.0, 256.0) }
+            let _ = ttb59.client.save_setting("font_size", std.json.Value.from_f64(u.conf.font_size))
+            w.resized = true
+        },
+        "ToggleFullscreen" => {
+            w.full = !w.full
+            if w.full { w.conn.send(w.top, 11, args().u32(0)) } else { w.conn.send(w.top, 12, args()) }
+        },
+        _ => return u.act(mut l, name, "")?,
+    }
+    true
 }
 
 fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
@@ -216,14 +235,10 @@ fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
             let _ = m.u32()
             let code: u32 = m.u32()
             let down: bool = m.u32() == 1
-            let what: str = if down { w.keys.shortcut(code) } else { "" }
+            let what: str = if down { w.bound.lookup(w.keys.chord(code)) ?? "" } else { "" }
             if what != "" {
                 w.held = .None
-                w.acts.push(match what {
-                    "copy" => .Copy,
-                    "paste" => .Paste,
-                    _ => .Page(what == "up"),
-                })
+                w.todo.push(what)
             } else if down {
                 let s: str = w.keys.bytes(code, w.cursor_keys)
                 if s != "" {
@@ -291,10 +306,11 @@ fn Window.present(mut w: Window, p: Picture, scale: u64, from: u64, to: u64) nee
 /// Shows workspace `ws` in a window until it is closed or the last shell ends.
 pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     ttb59.sys.ignore_sigpipe()
-    let fonts: Vec<Font> = load()
+    let conf: ttb59.client.Settings = ttb59.client.load_settings()
+    let fonts: Vec<Font> = load(conf.font_family)
     if fonts.is_empty() { fail ttb59.client.Fail { msg: "no TrueType monospace font found (set TTB59_FONT to one)" } }
     let language: str = std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LC_CTYPE") ?? std.sys.Env.var("LANG") ?? ""
-    let w: Window = Window { conn: dial()?, outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")) }
+    let w: Window = Window { conn: dial()?, outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")), bound: ttb59.client.bindings(conf.keys) }
     w.registry = w.conn.new_id()
     w.conn.send(DISPLAY, 1, args().u32(w.registry))
     w.round()?
@@ -303,22 +319,29 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
     w.show()
     while !w.ready { w.round()? }
     let first: std.json.Value = l.call("attach", "{\"ws\":${std.json.encode(ws)}}")?
-    let u: ttb59.client.Ui = ttb59.client.Ui { ws: "${ttb59.server.num(first, "id") ?? 0}", rows: 24, cols: 80, space: first }
-    let f: Face = face(move fonts, FONT_SIZE)
-    let p: Picture = picture(1, 1)
+    let u: ttb59.client.Ui = ttb59.client.ui(first, 24, 80)
+    u.prefixed = conf.preset == "tmux"
+    let f: Face = face(move fonts, conf.font_size)
+    let p: Picture = picture(1, 1, u.theme.back)
+    let painted: str = u.theme.id.clone()
     let scale: u64 = 1
     let shown: Vec<ttb59.vt.Row> = []
     let cursor_was: Option<(u64, u64)> = .None
     let clicks: (u64, u64, u64, u32) = (0, 0, 0, 0)
     while w.open {
+        if u.theme.id != painted {
+            painted = u.theme.id.clone()
+            shown.clear()
+            w.resized = true
+        }
         if w.resized {
             w.resized = false
             scale = w.scale()
-            f.resize(FONT_SIZE * scale.to_f64())
+            f.resize(u.conf.font_size * scale.to_f64())
             let rows: u64 = std.num.max((w.h * scale - 2 * PAD) / f.cell_h, 2)
             let cols: u64 = std.num.max((w.w * scale - 2 * PAD) / f.cell_w, 4)
             if p.w != w.w * scale || p.h != w.h * scale || rows != u.rows || cols != u.cols || shown.is_empty() {
-                p = picture(w.w * scale, w.h * scale)
+                p = picture(w.w * scale, w.h * scale, u.theme.back)
                 shown.clear()
                 u.rows = rows
                 u.cols = cols
@@ -328,6 +351,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         let relayout: bool = false
         for v in std.mem.replace(mut l.events, []) { if ttb59.client.on_event(mut u, v) { relayout = true } }
         if relayout && !ttb59.client.refresh(mut u, mut l)? { break }
+        u.tick(mut l)?
         // A compositor that has not given buffers back is not showing us; wait for it.
         if w.buffers.len() < 3 {
             let (rows, cursor) = ttb59.client.compose(u)
@@ -338,7 +362,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
                 let was: Option<u64> = if cursor_was is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
                 if r < shown.len() && here == was && shown[r].cells == rows[r].cells { continue }
                 let y: u64 = PAD + r * f.cell_h
-                p.row(mut f, rows[r], PAD, y, here)
+                p.row(mut f, rows[r], PAD, y, here, u.theme)
                 from = std.num.min(from, y)
                 to = std.num.min(y + f.cell_h, p.h)
             }
@@ -367,6 +391,9 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
             w.typed.push(w.keys.bytes(code, w.cursor_keys))
         }
         w.act(mut u, mut l, f, scale, mut clicks)?
+        let stay: bool = true
+        for name in std.mem.replace(mut w.todo, []) { if stay { stay = w.do(mut u, mut l, name)? } }
+        if !stay { break }
         if w.typed != "" {
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
             if !ttb59.client.on_keys(mut u, mut l, bytes)? { break }

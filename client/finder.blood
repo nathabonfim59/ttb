@@ -1,0 +1,331 @@
+/// Search Everywhere, and the two smaller questions that look like it: a name to type and a theme
+/// to pick.
+namespace ttb59.client
+
+const TABS: [str; 5] = ["All", "Actions", "Terminals", "Sessions", "Hosts"]
+const PER_TAB: u64 = 5
+
+pub struct Hit {
+    pub label: str
+    pub detail: str = ""
+    /// The Search Everywhere tab it belongs to, 1 to 4.
+    pub tab: u64 = 1
+    pub act: str
+    pub arg: str = ""
+    score: i64 = 0
+}
+
+pub struct Finder {
+    pub open: bool = false
+    /// "" searches, "ask" takes a line of text for `act`, "theme" picks a theme.
+    mode: str = ""
+    title: str = ""
+    act: str = ""
+    tab: u64 = 0
+    /// Only rows of this action, when set.
+    only: str = ""
+    pub query: str = ""
+    at: u64 = 0
+    all: Vec<Hit> = []
+    pub hits: Vec<Hit> = []
+}
+
+pub enum Key { Text(str), Enter, Escape, Up, Down, Left, Right, Tab, BackTab, Backspace, Clear, Other }
+
+/// The next key in what a terminal sent.
+pub fn next_key(b: [u8], mut i: u64) -> Key {
+    let c: u8 = b[i]
+    i += 1
+    match c {
+        13 | 10 => return .Enter,
+        9 => return .Tab,
+        127 | 8 => return .Backspace,
+        21 => return .Clear,
+        14 => return .Down,
+        16 => return .Up,
+        _ => {},
+    }
+    if c == 27 {
+        if i >= b.len() || (b[i] != '[' && b[i] != 'O') { return .Escape }
+        i += 1
+        while i < b.len() && b[i] < 64 { i += 1 }
+        if i >= b.len() { return .Other }
+        i += 1
+        return match b[i - 1] {
+            'A' => .Up,
+            'B' => .Down,
+            'C' => .Right,
+            'D' => .Left,
+            'Z' => .BackTab,
+            _ => .Other,
+        }
+    }
+    if c < 32 { return .Other }
+    let from: u64 = i - 1
+    while i < b.len() && b[i] >= 32 && b[i] != 127 { i += 1 }
+    .Text(std.text.from_utf8_lossy(b[from..i]))
+}
+
+/// How well `query` matches: every word has to appear in order of its letters. Negative is no match;
+/// letters together and at the start of words count more.
+pub fn match_score(query: str, text: str) -> i64 {
+    let t: Vec<u8> = std.bytes.of_str(std.text.lower(text))
+    let total: i64 = 0
+    for word in std.text.lower(query).split(" ") {
+        if word == "" { continue }
+        let w: Vec<u8> = std.bytes.of_str(word)
+        let best: i64 = -1
+        // Try from each place the first letter appears.
+        for start in 0..t.len() {
+            if t[start] != w[0] { continue }
+            let at: u64 = start
+            let score: i64 = 0
+            let last: u64 = start
+            let ok: bool = true
+            for k in 0..w.len() {
+                while at < t.len() && t[at] != w[k] { at += 1 }
+                if at >= t.len() {
+                    ok = false
+                    break
+                }
+                let begins: bool = at == 0 || t[at - 1] == ' ' || t[at - 1] == '/' || t[at - 1] == '-'
+                score += if k > 0 && at == last + 1 { 8 } else if begins { 6 } else { 1 }
+                if k > 0 && at > last + 1 { score -= std.num.min((at - last).to_i64(), 4) }
+                last = at
+                at += 1
+            }
+            if ok && score > best { best = std.num.max(score, 0) }
+        }
+        if best < 0 { return -1 }
+        total += best
+    }
+    total
+}
+
+pub fn Finder.filter(mut f: Finder) {
+    f.at = 0
+    f.hits.clear()
+    let groups: Vec<Vec<Hit>> = [[], [], [], [], []]
+    for h in f.all {
+        if f.only != "" && h.act != f.only { continue }
+        if f.tab != 0 && h.tab != f.tab { continue }
+        let s: i64 = match_score(f.query, "${h.label} ${h.detail}")
+        if s < 0 { continue }
+        let one: Hit = h.clone()
+        one.score = s
+        groups[h.tab].push(one)
+    }
+    if f.mode == "" && looks_like_host(f.query) { groups[4].insert(0, Hit { label: "Connect to ${f.query}", tab: 4, act: "Connect", arg: f.query.clone(), score: 1000 }) catch { _ => {} } }
+    if f.query != "" { for g in mut groups { g.sort_by { a, b => b.score.cmp(a.score) } } }
+    // The tab with the best row comes first.
+    let order: Vec<u64> = [2, 1, 3, 4]
+    if f.query != "" { order.sort_by { a, b => top(groups[b]).cmp(top(groups[a])) } }
+    for g in order {
+        for i in 0..groups[g].len() {
+            if f.tab == 0 && f.mode == "" && i >= PER_TAB { break }
+            f.hits.push(groups[g][i].clone())
+        }
+    }
+}
+
+fn top(g: Vec<Hit>) -> i64 { if g.is_empty() { -1 } else { g[0].score } }
+
+/// `me@host`, `me@host:22` or a whole ssh command line; one bare word is a search.
+pub fn looks_like_host(q: str) -> bool {
+    if q.starts_with("ssh ") && q.len() > 4 { return true }
+    let at: u64 = q.find("@") catch { NotFound { .. } => return false }
+    at > 0 && at + 1 < q.len() && !q.contains(" ")
+}
+
+fn Ui.ask(mut u: Ui, title: str, act: str) { u.finder = Finder { open: true, mode: "ask", title: title.clone(), act: act.clone() } }
+
+fn Ui.pick_theme(mut u: Ui) needs { std.sys.Host } {
+    let all: Vec<Hit> = []
+    for t in themes() { all.push(Hit { label: t.name.clone(), act: "ChangeTheme", arg: t.id.clone() }) }
+    u.finder = Finder { open: true, mode: "theme", title: "Theme", all }
+    u.finder.filter()
+    for i in 0..u.finder.hits.len() { if u.finder.hits[i].arg == u.conf.theme { u.finder.at = i } }
+}
+
+/// Opens Search Everywhere on one of its tabs with everything there is to find.
+fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let all: Vec<Hit> = []
+    let r: std.json.Value = l.call("ws.list", "{}")?
+    if r.get_view("workspaces") is .Some(ws) { for i in 0..ws.len() {
+        let .Some(w) = ws.at_view(i) else { break }
+        let id: u64 = ttb59.server.num(w, "id") ?? 0
+        let name: str = ttb59.server.text(w, "name")
+        let v: std.json.Value = l.call("ws.view", "{\"ws\":\"$id\"}")?
+        if v.get_view("tabs") is .Some(tabs) { for j in 0..tabs.len() {
+            let .Some(t) = tabs.at_view(j) else { break }
+            let tid: u64 = ttb59.server.num(t, "id") ?? 0
+            if "$id" == u.ws && tid == u.current() { continue }
+            all.push(Hit { label: ttb59.server.text(t, "label"), detail: "$name  ${ttb59.server.text(t, "cwd")}", tab: 2, act: "GoTab", arg: "$id $tid" })
+        } }
+        if "$id" != u.ws { all.push(Hit { label: name, detail: "workspace", tab: 2, act: "GoWorkspace", arg: "$id" }) }
+    } }
+    for d in (std.sys.Env.var("PATH") ?? "").split(":") {
+        for a in ["claude", "codex", "gemini", "opencode", "copilot", "cursor-agent", "amp", "goose", "aider", "droid", "qwen", "crush"] {
+            if all.any({ h => h.act == "LaunchAgent" && h.arg == a }) || !(std.sys.Fs.exists("$d/$a") ?? false) { continue }
+            all.push(Hit { label: "Agent: $a", detail: "new tab", tab: 2, act: "LaunchAgent", arg: a.clone() })
+        }
+    }
+    for a in actions() { if a.name != "SearchEverywhere" { all.push(Hit { label: a.label.clone(), detail: "${a.group}${if a.keys == "" { "" } else { "  ${a.keys}" }}", tab: 1, act: a.name.clone() }) } }
+    for h in ssh_hosts(std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.ssh/config") catch { _ => "" }) { all.push(Hit { label: h.clone(), detail: "ssh", tab: 4, act: "Connect", arg: h.clone() }) }
+    let here: str = ""
+    for x in u.side { if x.tab == u.current() { here = x.cwd.clone() } }
+    for h in claude_sessions(here) { all.push(h.clone()) }
+    u.finder = Finder { open: true, title: "Search Everywhere", tab, all }
+    u.finder.filter()
+}
+
+/// The names in an ssh configuration that stand for one host.
+pub fn ssh_hosts(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.lines() {
+        let w: Vec<str> = l.trim().replace("\t", " ").split(" ")
+        if std.text.ascii_lower_str(w[0]) != "host" { continue }
+        for h in w.slice(1, w.len()) { if h != "" && !h.contains("*") && !h.contains("?") && !h.starts_with("!") && !out.contains(h) { out.push(h.clone()) } }
+    }
+    out
+}
+
+/// What a Claude Code session file says it is about: its id, folder and first question.
+pub fn session_of(id: str, head: str) -> Option<Hit> {
+    let cwd: str = ""
+    let title: str = ""
+    for l in head.lines() {
+        // The last line may be cut off.
+        let v: std.json.Value = std.json.Value.parse(l) catch { std.json.Bad { .. } => continue }
+        if boolean(v, "isSidechain", false) { return .None }
+        if cwd == "" { cwd = ttb59.server.text(v, "cwd") }
+        if ttb59.server.text(v, "type") == "summary" { title = ttb59.server.text(v, "summary") }
+        if title != "" || ttb59.server.text(v, "type") != "user" || boolean(v, "isMeta", false) { continue }
+        let .Some(m) = v.get_view("message") else { continue }
+        let said: str = ttb59.server.text(m, "content")
+        if m.get_view("content") is .Some(c) { for i in 0..c.len() { if said == "" && c.is_array() && c.at_view(i) is .Some(x) { said = ttb59.server.text(x, "text") } } }
+        if said != "" && !said.starts_with("<") { title = said.replace("\n", " ") }
+    }
+    if cwd == "" || title == "" { return .None }
+    if title.len() > 80 { title = "${title[0..title.floor_char_boundary(80)]}…" }
+    .Some(Hit { label: title, detail: "claude  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd" })
+}
+
+/// Claude Code's newest sessions, those of `here` first.
+fn claude_sessions(here: str) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
+    let root: str = "${std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.claude"}/projects"
+    let files: Vec<(i64, str, str)> = []
+    let dirs: Vec<std.sys.DirEntry> = std.sys.Fs.list(root) catch { std.sys.IoError { .. } => return [] }
+    for d in dirs {
+        let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list("$root/${d.name}") catch { std.sys.IoError { .. } => continue }
+        for f in inside {
+            if !f.name.ends_with(".jsonl") { continue }
+            let path: str = "$root/${d.name}/${f.name}"
+            let st: std.sys.Stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
+            files.push((st.modified.ns, path, f.name[0..f.name.len() - 6].clone()))
+        }
+    }
+    files.sort_by { a, b => b.0.cmp(a.0) }
+    let mine: Vec<Hit> = []
+    let rest: Vec<Hit> = []
+    for i in 0..std.num.min(files.len(), 60) {
+        let fd: i32 = ttb59.sys.open_input(files[i].1)
+        if fd < 0 { continue }
+        let head: std.bytes.Bytes = std.bytes.Bytes.new()
+        let _ = ttb59.sys.read_some(fd, mut head, 65536)
+        ttb59.sys.close(fd)
+        let .Some(h) = session_of(files[i].2, std.text.from_utf8_lossy(head.view_of())) else { continue }
+        if here != "" && h.arg.ends_with("\t$here") { mine.push(h.clone()) } else { rest.push(h.clone()) }
+    }
+    for h in rest { mine.push(h.clone()) }
+    mine
+}
+
+/// Keys while the finder is open; false when what it ran means leaving.
+fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = 0
+    while i < b.len() && u.finder.open {
+        let k: Key = next_key(b, mut i)
+        let count: u64 = u.finder.hits.len()
+        match k {
+            .Escape => {
+                u.finder.open = false
+                if u.finder.mode == "theme" { u.theme = theme_named(u.conf.theme) }
+            },
+            .Enter => {
+                let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), u.finder.query.trim()) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
+                u.finder.open = false
+                if act != "" && (u.finder.mode != "ask" || arg != "") { if !u.act(mut l, act, arg)? { return false } }
+            },
+            .Up => if count > 0 { u.finder.at = (u.finder.at + count - 1) % count },
+            .Down => if count > 0 { u.finder.at = (u.finder.at + 1) % count },
+            .Tab | .BackTab => if u.finder.mode == "" {
+                u.finder.only = ""
+                u.finder.tab = (u.finder.tab + (if k is .Tab { 1 } else { 4 })) % 5
+                u.finder.filter()
+            },
+            .Backspace => {
+                let q: str = u.finder.query.clone()
+                if q != "" { u.finder.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
+                u.finder.filter()
+            },
+            .Clear => {
+                u.finder.query = ""
+                u.finder.filter()
+            },
+            .Text(s) => {
+                u.finder.query.push(s)
+                u.finder.filter()
+            },
+            _ => {},
+        }
+        if u.finder.open && u.finder.mode == "theme" && u.finder.at < u.finder.hits.len() { u.theme = theme_named(u.finder.hits[u.finder.at].arg) }
+    }
+    true
+}
+
+/// Draws the finder over everything else; answers where the cursor goes.
+fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
+    let f: view Finder = u.finder
+    let w: u64 = std.num.min(u.cols.saturating_sub(2), 76)
+    let list: u64 = if f.mode == "ask" { 0 } else { std.num.min(u.rows.saturating_sub(6), 16) }
+    let h: u64 = std.num.min(list + 4, u.rows)
+    let x: u64 = (u.cols - w) / 2
+    let y: u64 = std.num.min((u.rows - h) / 3, 6)
+    let line: str = ""
+    for _ in 0..w.saturating_sub(2) { line.push("─") }
+    for r in 0..h {
+        for c in x..x + w { rows[y + r].cells[c] = ttb59.vt.Cell {} }
+        put(mut rows, y + r, x, 1, if r == 0 { "╭" } else if r + 1 == h { "╰" } else { "│" }, ACCENT, 0)
+        put(mut rows, y + r, x + w - 1, 1, if r == 0 { "╮" } else if r + 1 == h { "╯" } else { "│" }, ACCENT, 0)
+        if r == 0 || r + 1 == h { put(mut rows, y + r, x + 1, w - 2, line, ACCENT, 0) }
+    }
+    if f.mode == "" {
+        let c: u64 = x + 2
+        for i in 0..5 {
+            let label: str = " ${TABS[i]} "
+            put(mut rows, y, c, x + w - c - 1, label, ACCENT, if i == f.tab { ttb59.vt.INVERSE } else { 0 })
+            c += label.len()
+            if c + 12 > x + w { break }
+        }
+    } else { put(mut rows, y, x + 2, w - 4, " ${f.title} ", ACCENT, ttb59.vt.BOLD) }
+    // A long query shows its end.
+    let q: str = f.query.clone()
+    while std.text.char_count(q) + 6 > w && q != "" {
+        let first: u64 = std.text.decode_char(q, 0).len
+        q = q[first..q.len()].clone()
+    }
+    put(mut rows, y + 1, x + 2, w - 4, "› $q", 0, 0)
+    let from: u64 = if f.at >= list && list > 0 { f.at - list + 1 } else { 0 }
+    for r in 0..list {
+        let i: u64 = from + r
+        if i >= f.hits.len() { break }
+        let at: u64 = y + 2 + r
+        let attr: u16 = if i == f.at { ttb59.vt.INVERSE } else { 0 }
+        for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
+        let used: u64 = put(mut rows, at, x + 2, w - 4, f.hits[i].label, 0, attr)
+        if used + 6 < w { let _ = put(mut rows, at, x + 4 + used, w - 6 - used, f.hits[i].detail, 0, attr | ttb59.vt.DIM) }
+    }
+    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2, x + 2, w - 4, "Nothing matches", 0, ttb59.vt.DIM) }
+    (y + 1, std.num.min(x + 4 + std.text.char_count(q), x + w - 2))
+}

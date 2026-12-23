@@ -1,0 +1,361 @@
+/// Everything the interface can do, by name. Keys, Search Everywhere and the Ctrl-B prefix all end
+/// up here.
+namespace ttb59.client
+
+pub struct Action {
+    pub name: str
+    pub label: str
+    pub group: str
+    /// The window's default keys.
+    pub keys: str
+}
+
+const ACTIONS: str = """
+NewTab|New Tab|Tabs & Panes|ctrl-shift-t
+ClosePane|Close Pane|Tabs & Panes|ctrl-shift-w
+CloseTab|Close Tab|Tabs & Panes|
+RenameTab|Rename Tab…|Tabs & Panes|
+NextTab|Next Tab|Tabs & Panes|ctrl-pagedown
+PrevTab|Previous Tab|Tabs & Panes|ctrl-pageup
+LastTab|Recent Tab|Tabs & Panes|ctrl-tab
+MoveTabLeft|Move Tab Up|Tabs & Panes|
+MoveTabRight|Move Tab Down|Tabs & Panes|
+SplitRight|Split Right|Tabs & Panes|ctrl-shift-d
+SplitDown|Split Down|Tabs & Panes|ctrl-alt-shift-d
+NextPane|Next Pane|Tabs & Panes|ctrl-shift-]
+PrevPane|Previous Pane|Tabs & Panes|ctrl-shift-[
+FocusPaneLeft|Focus Pane Left|Tabs & Panes|alt-left
+FocusPaneRight|Focus Pane Right|Tabs & Panes|alt-right
+FocusPaneUp|Focus Pane Up|Tabs & Panes|alt-up
+FocusPaneDown|Focus Pane Down|Tabs & Panes|alt-down
+ZoomPane|Zoom Pane|Tabs & Panes|ctrl-shift-enter
+ResizePaneLeft|Resize Pane Left|Tabs & Panes|
+ResizePaneRight|Resize Pane Right|Tabs & Panes|
+ResizePaneUp|Resize Pane Up|Tabs & Panes|
+ResizePaneDown|Resize Pane Down|Tabs & Panes|
+SwapPaneNext|Swap Pane Next|Tabs & Panes|
+SwapPanePrev|Swap Pane Previous|Tabs & Panes|
+NewWorkspace|New Workspace…|Workspaces|ctrl-shift-n
+SwitchWorkspace|Switch Workspace…|Workspaces|ctrl-shift-o
+RenameWorkspace|Rename Workspace…|Workspaces|
+SearchEverywhere|Search Everywhere|View|ctrl-shift-p
+ToggleTabSidebar|Toggle Left Sidebar|View|ctrl-shift-b
+ChangeTheme|Change Theme…|View|
+FontSizeUp|Font Size Up|View|ctrl-+
+FontSizeDown|Font Size Down|View|ctrl--
+FontSizeReset|Font Size Reset|View|ctrl-0
+ToggleFullscreen|Enter Full Screen|View|f11
+FindInTerminal|Find in Terminal…|Terminal|ctrl-shift-f
+FindNext|Find Next|Terminal|f3
+FindPrev|Find Previous|Terminal|shift-f3
+ClearScrollback|Clear Scrollback|Terminal|ctrl-shift-k
+CopyText|Copy|Terminal|ctrl-shift-c
+PasteText|Paste|Terminal|ctrl-shift-v
+SelectAll|Select All|Terminal|
+ScrollPageUp|Scroll Page Up|Terminal|shift-pageup
+ScrollPageDown|Scroll Page Down|Terminal|shift-pagedown
+NextAttention|Go to Next Agent Needing Attention|Agents|ctrl-shift-u
+SendSelection|Send Selection to Agent|Agents|
+SendDiff|Send Git Diff for Review|Agents|
+Leave|Close Window (shells keep running)|Application|ctrl-shift-q
+"""
+
+pub fn actions() -> Vec<Action> {
+    let out: Vec<Action> = []
+    for l in ACTIONS.trim().lines() {
+        let f: Vec<str> = l.split("|")
+        if f.len() == 4 { out.push(Action { name: f[0].clone(), label: f[1].clone(), group: f[2].clone(), keys: f[3].clone() }) }
+    }
+    out
+}
+
+/// `Shift-Ctrl-T` and `secondary-shift-t` both as `ctrl-shift-t`; "" when it isn't a key.
+pub fn chord(text: str) -> str {
+    let rest: str = std.text.ascii_lower_str(text.trim())
+    let ctrl: bool = false
+    let alt: bool = false
+    let shift: bool = false
+    let cmd: bool = false
+    loop {
+        let at: u64 = rest.find("-") catch { NotFound { .. } => break }
+        if at == 0 || at + 1 >= rest.len() { break }
+        match rest[0..at] {
+            "ctrl" | "secondary" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "cmd" => cmd = true,
+            _ => return "",
+        }
+        rest = rest[at + 1..rest.len()].clone()
+    }
+    if rest == "" || rest.contains(" ") { return "" }
+    "${if cmd { "cmd-" } else { "" }}${if ctrl { "ctrl-" } else { "" }}${if alt { "alt-" } else { "" }}${if shift { "shift-" } else { "" }}$rest"
+}
+
+/// Which action each key runs, with the user's changes: a string adds a key, a list replaces them.
+pub fn bindings(own: std.json.Value) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for i in 1..10 { out.insert("alt-$i", "ActivateTab$i") }
+    for a in actions() { if a.keys != "" { out.insert(a.keys.clone(), a.name.clone()) } }
+    out.insert("ctrl-=", "FontSizeUp")
+    out.insert("ctrl-shift-+", "FontSizeUp")
+    out.insert("shift-insert", "PasteText")
+    if own is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let name: str = keys.get(i).clone()
+            let v: view std.json.Value = values.get(i)
+            let given: Vec<str> = []
+            if v.as_str() is .Some(s) { if s != "" { given.push(s) } }
+            for j in 0..v.len() { if v.is_array() && v.at_view(j) is .Some(x) { given.push(x.as_str() ?? "") } }
+            if v.is_array() || given.is_empty() {
+                let old: Vec<str> = []
+                for k in out.keys_view() { if (out.lookup(k) ?? "") == name { old.push(k.clone()) } }
+                for k in old { let _ = out.remove(k) }
+            }
+            for g in given {
+                let c: str = chord(g)
+                if c != "" { out.insert(c, name.clone()) }
+            }
+        }
+    }
+    out
+}
+
+fn Ui.tab_ids(u: Ui) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    if u.space.get_view("tabs") is .Some(tabs) { for i in 0..tabs.len() { if tabs.at_view(i) is .Some(t) { ids.push(ttb59.server.num(t, "id") ?? 0) } } }
+    ids
+}
+
+fn Ui.current(u: Ui) -> u64 { ttb59.server.num(u.space, "active_tab") ?? 0 }
+
+/// The pane next to the active one in a direction, 0 for none.
+pub fn neighbour(rects: Vec<ttb59.server.Rect>, active: u64, way: str) -> u64 {
+    let here: Option<ttb59.server.Rect> = .None
+    for r in rects { if r.pane == active { here = .Some(r) } }
+    let .Some(a) = here else { return 0 }
+    let best: u64 = 0
+    let far: u64 = 1000000
+    for r in rects {
+        if r.pane == active { continue }
+        let beside: bool = r.row < a.row + a.rows && a.row < r.row + r.rows
+        let above: bool = r.col < a.col + a.cols && a.col < r.col + r.cols
+        let gap: u64 = match way {
+            "Left" => if beside && r.col < a.col { a.col - r.col - r.cols } else { continue },
+            "Right" => if beside && r.col > a.col { r.col - a.col - a.cols } else { continue },
+            "Up" => if above && r.row < a.row { a.row - r.row - r.rows } else { continue },
+            _ => if above && r.row > a.row { r.row - a.row - a.rows } else { continue },
+        }
+        if gap < far {
+            far = gap
+            best = r.pane
+        }
+    }
+    best
+}
+
+fn Ui.pane_after(u: Ui, step: u64) -> u64 {
+    for i in 0..u.rects.len() { if u.rects[i].pane == u.active { return u.rects[(i + step) % u.rects.len()].pane } }
+    u.active
+}
+
+/// Runs an action; false when it means leaving.
+pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.note = ""
+    if u.finder.open && name != "SearchEverywhere" { u.finder.open = false }
+    let q: str = std.json.encode(arg)
+    let active: u64 = u.active
+    if name.starts_with("ActivateTab") {
+        let n: u64 = std.num.parse_u64(name[11..name.len()]) catch { _ => 1 }
+        let ids: Vec<u64> = u.tab_ids()
+        if n >= 1 && n <= ids.len() { u.go(mut l, ids[n - 1])? }
+        return true
+    }
+    match name {
+        "Leave" => return false,
+        "NewTab" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active}")? },
+        "LaunchAgent" => {
+            let line: str = ttb59.server.text(u.conf.launch, arg)
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"type\":${std.json.encode(if line == "" { arg.clone() } else { line })}}")?
+        },
+        "ResumeSession" => {
+            let f: Vec<str> = arg.split("\t")
+            if f.len() == 2 {
+                if !(std.sys.Fs.exists(f[1]) ?? false) { u.note = "that session's folder is gone: ${f[1]}" } else {
+                    let line: str = ttb59.server.text(u.conf.launch, "claude")
+                    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(f[1])},\"type\":${std.json.encode("${if line == "" { "claude" } else { line }} --resume ${f[0]}")}}")?
+                }
+            }
+        },
+        "Connect" => {
+            let argv: Vec<str> = ["ssh"]
+            let words: Vec<str> = arg.split(" ")
+            words.retain { w => w != "" }
+            if !words.is_empty() && words[0] == "ssh" { let _ = words.remove(0) catch { _ => "" } }
+            // user@host:2222 means that port.
+            if words.len() == 1 && !words[0].contains("]") && words[0].split(":").len() == 2 {
+                let p: Vec<str> = words[0].split(":")
+                words = ["-p", p[1].clone(), p[0].clone()]
+            }
+            for w in words { argv.push(w.clone()) }
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
+        },
+        "ClosePane" => { let _ = l.call("pane.close", "{\"pane\":$active}")? },
+        "CloseTab" => { let _ = l.call("tab.close", "{\"tab\":${u.current()}}")? },
+        "GoTab" => {
+            let f: Vec<str> = arg.split(" ")
+            if f.len() == 2 {
+                if f[0] != u.ws { u.move_to(mut l, f[0])? }
+                u.go(mut l, std.num.parse_u64(f[1]) catch { _ => 0 })?
+            }
+        },
+        "GoWorkspace" => u.move_to(mut l, arg)?,
+        "NextTab" | "PrevTab" => {
+            let ids: Vec<u64> = u.tab_ids()
+            for i in 0..ids.len() {
+                if ids[i] != u.current() { continue }
+                u.go(mut l, ids[(if name == "NextTab" { i + 1 } else { i + ids.len() - 1 }) % ids.len()])?
+                break
+            }
+        },
+        "LastTab" => if u.tab_ids().contains(u.last_tab) {
+            let to: u64 = u.last_tab
+            u.go(mut l, to)?
+        } else { let _ = u.act(mut l, "NextTab", "")? },
+        "MoveTabLeft" | "MoveTabRight" => {
+            let ids: Vec<u64> = u.tab_ids()
+            for i in 0..ids.len() { if ids[i] == u.current() {
+                let to: u64 = if name == "MoveTabLeft" { i.saturating_sub(1) } else { i + 1 }
+                let _ = l.call("tab.move", "{\"tab\":${ids[i]},\"to\":$to}")?
+            } }
+        },
+        "SplitRight" | "SplitDown" => {
+            u.zoom = false
+            let _ = l.call("pane.split", "{\"pane\":$active,\"down\":${name == "SplitDown"}}")?
+        },
+        "NextPane" | "PrevPane" => {
+            let to: u64 = u.pane_after(if name == "NextPane" { 1 } else { u.rects.len() - 1 })
+            let _ = l.call("pane.focus", "{\"pane\":$to}")?
+        },
+        "FocusPaneLeft" | "FocusPaneRight" | "FocusPaneUp" | "FocusPaneDown" => {
+            let to: u64 = neighbour(u.rects, active, name[9..name.len()])
+            if to != 0 { let _ = l.call("pane.focus", "{\"pane\":$to}")? }
+        },
+        "ZoomPane" => {
+            u.zoom = !u.zoom
+            arrange(mut u, mut l)?
+        },
+        "ResizePaneLeft" | "ResizePaneRight" | "ResizePaneUp" | "ResizePaneDown" => {
+            let down: bool = name.ends_with("Up") || name.ends_with("Down")
+            let by: str = if name.ends_with("Left") || name.ends_with("Up") { "-0.05" } else { "0.05" }
+            let _ = l.call("pane.grow", "{\"pane\":$active,\"down\":$down,\"by\":$by}")?
+        },
+        "SwapPaneNext" | "SwapPanePrev" => {
+            let to: u64 = u.pane_after(if name == "SwapPaneNext" { 1 } else { u.rects.len() - 1 })
+            if to != active { let _ = l.call("pane.swap", "{\"pane\":$active,\"with\":$to}")? }
+        },
+        "RenameTab" | "RenameWorkspace" | "NewWorkspace" if arg == "" => u.ask(match name {
+            "RenameTab" => "Tab name",
+            "RenameWorkspace" => "Workspace name",
+            _ => "Name of the new workspace",
+        }, name),
+        "RenameTab" => { let _ = l.call("tab.rename", "{\"tab\":${u.current()},\"name\":$q}")? },
+        "RenameWorkspace" => { let _ = l.call("ws.rename", "{\"ws\":\"${u.ws}\",\"name\":$q}")? },
+        "NewWorkspace" => {
+            let r: std.json.Value = l.call("ws.new", "{\"name\":$q}")?
+            u.move_to(mut l, "${ttb59.server.num(r, "id") ?? 0}")?
+        },
+        "SearchEverywhere" => if u.finder.open { u.finder.open = false } else { u.search(mut l, 0)? },
+        "SwitchWorkspace" => {
+            u.search(mut l, 2)?
+            u.finder.only = "GoWorkspace"
+            u.finder.filter()
+        },
+        "ChangeTheme" if arg == "" => u.pick_theme(),
+        "ChangeTheme" => {
+            u.conf.theme = arg.clone()
+            u.theme = theme_named(arg)
+            if !save_setting("theme_preset", std.json.Value.parse(q) ?? .Null) { u.note = "config.json isn't valid JSON, so the theme wasn't saved" }
+        },
+        "ToggleTabSidebar" => {
+            u.conf.sidebar = !u.conf.sidebar
+            let _ = save_setting("sidebar_collapsed", std.json.Value.parse("${!u.conf.sidebar}") ?? .Null)
+            arrange(mut u, mut l)?
+        },
+        "FindInTerminal" => {
+            u.find.open = true
+            u.find.query = ""
+            u.find.hits.clear()
+        },
+        "FindNext" => u.find_step(true),
+        "FindPrev" => u.find_step(false),
+        "ClearScrollback" => { let _ = l.call("pane.clear", "{\"pane\":$active}")? },
+        "SelectAll" => for v in u.views {
+            if v.id != active { continue }
+            u.selection = .Some(Selection { pane: active, from: Spot { line: 0, col: 0 }, to: Spot { line: v.term.history.len() + v.term.rows - 1, col: v.term.cols - 1 }, history: v.term.history.len() })
+        },
+        "ScrollPageUp" | "ScrollPageDown" => u.scroll(active, name == "ScrollPageUp", std.num.max(u.rows, 4) - 3),
+        "NextAttention" => {
+            let r: std.json.Value = l.call("agent.list", "{}")?
+            let found: bool = false
+            if r.get_view("agents") is .Some(xs) { for i in 0..xs.len() {
+                let .Some(x) = xs.at_view(i) else { break }
+                let s: str = ttb59.server.text(x, "status")
+                let pane: u64 = ttb59.server.num(x, "pane") ?? 0
+                if found || pane == active || (s != "waiting" && s != "done") { continue }
+                found = true
+                u.go_pane(mut l, pane)?
+            } }
+            if !found { u.note = "no agent needs you" }
+        },
+        "SendSelection" | "SendDiff" => u.to_agent(mut l, name == "SendDiff")?,
+        _ => u.note = "$name can't be done here",
+    }
+    true
+}
+
+fn Ui.go(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let now: u64 = u.current()
+    if tab != now { u.last_tab = now }
+    u.zoom = false
+    let _ = l.call("tab.select", "{\"tab\":$tab}")?
+}
+
+fn Ui.go_pane(mut u: Ui, mut l: Link, pane: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let r: std.json.Value = l.call("pane.list", "{}")?
+    if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(pane) {
+        let ws: str = "${ttb59.server.num(x, "workspace") ?? 0}"
+        if ws != u.ws { u.move_to(mut l, ws)? }
+        u.go(mut l, ttb59.server.num(x, "tab") ?? 0)?
+        let _ = l.call("pane.focus", "{\"pane\":$pane}")?
+    } } }
+}
+
+/// Shows another workspace here.
+fn Ui.move_to(mut u: Ui, mut l: Link, ws: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.ws = ws.clone()
+    u.zoom = false
+    let _ = refresh(mut u, mut l)?
+}
+
+/// Hands the selection or the repository's diff to the agent in the active pane.
+fn Ui.to_agent(mut u: Ui, mut l: Link, diff: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+    let there: bool = if st.get_view("agent") is .Some(a) { !a.is_null() } else { false }
+    if !there {
+        u.note = "no agent runs in this pane"
+        return
+    }
+    let text: str = u.selected()
+    if diff {
+        let cwd: str = "/"
+        for x in u.side { if x.tab == u.current() { cwd = x.cwd.clone() } }
+        text = ttb59.sys.finish(["git", "diff", "HEAD"], cwd, ["GIT_PAGER=cat"], 10000).out
+    }
+    if text.trim() == "" {
+        u.note = if diff { "there is nothing to review" } else { "nothing is selected" }
+        return
+    }
+    let full: str = if diff { "Review this diff:\n\n$text" } else { "$text\n" }
+    u.paste(mut l, full)?
+}
