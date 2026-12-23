@@ -31,6 +31,7 @@ echo in >> "$dir/logins"
 case "\${@: -1}" in
   *bridge) [ -e "$dir/empty" ] && { echo "sh: exec: ttb59: not found" >&2; exit 127; }; TTB59_SOCKET="$dir/far/s.sock" exec "$t" server bridge;;
   *"ls --json") TTB59_SOCKET="$dir/far/s.sock" exec "$t" ls --json;;
+  "echo ttb59-signed-in") echo ttb59-signed-in;;
   *) echo "a shell on box"; exec sleep 30;;
 esac
 S
@@ -73,6 +74,16 @@ check "commands use the keychain too" "$(near -m box ls)" over-there
 near new "$dir" --name plain >/dev/null; r=%$(near pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
 seer() { for _ in $(seq 50); do out=$(near capture $r); [[ "$out" == *"$2"* ]] && break; sleep 0.1; done; check "$1" "$out" "$2"; }
 check "forgetting" "$(near machine forget box)" "forgot 1 for box"
+form() { sw 'ssh machines'; near send $p --key enter; sleep 0.3; near send $p box --enter; sleep 0.3; near send $p 'edit' --enter; sleep 0.5; for _ in 1 2 3 4; do near send $p --key tab; done; sleep 0.2; }
+form; near send $p 'not-that'; near send $p --key C-t; see "a wrong password in the form is no good" "none that fits is kept"
+near send $p --key C-u; near send $p 'wrong-first'; sleep 0.4; out=$(near capture $p); check "the form has a password" "$out" "•••••••••••"; lacks "which doesn't show" "$out" "wrong-first"
+near send $p --key C-r; see "unless asked to" "wrong-first"; near send $p --key C-r
+near send $p --key C-t; see "it is tried as it stands there" "signed in, "
+lacks "and isn't kept by that" "$(near machine forget box)" "forgot 1"
+near send $p --key enter; see "it is kept with the machine" "saved box"; lacks "but not in the file" "$(cat "$dir/conf/servers.json")" "wrong-first"
+check "and ssh gets it" "$(near -m box ls </dev/null)" over-there
+form; near send $p --key C-r; see "the form has it again" "wrong-first"; near send $p --key C-u; near send $p --enter ''; sleep 0.8
+check "emptying it forgets it" "$(near machine forget box)" "forgot 0"
 near send $r "$t -m box ls" --enter; seer "then it asks in the terminal" "me@box's password:"
 near send $r wrong-first --enter; seer "and offers to keep it" "Keep it in the keychain? [y/N]"; lacks "nothing shows there either" "$out" "wrong-first"
 near send $r y --enter; seer "and goes on" over-there

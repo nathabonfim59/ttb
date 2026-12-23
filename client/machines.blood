@@ -229,10 +229,11 @@ fn Ui.host_here(u: Ui, mut l: Link) -> Option<Host> needs { ttb59.sys.Sys, std.s
 }
 
 /// The form once more with what was typed, and what is wrong with that.
-fn Ui.host_again(mut u: Ui, typed: Vec<str>, key: str, old: Host, why: str) {
-    let fields: Vec<Field> = host_form(old, true)
-    for i in 0..fields.len() { if i < typed.len() { fields[i].value = typed[i].clone() } }
-    u.form(if key == "" || key.starts_with("+") { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t$key", fields)
+fn Ui.host_again(mut u: Ui, typed: Vec<str>, key: str, old: Host, why: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let kept: Vec<(str, str)> = u.finder.kept.clone()
+    u.form(if key == "" || key.starts_with("+") { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t$key", with_hidden(host_form(old, true), ("", "")))
+    for i in 0..u.finder.fields.len() { if i < typed.len() { u.finder.fields[i].value = typed[i].clone() } }
+    u.finder.kept = kept
     u.finder.said = why.clone()
 }
 
@@ -249,10 +250,10 @@ fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
         "HostEdit" | "HostCopy" => if arg == "*" { u.form("Defaults for Every Machine", "HostDefaults", "", host_form(Host { name: "", host: "", options: default_options() }, false)) } else {
             let copy: bool = name == "HostCopy"
             if copy { old.name = "" }
-            u.form(if arg == "" || copy { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t${if copy { "+$arg" } else { arg.clone() }}", host_form(old, true))
+            u.machine_form(if copy { "+$arg" } else { arg.clone() }, old)
         },
         "EditThisHost" => if u.host_here(mut l) is .Some(h) {
-            u.form(if h.name == "" { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t${h.name}", host_form(h, true))
+            u.machine_form(h.name, h)
         } else { u.note = "no ssh runs in this pane" },
         "HostSpaces" => {
             let _ = u.act(mut l, "SwitchWorkspace", "")?
@@ -266,12 +267,16 @@ fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
         "HostSave" => {
             // A copy keeps the forwards of the one it is of.
             if key.starts_with("+") { for h in all { if "+${h.name}" == key { old.options = h.options.clone() } } }
-            match host_from(f, old, true) {
+            let (rest, two) = apart_hidden(f)
+            match host_from(rest, old, true) {
                 .Ok(h) => if h.name != key && all.any({ x => x.name == h.name }) { u.host_again(f, key, old, "there is already a machine ${h.name}") } else {
                     let at: u64 = all.len()
                     for i in 0..all.len() { if all[i].name == key { at = i } }
                     if at < all.len() { all[at] = h.clone() } else { all.push(h.clone()) }
-                    if save_hosts(all) { u.note = "saved ${h.name}" } else { u.note = "couldn't write servers.json" }
+                    if save_hosts(all) {
+                        let bad: str = keep_hidden(key, h.name, u.finder.kept, two)
+                        u.note = if bad == "" { "saved ${h.name}" } else { bad }
+                    } else { u.note = "couldn't write servers.json" }
                 },
                 .Err(why) => u.host_again(f, key, old, why),
             }
