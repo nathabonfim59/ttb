@@ -24,7 +24,19 @@ __ttb59_prompt() {
     printf '\\033]133;D;%s%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' "$$code" "$$ran" "$$HOSTNAME" "$$PWD"
     return $$code
 }
-__ttb59_mark() { [[ $$PS1 == *"133;B"* ]] || PS1="$$PS1"'\\[\\e]133;B\\a\\]'; }
+__ttb59_mark() {
+    local last room=$$((COLUMNS / 3 > 20 ? COLUMNS / 3 : 20))
+    PS1=$${PS1%"$$__ttb59_tail"}
+    __ttb59_tail='\\[\\e]133;B\\a\\]'
+    # Behind a prompt that takes most of the row, typing starts on the next one. Prompts that run
+    # programs are only measured where that is likely.
+    if [[ $${BASH_VERSINFO[0]} -ge 5 && ( $$PS1 != *'$$('* && $$PS1 != *'`'* || $$COLUMNS -lt 60 ) ]]; then
+        last=$${PS1@P}; last=$${last##*$$'\\n'}
+        while [[ $$last == *$$'\\001'*$$'\\002'* ]]; do last=$${last%%$$'\\001'*}$${last#*$$'\\002'}; done
+        [ $$((COLUMNS - $${#last})) -lt $$room ] && __ttb59_tail="\\n$$__ttb59_tail"
+    fi
+    PS1+=$$__ttb59_tail
+}
 PROMPT_COMMAND="__ttb59_prompt$${PROMPT_COMMAND:+;$$PROMPT_COMMAND};__ttb59_mark"
 PS0='\\[\\033]133;C\\007\\]'"$$PS0"
 """
@@ -46,7 +58,19 @@ __ttb59_precmd() {
     __ttb59_ran=
 }
 __ttb59_preexec() { __ttb59_ran="$${1//$$'\\n'/$$'\\u2424'}"; __ttb59_ran=";cmd=$${__ttb59_ran//[[:cntrl:]]/ }"; printf '\\033]133;C\\007' }
-__ttb59_mark() { [[ $$PROMPT == *"133;B"* ]] || PROMPT+=$$'%{\\e]133;B\\a%}' }
+__ttb59_mark() {
+    setopt localoptions extendedglob no_ksh_arrays
+    local last room=$$((COLUMNS / 3 > 20 ? COLUMNS / 3 : 20))
+    PROMPT=$${PROMPT%"$$__ttb59_tail"}
+    __ttb59_tail=$$'%{\\e]133;B\\a%}'
+    # Behind a prompt that takes most of the row, typing starts on the next one.
+    if [[ $$PROMPT != *'$$('* && $$PROMPT != *'`'* || $$COLUMNS -lt 60 ]]; then
+        last=$${(%%)PROMPT}; last=$${last##*$$'\\n'}
+        last=$${last//$$'\\e'\\[[0-9;:]#[a-zA-Z]/}; last=$${last//$$'\\e'\\][^$$'\\a']#$$'\\a'/}
+        (( COLUMNS - $${(m)#last} < room )) && __ttb59_tail=$$'\\n'$$__ttb59_tail
+    fi
+    PROMPT+=$$__ttb59_tail
+}
 precmd_functions=(__ttb59_precmd $$precmd_functions __ttb59_mark)
 preexec_functions+=(__ttb59_preexec)
 """
@@ -56,6 +80,15 @@ const ZSHENV: str = """
 """
 
 const FISH: str = """
+functions -q fish_prompt; and functions -c fish_prompt __ttb59_own_prompt
+function fish_prompt
+    functions -q __ttb59_own_prompt; and __ttb59_own_prompt
+    printf '\\033]133;B\\007'
+end
+# ttb59 suggests the rest of the line itself.
+if not set -q TTB59_PLAIN_PROMPT; and not set -q fish_autosuggestion_enabled
+    set -g fish_autosuggestion_enabled 0
+end
 function __ttb59_prompt --on-event fish_prompt
     printf '\\033]7;file://%s%s\\007\\033]133;A\\007' (hostname) $$PWD
 end
@@ -111,6 +144,49 @@ if ($$global:__ttb59_read) {
     Set-PSReadLineKeyHandler -Chord Alt+Enter -Function AddLine
 }
 """
+
+/// What `ssh` runs over there instead of the plain shell: the user's shell with the same scripts, from
+/// a folder that is gone again once they are read. `login` is typed for the user first.
+pub fn far_shell(login: str) -> str {
+    let clean: str = "\ncommand rm -f \"$$TTB59_FAR\"/rc \"$$TTB59_FAR\"/.zshrc \"$$TTB59_FAR\"/.zshenv \"$$TTB59_FAR\"/.zprofile; command rmdir \"$$TTB59_FAR\" 2>/dev/null\n"
+    let after: str = if login == "" { "" } else { "$login\n" }
+    let bash: str = BASH.replace("[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc\n[ -r ~/.bashrc ] && . ~/.bashrc\n", "[ -r /etc/profile ] && . /etc/profile\nfor __ttb59_f in ~/.bash_profile ~/.bash_login ~/.profile; do [ -r $$__ttb59_f ] && { . $$__ttb59_f; break; }; done\n")
+    let head: str = """
+s=$${SHELL:-/bin/sh}
+d=$$(umask 077; mktemp -d 2>/dev/null) || exec "$$s" -l
+[ -e ~/.hushlogin ] || cat /run/motd.dynamic /etc/motd 2>/dev/null
+export TTB59_FAR="$$d"
+case $${s##*/} in
+bash) cat > "$$d/rc" << 'END_OF_TTB59'
+"""
+    let zsh: str = """
+END_OF_TTB59
+exec "$$s" --rcfile "$$d/rc" -i ;;
+zsh) cat > "$$d/.zshenv" << 'END_OF_TTB59'
+[[ -r $${TTB59_ZDOTDIR:-$$HOME}/.zshenv ]] && . $${TTB59_ZDOTDIR:-$$HOME}/.zshenv
+END_OF_TTB59
+cat > "$$d/.zprofile" << 'END_OF_TTB59'
+[[ -r $${TTB59_ZDOTDIR:-$$HOME}/.zprofile ]] && . $${TTB59_ZDOTDIR:-$$HOME}/.zprofile
+END_OF_TTB59
+cat > "$$d/.zshrc" << 'END_OF_TTB59'
+"""
+    let fish: str = """
+END_OF_TTB59
+[ -n "$$ZDOTDIR" ] && export TTB59_ZDOTDIR="$$ZDOTDIR"
+ZDOTDIR="$$d" exec "$$s" -l ;;
+fish) cat > "$$d/rc" << 'END_OF_TTB59'
+"""
+    let rest: str = """
+END_OF_TTB59
+exec "$$s" -l -C "source '$$d/rc'" ;;
+esac
+rmdir "$$d"
+exec "$$s" -l
+"""
+    let script: str = "$head\n$bash$clean$after$zsh\n$ZSH$clean$after$fish\n$FISH$clean$after$rest"
+    // Whatever shell reads this line there, it has nothing in it to stumble over.
+    "exec sh -c 'eval \"$$(echo ${std.enc.base64_str(std.bytes.of_str(script), .Standard)} | base64 -d)\"'"
+}
 
 pub fn write_private(path: str, text: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
     let old: u32 = ttb59.sys.private_umask(true, 0)

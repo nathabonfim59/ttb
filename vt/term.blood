@@ -43,6 +43,8 @@ pub struct Term {
     /// Where the text at a prompt starts, in rows since the terminal began, and its column.
     input: Option<(u64, u64)> = .None
     state: State = .Ground
+    /// A notification that comes in pieces (OSC 99): which, its title and its text.
+    noted: (str, str, str)
     /// An unfinished sequence that this reads itself.
     held: std.bytes.Bytes
 }
@@ -57,7 +59,7 @@ pub fn Term.keeping(rows: u64, cols: u64, lines: u64) -> Term {
     let c: u64 = std.num.clamp(cols, 2, 1000)
     let e: vt.Terminal = vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(r, c), scrollback: .Lines(lines) })
     e.resize_with_pixels(vt.GridSize.new(r, c), pixels(r, c))
-    Term { e: move e, rows: r, cols: c, replies: std.bytes.Bytes.new(), events: [], held: std.bytes.Bytes.new() }
+    Term { e: move e, rows: r, cols: c, noted: ("", "", ""), replies: std.bytes.Bytes.new(), events: [], held: std.bytes.Bytes.new() }
 }
 
 pub fn Term.resize(mut t: Term, rows: u64, cols: u64) {
@@ -319,6 +321,28 @@ fn Term.settle(mut t: Term) {
 }
 
 /// An operating system command, which the engine has seen as well.
+/// One piece of a notification as kitty has them: `i=1:d=0:p=body;text`.
+fn Term.note(mut t: Term, s: str) {
+    let at: u64 = s.find(";") catch { NotFound { .. } => return }
+    let text: str = s[at + 1..s.len()].clone()
+    let (id, part, done) = ("", "title", true)
+    let coded: bool = false
+    for f in s[0..at].clone().split(":") {
+        if f.starts_with("i=") { id = f[2..f.len()].clone() }
+        if f.starts_with("p=") { part = f[2..f.len()].clone() }
+        if f == "d=0" { done = false }
+        if f == "e=1" { coded = true }
+    }
+    if part != "title" && part != "body" { return }
+    if coded { text = std.text.from_utf8_lossy(std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { std.Malformed { .. } => return }) }
+    if t.noted.0 != id { t.noted = (id, "", "") }
+    if t.noted.1.len() + t.noted.2.len() + text.len() > 4096 { return }
+    if part == "title" { t.noted.1.push(text) } else { t.noted.2.push(text) }
+    if !done { return }
+    let (_, title, body) = std.mem.replace(mut t.noted, ("", "", ""))
+    t.events.push(.Notify(if title == "" || body == "" { "$title$body" } else { "$title: $body" }))
+}
+
 fn Term.told(mut t: Term, s: str) {
     let at: u64 = s.find(";") catch { NotFound { .. } => s.len() }
     let code: str = s[0..at].clone()
@@ -333,6 +357,7 @@ fn Term.told(mut t: Term, s: str) {
             }
         }
         "9" => if !rest.starts_with("4;") && !rest.starts_with("9;") { t.events.push(.Notify(rest)) }
+        "99" => t.note(rest),
         "52" => {
             let from: u64 = rest.find(";") catch { NotFound { .. } => return }
             t.events.push(.Clipboard(rest[from + 1..rest.len()].clone()))

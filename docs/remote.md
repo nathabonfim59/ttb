@@ -27,6 +27,13 @@ between pretend to be the machine.
 When the connection of an `ssh` tab fails, the tab stays: Enter connects again and Ctrl-D closes it. Ctrl-Shift-R connects
 anew at any time.
 
+### The shell there
+
+ttb59 starts your login shell there (bash, zsh or fish) with the same additions as here, so a tab over `ssh` shows its
+folder and exit codes and has the prompt features. The scripts go into a temporary folder that is gone once the shell has read
+them. A command, a tunnel or a `RemoteCommand` of your own stays as it is. For a device whose `ssh` only accepts a plain login,
+set *Shell Integration* to `no` in the machine's form. *Run After Signing In* is a line that the shell there runs first.
+
 ## Passwords
 
 When `ssh` needs a password or the passphrase of a key, ttb59 asks for it and offers to keep it in the

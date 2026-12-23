@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- At the prompt, a click places the caret, a selection can be replaced, deleted or cut, and Ctrl-Z takes back. fish has the prompt features too.
+- Shells over `ssh` say their folder, prompts and exit codes. Saved machines have *Shell Integration* and *Run After Signing In*.
+- Ctrl over a link underlines it. Paths broken over several lines open, and `file:12:5` opens at the column.
+- A double click takes a wrapped address whole, and Japanese and Chinese by script.
+- The folder of a pane is known without shell integration. Notifications by OSC 99.
+- Fixed: scrollback over 10,000 lines didn't show, Ctrl-3 to Ctrl-8 sent nothing, Ctrl-0 forgot the configured font size.
 - Files can be dragged into the window from other programs, and out of the Files tab.
 - *Switch Repository…* on the Changes page, *Set Current Launch Args as Default* for agents.
 - Fixed: restarting the server could now and then leave none running, or close the window.

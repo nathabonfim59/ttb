@@ -32,6 +32,13 @@ struct Ui {
     stale: bool = true
     selection: Option<Selection> = .None
     dragging: bool = false
+    /// The button went down where a click means something, and nothing was dragged since.
+    tapped: bool = false
+    /// The address or path under the pointer while Ctrl is down: its pane and cells.
+    marked: Vec<Spot> = []
+    marked_in: u64 = 0
+    /// What the font size keys added to the configured size.
+    pub zoomed_by: f64 = 0.0
     anchor: Spot = Spot { line: 0, col: 0 }
     /// The button a program was told about.
     held_button: Option<u32> = .None
@@ -349,7 +356,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
         let got: std.json.Value = l.call("pane.capture", "{\"pane\":${r.pane},\"replay\":true}") catch { Fail { .. } => continue }
         // The copy already holds everything that was printed before it.
         drop_output(mut l, r.pane)
-        let term: ttb59.vt.Term = ttb59.vt.Term.new(r.rows, r.cols)
+        let term: ttb59.vt.Term = ttb59.vt.Term.keeping(r.rows, r.cols, u.conf.scrollback)
         term.feed_str(ttb59.server.text(got, "text"))
         term.replies.clear()
         term.events.clear()
@@ -463,6 +470,9 @@ pub fn Ui.cursor_shape(u: Ui) -> str {
 
 /// Something other than the shell takes the keys.
 pub fn Ui.covered(u: Ui) -> bool { u.finder.open || u.find.open || u.panel.focus || (u.doc.open && u.doc.focus) }
+
+/// The size of the terminals' text.
+pub fn Ui.text_size(u: Ui) -> f64 { std.f64.clamp(u.conf.font_size + u.zoomed_by, 4.0, 256.0) }
 
 fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if bytes.len() == 0 { return }
@@ -699,6 +709,7 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing
                 for c in 0..x.cols {
                     let cell: ttb59.vt.Cell = if c < row.cells.len() { row.cells[c] } else { ttb59.vt.Cell {} }
                     if cell.ch != ttb59.vt.HOLE && u.selection is .Some(s) && s.pane == x.pane && s.holds(Spot { line, col: c }) { if u.windowed && u.theme.select is .Some(tint) { cell.bg = ttb59.vt.RGB | tint } else { cell.attr ^= ttb59.vt.INVERSE } }
+                    if u.marked_in == x.pane && u.marked.contains(Spot { line, col: c }) { cell.attr |= ttb59.vt.UNDERLINE }
                     if dim { cell.attr |= ttb59.vt.DIM }
                     rows[x.row + r].cells[x.col + c] = cell
                 }

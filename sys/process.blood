@@ -32,6 +32,17 @@ pub fn own_program() -> str needs { Sys, std.sys.Fs } {
     std.sys.Fs.read_link("/proc/self/exe") catch { _ => "" }
 }
 
+/// The folder a process is in, "" when that can't be told.
+pub fn folder_of(pid: i32) -> str needs { Sys, std.sys.Fs } {
+    if std.os.target() is .MacOs {
+        // PROC_PIDVNODEPATHINFO: a path of 1024 bytes behind 152 about the folder, then the same for the root.
+        let info: std.bytes.Bytes = std.bytes.Bytes.zeroed(2352)
+        return if Sys.pid_info(pid, 9, 0, mut info.slice_mut(0, 2352), 2352) == 2352 { until_nul(info.view_of()[152..1176], 0) } else { "" }
+    }
+    let to: str = std.sys.Fs.read_link("/proc/$pid/cwd") catch { _ => "" }
+    if to.ends_with(" (deleted)") { "" } else { to }
+}
+
 fn until_nul(b: [u8], from: u64) -> str {
     let end: u64 = from
     while end < b.len() && b[end] != 0 { end += 1 }

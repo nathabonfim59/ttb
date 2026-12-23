@@ -3,7 +3,7 @@
 # a tab is on. A stand-in shows what ssh would be given. Usage: scripts/hosts.sh bin/ttb59
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); real=$(realpath "$1"); fake=$(mktemp -d); mkdir "$fake/bin"; own=$(command -v ssh)
-printf '#!/bin/bash\nfor a; do [ "$a" = -G ] && exec %s "$@"; done\n[ -t 0 ] || exit 1\nfor a; do case "$a" in -oControl*) ;; *) echo "[$a]";; esac; done | tr "\\n" " " | fold -w 100; exec -a "ssh ${*: -1}" sleep 30\n' "$own" > "$fake/bin/ssh"
+printf '#!/bin/bash\nfor a; do [ "$a" = -G ] && exec %s "$@"; done\n[ -t 0 ] || exit 1\nfor a; do case "$a" in -oControl*|"exec sh -c"*|-t) ;; *) echo "[$a]";; esac; done | tr "\\n" " " | fold -w 100; exec -a "ssh ${*: -1}" sleep 30\n' "$own" > "$fake/bin/ssh"
 chmod +x "$fake/bin/ssh"; ln -s "$real" "$fake/bin/ttb59"; export PATH="$fake/bin:$PATH"
 . "$here/inside.sh"
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT

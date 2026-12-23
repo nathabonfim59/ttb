@@ -1,23 +1,27 @@
 /// Ctrl-click: opens the address or the file under the pointer.
 namespace ttb59.client
 
-/// The logical line around a spot, as characters, and which of them the spot is.
-fn line_around(t: ttb59.vt.Term, at: Spot) -> (Vec<u32>, u64) {
+/// The logical line around a spot, as characters with their places, and which of them the spot is.
+fn line_around(t: ttb59.vt.Term, at: Spot) -> (Vec<u32>, Vec<Spot>, u64) {
     let from: u64 = at.line
     while from > 0 && at.line - from < 64 { if row_at(t, from - 1) is .Some(r) && r.wrapped { from -= 1 } else { break } }
     let out: Vec<u32> = []
+    let spots: Vec<Spot> = []
     let here: u64 = 0
     let line: u64 = from
     loop {
         let .Some(r) = row_at(t, line) else { break }
         for c in 0..r.cells.len() {
             if line == at.line && c == at.col { here = if r.cells[c].width == 0 { out.len().saturating_sub(1) } else { out.len() } }
-            if r.cells[c].width != 0 { out.push(r.cells[c].base()) }
+            if r.cells[c].width != 0 {
+                out.push(r.cells[c].base())
+                spots.push(Spot { line, col: c })
+            }
         }
         line += 1
         if !r.wrapped || line - from > 128 { break }
     }
-    (out, here)
+    (out, spots, here)
 }
 
 fn ends_link(c: u32) -> bool { c <= 32 || c == '"' || c == '\'' || c == '<' || c == '>' || c == '`' || c == '|' || (c >= 0x2500 && c < 0x2580) }
@@ -28,27 +32,140 @@ fn string_of(c: Vec<u32>, from: u64, to: u64) -> str {
     s
 }
 
-/// The address or path at `at`, without the brackets and full stops around it.
-pub fn link_text(c: Vec<u32>, at: u64) -> str {
-    if at >= c.len() || ends_link(c[at]) { return "" }
+/// Which characters are the address or path at `at`, without the brackets and full stops around it.
+pub fn link_range(c: Vec<u32>, at: u64) -> (u64, u64) {
+    if at >= c.len() || ends_link(c[at]) { return (0, 0) }
     let a: u64 = at
     let b: u64 = at + 1
     while a > 0 && !ends_link(c[a - 1]) { a -= 1 }
     while b < c.len() && !ends_link(c[b]) { b += 1 }
-    let s: str = string_of(c, a, b)
     // An address may start inside a word, as in `see:https://…`.
-    for scheme in ["https://", "http://", "file://", "mailto:"] { 
-        let from: u64 = s.find(scheme) catch { NotFound { .. } => 0 }
-        if from > 0 { s = s[from..s.len()].clone() }
+    let from: u64 = a
+    for i in a..b {
+        let s: str = string_of(c, i, std.num.min(i + 8, b))
+        if from == a && i > a && (s.starts_with("https://") || s.starts_with("http://") || s.starts_with("file://") || s.starts_with("mailto:")) { from = i }
     }
-    while s != "" && "([{".contains(s[0..1]) { s = s[1..s.len()].clone() }
-    loop {
-        if s == "" { return "" }
-        let end: str = s[s.floor_char_boundary(s.len() - 1)..s.len()].clone()
-        let open: str = match end { ")" => "(", "]" => "[", "}" => "{", _ => "" }
-        if !".,;:!?".contains(end) && (open == "" || s.split(open).len() >= s.split(end).len()) { return s }
-        s = s[0..s.len() - end.len()].clone()
+    a = from
+    while a < b && (c[a] == '(' || c[a] == '[' || c[a] == '{') { a += 1 }
+    while a < b {
+        let end: u32 = c[b - 1]
+        let open: u32 = if end == ')' { '(' } else if end == ']' { '[' } else if end == '}' { '{' } else { 0 }
+        let stop: bool = end == '.' || end == ',' || end == ';' || end == ':' || end == '!' || end == '?'
+        let (opened, closed) = (0u64, 0u64)
+        for i in a..b {
+            if c[i] == open { opened += 1 }
+            if c[i] == end { closed += 1 }
+        }
+        if !stop && (open == 0 || opened >= closed) { return (a, b) }
+        b -= 1
     }
+    (0, 0)
+}
+
+pub fn link_text(c: Vec<u32>, at: u64) -> str {
+    let (a, b) = link_range(c, at)
+    string_of(c, a, b)
+}
+
+fn edge(c: u32) -> bool { c == 0x2502 || c == 0x2503 || c == 0x2551 || c == '|' }
+
+/// The part of a row between its indent, border or line number and its end.
+fn inside(row: ttb59.vt.Row) -> (u64, u64) {
+    let (a, b) = (0u64, row.cells.len())
+    while b > 0 && (row.cells[b - 1].ch <= 32 || edge(row.cells[b - 1].ch)) { b -= 1 }
+    while a < b && (row.cells[a].ch <= 32 || edge(row.cells[a].ch)) { a += 1 }
+    let n: u64 = a
+    while n < b && row.cells[n].ch >= '0' && row.cells[n].ch <= '9' { n += 1 }
+    if n > a && n < b && (row.cells[n].ch <= 32 || edge(row.cells[n].ch)) {
+        while n < b && (row.cells[n].ch <= 32 || edge(row.cells[n].ch)) { n += 1 }
+        a = n
+    }
+    (a, b)
+}
+
+fn cells_text(row: ttb59.vt.Row, a: u64, b: u64) -> str {
+    let s: str = ""
+    for i in a..b { if row.cells[i].width != 0 { s.push(std.text.from_scalar(row.cells[i].base())) } }
+    s
+}
+
+/// A path that a program broke over lines itself, put together: the longest first. The caller sees
+/// which of them exist.
+pub fn mended(t: ttb59.vt.Term, at: Spot) -> Vec<str> {
+    let .Some(row) = row_at(t, at.line) else { return [] }
+    let (a, b) = inside(row)
+    if at.col < a || at.col >= b || ends_link(row.cells[at.col].base()) { return [] }
+    let (x, y) = (at.col, at.col + 1)
+    while x > a && !ends_link(row.cells[x - 1].base()) { x -= 1 }
+    while y < b && !ends_link(row.cells[y].base()) { y += 1 }
+    let ups: Vec<str> = []
+    let line: u64 = at.line
+    let whole: bool = x == a
+    while whole && line > 0 && ups.len() < 7 {
+        line -= 1
+        let .Some(r) = row_at(t, line) else { break }
+        let (from, to) = inside(r)
+        if r.wrapped || from >= to || (from == 0) != (a == 0) { break }
+        let c: u64 = to
+        while c > from && !ends_link(r.cells[c - 1].base()) { c -= 1 }
+        if c == to { break }
+        ups.push(cells_text(r, c, to))
+        whole = c == from
+    }
+    let downs: Vec<str> = []
+    line = at.line
+    whole = y == b && !row.wrapped
+    while whole && downs.len() < 7 {
+        line += 1
+        let .Some(r) = row_at(t, line) else { break }
+        let (from, to) = inside(r)
+        if from >= to || r.wrapped || (from == 0 && a > 0) { break }
+        let c: u64 = from
+        while c < to && !ends_link(r.cells[c].base()) { c += 1 }
+        if c == from { break }
+        downs.push(cells_text(r, from, c))
+        whole = c == to
+    }
+    let out: Vec<str> = []
+    let n: u64 = std.num.min(ups.len() + downs.len(), 7)
+    while n > 0 {
+        for i in 0..n + 1 {
+            let j: u64 = n - i
+            if i > ups.len() || j > downs.len() { continue }
+            let s: str = ""
+            for k in 0..i { s.push(ups[i - 1 - k]) }
+            s.push(cells_text(row, x, y))
+            for k in 0..j { s.push(downs[k]) }
+            if s.len() <= 4096 { out.push(s) }
+        }
+        n -= 1
+    }
+    out
+}
+
+/// Underlines what a click with Ctrl would open.
+fn Ui.mark_link(mut u: Ui, row: u64, col: u64, ctrl: bool) {
+    u.marked = []
+    u.marked_in = 0
+    if !ctrl || !u.conf.link_url || u.finder.open || (u.doc.open && u.doc_room() == 0) { return }
+    let .Some(at) = pane_at(u, row, col) else { return }
+    let here: Spot = spot(u, at.0, at.1, at.2)
+    let found: Vec<Spot> = []
+    for v in u.views {
+        if v.id != at.0 { continue }
+        let (line, spots, i) = line_around(v.term, here)
+        let given: str = v.term.link(here.line, here.col)
+        let (a, b) = link_range(line, i)
+        if given != "" {
+            for s in spots { if v.term.link(s.line, s.col) == given { found.push(s) } }
+        } else {
+            let s: str = string_of(line, a, b)
+            if s.contains("/") || s.contains(".") { for k in a..b { found.push(spots[k]) } }
+        }
+    }
+    if found.is_empty() { return }
+    u.marked = found
+    u.marked_in = at.0
 }
 
 /// `src/a.rs:12:5` as its path, line and column, 0 for what it doesn't say.
@@ -110,12 +227,14 @@ pub fn Ui.follow(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb
     if u.finder.open || (u.doc.open && u.doc_room() == 0) { return false }
     let here: Spot = spot(u, at.0, at.1, at.2)
     let s: str = ""
+    let broken: Vec<str> = []
     for v in u.views {
         if v.id != at.0 { continue }
         s = v.term.link(here.line, here.col)
         if s == "" {
-            let (line, i) = line_around(v.term, here)
+            let (line, _, i) = line_around(v.term, here)
             s = link_text(line, i)
+            broken = mended(v.term, here)
         }
     }
     if s == "" { return false }
@@ -128,29 +247,50 @@ pub fn Ui.follow(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb
     let cwd: str = ""
     let r: std.json.Value = l.call("pane.list", "{}")?
     if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(at.0) { cwd = ttb59.server.text(x, "cwd") } } }
-    let tries: Vec<str> = if path.starts_with("/") || path.starts_with("~/") { [path.clone()] } else { ["$cwd/$path"] }
-    if !path.starts_with("/") {
-        // What a build prints is often counted from the top of the repository.
-        let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], cwd)
-        if top.code == 0 { tries.push("${top.out.trim()}/$path") }
-        // A diff's `a/` and `b/`.
-        if top.code == 0 && (path.starts_with("a/") || path.starts_with("b/")) { tries.push("${top.out.trim()}/${path[2..path.len()]}") }
+    let top: ttb59.sys.Done = if path.starts_with("/") && broken.is_empty() { ttb59.sys.Done { code: 1, out: "", err: "" } } else { u.run(mut l, ["git", "rev-parse", "--show-toplevel"], cwd) }
+    let root: str = if top.code == 0 { top.out.trim() } else { "" }
+    let folder: str = ""
+    for p in tries_for(path, cwd, root) {
+        let kind: str = ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind")
+        if kind == "file" { return u.go_to(mut l, p, line, column)? }
+        if kind == "dir" && folder == "" { folder = p.clone() }
     }
-    for p in tries {
-        let st: std.json.Value = l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?
-        let kind: str = ttb59.server.text(st, "kind")
-        if kind == "file" {
-            if !l.far && u.open_outside(p, line, column) { return true }
-            u.open_file(mut l, p, std.num.max(line, 1))?
-            return true
-        }
-        if kind == "dir" {
-            u.panel.unfolded.push(p.clone())
-            u.panel.focus = false
-            u.show_panel(mut l, 1)?
-            for i in 0..u.panel.rows.len() { if u.panel.rows[i].arg == p { u.panel.at = i } }
-            return true
+    // A whole file is never joined to what is beside it, a folder may be the start of a longer path.
+    for whole in broken {
+        let (longer, row_in, col_in) = place_in(whole)
+        for p in tries_for(longer, cwd, root) {
+            let kind: str = ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind")
+            if kind == "file" { return u.go_to(mut l, p, row_in, col_in)? }
+            if kind == "dir" { return u.unfold_to(mut l, p)? }
         }
     }
-    false
+    if folder != "" { u.unfold_to(mut l, folder)? } else { false }
+}
+
+/// Where a path that something printed may be: in the pane's folder, or counted from the top of the
+/// repository, as builds and diffs have it.
+fn tries_for(path: str, cwd: str, root: str) -> Vec<str> {
+    if path == "" { return [] }
+    if path.starts_with("/") || path.starts_with("~/") { return [path.clone()] }
+    let out: Vec<str> = ["$cwd/$path"]
+    if root != "" {
+        out.push("$root/$path")
+        if path.starts_with("a/") || path.starts_with("b/") { out.push("$root/${path[2..path.len()]}") }
+    }
+    out
+}
+
+fn Ui.go_to(mut u: Ui, mut l: Link, path: str, line: u64, column: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if !l.far && u.open_outside(path, line, column) { return true }
+    u.open_file(mut l, path, std.num.max(line, 1))?
+    if column > 1 && u.doc.kind == "file" && u.doc.source.is_empty() { u.doc.to_column(column - 1) }
+    true
+}
+
+fn Ui.unfold_to(mut u: Ui, mut l: Link, path: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.panel.unfolded.push(path.clone())
+    u.panel.focus = false
+    u.show_panel(mut l, 1)?
+    for i in 0..u.panel.rows.len() { if u.panel.rows[i].arg == path { u.panel.at = i } }
+    true
 }

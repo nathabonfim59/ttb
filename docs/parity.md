@@ -60,3 +60,28 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 - [x] GitHub: label filter, more than 50, stacked pull requests, changed files, choice of remote, without `gh`
 - [x] Files dragged in from the desktop
 - [x] Settings: `restore_session`, `config.json.corrupt`, `--config-dir`
+
+## Found by a second comparison
+
+Done:
+
+- [x] Shell integration over `ssh`, a line to run first
+- [x] Mouse editing and undo at the prompt, prompt features in fish, typing on its own row behind a long prompt
+- [x] Links underlined under the pointer, paths broken over lines, columns
+- [x] Scrollback over 10,000 lines, OSC 99, folders without shell integration
+
+Missing:
+
+- [ ] Remote: installing for another system, downloads and *Copy as host:path* in Files, a list of transfers, other bind addresses and descriptions for ports, remote workspaces in their own window, searching sessions and sending diffs there
+- [ ] Color emoji
+- [ ] Completions for the values of flags
+- [ ] Editor: selecting text, noticing changes on disk, line and column, one document for each tab
+- [ ] Dragging the edges of the sidebar, the panel and the document, and keeping their widths
+- [ ] Pictures: zoom, moving around, telling them by content
+- [ ] All changed files in one diff, new files as a diff
+- [ ] Info: shell, changes, copying from its rows. Search in the repositories of every pane
+- [ ] Asking before closing names what runs. *About*
+- [ ] Settings: recording shortcuts, resetting them, showing only what was changed, choosing a font
+- [ ] Agents: hooks from the settings page, a mark when they are outdated, progress (OSC 9;4), `LaunchAgent:<name>` as a key, more programs in quick launch
+- [ ] Command line: `ttb59 PATH`, `--group`, `new --open`, JSON from every command, a skill in several files
+- [ ] Log levels and older logs

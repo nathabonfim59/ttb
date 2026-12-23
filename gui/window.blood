@@ -283,7 +283,7 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, a
                 }
             },
             .Move => u.drag(mut l, row, col)?,
-            .Hover => u.hover(mut l, row, col)?,
+            .Hover => u.hover(mut l, row, col, w.keys.controlled())?,
             .Release => {
                 u.release(mut l, row, col)?
                 if u.conf.copy_on_select { w.give(u.copied())? }
@@ -325,8 +325,7 @@ fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, na
             if text != "" { if u.finder.open || u.find.open { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str(text.replace("\n", " ")))? } else if u.doc.open && u.doc.focus { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str("\x1b[200~$text\x1b[201~"))? } else { u.paste(mut l, text)? } }
         },
         "FontSizeUp" | "FontSizeDown" | "FontSizeReset" => {
-            u.conf.font_size = if name == "FontSizeReset" { 15.0 } else { std.f64.clamp(u.conf.font_size + (if name == "FontSizeUp" { 1.0 } else { -1.0 }), 4.0, 256.0) }
-            let _ = ttb59.client.save_setting("font_size", std.json.Value.from_f64(u.conf.font_size))
+            u.zoomed_by = if name == "FontSizeReset" { 0.0 } else { u.text_size() + (if name == "FontSizeUp" { 1.0 } else { -1.0 }) - u.conf.font_size }
             w.resized = true
         },
         "ToggleFullscreen" => {
@@ -698,7 +697,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
                 cv.family = u.conf.faces()
                 let again: Vec<Font> = load(u.conf.font_family)
                 if !again.is_empty() {
-                    f = face(move again, u.conf.font_size)
+                    f = face(move again, u.text_size())
                     f.complete(u.conf)
                 }
                 cv.around.clear()
@@ -726,12 +725,12 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         if w.resized {
             w.resized = false
             cv.scale = w.scale()
-            f.resize(u.conf.font_size * cv.scale.to_f64())
+            f.resize(u.text_size() * cv.scale.to_f64())
             f.spread(u.conf.line_height)
             let (cw, ch) = (f.cell_w, f.cell_h)
             u.sizes = .None
             for g in mut cv.around {
-                g.resize((if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else { u.conf.font_size }) * cv.scale.to_f64())
+                g.resize((if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else { u.text_size() }) * cv.scale.to_f64())
                 g.spread(u.conf.line_height)
                 cw = g.cell_w
                 ch = g.cell_h

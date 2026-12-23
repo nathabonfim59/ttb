@@ -98,6 +98,11 @@ same ones.
 - A tab only leaves a group when you take it out: drag it onto a tab or header below the pinned groups.
 - Drag headers to change the order of pinned groups. A click on the `◆` deletes the group; its tabs stay open.
 
+## Addresses and paths
+
+In the window, hold Ctrl over an address or a path to see it underlined, and click to open it. A path that a program
+broke over several lines opens too, if the joined path exists. `file:12:5` opens at that line and column.
+
 ## Copy and paste
 
 Ctrl-Shift-C copies and Ctrl-Shift-V pastes. Ctrl-V pastes too, except in programs that take the whole screen, which get
@@ -105,6 +110,10 @@ the key; `{"keybindings": {"AlternatePaste": ""}}` gives it to the shell as well
 puts paragraphs together that it broke at the edge of the pane, and Ctrl-Alt-C copies them as shown.
 
 ## At the prompt
+
+A click places the caret in the line you type. Select part of the line and type to replace it, or delete it with
+Backspace or cut it with Ctrl-X. Ctrl-Z takes back the last change. This works in bash, zsh and fish, where ttb59 also
+suggests the rest of the line instead of fish. If a prompt takes most of the row, what you type starts on the next one.
 
 In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab offers
 completions with descriptions and Ctrl-R searches the history. Each can be switched off in the settings.

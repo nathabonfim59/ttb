@@ -46,6 +46,8 @@ struct Pane {
     lost: bool = false
     /// The command that is about to be reported as ended.
     ran: str = ""
+    /// The shell said its folder itself.
+    says_folder: bool = false
 }
 
 struct Conn {
@@ -241,7 +243,10 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys, std.sys.Clock }
                 d.panes[i].last_exit = code
                 broadcast(mut d, "{\"event\":\"command_end\",\"pane\":$id,\"exit\":${code ?? 0}}")
             },
-            .Cwd(dir) => d.panes[i].cwd = dir.clone(),
+            .Cwd(dir) => {
+                d.panes[i].cwd = dir.clone()
+                d.panes[i].says_folder = true
+            },
             .Title(text) => broadcast(mut d, "{\"event\":\"title\",\"pane\":$id,\"title\":${std.json.encode(text)}}"),
             .Notify(text) => broadcast(mut d, "{\"event\":\"notify\",\"pane\":$id,\"text\":${std.json.encode(text)}}"),
             .Bell => broadcast(mut d, "{\"event\":\"bell\",\"pane\":$id}"),
@@ -363,6 +368,16 @@ fn pump_conns(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Ho
 
 pub fn num(v: std.json.Value, key: str) -> Option<u64> { if v.get_view(key) is .Some(x) { x.as_u64() } else { .None } }
 pub fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+/// A command line without what ttb59 added to an `ssh`.
+fn as_typed(argv: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = without_env(argv)
+    if out.is_empty() || leaf(out[0]) != "ssh" { return out }
+    out.retain { a => !a.starts_with("-oControl") && !a.starts_with("exec sh -c 'eval ") && a != "-t" }
+    out
+}
+
+fn flag_or(v: std.json.Value, key: str, or: bool) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? or } else { or } }
+
 pub fn flag(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
 fn texts(v: std.json.Value, key: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -443,7 +458,9 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
             env.push("$k=${text(e, k)}")
         }
     }
-    let dir: str = if cwd != "" { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
+    // A folder may be gone, or on the machine an `ssh` went to.
+    let dir: str = if cwd != "" && (std.sys.Fs.exists(cwd) ?? false) { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
+    if !flag_or(conf, "prompt_editor", true) { env.push("TTB59_PLAIN_PROMPT=1") }
     let near: str = std.path.parent(d.path) ?? "/tmp"
     if argv.is_empty() && flag(conf, "per_pane_history") { env.push("TTB59_HISTORY=${histories(d)}/$id") }
     let cmd: Vec<str> = if argv.is_empty() { shell_of(conf, near, mut env) } else { argv.clone() }
@@ -514,7 +531,7 @@ fn tab_holding(d: Daemon, pane: u64) -> u64 {
 
 fn pane_json(d: Daemon, p: Pane) -> str {
     let tab: u64 = tab_holding(d, p.id)
-    let title: str = if p.term.title != "" { p.term.title.clone() } else { std.text.join(without_env(p.argv), " ") }
+    let title: str = if p.term.title != "" { p.term.title.clone() } else { std.text.join(as_typed(p.argv), " ") }
     "{\"pane\":${p.id},\"workspace\":${p.ws},\"tab\":$tab,\"orphan\":${tab == 0},\"title\":${std.json.encode(title)},\"cwd\":${std.json.encode(p.cwd)},\"pid\":${p.pty.pid},\"rows\":${p.term.rows},\"cols\":${p.term.cols},\"live\":${!p.ended}}"
 }
 

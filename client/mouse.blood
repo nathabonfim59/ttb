@@ -66,6 +66,12 @@ pub fn word(row: ttb59.vt.Row, at: u64, smart: bool, separators: str) -> (u64, u
     if at >= row.cells.len() { return (at, at) }
     let text: Vec<u32> = []
     for c in row.cells { text.push(c.base()) }
+    word_in(text, at, smart, separators)
+}
+
+/// The same in a line that may go over several rows.
+pub fn word_in(text: Vec<u32>, at: u64, smart: bool, separators: str) -> (u64, u64) {
+    if at >= text.len() { return (at, at) }
     let c: u32 = text[at]
     if !smart {
         let ends: Vec<u32> = [32]
@@ -106,7 +112,9 @@ pub fn word(row: ttb59.vt.Row, at: u64, smart: bool, separators: str) -> (u64, u
         while b > at && (text[b] == '.' || text[b] == ',' || text[b] == ';' || text[b] == ':') { b -= 1 }
         if from <= at { return (from, b) }
     }
-    around(text, at, { x => wordy(x) })
+    // Chinese and Japanese have no spaces; where one script ends, a word mostly does.
+    let kind: u32 = script(c)
+    around(text, at, { x => wordy(x) && script(x) == kind })
 }
 
 /// The run of cells around one that all pass; just that cell when it doesn't.
@@ -116,6 +124,13 @@ fn around(text: Vec<u32>, at: u64, fits: u32 -> bool) -> (u64, u64) {
     while a > 0 && fits(text[a - 1]) { a -= 1 }
     while b + 1 < text.len() && fits(text[b + 1]) { b += 1 }
     (a, b)
+}
+
+/// 1 for Chinese characters, 2 for Hiragana, 3 for Katakana, 0 for the rest.
+fn script(c: u32) -> u32 {
+    if (c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x20000 && c <= 0x3ffff) || c == 0x3005 { return 1 }
+    if c >= 0x3041 && c <= 0x309f { return 2 }
+    if c >= 0x30a0 && c <= 0x30ff { 3 } else { 0 }
 }
 
 fn wordy(c: u32) -> bool {
@@ -157,6 +172,7 @@ fn tab_at(u: Ui, col: u64) -> Option<u64> {
 /// A press of a button: 0 left, 1 middle, 2 right. `count` is 2 for a double click.
 pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: u32, force: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.dragging = false
+    u.tapped = false
     if u.finder.open {
         u.finder.open = false
         return
@@ -218,6 +234,8 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         u.pointer = Spot { line: row, col }
         return
     }
+    // The click that brings a pane to the front does nothing else.
+    let mine: bool = at.0 == u.active
     if at.0 != u.active {
         u.active = at.0
         let _ = l.call("pane.focus", "{\"pane\":${at.0}}")?
@@ -240,6 +258,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
             u.selection = .Some(Selection { pane: at.0, from: s.from, to: here, history: s.history })
             return
         }
+        u.tapped = mine && count == 1 && !force && u.selection.is_none()
         u.selection = .None
         u.anchor = here
         if count >= 2 {
@@ -250,13 +269,18 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
 }
 
 fn Ui.word_at(u: Ui, t: ttb59.vt.Term, at: Spot) -> (Spot, Spot) {
-    let .Some(row) = row_at(t, at.line) else { return (at, at) }
-    let (a, b) = word(row, at.col, u.conf.smart, u.conf.separators)
-    (Spot { line: at.line, col: a }, Spot { line: at.line, col: b })
+    let (text, spots, here) = line_around(t, at)
+    let (a, b) = word_in(text, here, u.conf.smart, u.conf.separators)
+    if b >= spots.len() { return (at, at) }
+    let end: Spot = spots[b]
+    // Both halves of a wide character.
+    if row_at(t, end.line) is .Some(row) && end.col + 1 < row.cells.len() && row.cells[end.col + 1].width == 0 { end.col += 1 }
+    (spots[a], end)
 }
 
 /// The pointer is over a cell with no button down.
-pub fn Ui.hover(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.hover(mut u: Ui, mut l: Link, row: u64, col: u64, ctrl: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.mark_link(row, col, ctrl)
     u.find_grip(row, col)
     if !u.conf.follow_mouse || u.finder.open || (u.doc.open && u.doc.focus) || u.panel.focus { return }
     let .Some(at) = pane_at(u, row, col) else { return }
@@ -349,6 +373,11 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
     }
     if std.mem.replace(mut u.group_drag, .None) is .Some(from) {
         if col + 1 < u.side_width() && u.side_row(row) is .Some(to) { u.group_drop(mut l, from, to)? }
+        return
+    }
+    if std.mem.replace(mut u.tapped, false) && u.selection.is_none() {
+        let to: Spot = u.anchor
+        u.place_caret(mut l, to)?
         return
     }
     let .Some(b) = u.held_button else { return }

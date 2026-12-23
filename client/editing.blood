@@ -1,0 +1,113 @@
+/// The line at a prompt as a text field: a click places the caret, and what is selected in it is
+/// deleted or typed over. The shell does the editing; it only gets the keys that lead there.
+namespace ttb59.client
+
+/// Where each character of the line being typed is, and last where the next one would go. With
+/// `many` the line goes on over lines of its own.
+pub fn places(t: ttb59.vt.Term, many: bool) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let .Some(p) = t.input_at() else { return out }
+    let cur: Spot = Spot { line: t.old() + t.cur().row, col: t.cur().col + (if t.cur().pending { 1 } else { 0 }) }
+    let line: u64 = p.0
+    let first: u64 = p.1
+    // How many of them are part of the line; blank cells after it are not.
+    let end: u64 = 0
+    while line < p.0 + 64 {
+        let .Some(row) = row_at(t, line) else { break }
+        let before_row: u64 = end
+        for c in first..row.cells.len() {
+            if line == cur.line && c == cur.col { end = std.num.max(end, out.len()) }
+            if row.cells[c].width == 0 { continue }
+            out.push(Spot { line, col: c })
+            if row.cells[c].ch > 32 { end = out.len() }
+        }
+        if line == cur.line && cur.col >= row.cells.len() { end = out.len() }
+        if !row.wrapped {
+            if !many || (line >= cur.line && end == before_row) { break }
+            // The line break is a character too.
+            let last: Spot = if end < out.len() { out[end] } else { Spot { line, col: row.cells.len() } }
+            out.truncate(end)
+            out.push(last)
+            let .Some(next) = row_at(t, line + 1) else { break }
+            if line >= cur.line && !next.cells.any({ x => x.ch > 32 }) { break }
+            end = out.len()
+        }
+        line += 1
+        first = 0
+    }
+    if end < out.len() {
+        out.truncate(end + 1)
+        return out
+    }
+    let after: Spot = if out.is_empty() { Spot { line: p.0, col: p.1 } } else { Spot { line: out[out.len() - 1].line, col: out[out.len() - 1].col + 1 } }
+    out.push(after)
+    out
+}
+
+/// How many characters of the line come before a spot.
+pub fn count_before(all: Vec<Spot>, to: Spot) -> u64 {
+    let n: u64 = 0
+    for s in all { if before(s, to) { n += 1 } }
+    std.num.min(n, all.len().saturating_sub(1))
+}
+
+fn arrows(t: ttb59.vt.Term, from: u64, to: u64) -> str {
+    let one: str = "\x1b${if t.modes().cursor_keys { "O" } else { "[" }}${if to < from { "D" } else { "C" }}"
+    let out: str = ""
+    for _ in 0..(if to < from { from - to } else { to - from }) { out.push(one) }
+    out
+}
+
+fn caret(t: ttb59.vt.Term) -> Spot { Spot { line: t.old() + t.cur().row, col: t.cur().col + (if t.cur().pending { 1 } else { 0 }) } }
+
+/// Places the caret where the line being typed was clicked.
+fn Ui.place_caret(mut u: Ui, mut l: Link, to: Spot) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.conf.prompt_editor || u.covered() { return }
+    let keys: str = ""
+    for v in u.views {
+        if v.id != u.active || v.back() || u.typing(v.id, v.term).is_none() { continue }
+        let all: Vec<Spot> = places(v.term, u.many == v.id)
+        if to.line < all[0].line || to.line > all[all.len() - 1].line { continue }
+        keys = arrows(v.term, count_before(all, caret(v.term)), count_before(all, to))
+    }
+    send_keys(u, mut l, std.bytes.of_str(keys))?
+}
+
+/// The keys that delete what is selected in the line being typed, "" when nothing of it is.
+pub fn deleting(t: ttb59.vt.Term, many: bool, s: Selection) -> str {
+    let all: Vec<Spot> = places(t, many)
+    if all.is_empty() { return "" }
+    let (a, b) = if before(s.from, s.to) { (s.from, s.to) } else { (s.to, s.from) }
+    if before(a, all[0]) || b.line > all[all.len() - 1].line { return "" }
+    let from: u64 = count_before(all, a)
+    let to: u64 = std.num.min(count_before(all, b) + 1, all.len() - 1)
+    if to <= from { return "" }
+    let out: str = arrows(t, count_before(all, caret(t)), to)
+    for _ in from..to { out.push("\x7f") }
+    out
+}
+
+/// A key while something is selected in the line, or one that takes back; false leaves it alone.
+fn Ui.edit_key(mut u: Ui, mut l: Link, b: [u8], text: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if b.len() == 0 { return false }
+    if b.len() == 1 && b[0] == 26 && text != "" {
+        let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+        let shell: str = ttb59.server.leaf(ttb59.server.text(st, "shell"))
+        if shell != "bash" && shell != "zsh" && shell != "ssh" { return false }
+        send_keys(u, mut l, [31])?
+        return true
+    }
+    let .Some(s) = u.selection else { return false }
+    if s.pane != u.active { return false }
+    let key: str = std.text.from_utf8_lossy(b)
+    let gone: bool = key == "\x7f" || key == "\x08" || key == "\x1b[3~" || key == "\x18"
+    if !gone && (b[0] < 32 || b[0] == 127) { return false }
+    let keys: str = ""
+    for v in u.views { if v.id == u.active && !v.back() { keys = deleting(v.term, u.many == v.id, s) } }
+    if keys == "" { return false }
+    if key == "\x18" { u.to_copy = u.selected() }
+    u.selection = .None
+    if !gone { keys.push(key) }
+    send_keys(u, mut l, std.bytes.of_str(keys))?
+    true
+}
