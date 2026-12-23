@@ -10,6 +10,7 @@
 - *Info* shows the processor and memory of each process, on Linux and macOS.
 - Suggestions prefer what you ran in this folder and leave out commands that failed. Search Everywhere finds actions in every language of the interface.
 - Forking a conversation while its agent is in the middle of a turn warns first.
+- Fixed: an agent counted as working for as long as an earlier one's "esc to interrupt" was still on the screen.
 - Ctrl-G in an open file goes to a line; F3 finds the next one.
 - Windows: the window, the server and the command line, with PowerShell, Command Prompt, Git Bash and WSL, the tray, the Credential Manager, Mica and Acrylic, and a zip to install from. [What is different there](https://nathabonfim59.github.io/ttb59/windows.html).
 - A window on macOS 15 and newer (Apple silicon), with its menu bar, Cmd shortcuts, input methods, the login keychain and `ttb59.app`. [What is different there](https://nathabonfim59.github.io/ttb59/macos.html).
