@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The window has a graphical interface: the sidebar, tabs, panels, menus, forms and Search Everywhere are painted with your system's interface font, on surfaces of their own, with rounded selections, input fields and shadows. `"ui_style": "cells"` brings the old look back.
+- What panels, open files and forms do with a key can be clicked as well: buttons in the window, the hints themselves in a terminal.
 - Right-click menus open at the pointer and are as big as they need to be.
 - Fixed: `ui_font_family` and `ui_font_size` did nothing until a setting was changed.
 - Fixed: the window could end when tabs moved to the top while the terminals had a font size of their own.
