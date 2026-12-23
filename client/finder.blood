@@ -34,6 +34,10 @@ pub struct Finder {
     tab: u64 = 0
     /// Only rows of these actions, when set.
     only: str = ""
+    /// The machines of the switcher, the one it looks at, and the one the window is on.
+    places: Vec<Place> = []
+    place: str = ANYWHERE
+    here: str = ""
     /// Where the click was that asked for this menu, in cells.
     beside: Option<(u64, u64)> = .None
     /// What is typed doesn't show.
@@ -135,7 +139,9 @@ pub fn Finder.filter(mut f: Finder) {
             column = p.2
         } else if wanted.ends_with(":") { wanted = wanted[0..wanted.len() - 1].clone() }
     }
+    let first: Vec<Hit> = f.place_rows()
     for h in f.all {
+        if f.switches() && (f.query.starts_with("@") || (f.place != ANYWHERE && h.place(f.here) != Option.Some(f.place.clone()))) { continue }
         if f.only != "" && !" ${f.only} ".contains(" ${h.act} ") { continue }
         // Workspaces first; their tabs once something is typed.
         if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
@@ -169,6 +175,11 @@ pub fn Finder.filter(mut f: Finder) {
             if f.tab == 0 && f.mode == "" && i >= PER_TAB { break }
             f.hits.push(groups[g][i].clone())
         }
+    }
+    let i: u64 = first.len()
+    while i > 0 {
+        i -= 1
+        f.hits.insert(0, first[i].clone()) catch { _ => {} }
     }
 }
 
@@ -450,6 +461,8 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
                 u.finder.tab = (u.finder.tab + (if k is .Tab { 1 } else { 4 })) % 5
                 u.filter_hits()
             },
+            .Left | .Right if u.finder.heads() > 0 => u.step_place(k is .Right),
+            .Backspace if u.finder.query == "" && u.finder.switches() => u.look_at(ANYWHERE),
             .Backspace => {
                 let q: str = u.finder.query.clone()
                 if q != "" { u.finder.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
@@ -461,7 +474,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             },
             .Text(s) => {
                 u.finder.query.push(s)
-                u.filter_hits()
+                if !u.named_place() { u.filter_hits() }
             },
             _ => {},
         }
@@ -509,16 +522,18 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     }
     put(mut rows, y + 1, x + 2, w - 4, if f.mode == "record" && q == "" { u.say("Press the keys…") } else { "› $q" }, 0, 0)
     if f.mode == "record" && h > 3 { put(mut rows, y + 2, x + 2, w - 4, u.say("Esc keeps the old ones, Backspace takes one back or leaves none"), 0, ttb59.vt.DIM) }
+    let heads: u64 = f.heads()
+    if heads > 0 { u.draw_places(mut rows, y + 2) }
     let from: u64 = if f.at >= list && list > 0 { f.at - list + 1 } else { 0 }
     for r in 0..list {
         let i: u64 = from + r
         if i >= f.hits.len() { break }
-        let at: u64 = y + 2 + r
+        let at: u64 = y + 2 + heads + r
         let attr: u16 = if i == f.at { ttb59.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
         let nth: u64 = if f.numbered() && w > 20 { 2 } else { 0 }
         if nth > 0 && i < 9 { put(mut rows, at, x + 2, 1, "${i + 1}", 0, attr | ttb59.vt.DIM) }
-        let used: u64 = nth + put(mut rows, at, x + 2 + nth, w - 4 - nth, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
+        let used: u64 = nth + put(mut rows, at, x + 2 + nth, w - 4 - nth, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" || f.hits[i].act == "MachineLook" || f.hits[i].act == "LookAt" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
         if f.hits[i].color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb59.vt.RGB | c, 0) + 1 }
         if used + 6 < w {
             let detail: str = u.words.exact(f.hits[i].detail)
@@ -528,6 +543,6 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
             let _ = put(mut rows, at, c, long, detail, 0, if i == f.at { attr } else { ttb59.vt.DIM })
         }
     }
-    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2, x + 2, w - 4, u.say("Nothing matches"), 0, ttb59.vt.DIM) }
+    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2 + heads, x + 2, w - 4, u.say("Nothing matches"), 0, ttb59.vt.DIM) }
     (y + 1, std.num.min(x + 4 + std.text.char_count(q), x + w - 2))
 }

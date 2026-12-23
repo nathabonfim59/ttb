@@ -1,0 +1,241 @@
+/// The switcher looking at one machine at a time, the menu of what a new tab can be, and the card that
+/// says in full what a row of the sidebar had to shorten.
+namespace ttb59.client
+
+/// Every machine but one that is looked at.
+const ANYWHERE: str = "*"
+
+/// A machine in the switcher. `state`: 0 not asked, 1 answered, 2 is being asked, 3 didn't answer.
+struct Place { name: str, address: str = "", state: u32 = 0, why: str = "" }
+
+/// The machine that a row of the switcher is about; .None when it is about none.
+fn Hit.place(h: Hit, here: str) -> Option<str> {
+    match h.act {
+        "GoFar" | "NewFar" => .Some(h.arg.split("\t")[0].clone()),
+        "GoWorkspace" | "GoTab" | "NewWorkspace" => .Some(here.clone()),
+        _ => .None,
+    }
+}
+
+/// The machines that the switcher can look at: this computer, then the others.
+fn Ui.places(u: Ui) -> Vec<Place> needs { ttb59.sys.Sys, std.sys.Host } {
+    let all: Vec<Place> = [Place { name: "", state: 1 }]
+    let names: Vec<str> = known_machines()
+    if u.host != "" && !names.contains(u.host) { names.push(u.host.clone()) }
+    let saved: Vec<Host> = saved_hosts()
+    for n in names {
+        let p: Place = Place { name: n.clone(), address: n.clone() }
+        for h in saved { if h.name == n { p.address = h.host.clone() } }
+        if n == u.host { p.state = 1 }
+        for o in u.others { if o.name == n && n != u.host {
+            p.state = if !o.done { 2 } else if o.why == "" { 1 } else { 3 }
+            p.why = o.why.clone()
+        } }
+        all.push(p)
+    }
+    all
+}
+
+fn Finder.switches(f: Finder) -> bool { f.open && f.mode == "" && f.only.contains("GoWorkspace") }
+
+/// Rows between what is typed and the list.
+fn Finder.heads(f: Finder) -> u64 { if f.switches() && f.places.len() > 1 { 1 } else { 0 } }
+
+fn place_label(name: str) -> str { if name == ANYWHERE { "All" } else if name == "" { "This Computer" } else { name.clone() } }
+
+/// The machines in their row: name, first column and the one after its last.
+fn Ui.place_chips(u: Ui) -> Vec<(str, u64, u64)> {
+    let (_, x, _, w) = u.finder_box()
+    let names: Vec<str> = [ANYWHERE]
+    for p in u.finder.places { names.push(p.name.clone()) }
+    // From the first one with which the chosen one still fits.
+    let from: u64 = 0
+    loop {
+        let out: Vec<(str, u64, u64)> = []
+        let c: u64 = x + 2
+        let whole: bool = false
+        for i in from..names.len() {
+            let wide: u64 = breadth(u.say(place_label(names[i]))) + (if names[i] == ANYWHERE { 2 } else { 4 })
+            if c + wide + 1 >= x + w { break }
+            out.push((names[i].clone(), c, c + wide))
+            if names[i] == u.finder.place { whole = true }
+            c += wide + 1
+        }
+        if whole || from + 1 >= names.len() { return out }
+        from += 1
+    }
+}
+
+fn Ui.draw_places(u: Ui, mut rows: Vec<ttb59.vt.Row>, y: u64) {
+    for x in u.place_chips() {
+        let attr: u16 = if x.0 == u.finder.place { ttb59.vt.INVERSE } else { ttb59.vt.DIM }
+        for c in x.1..x.2 { rows[y].cells[c].attr = attr }
+        put(mut rows, y, x.1 + 1, x.2 - x.1 - 2, u.say(place_label(x.0)), 0, attr)
+        for p in u.finder.places { if p.name == x.0 {
+            put(mut rows, y, x.2 - 2, 1, if p.state == 0 { "○" } else { "●" }, if p.state == 1 { ttb59.vt.PALETTE + 2 } else if p.state == 2 { ttb59.vt.PALETTE + 3 } else if p.state == 3 { ttb59.vt.PALETTE + 1 } else { 0 }, attr)
+        } }
+    }
+}
+
+/// Looks at one machine, or all of them.
+fn Ui.look_at(mut u: Ui, name: str) {
+    u.finder.place = name.clone()
+    u.filter_hits()
+}
+
+/// The next machine or the one before.
+fn Ui.step_place(mut u: Ui, on: bool) {
+    let names: Vec<str> = [ANYWHERE]
+    for p in u.finder.places { names.push(p.name.clone()) }
+    let at: u64 = 0
+    for i in 0..names.len() { if names[i] == u.finder.place { at = i } }
+    u.look_at(names[(at + (if on { 1 } else { names.len() - 1 })) % names.len()])
+}
+
+/// `@box ` typed in full looks at that machine; false when there is none like it.
+fn Ui.named_place(mut u: Ui) -> bool {
+    let q: str = u.finder.query.clone()
+    if !u.finder.switches() || !q.starts_with("@") || !q.ends_with(" ") { return false }
+    let want: str = std.text.ascii_lower_str(q[1..q.len()].trim())
+    let best: Option<str> = .None
+    for p in u.finder.places {
+        let n: str = std.text.ascii_lower_str(if p.name == "" { "this computer" } else { p.name })
+        if want != "" && (n == want || (best.is_none() && n.starts_with(want))) { best = .Some(p.name.clone()) }
+    }
+    let .Some(name) = best else { return false }
+    u.finder.query = ""
+    u.look_at(name)
+    true
+}
+
+/// What the list shows for the machine that is looked at, before what is found.
+fn Finder.place_rows(f: Finder) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    if !f.switches() { return out }
+    if f.query.starts_with("@") {
+        let want: str = std.text.ascii_lower_str(f.query[1..f.query.len()].trim())
+        for p in f.places { if std.text.ascii_lower_str(place_label(p.name)).contains(want) { out.push(Hit { label: place_label(p.name), detail: p.address.clone(), tab: 2, act: "LookAt", arg: p.name.clone() }) } }
+        return out
+    }
+    for p in f.places { if p.name == f.place && p.name != "" && p.state != 1 && f.query == "" {
+        out.push(Hit { label: "Connect", detail: if p.state == 2 { "…" } else if p.why != "" { "${p.address}  ${p.why}" } else { p.address.clone() }, tab: 2, act: "MachineLook", arg: p.name.clone() })
+    } }
+    out
+}
+
+/// What a new tab can be: a shell, a machine or an agent.
+fn Ui.new_tab_menu(mut u: Ui, l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    let rows: Vec<(str, str, str)> = [("New Tab", "NewTab", "")]
+    let often: Uses = uses()
+    let now: u64 = seconds_now()
+    let shells: Vec<(str, str)> = shells_here(u.conf.shells)
+    if !l.far { for s in shells.slice(0, std.num.min(shells.len(), 4)) { rows.push(("Shell: ${s.0}", "LaunchShell", s.1.clone())) } }
+    let hosts: Vec<(str, f64)> = []
+    for h in saved_hosts() { hosts.push((h.name.clone(), often.score("Connect:${h.name}", now))) }
+    hosts.sort_by { a, b => thousandths(b.1).cmp(thousandths(a.1)) }
+    for h in hosts.slice(0, std.num.min(hosts.len(), 5)) { rows.push(("SSH: ${h.0}", "Connect", h.0.clone())) }
+    let agents: Vec<(str, f64)> = []
+    for a in u.agents_here(l) { agents.push((a.clone(), often.score("agent:$a", now))) }
+    agents.sort_by { a, b => thousandths(b.1).cmp(thousandths(a.1)) }
+    let used_ones: Vec<str> = []
+    for a in agents { if a.1 > 0.0 && used_ones.len() < 3 { used_ones.push(a.0.clone()) } }
+    for a in used_ones { rows.push(("Agent: $a", "LaunchAgent", a.clone())) }
+    if agents.len() > used_ones.len() { rows.push(("Other Agents…", "FindAgents", "")) }
+    u.menu("New Tab", rows)
+}
+
+/// A text cut to a width: a path keeps its end, anything else both of its ends.
+pub fn elided(s: str, room: u64) -> str {
+    if breadth(s) <= room || room < 4 { return s.clone() }
+    let chars: Vec<u32> = []
+    for c in s.chars() {
+        let k: u32 = c
+        chars.push(k)
+    }
+    let path: bool = s.contains("/") && !s.contains(" ")
+    let front: u64 = if path { 0 } else { (room - 1) / 2 }
+    let head: str = ""
+    for c in chars { if breadth(head) + ttb59.vt.char_width(c).to_u64() <= front { head.push(std.text.from_scalar(c)) } else { break } }
+    let tail: str = ""
+    let i: u64 = chars.len()
+    while i > 0 && breadth(tail) + ttb59.vt.char_width(chars[i - 1]).to_u64() + breadth(head) + 1 <= room {
+        i -= 1
+        tail = "${std.text.from_scalar(chars[i])}$tail"
+    }
+    "$head…$tail"
+}
+
+/// What a row of the sidebar is about in full, when it had no room for all of it.
+fn Ui.told_row(u: Ui, x: SideRow) -> Vec<str> {
+    let out: Vec<str> = []
+    if x.tab == 0 { return out }
+    let w: u64 = u.side_width()
+    let from: u64 = if x.agent != "" && x.pane == 0 && w > 12 { 5 } else { 3 }
+    let room: u64 = w.saturating_sub(2 + from)
+    let on: str = "${x.branch}${if x.counts == "" { "" } else { " ${x.counts}" }}"
+    let cut_name: bool = breadth(x.label) > room
+    let cut_branch: bool = x.branch != "" && breadth(x.label) + 1 + breadth(on) + from > w - 2
+    if !cut_name && !cut_branch { return out }
+    out.push(x.label.clone())
+    if on != "" { out.push(on) }
+    if x.cwd != "" && x.cwd != x.label { out.push(x.cwd.clone()) }
+    if x.agent != "" { out.push(x.agent.clone()) }
+    out
+}
+
+/// Notes which row of the sidebar the pointer is on.
+fn Ui.rest_on_side(mut u: Ui, row: u64, col: u64) needs { std.sys.Clock } {
+    let on: Option<u64> = if row + 1 < u.rows && col + 1 < u.side_width() && !u.inbox.open && !u.finder.open && u.side_row(row).is_some() { .Some(row) } else { .None }
+    if on == u.side_on { return }
+    u.side_on = on
+    u.side_on_at = std.sys.Clock.now()
+    u.told.clear()
+}
+
+/// Shows the card of that row after a moment.
+fn Ui.tell_row(mut u: Ui) needs { std.sys.Clock } {
+    let .Some(row) = u.side_on else { return }
+    if !u.told.is_empty() || std.sys.Clock.now() < u.side_on_at + 400 * MS { return }
+    let .Some(x) = u.side_row(row) else { return }
+    u.told = u.told_row(x)
+    if u.told.is_empty() { u.side_on_at = u64_far() } else { u.stale = true }
+}
+
+/// A time that doesn't come.
+fn u64_far() -> u64 { std.u64.MAX / 2 }
+
+fn Ui.draw_told(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+    let .Some(row) = u.side_on else { return }
+    if u.told.is_empty() || u.finder.open || u.inbox.open { return }
+    let x: u64 = u.side_width()
+    if x == 0 || x + 12 > u.cols { return }
+    let wide: u64 = 0
+    for t in u.told { wide = std.num.max(wide, breadth(t)) }
+    let w: u64 = std.num.min(wide + 4, u.cols - x - 1)
+    let h: u64 = u.told.len() + 2
+    if h + 1 > u.rows { return }
+    let y: u64 = std.num.min(row, u.rows - 1 - h)
+    u.frame(mut rows, y, x, h, w, "")
+    for i in 0..u.told.len() { put(mut rows, y + 1 + i, x + 2, w - 4, elided(u.told[i], w - 4), 0, if i == 0 { ttb59.vt.BOLD } else { ttb59.vt.DIM }) }
+}
+
+test "a name that is too long keeps what tells it apart" {
+    assert elided("short", 10) == "short" && elided("/home/me/work/shop/src", 12) == "…rk/shop/src" && elided("fix the login of the shop", 11) == "fix t… shop"
+}
+
+test "the switcher looks at one machine" {
+    let f: Finder = Finder { open: true, only: "GoWorkspace GoFar NewFar GoTab NewWorkspace", places: [Place { name: "", state: 1 }, Place { name: "box", address: "me@box" }, Place { name: "far", state: 1 }], all: [
+        Hit { label: "home", tab: 2, act: "GoWorkspace", arg: "1" }, Hit { label: "there", tab: 2, act: "GoFar", arg: "far\t3" }, Hit { label: "New Workspace on box", tab: 2, act: "NewFar", arg: "box" },
+    ] }
+    f.filter()
+    assert f.hits.len() == 3 && f.heads() == 1
+    f.place = ""
+    f.filter()
+    assert f.hits.len() == 1 && f.hits[0].label == "home"
+    f.place = "box"
+    f.filter()
+    assert f.hits.len() == 2 && f.hits[0].act == "MachineLook" && f.hits[0].detail == "me@box" && f.hits[1].act == "NewFar"
+    f.query = "@fa"
+    f.filter()
+    assert f.hits.len() == 1 && f.hits[0].act == "LookAt" && f.hits[0].arg == "far"
+}

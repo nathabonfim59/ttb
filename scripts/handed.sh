@@ -37,5 +37,10 @@ row=$("$t" capture $p | grep -n '^src/real' | head -1 | cut -d: -f1); y=$((row *
 rest() { { echo 'sleep 0.3'; echo "to $1 $2"; echo 'sleep 0.6'; } | timeout 20 python3 -I "$here/pointer.py" 1100 600; }
 rest 700 500; a=$(marks 250); b=$(marks 370); rest 290 "$y"; grim "$pics/rest.png"; check "a link that leads somewhere is marked" "$([ "$(marks 250)" != "$a" ] && echo marked)" marked
 rest 420 "$y"; check "one that doesn't isn't" "$([ "$(marks 370)" = "$b" ] && echo same)" same
+# A row of the sidebar that had no room for its name says it in full under a resting pointer.
+tab=$("$t" tab ls --json | grep -o '"id":[0-9]*' | tail -1 | cut -d: -f2); card() { grim -g "240,20 300x60" -t ppm - | md5sum; }
+rest 700 500; a=$(card); rest 80 15; check "a short name needs no card" "$([ "$(card)" = "$a" ] && echo same)" same
+"$t" tab rename "$tab" "the one with a very long name indeed" >/dev/null; rest 700 500; a=$(card); rest 80 15; grim "$pics/card.png"; check "a long one has one" "$([ "$(card)" != "$a" ] && echo card)" card
+rest 700 500; check "that goes with the pointer" "$([ "$(card)" = "$a" ] && echo gone)" gone
 check "nothing went wrong" "$(cat "$dir/win.log"; echo fine)" fine
 exit $bad
