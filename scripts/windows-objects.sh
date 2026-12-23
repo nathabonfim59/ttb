@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The first half of a build for Windows, on Linux: compiles everything into objects that
+# scripts/windows-link.ps1 links on a Windows machine. Needs clang and llvm-rc.
+# Usage: scripts/windows-objects.sh OUT-FOLDER [--dev]
+set -euo pipefail
+mkdir -p "$1"; out=$(realpath "$1"); cd "$(dirname "$0")/.."
+cc=${BLOOD_CC:-clang}; rc=${LLVM_RC:-${cc/clang/llvm-rc}}
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+blood build ${2:-} --target x86_64-pc-windows-msvc --emit ir -o "$work/ir"
+flags=$(sed -n 's/^cflags: //p' "$work/ir/MANIFEST.txt"); [ -n "$flags" ]
+# A build to try things out needn't be fast.
+[ "${2:-}" != --dev ] || flags=${flags/-O3/-O1}
+rm -f "$out"/*.obj
+export cc flags out
+find "$work/ir" -name '*.ll' -print0 | xargs -0 -P "$(nproc)" -n 1 bash -c '$cc $flags -c "$0" -o "$out/$(basename "$0" .ll).obj"'
+[ "$(ls "$work/ir" | grep -c '\.ll$')" = "$(ls "$out" | grep -c '\.obj$')" ]
+(cd packaging && "$rc" /fo "$out/ttb59.res" ttb59.rc >/dev/null)
+du -sh "$out"

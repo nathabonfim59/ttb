@@ -1,0 +1,369 @@
+/// The same window on Windows. Sizes are in pixels; letters grow with the screen's density.
+namespace ttb59.gui
+
+struct Win {
+    hwnd: u64
+    sheet: ttb59.sys.Sheet = ttb59.sys.Sheet {}
+    /// Ends a wait when the server says something, and for which descriptor.
+    event: u64 = 0
+    watched: i32 = -1
+    /// The first half of a character beyond the first 65536.
+    half: u32 = 0
+    /// An accent waits for its letter, which is then left to Windows.
+    dead: bool = false
+    glass: bool = false
+    /// The theme and material the frame has.
+    dressed: str = ""
+    /// The entry in the tray, 0 for none, whether it stays, and what it last showed.
+    icon: u64 = 0
+    keeps_icon: bool = false
+    icon_now: str = ""
+    /// The pane the last notification was about.
+    about: u64 = 0
+    /// Where the window was before it covered the screen.
+    was: Vec<u32> = []
+    dropped: Vec<(str, bool, f64, f64)> = []
+}
+
+/// Virtual keys that aren't letters. Those with 0x100 are the other one of two.
+const WIN_KEYS: [(u32, str); 56] = [
+    (0x0d, "Return"), (0x10d, "KP_Enter"), (0x09, "Tab"), (0x20, "space"), (0x08, "BackSpace"), (0x1b, "Escape"), (0x2e, "Delete"), (0x2d, "Insert"), (0x24, "Home"), (0x23, "End"),
+    (0x21, "Prior"), (0x22, "Next"), (0x25, "Left"), (0x27, "Right"), (0x28, "Down"), (0x26, "Up"), (0x70, "F1"), (0x71, "F2"), (0x72, "F3"), (0x73, "F4"),
+    (0x74, "F5"), (0x75, "F6"), (0x76, "F7"), (0x77, "F8"), (0x78, "F9"), (0x79, "F10"), (0x7a, "F11"), (0x7b, "F12"), (0x7c, "F13"), (0x7d, "F14"), (0x7e, "F15"), (0x7f, "F16"),
+    (0x10, "Shift_L"), (0x110, "Shift_R"), (0x11, "Control_L"), (0x111, "Control_R"), (0x12, "Alt_L"), (0x112, "Alt_R"), (0x5b, "Super_L"), (0x5c, "Super_R"), (0x14, "Caps_Lock"), (0x90, "Num_Lock"),
+    (0x60, "KP_0"), (0x61, "KP_1"), (0x62, "KP_2"), (0x63, "KP_3"), (0x64, "KP_4"), (0x65, "KP_5"), (0x66, "KP_6"), (0x67, "KP_7"), (0x68, "KP_8"), (0x69, "KP_9"), (0x6a, "KP_Multiply"), (0x6b, "KP_Add"), (0x6d, "KP_Subtract"), (0x6f, "KP_Divide"),
+]
+
+pub fn win_key_name(vk: u32, other: bool) -> str {
+    if other { for k in WIN_KEYS { if k.0 == (vk | 0x100) { return k.1.clone() } } }
+    for k in WIN_KEYS { if k.0 == vk { return k.1.clone() } }
+    ""
+}
+
+/// The name of a letter, digit or sign by its place on the keyboard, for layouts of other scripts.
+pub fn latin_key(vk: u32) -> str { if (vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') { std.text.from_scalar(if vk >= 'A' { vk + 32 } else { vk }) } else { "" } }
+
+fn Window.on_win(w: Window) -> bool { !w.win.is_empty() }
+
+/// What the letters are multiplied with on this screen.
+fn Window.density(w: Window) -> f64 { if w.on_win() { w.dpi } else { 1.0 } }
+
+fn Window.open_win(mut w: Window, startup: str, glass: bool, tray: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let hwnd: u64 = ttb59.sys.open_window("ttb59", w.w, w.h)
+    if hwnd == 0 { fail ttb59.client.Fail { msg: "this session can't show windows" } }
+    let m: Win = Win { hwnd, glass }
+    if tray {
+        m.icon = ttb59.sys.new_icon(icon(32, false), 32)
+        m.keeps_icon = true
+        ttb59.sys.tray(hwnd, 0, m.icon, "ttb59", "")
+        w.desk.mine = true
+    }
+    w.win.push(m)
+    w.desk.scheme = .Some(ttb59.sys.wants_dark())
+    ttb59.sys.show_window(hwnd, if startup == "maximized" { 3 } else { 1 })
+    if startup == "fullscreen" { w.win[0].was = ttb59.sys.fill_screen(hwnd) }
+    ttb59.sys.window_to_front(hwnd)
+    w.look_win()
+}
+
+fn Window.close_win(mut w: Window) needs { ttb59.sys.Sys } {
+    if w.win[0].icon != 0 { ttb59.sys.tray(w.win[0].hwnd, 2, w.win[0].icon, "", "") }
+    ttb59.sys.drop_event(w.win[0].event)
+    ttb59.sys.destroy_window(w.win[0].hwnd)
+}
+
+/// The title bar goes with the theme, and the setting says what is seen through the window.
+fn Window.dress(w: Window, t: ttb59.client.Theme, stuff: str) needs { ttb59.sys.Sys } {
+    let (r, g, b) = ((t.back >> 16) & 255, (t.back >> 8) & 255, t.back & 255)
+    ttb59.sys.dress_window(w.win[0].hwnd, r * 3 + g * 6 + b < 1280, w.win[0].glass, match stuff {
+        "off" => 0,
+        "mica" => 2,
+        "mica-alt" => 4,
+        _ => 3,
+    })
+}
+
+/// Waits up to `ms` for something to do, then takes in all there is.
+fn Window.wait_win(mut w: Window, fd: i32, ms: u64, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } {
+    if fd != w.win[0].watched {
+        ttb59.sys.drop_event(w.win[0].event)
+        w.win[0].event = ttb59.sys.news_event(fd)
+        w.win[0].watched = fd
+    }
+    ttb59.sys.await_told(w.win[0].event, fd, ms.to_u32())
+    while ttb59.sys.next_told() is .Some(t) { w.win_told(t, now) }
+    w.look_win()
+}
+
+/// Sees what became of the window: its size, its screen, and whether it has the keyboard.
+fn Window.look_win(mut w: Window) needs { ttb59.sys.Sys } {
+    let hwnd: u64 = w.win[0].hwnd
+    if !ttb59.sys.is_window(hwnd) {
+        w.open = false
+        return
+    }
+    let dpi: f64 = ttb59.sys.window_dpi(hwnd).to_f64() / 96.0
+    if !ttb59.sys.is_away(hwnd) {
+        let (cw, ch) = ttb59.sys.client_size(hwnd)
+        let (pw, ph) = (std.num.clamp(cw, 40, 16000), std.num.clamp(ch, 40, 16000))
+        if pw != w.w || ph != w.h || dpi != w.dpi {
+            w.w = pw
+            w.h = ph
+            w.dpi = dpi
+            w.resized = true
+        }
+        w.large = ttb59.sys.is_large(hwnd)
+    }
+    w.focused = ttb59.sys.is_front(hwnd)
+    if !w.focused {
+        w.held = .None
+        w.keys.modifiers(0, 0)
+    }
+}
+
+/// The two halves of a message's number, as places on the screen.
+pub fn place_of(l: u64) -> (f64, f64) {
+    let (x, y) = ((l & 0xffff).to_i64(), ((l >> 16) & 0xffff).to_i64())
+    ((if x >= 32768 { x - 65536 } else { x }).to_f64(), (if y >= 32768 { y - 65536 } else { y }).to_f64())
+}
+
+fn win_mods() -> u32 needs { ttb59.sys.Sys } {
+    (if ttb59.sys.key_down(0x10) { SHIFT } else { 0 }) | (if ttb59.sys.key_down(0x11) { CONTROL } else { 0 }) | (if ttb59.sys.key_down(0x12) { ALT } else { 0 }) | (if ttb59.sys.key_down(0x5b) || ttb59.sys.key_down(0x5c) { SUPER } else { 0 }) | (if ttb59.sys.key_locked(0x14) { LOCK } else { 0 }) | (if ttb59.sys.key_locked(0x90) { NUM } else { 0 })
+}
+
+fn Window.win_told(mut w: Window, t: ttb59.sys.Told, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } {
+    let hwnd: u64 = w.win[0].hwnd
+    if t.win != hwnd {
+        ttb59.sys.as_text(t)
+        ttb59.sys.hand_on(t)
+        return
+    }
+    match t.what {
+        ttb59.sys.TOLD_CLOSE => w.open = false,
+        ttb59.sys.TOLD_SETTINGS => w.desk.scheme = .Some(ttb59.sys.wants_dark()),
+        ttb59.sys.TOLD_TRAY => w.tray_told((t.l & 0xffff).to_u32()),
+        // Keys go down or up, some of them with Alt.
+        0x100 | 0x101 | 0x104 | 0x105 => w.win_key(t, now),
+        0x102 | 0x106 | 0x109 => w.win_char((t.w & 0x1f_ffff).to_u32(), now),
+        0x103 | 0x107 => w.win[0].dead = true,
+        0x200 => {
+            let (x, y) = place_of(t.l)
+            if x == w.x && y == w.y { return }
+            w.x = x
+            w.y = y
+            w.unhide()
+            w.keys.modifiers(win_mods(), 0)
+            w.acts.push(if w.left { .Move } else { .Hover })
+        },
+        0x201 | 0x204 | 0x207 => {
+            let (x, y) = place_of(t.l)
+            w.x = x
+            w.y = y
+            w.keys.modifiers(win_mods(), 0)
+            ttb59.sys.hold_pointer(hwnd, true)
+            w.button(if t.what == 0x201 { 0 } else if t.what == 0x204 { 2 } else { 1 }, true)
+        },
+        0x202 | 0x205 | 0x208 => {
+            let (x, y) = place_of(t.l)
+            w.x = x
+            w.y = y
+            ttb59.sys.hold_pointer(hwnd, false)
+            w.button(0, false)
+        },
+        0x20a => {
+            // A notch is 120, and away from the user is up. Pads send smaller steps.
+            let by: f64 = 0.0 - place_of(t.w).1
+            w.keys.modifiers(win_mods(), 0)
+            if by != 0.0 { w.acts.push(if by.abs().to_u64() % 120 == 0 { .Wheel(by / 8.0) } else { .Slide(by / 3.0) }) }
+        },
+        // Files were dropped.
+        0x233 => {
+            let (files, x, y) = ttb59.sys.dropped_files(t.w)
+            ttb59.sys.done_dropping(t.w)
+            let urls: Vec<str> = []
+            for f in files { urls.push("file:///${f.replace("%", "%25")}") }
+            if !urls.is_empty() { w.win[0].dropped.push((std.text.join(urls, "\n"), true, x, y)) }
+        },
+        _ => ttb59.sys.hand_on(t),
+    }
+}
+
+/// A character came of a key, an accent, or an input method.
+fn Window.win_char(mut w: Window, unit: u32, now: u64) {
+    w.win[0].dead = false
+    if unit >= 0xd800 && unit < 0xdc00 {
+        w.win[0].half = unit
+        return
+    }
+    let c: u32 = unit
+    if unit >= 0xdc00 && unit < 0xe000 {
+        if w.win[0].half == 0 { return }
+        c = 0x10000 + ((w.win[0].half - 0xd800) << 10) + (unit - 0xdc00)
+    }
+    w.win[0].half = 0
+    if c < 32 || c == 127 { return }
+    w.key_at = now
+    w.typed.push(std.text.from_scalar(c))
+}
+
+fn Window.win_key(mut w: Window, t: ttb59.sys.Told, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } {
+    let vk: u32 = (t.w & 0xff).to_u32()
+    let scan: u32 = ((t.l >> 16) & 0xff).to_u32()
+    // The right one of two; Shift tells it by its place.
+    let other: bool = if vk == 0x10 { scan == 0x36 } else { t.l & 0x100_0000 != 0 }
+    let code: u32 = scan | (if other { 0x100 } else { 0 })
+    let up: bool = t.l & 0x8000_0000 != 0
+    let again: bool = !up && t.l & 0x4000_0000 != 0
+    let mods: u32 = win_mods()
+    // An input method has it, or it stands for characters some program sends.
+    if vk == 0xe5 || vk == 0xe7 {
+        ttb59.sys.as_text(t)
+        ttb59.sys.hand_on(t)
+        return
+    }
+    let name: str = win_key_name(vk, other)
+    let caps: bool = mods & LOCK != 0
+    let names: Vec<str> = []
+    let third: bool = false
+    if name != "" { names.push(name.clone()) } else {
+        // AltGr is Ctrl and Alt together, and a layout that has a sign there means the sign.
+        let held: Vec<u32> = [0x11, 0x12]
+        if mods & SHIFT != 0 { held.push(0x10) }
+        third = mods & CONTROL != 0 && mods & ALT != 0 && ttb59.sys.key_text(vk, scan, held, caps) != ""
+        let plain: str = name_for(ttb59.sys.key_text(vk, scan, [], false))
+        // Shortcuts are named in Latin letters, whatever the keyboard types.
+        let latin: bool = plain.len() == 1 || latin_key(vk) == ""
+        names = if latin { [plain, name_for(ttb59.sys.key_text(vk, scan, [0x10], false)), name_for(ttb59.sys.key_text(vk, scan, [0x11, 0x12], false)), name_for(ttb59.sys.key_text(vk, scan, [0x10, 0x11, 0x12], false))] } else { [latin_key(vk), std.text.ascii_upper_str(latin_key(vk)), "", ""] }
+    }
+    w.keys.keys.insert(code, [names])
+    w.keys.modifiers(if third { (mods & ~(CONTROL | ALT)) | THIRD } else { mods }, 0)
+    if up {
+        w.pressed(code, false, now)
+        return
+    }
+    // What Windows itself does with Alt: closing, and the window's menu.
+    if mods & ALT != 0 && mods & CONTROL == 0 && (vk == 0x73 || vk == 0x20) && w.bound.lookup(w.keys.chord(code)).is_none() {
+        ttb59.sys.hand_on(t)
+        return
+    }
+    let chief: bool = !third && mods & (CONTROL | ALT | SUPER) != 0
+    // A sign by its number, typed on the keypad while Alt is down.
+    let by_number: bool = vk >= 0x60 && vk <= 0x69 && mods & ALT != 0 && mods & CONTROL == 0
+    let typing: bool = (name == "" || name == "space" || name.starts_with("KP_") && name != "KP_Enter") && !chief
+    if !w.recording && (w.win[0].dead || typing || by_number) && !w.keys.only_modifier(code) {
+        let chord: str = w.keys.chord(code)
+        let bound: bool = !w.win[0].dead && (w.begun != "" || w.bound.contains(chord) || w.begins(chord))
+        let shift: Vec<u32> = if mods & SHIFT != 0 { [0x10] } else { [] }
+        let asked: bool = w.fancy && !w.win[0].dead && ttb59.sys.key_text(vk, scan, shift, caps) != ""
+        if !bound && !asked {
+            w.key_at = now
+            w.held = .None
+            ttb59.sys.as_text(t)
+            return
+        }
+    }
+    // The window repeats these keys itself.
+    if !again { w.pressed(code, true, now) }
+}
+
+/// The entry in the tray was clicked, or the notification.
+fn Window.tray_told(mut w: Window, what: u32) needs { ttb59.sys.Sys } {
+    match what {
+        0x202 => w.desk.picked = .Some(1),
+        0x205 => {
+            let menu: u64 = ttb59.sys.new_popup()
+            for id in w.desk.under(0) { add_entry(w.desk, menu, id) }
+            let id: u64 = ttb59.sys.choose(w.win[0].hwnd, menu)
+            if id > 0 { w.desk.picked = .Some(id.to_i64()) }
+        },
+        // The notification was clicked, or is gone.
+        0x405 => {
+            w.desk.wanted.push(("ShowPane", "${w.win[0].about}"))
+            w.drop_note()
+        },
+        0x403 | 0x404 => w.drop_note(),
+        _ => {},
+    }
+}
+
+/// Without a lasting entry in the tray it is there only for as long as a notification.
+fn Window.drop_note(mut w: Window) needs { ttb59.sys.Sys } {
+    if w.win[0].keeps_icon || w.win[0].icon == 0 { return }
+    ttb59.sys.tray(w.win[0].hwnd, 2, w.win[0].icon, "", "")
+    ttb59.sys.drop_icon(w.win[0].icon)
+    w.win[0].icon = 0
+}
+
+fn add_entry(d: Desk, menu: u64, id: i64) needs { ttb59.sys.Sys } {
+    if id == 5 || id == 6 {
+        ttb59.sys.popup_entry(menu, 0, "", false, 0)
+        return
+    }
+    let below: Vec<i64> = d.under(id)
+    let sub: u64 = if below.is_empty() { 0 } else { ttb59.sys.new_popup() }
+    for k in below { add_entry(d, sub, k) }
+    ttb59.sys.popup_entry(menu, id.to_u64(), d.label(id), id >= 31 && id <= 33 && d.notify == policy(id), sub)
+}
+
+/// The entry in the tray says when an agent waits.
+fn Window.show_tray(mut w: Window) needs { ttb59.sys.Sys } {
+    if !w.win[0].keeps_icon { return }
+    let tip: str = "ttb59"
+    for a in w.desk.agents { tip.push("\n${a.text}") }
+    let now: str = "${w.desk.needs} $tip"
+    if now == w.win[0].icon_now { return }
+    let old: u64 = w.win[0].icon
+    w.win[0].icon = ttb59.sys.new_icon(icon(32, w.desk.needs), 32)
+    w.win[0].icon_now = now
+    ttb59.sys.tray(w.win[0].hwnd, 1, w.win[0].icon, tip, "")
+    ttb59.sys.drop_icon(old)
+}
+
+fn Window.note_win(mut w: Window, text: str, pane: u64) needs { ttb59.sys.Sys } {
+    w.win[0].about = pane
+    let fresh: bool = w.win[0].icon == 0
+    if fresh { w.win[0].icon = ttb59.sys.new_icon(icon(32, false), 32) }
+    if fresh { ttb59.sys.tray(w.win[0].hwnd, 0, w.win[0].icon, "ttb59", "") }
+    ttb59.sys.tray(w.win[0].hwnd, 1, w.win[0].icon, "ttb59", text)
+}
+
+fn Window.show_win(mut w: Window, p: Picture, from: u64, to: u64) needs { ttb59.sys.Sys } {
+    let fresh: bool = w.win[0].sheet.w != p.w || w.win[0].sheet.h != p.h
+    if fresh {
+        let old: ttb59.sys.Sheet = w.win[0].sheet
+        w.win[0].sheet = ttb59.sys.new_sheet(p.w, p.h)
+        ttb59.sys.show_sheet(w.win[0].hwnd, w.win[0].sheet, p.px.view_of(), 0, p.h)
+        ttb59.sys.drop_sheet(old)
+        return
+    }
+    ttb59.sys.show_sheet(w.win[0].hwnd, w.win[0].sheet, p.px.view_of(), from, to)
+}
+
+fn Window.give_win(w: Window, what: [u8], kinds: Vec<str>) needs { ttb59.sys.Sys } {
+    ttb59.sys.give_board(w.win[0].hwnd, what, match kinds[0] {
+        "image/png" => "PNG",
+        "image/jpeg" => "JFIF",
+        "image/gif" => "GIF",
+        "image/webp" => "image/webp",
+        _ => "",
+    })
+}
+
+fn Window.take_win(w: Window) -> str needs { ttb59.sys.Sys } {
+    let (text, files) = ttb59.sys.take_board(w.win[0].hwnd)
+    if files.is_empty() { return text }
+    let out: Vec<str> = []
+    for f in files { out.push(ttb59.server.typed(f)) }
+    std.text.join(out, " ")
+}
+
+/// Covers the screen, or goes back to where it was.
+fn Window.fill_win(mut w: Window) needs { ttb59.sys.Sys } { if w.full { w.win[0].was = ttb59.sys.fill_screen(w.win[0].hwnd) } else { ttb59.sys.unfill_screen(w.win[0].hwnd, w.win[0].was) } }
+
+fn Window.lift_win(mut w: Window, what: str) needs { ttb59.sys.Sys } {
+    let files: Vec<str> = []
+    for l in what.lines() { if l.trim() != "" { files.push(ttb59.vt.file_url_path(l.trim())) } }
+    w.left = false
+    ttb59.sys.hold_pointer(w.win[0].hwnd, false)
+    ttb59.sys.drag_out(w.win[0].hwnd, files)
+}

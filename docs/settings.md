@@ -60,6 +60,7 @@ suit a terminal; *Another Name…* takes any other.
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |
 | `copy_on_select` | `false` | |
+| `window_backdrop` | `"auto"` | On Windows, what shows through a window that isn't opaque: `mica`, `mica-alt`, `acrylic`, `blur`, or `off` for nothing but what is behind it |
 | `macos_option_as_alt` | `false` | Option is Alt for programs on a Mac, instead of typing signs |
 | `program_clipboard` | `false` | programs on this machine may put text (OSC 52) and pictures (OSC 5522) on the clipboard; for another machine see [there](remote.md#copying-from-there) |
 | `mouse_scroll_multiplier` | `1` | |

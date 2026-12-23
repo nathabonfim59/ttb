@@ -46,11 +46,11 @@ pub fn kept_flags(argv: Vec<str>) -> str {
         i += 1
         if !a.starts_with("-") || a == "--" { if a == "--" { break } else { continue } }
         if a == "-r" || a == "-c" || a == "-p" || a == "--print" || a.starts_with("--resume") || a.starts_with("--continue") || a.starts_with("--session") || a.starts_with("--fork") || a.starts_with("--prompt") { continue }
-        out.push(" ${quoted(a)}")
+        out.push(" ${typed(a)}")
         // These are known to take a value in the next word.
         let valued: Vec<str> = ["--model", "-m", "--permission-mode", "--settings", "--add-dir", "--mcp-config", "--profile", "--sandbox", "-s", "--ask-for-approval", "-a", "--approval-mode", "--effort", "--agent", "--provider", "--thinking"]
         if valued.contains(a) && i < argv.len() {
-            out.push(" ${quoted(argv[i])}")
+            out.push(" ${typed(argv[i])}")
             i += 1
         }
     }
@@ -67,8 +67,11 @@ pub fn launch_line(agent: str, argv: Vec<str>) -> str {
         // What is before the script is for the interpreter.
         while all.len() > 1 && all[1].starts_with("-") { let _ = all.remove(1) catch { _ => "" } }
     }
-    "${quoted(name)}${kept_flags(all)}"
+    "${typed(name)}${kept_flags(all)}"
 }
+
+/// A word as it is typed at the shell here: PowerShell doubles the quotes in a word.
+pub fn typed(s: str) -> str { if std.os.windows() && s.contains("'") { "'${s.replace("'", "''")}'" } else { quoted(s) } }
 
 pub fn quoted(s: str) -> str {
     for b in std.bytes.of_str(s) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_' || b == '=' || b == '/' || b == '.' || b == ',' || b == ':') { return "'${s.replace("'", "'\\''")}'" } }
@@ -190,7 +193,9 @@ pub fn agent_behind(argv: Vec<str>) -> str needs { std.sys.Host } {
 pub fn leaf(path: str) -> str {
     let at: u64 = 0
     for i in 0..path.len() { if path.byte(i) == '/' { at = i + 1 } }
-    path[at..path.len()].clone()
+    let name: str = path[at..path.len()].clone()
+    // Programs of Windows are known without the ending.
+    if name.len() > 4 && std.text.ascii_lower_str(name).ends_with(".exe") { name[0..name.len() - 4].clone() } else { name }
 }
 
 /// The agent a command line runs, also through an interpreter: `node /usr/bin/codex`.
@@ -292,6 +297,11 @@ pub fn from_lsof(text: str) -> Vec<Port> {
 
 /// The ports these processes listen on.
 pub fn listening(pids: Vec<i32>) -> Vec<Port> needs { ttb59.sys.Sys, std.sys.Host } {
+    if std.os.windows() {
+        let out: Vec<Port> = []
+        for (pid, port, addr) in ttb59.sys.listeners() { if pids.contains(pid) && !out.any({ o => o.port == port && o.addr == addr }) { out.push(Port { port, pid, addr: addr.clone() }) } }
+        return out
+    }
     if std.os.macos() {
         let ids: Vec<str> = []
         for p in pids { ids.push("$p") }

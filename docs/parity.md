@@ -9,8 +9,9 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 - [x] X11, except for input methods
 - [x] macOS on Apple silicon, Linux on arm64
-- [ ] Windows
-- [x] Packages (tarball, Debian, Arch, `ttb59.app`) and updates; no AppImage
+- [x] Windows on x86-64
+- [ ] Windows on arm64 as a build of its own: Blood has none; the other one runs there in emulation where that knows AVX2
+- [x] Packages (tarball, Debian, Arch, `ttb59.app`, a zip for Windows) and updates; no AppImage or setup program
 
 ## Window
 

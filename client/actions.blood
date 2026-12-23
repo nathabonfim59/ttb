@@ -200,7 +200,7 @@ pub fn actions() -> Vec<Action> {
     let out: Vec<Action> = []
     for l in ACTIONS.trim().lines() {
         let f: Vec<str> = l.split("|")
-        if f.len() == 4 { out.push(Action { name: f[0].clone(), label: f[1].clone(), group: f[2].clone(), keys: if std.os.macos() { mac_keys(f[0], f[3]) } else { f[3].clone() } }) }
+        if f.len() == 4 { out.push(Action { name: f[0].clone(), label: f[1].clone(), group: f[2].clone(), keys: if std.os.macos() { mac_keys(f[0], f[3]) } else if std.os.windows() && f[0] == "NewAgentTab" { "ctrl-alt-shift-insert" } else if std.os.windows() && f[0] == "CopyRaw" { "ctrl-alt-insert" } else { f[3].clone() } }) }
     }
     if std.os.macos() { for x in [("SelectAll", "Select All", "cmd-a", "Terminal"), ("HideWindow", "Hide ttb59", "cmd-h", "Application"), ("HideOthers", "Hide Others", "cmd-alt-h", "Application"), ("MinimizeWindow", "Minimize", "cmd-m", "Application")] { out.push(Action { name: x.0.clone(), label: x.1.clone(), group: x.3.clone(), keys: x.2.clone() }) } }
     out
@@ -401,7 +401,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "KeepOpen" => {},
         "LaunchAgent" => u.start_agent(mut l, arg)?,
         "LaunchShell" => {
-            let argv: Vec<str> = ["/bin/sh", "-c", "exec $arg"]
+            let argv: Vec<str> = if std.os.windows() { if arg.starts_with("wsl:") { wsl_line(in_wsl(arg), ttb59.server.far_shell("")) } else { ["cmd", "/c", arg.clone()] } } else { ["/bin/sh", "-c", "exec $arg"] }
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"argv\":${std.json.encode(argv)}}")?
         },
         "ResumeSession" => {
@@ -423,6 +423,10 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
                 for x in asking(arg, "") { argv.push(x.clone()) }
             }
             argv.push("ssh")
+            if in_wsl(arg) != "" {
+                let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(wsl_line(in_wsl(arg), ttb59.server.far_shell("")))}}")?
+                return true
+            }
             let words: Vec<str> = arg.split(" ")
             words.retain { w => w != "" }
             if !words.is_empty() && words[0] == "ssh" { let _ = words.remove(0) catch { _ => "" } }
@@ -501,7 +505,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         },
         "SshAnswer" => u.answer(arg),
         "InstallFar" => if u.host != "" { u.note = "Run `ttb59 machine install $arg` on this computer" } else {
-            let argv: Vec<str> = ["/bin/sh", "-c", "\"$$0\" machine install \"$$1\"; echo; echo 'Enter closes this'; read x", own_program(), arg.clone()]
+            let argv: Vec<str> = [own_program(), "machine", "install", arg.clone(), "--stay"]
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
         },
         "NextTab" | "PrevTab" => {
@@ -599,7 +603,10 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "ShowRightPanelGitHub" => u.show_panel(mut l, 4)?,
         "FocusDocument" => if u.doc.open { u.doc.focus = !u.doc.focus },
         "ToggleDocumentBytes" => if u.doc.open { u.swap_bytes(mut l)? },
-        "ToggleDocumentPreview" => if u.doc.open { u.other_view() },
+        "ToggleDocumentPreview" => if u.doc.open {
+            if u.doc.kind == "file" { u.near_images(mut l) }
+            u.other_view()
+        },
         "ToggleDocumentFill" => {
             u.fill = .Some(!u.fills())
         },

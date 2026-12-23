@@ -31,19 +31,51 @@ pub extern service PtySys {
 pub struct Pty {
     pub fd: i32 = -1
     pub pid: i32 = -1
+    /// On Windows it takes what is typed elsewhere, and is known by a few handles.
+    pub input: i32 = -1
+    pub process: u64 = 0
+    pub console: u64 = 0
 }
 
-pub fn Pty.resize(p: Pty, size: WinSize) needs { PtySys } {
+/// Where to write what is typed.
+pub fn Pty.typed(p: Pty) -> i32 { if p.input >= 0 { p.input } else { p.fd } }
+
+/// The program in it, to be waited for.
+pub fn Pty.child(p: Pty) -> Child { Child { pid: p.pid, process: p.process } }
+
+/// Whether its program ended, where the terminal itself doesn't close then.
+pub fn Pty.over(p: Pty) -> bool needs { Sys } { w_over(p.process) }
+
+/// Tells everything in it that the terminal goes away.
+pub fn Pty.hang_up(p: Pty) needs { Sys } {
+    // Its console and what else is in it go when it is closed.
+    if std.os.target() is .Windows {
+        let _ = p.child().kill_group()
+        return
+    }
+    let _ = Sys.kill(-p.pid, 1) catch { std.os.Errno { .. } => -1 }
+    let _ = Sys.kill(-p.pid, 18) catch { std.os.Errno { .. } => -1 }
+}
+
+pub fn Pty.shut(p: Pty) needs { Sys } { if std.os.target() is .Windows { w_close_pty(p) } else { close(p.fd) } }
+
+pub fn Pty.resize(p: Pty, size: WinSize) needs { Sys, PtySys } {
+    if std.os.target() is .Windows {
+        w_resize(p, size)
+        return
+    }
     let _ = PtySys.set_size(p.fd, TIOCSWINSZ, size) catch { std.os.Errno { .. } => -1 }
 }
 
 /// The process group in front of the terminal, or -1.
-pub fn Pty.foreground(p: Pty) -> i32 needs { PtySys } {
+pub fn Pty.foreground(p: Pty) -> i32 needs { Sys, PtySys } {
+    if std.os.target() is .Windows { return w_front(p.pid) }
     PtySys.foreground(p.fd) catch { std.os.Errno { .. } => -1 }
 }
 
 /// Starts `argv` on a new terminal. `env` is the whole environment.
-pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty needs { Sys, PtySys } fails { SysError } {
+pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty needs { Sys, PtySys, std.sys.Env, std.sys.Fs } fails { SysError } {
+    if std.os.target() is .Windows { return w_open_pty(argv, env, cwd, size)? }
     let fd: i32 = PtySys.openpt(O_RDWR | O_NOCTTY | O_CLOEXEC) catch { std.os.Errno { code } => fail SysError { code, what: "open a terminal" } }
     let name: Vec<u8> = pty_name(fd) catch {
         SysError { code, what } => {
@@ -88,6 +120,7 @@ pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty n
 }
 
 fn pty_name(fd: i32) -> Vec<u8> needs { PtySys } fails { SysError } {
+    if std.os.target() is .Windows { return [] }
     let _ = PtySys.grantpt(fd) catch { std.os.Errno { code } => fail SysError { code, what: "grant a terminal" } }
     let _ = PtySys.unlockpt(fd) catch { std.os.Errno { code } => fail SysError { code, what: "unlock a terminal" } }
     let buf: std.bytes.Bytes = std.bytes.Bytes.zeroed(128)

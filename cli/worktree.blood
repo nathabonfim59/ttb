@@ -125,12 +125,14 @@ fn worktree_new(w: Words, root: str, json: bool) needs { ttb59.sys.Sys, std.sys.
     let setup: bool = !w.has("--no-setup") && present("$path/.ttb59/setup")
     let parts: Vec<str> = []
     if setup { parts.push("TTB59_ROOT_PATH=${shell_quote(root)} TTB59_WORKTREE_PATH=${shell_quote(path)} TTB59_WORKTREE_NAME=${shell_quote(name)} TTB59_PORT=$port ./.ttb59/setup") }
+    // The scripts are for `sh`, whatever shell the tab has.
+    if setup && std.os.windows() { parts[0] = "& ${ttb59.server.typed(ttb59.sys.which("sh"))} -lc ${ttb59.server.typed("cd ${shell_quote(path)} && ${parts[0]}")}" }
     if w.value("--setup") != "" { parts.push(w.value("--setup")) }
     if agent != "" {
         let start: str = if agent == "gemini" && task != "" { "gemini -i" } else { ttb59.server.agent_program(agent) }
-        parts.push(if task == "" { start } else { "$start ${shell_quote(task.replace("\n", " "))}" })
+        parts.push(if task == "" { start } else { "$start ${if std.os.windows() { ttb59.server.typed(task.replace("\n", " ")) } else { shell_quote(task.replace("\n", " ")) }}" })
     }
-    let line: str = std.text.join(parts, " && ")
+    let line: str = std.text.join(parts, if std.os.windows() { "; " } else { " && " })
     let l: ttb59.client.Link = ttb59.client.open(true)?
     defer ttb59.sys.close(l.fd)
     let ws: str = if w.value("--ws") != "" { w.value("--ws") } else { std.sys.Env.var("TTB59_WS") ?? "" }

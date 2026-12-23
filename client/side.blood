@@ -50,6 +50,18 @@ fn list_in(v: std.json.Value, key: str) -> Vec<std.json.Value> {
     out
 }
 
+pub fn agent_letter(name: str) -> str { if name == "" { "" } else { std.text.ascii_upper_str(name[0..name.floor_char_boundary(1)].clone()).clone() } }
+
+/// Always the same color of the theme for the same agent; those with the same letter differ.
+pub fn agent_color(name: str) -> u32 {
+    let known: Vec<str> = ["claude", "codex", "gemini", "cursor", "copilot", "opencode", "crush", "amp"]
+    let order: Vec<u32> = [3, 6, 4, 2, 5, 1, 13, 12]
+    for i in 0..known.len() { if known[i] == name { return ttb59.vt.PALETTE + order[i] } }
+    let h: u64 = 0
+    for b in std.bytes.of_str(name) { h = (h * 31 + b.to_u64()) % 65521 }
+    ttb59.vt.PALETTE + order[h % order.len()]
+}
+
 /// A tab, or in the list of agents one row for each agent in it.
 fn tab_rows(t: std.json.Value, agents: bool, mut out: Vec<SideRow>) {
     let row: SideRow = SideRow { tab: ttb59.server.num(t, "id") ?? 0, label: ttb59.server.text(t, "label"), branch: ttb59.server.text(t, "branch"), cwd: ttb59.server.text(t, "cwd"), status: ttb59.server.text(t, "status"), group: ttb59.server.num(t, "group") ?? 0, agent: ttb59.server.text(t, "agent"), asleep: ttb59.server.flag(t, "asleep"), host: ttb59.server.text(t, "repo").starts_with("ssh:") }
@@ -155,7 +167,11 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
         let color: u32 = status_color(x.status)
         let news: bool = u.unread.contains(x.tab)
         if x.status != "" { put(mut rows, i, 1, 1, "●", color, attr) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) }
-        let used: u64 = put(mut rows, i, 3, w - 5, x.label, 0, if news { attr | ttb59.vt.BOLD } else if x.asleep { attr | ttb59.vt.DIM } else { attr })
+        // Which agent is in there, by its letter and color.
+        let mark: bool = x.agent != "" && x.pane == 0 && w > 12
+        if mark { put(mut rows, i, 3, 1, agent_letter(x.agent), agent_color(x.agent), ttb59.vt.INVERSE | ttb59.vt.BOLD) }
+        let from: u64 = if mark { 5 } else { 3 }
+        let used: u64 = (from - 3) + put(mut rows, i, from, w - 2 - from, x.label, 0, if news { attr | ttb59.vt.BOLD } else if x.asleep { attr | ttb59.vt.DIM } else { attr })
         if x.asleep && x.status == "" && !news { put(mut rows, i, 1, 1, "z", 0, attr | ttb59.vt.DIM) }
         for k in 0..std.num.min(inside.len(), 9) { if inside[k] == x.tab { put(mut rows, i, 1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } }
         if x.branch != "" && used + 8 < w { put(mut rows, i, 4 + used, w - 6 - used, "${x.branch}${if x.counts == "" { "" } else { " ${x.counts}" }}", 0, if on { attr } else { ttb59.vt.DIM }) }

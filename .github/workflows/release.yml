@@ -32,25 +32,56 @@ jobs:
             sudo apt-get update -q; sudo apt-get install -qy clang-19 lld-19 zstd
             echo BLOOD_CC=clang-19 >> "$GITHUB_ENV"
           fi
-      - name: Version
-        run: |
-          set -eu
-          v=$(sed -n 's/^pub const VERSION: str = "\(.*\)"/\1/p' main.blood)
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "main.blood says $v"; exit 1; }
-          else
-            # On the way to the version after the last one.
-            v="${v%.*}.$((${v##*.} + 1))-nightly.$(date -u +%Y%m%d)"
-            sed -i.old "s/^pub const VERSION: str = .*/pub const VERSION: str = \"$v\"/" main.blood
-          fi
-          echo "V=$v" >> "$GITHUB_ENV"
+      - run: scripts/release-version.sh "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME"
       - run: blood pkg fetch
       - run: blood build -o bin/ttb59
       - run: ${{ matrix.pack }} bin/ttb59 dist
       - uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.build }}", path: dist }
+  # Compiled on Linux, linked on Windows. The program for Linux goes along for WSL.
+  windows-objects:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions: { contents: read }
+    env: { BUILD: linux-x86_64 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          set -eu
+          v=0.0.19; a=blood-$v-$BUILD.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
+          mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
+          curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
+          grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q; sudo apt-get install -qy clang-19 lld-19 llvm-19 zstd
+            echo BLOOD_CC=clang-19 >> "$GITHUB_ENV"
+          fi
+      - run: scripts/release-version.sh "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME"
+      - run: blood pkg fetch
+      - run: scripts/windows-objects.sh objects
+      - uses: actions/upload-artifact@v4
+        with: { name: objects, path: objects, compression-level: 1, retention-days: 1 }
+  windows:
+    needs: [build, windows-objects]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: objects, path: objects }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-x86_64, path: linux }
+      - run: scripts/windows-link.ps1 objects bin
+      - shell: bash
+        run: mkdir one && tar -xzf linux/ttb59-*-linux-x86_64.tar.gz -C one --strip-components=1
+      - run: scripts/package-win.ps1 bin dist one/ttb59
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-x86_64, path: dist }
   publish:
-    needs: build
+    needs: [build, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env: { GH_TOKEN: "${{ github.token }}" }
@@ -58,6 +89,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: built }
+      # Only what was passed on between the jobs.
+      - run: rm -rf built/objects
       - name: Put together
         run: |
           set -eu

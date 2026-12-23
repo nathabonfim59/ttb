@@ -61,6 +61,35 @@ fn bridge() needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     }
 }
 
+/// Puts this program on another machine, or the release for its kind of system.
+fn install_on(host: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let go: Vec<str> = ["ssh", "-T", "-o", "ClearAllForwardings=yes"]
+    let distribution: str = ttb59.client.in_wsl(host)
+    // One login for both steps, where `ssh` can do that.
+    let env: Vec<str> = ttb59.client.asking(host, "")
+    if distribution != "" { go = ["wsl.exe", "-d", distribution.clone(), "--", "sh", "-c"] } else {
+        let dir: str = if std.os.windows() { "" } else { ttb59.client.control_dir() }
+        if dir != "" { for a in ["-oControlMaster=auto", "-oControlPersist=20", "-oControlPath=$dir/ssh-${std.sys.Clock.now() / 1000000}"] { go.push(a.clone()) } }
+        for a in ttb59.client.ssh_args(host) { go.push(a.clone()) }
+    }
+    let ask: Vec<str> = go.clone()
+    ask.push("uname -sm")
+    let kind: ttb59.sys.Done = ttb59.sys.finish(ask, "/", env, 180000)
+    if kind.code != 0 { fail ttb59.client.Fail { msg: "can't reach $host: ${kind.err.trim()}" } }
+    let here: str = if std.os.windows() { "" } else { ttb59.sys.finish(["uname", "-sm"], "/", [], 5000).out.trim() }
+    let there: str = kind.out.trim()
+    let work: str = "${ttb59.server.state_dir(ttb59.server.socket_path())}/for-${ttb59.sys.me()}"
+    defer ttb59.client.clear_out(work)
+    // Another kind of machine needs the release for it. On Windows the one for Linux comes along.
+    let beside: str = "${std.path.parent(ttb59.client.own_program()) ?? "."}/linux/ttb59"
+    let program: str = if there == here { ttb59.client.own_program() } else if there == "Linux x86_64" && std.os.windows() && (std.sys.Fs.exists(beside) ?? false) { beside } else { ttb59.client.program_for(there, work)? }
+    // The new file takes the old one's place only once it is whole.
+    let put: Vec<str> = go.clone()
+    put.push("mkdir -p ~/.local/bin && cat > ~/.local/bin/ttb59.new && chmod 755 ~/.local/bin/ttb59.new && mv ~/.local/bin/ttb59.new ~/.local/bin/ttb59")
+    let r: ttb59.sys.Done = ttb59.sys.finish_from(put, env, 300000, program)
+    if r.code != 0 { fail ttb59.client.Fail { msg: "couldn't install on $host: ${r.err.trim()}" } }
+}
+
 fn machines(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let host: str = w.word(2)
     match w.word(1) {
@@ -70,6 +99,10 @@ fn machines(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { 
             for h in ttb59.client.saved_hosts() {
                 out.push("{\"key\":${q(h.name)},\"kind\":\"saved\",\"host\":${q(h.host)}}")
                 if !json { say("${h.name}\tsaved\t${h.host}") }
+            }
+            for d in ttb59.client.distributions() {
+                out.push("{\"key\":${q("wsl:$d")},\"kind\":\"wsl\"}")
+                if !json { say("wsl:$d\twsl") }
             }
             for h in ttb59.client.ssh_hosts(std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.ssh/config") catch { _ => "" }) {
                 out.push("{\"key\":${q(h)},\"kind\":\"ssh\"}")
@@ -121,26 +154,16 @@ fn machines(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { 
             say(if json { "{\"machine\":${q(host)},\"forgotten\":$n}" } else { "forgot $n for $host" })
         },
         "install" => {
-            let to: Vec<str> = ttb59.client.ssh_args(host)
-            let quoted: Vec<str> = []
-            for a in to { quoted.push(shell_quote(a)) }
             if host == "" || host.starts_with("-") { fail usage("name the machine, as `ssh` knows it") }
-            // One login for both steps.
-            let env: Vec<str> = ttb59.client.asking(host, "")
-            let dir: str = ttb59.client.control_dir()
-            let share: str = if dir == "" { "" } else { "-o ControlMaster=auto -o ControlPersist=20 -o ControlPath=${shell_quote("$dir/ssh-${std.sys.Clock.now() / 1000000}")}" }
-            let kind: ttb59.sys.Done = ttb59.sys.finish(["/bin/sh", "-c", "exec ssh $share -o ClearAllForwardings=yes ${std.text.join(quoted, " ")} 'uname -sm'"], "/", env, 180000)
-            if kind.code != 0 { fail ttb59.client.Fail { msg: "can't reach $host: ${kind.err.trim()}" } }
-            let here: str = ttb59.sys.finish(["uname", "-sm"], "/", [], 5000).out.trim()
-            let there: str = kind.out.trim()
-            let work: str = "${ttb59.server.state_dir(ttb59.server.socket_path())}/for-${ttb59.sys.me()}"
-            defer { let _ = ttb59.sys.finish(["rm", "-rf", "--", work.clone()], "/", [], 10000) }
-            // Another kind of machine needs the release for it.
-            let program: str = if there == here { ttb59.client.own_program() } else { ttb59.client.program_for(there, work)? }
-            // The new file takes the old one's place only once it is whole.
-            let line: str = "exec ssh $share -o ClearAllForwardings=yes ${std.text.join(quoted, " ")} 'mkdir -p ~/.local/bin && cat > ~/.local/bin/ttb59.new && chmod 755 ~/.local/bin/ttb59.new && mv ~/.local/bin/ttb59.new ~/.local/bin/ttb59' < ${shell_quote(program)}"
-            let r: ttb59.sys.Done = ttb59.sys.finish(["/bin/sh", "-c", line], "/", env, 300000)
-            if r.code != 0 { fail ttb59.client.Fail { msg: "couldn't install on $host: ${r.err.trim()}" } }
+            if w.has("--stay") {
+                // In a tab of its own, what it says has to stay to be read.
+                try { install_on(host)? } catch { ttb59.client.Fail { msg, .. } => say("ttb59: $msg") }
+                say("\nEnter closes this")
+                let none: std.bytes.Bytes = std.bytes.Bytes.new()
+                let _ = std.sys.Stdio.read_in(mut none) catch { std.sys.IoError { .. } => 0 }
+                return
+            }
+            install_on(host)?
             ttb59.client.remember_machine(host)
             say(if json { "{\"machine\":${q(host)},\"path\":\"~/.local/bin/ttb59\"}" } else { "installed ~/.local/bin/ttb59 on $host; try `ttb59 -m $host ls`" })
         },

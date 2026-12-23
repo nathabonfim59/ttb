@@ -111,9 +111,17 @@ fn Ui.file_menu(mut u: Ui, act: str, arg: str) {
     u.menu(if arg == "" { dir } else { arg.clone() }, all)
 }
 
+/// What those commands do, without them: Windows has none of them.
+fn by_hand(argv: Vec<str>) -> ttb59.sys.Done needs { std.sys.Host } {
+    let last: str = argv[argv.len() - 1].clone()
+    let why: str = ""
+    if argv[0] == "rm" { std.sys.Fs.remove_tree(last) catch { std.sys.IoError { .. } => why = "can't delete $last" } } else if std.sys.Fs.exists(last) ?? false { why = "$last is already there" } else if argv[0] == "mkdir" { std.sys.Fs.make_dir_all(last) catch { std.sys.IoError { .. } => why = "can't make $last" } } else if argv.len() == 6 { std.sys.Fs.rename(argv[4], last) catch { std.sys.IoError { .. } => why = "can't rename ${argv[4]}" } } else { std.sys.Fs.write(last, []) catch { std.sys.IoError { .. } => why = "can't make $last" } }
+    ttb59.sys.Done { code: if why == "" { 0 } else { 1 }, out: "", err: why }
+}
+
 /// Runs a command on files and says what went wrong.
 fn Ui.on_file(mut u: Ui, mut l: Link, argv: Vec<str>, done: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let r: ttb59.sys.Done = u.run(mut l, argv, "/")
+    let r: ttb59.sys.Done = if std.os.windows() && !l.far { by_hand(argv) } else { u.run(mut l, argv, "/") }
     u.note = if r.code == 0 { done.clone() } else { r.err.trim().replace("\n", " ") }
     u.side_stale = true
     u.fill_panel(mut l)?
@@ -160,7 +168,7 @@ fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
         "FileNew" => if u.on_file(mut l, ["sh", "-c", "set -C; : > \"$$1\"", "sh", "$path/${f[0]}"], "made ${f[0]}")? { u.open_file(mut l, "$path/${f[0]}", 1)? },
         "FolderNew" => { let _ = u.on_file(mut l, ["mkdir", "--", "$path/${f[0]}"], "made ${f[0]}")? },
         "FileRename" => {
-            let to: str = if f[0].starts_with("/") { f[0].clone() } else { "${std.path.parent(path) ?? "/"}/${f[0]}" }
+            let to: str = if ttb59.sys.rooted(f[0]) { f[0].clone() } else { "${std.path.parent(path) ?? "/"}/${f[0]}" }
             let _ = u.on_file(mut l, ["sh", "-c", "[ -e \"$$2\" ] && { echo \"$$2 is already there\" >&2; exit 1; }; exec mv -- \"$$1\" \"$$2\"", "sh", path, to], "now ${f[0]}")?
         },
         "FileDelete" => if std.text.ascii_lower_str(f[0]) == "yes" { let _ = u.on_file(mut l, ["rm", "-r", "--", path.clone()], "deleted $path")? } else { u.note = "nothing was deleted" },

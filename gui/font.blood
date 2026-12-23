@@ -415,6 +415,14 @@ pub fn load(family: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Host } {
         for x in [family.clone(), "Menlo", "Monaco", "Courier New"] { for one in named(x, "") { if one.outlined() { own.push(one.clone()) } } }
         return own
     }
+    if std.os.windows() {
+        let own: Vec<Font> = []
+        let given: str = std.sys.Env.var("TTB59_FONT") ?? ""
+        if given != "" { let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(given, FONT_MAX) catch { _ => std.bytes.Bytes.new() }
+        if parse(move raw) is .Some(f) && f.outlined() { own.push(f.clone()) } }
+        for x in [family.clone(), "Cascadia Mono", "Consolas", "Courier New", "Segoe UI Symbol"] { for one in named(x, "") { if one.outlined() { own.push(one.clone()) } } }
+        return own
+    }
     let paths: Vec<str> = [std.sys.Env.var("TTB59_FONT") ?? "", if family == "" { "" } else { ttb59.sys.output(["fc-match", "-f", "%{file}", "$family:fontformat=TrueType"]).trim() }, ttb59.sys.output(["fc-match", "-f", "%{file}", "monospace:fontformat=TrueType"]).trim()]
     for p in ["truetype/dejavu/DejaVuSansMono.ttf", "TTF/DejaVuSansMono.ttf", "dejavu-sans-mono-fonts/DejaVuSansMono.ttf", "truetype/noto/NotoSansMono-Regular.ttf", "noto/NotoSansMono-Regular.ttf", "liberation/LiberationMono-Regular.ttf"] { paths.push("/usr/share/fonts/$p") }
     let seen: Vec<str> = []
@@ -431,7 +439,7 @@ pub fn load(family: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Host } {
 /// Loads a font for the characters no other had, one fontconfig question each.
 pub fn Face.fill_gaps(mut f: Face) needs { ttb59.sys.Sys, std.sys.Host } {
     for c in std.mem.replace(mut f.missing, []) {
-        if std.os.macos() {
+        if std.os.macos() || (std.os.windows() && c != 0) {
             f.ask_system(c)
             continue
         }
@@ -470,7 +478,7 @@ fn Face.ask_system(mut f: Face, c: u32) needs { ttb59.sys.Sys } {
         return
     }
     let w: u64 = std.num.max(ttb59.vt.char_width(c).to_u64(), 1) * f.cell_w
-    let g: Glyph = glyph_from(ttb59.sys.drawn_text(std.text.from_scalar(c), w, f.cell_h, f.base, f.size, false), w, f.cell_h, f.base)
+    let g: Glyph = glyph_from(if std.os.windows() { ttb59.sys.gdi_text(std.text.from_scalar(c), w, f.cell_h, f.base, f.size) } else { ttb59.sys.drawn_text(std.text.from_scalar(c), w, f.cell_h, f.base, f.size, false) }, w, f.cell_h, f.base)
     for style in 0..4u32 { f.drawn.insert(styled(c, style), g.clone()) }
 }
 
@@ -503,6 +511,10 @@ fn named(family: str, style: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Ho
         let all: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, FONT_MAX) catch { _ => return [] }
         return if parse_as(move all, name) is .Some(f) { [f.clone()] } else { [] }
     }
+    if std.os.windows() {
+        let (all, name) = ttb59.sys.font_bytes(family, style.contains("bold"), style.contains("italic"))
+        return if all.is_empty() { [] } else if parse_as(move all, name) is .Some(f) { [f.clone()] } else { [] }
+    }
     let got: Vec<str> = ttb59.sys.output(["fc-match", "-f", "%{family}|%{style}|%{file}", "$family$style:fontformat=TrueType"]).trim().split("|")
     if got.len() != 3 || !lower(got[0]).contains(lower(family)) { return [] }
     let kind: str = lower(got[1])
@@ -523,7 +535,7 @@ fn lower(s: str) -> str {
 
 /// Adds the bold and italic faces and the fallbacks the settings name.
 fn Face.complete(mut f: Face, conf: ttb59.client.Settings) needs { ttb59.sys.Sys, std.sys.Host } {
-    let plain: str = if conf.font_family != "" && !named(conf.font_family, "").is_empty() { conf.font_family.clone() } else if std.os.macos() { "Menlo" } else { "DejaVu Sans Mono" }
+    let plain: str = if conf.font_family != "" && !named(conf.font_family, "").is_empty() { conf.font_family.clone() } else if std.os.macos() { "Menlo" } else if std.os.windows() { if named("Cascadia Mono", "").is_empty() { "Consolas" } else { "Cascadia Mono" } } else { "DejaVu Sans Mono" }
     let own: (str, str) = (conf.font_bold.clone(), conf.font_italic.clone())
     let bold: Vec<Font> = if own.0 != "" { named(own.0, "") } else { named(plain, ":bold") }
     let italic: Vec<Font> = if own.1 != "" { named(own.1, "") } else { named(plain, ":italic") }

@@ -71,9 +71,10 @@ pub fn remember_machine(name: str) needs { ttb59.sys.Sys, std.sys.Host } {
 }
 
 /// Every machine that can be reached by name.
-fn known_machines() -> Vec<str> needs { std.sys.Host } {
+fn known_machines() -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
     let all: Vec<str> = []
     for h in saved_hosts() { all.push(h.name.clone()) }
+    for d in distributions() { if !all.contains("wsl:$d") { all.push("wsl:$d") } }
     for h in ssh_hosts(std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.ssh/config") catch { _ => "" }) { if !all.contains(h) { all.push(h.clone()) } }
     all
 }
@@ -101,6 +102,7 @@ fn Ui.find_others(mut u: Ui, mut all: Vec<Hit>) needs { ttb59.sys.Sys, std.sys.H
         let argv: Vec<str> = ["ssh", "-T", "-o", "ConnectTimeout=5", "-o", "NumberOfPasswordPrompts=1", "-o", "ClearAllForwardings=yes"]
         for a in ssh_args(h.name) { argv.push(a.clone()) }
         argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 ls --json")
+        if in_wsl(h.name) != "" { argv = wsl_line(in_wsl(h.name), argv[argv.len() - 1]) }
         let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { ttb59.sys.SysError { .. } => continue }
         u.others.push(Other { name: h.name.clone(), child: c, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until: now + 20000 })
     }
@@ -312,7 +314,7 @@ fn Ui.cross(mut u: Ui, mut l: Link, move n: Link, ws: str, make: str) needs { tt
         },
     }
     // What was brought here from the machine we leave goes with it.
-    for f in u.forwards { if f.far && f.on { let _ = forward_ask(f, "cancel") } }
+    for i in 0..u.forwards.len() { if u.forwards[i].far && u.forwards[i].on { let _ = forward_ask(mut u.forwards[i], "cancel") } }
     let old: Link = std.mem.replace(mut l, move n)
     old.drop()
     let next: Ui = ui(space, u.rows, u.cols)

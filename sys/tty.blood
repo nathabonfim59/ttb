@@ -21,14 +21,16 @@ pub extern service TtySys {
 }
 
 /// Whether a descriptor is a terminal at all.
-pub fn is_tty(fd: i32) -> bool needs { TtySys } {
+pub fn is_tty(fd: i32) -> bool needs { Sys, TtySys } {
+    if std.os.target() is .Windows { return w_console_mode(fd).is_some() }
     let t: Termios = Termios {}
     let rc: i32 = TtySys.getattr(fd, mut t) catch { std.os.Errno { .. } => -1 }
     rc == 0
 }
 
 /// Rows and columns of a terminal, 24 by 80 when it won't say.
-pub fn tty_size(fd: i32) -> (u64, u64) needs { TtySys } {
+pub fn tty_size(fd: i32) -> (u64, u64) needs { Sys, TtySys } {
+    if std.os.target() is .Windows { return w_tty_size() }
     let s: Vec<u16> = [0, 0, 0, 0]
     let rc: i32 = TtySys.get_size(fd, TIOCGWINSZ, mut s.items.slice_mut(0, 4)) catch { std.os.Errno { .. } => -1 }
     if rc != 0 || s[0] == 0 || s[1] == 0 { return (24, 80) }
@@ -37,7 +39,8 @@ pub fn tty_size(fd: i32) -> (u64, u64) needs { TtySys } {
 
 /// Turns echo, line editing and signals off. Answers what to give `restore`, or nothing when `fd`
 /// is no terminal.
-pub fn raw_mode(fd: i32) -> Option<Termios> needs { TtySys } {
+pub fn raw_mode(fd: i32) -> Option<Termios> needs { Sys, TtySys } {
+    if std.os.target() is .Windows { return w_raw(fd) }
     let old: Termios = Termios {}
     let _ = TtySys.getattr(fd, mut old) catch { std.os.Errno { .. } => return .None }
     let raw: Termios = old
@@ -59,18 +62,31 @@ pub fn raw_mode(fd: i32) -> Option<Termios> needs { TtySys } {
     .Some(old)
 }
 
-pub fn restore(fd: i32, old: Termios) needs { TtySys } { let _ = TtySys.setattr(fd, 2, old) catch { std.os.Errno { .. } => -1 } }
+pub fn restore(fd: i32, old: Termios) needs { Sys, TtySys } {
+    if std.os.target() is .Windows {
+        w_restore(fd, old)
+        return
+    }
+    let _ = TtySys.setattr(fd, 2, old) catch { std.os.Errno { .. } => -1 }
+}
+
+fn tty_out() -> i32 needs { Sys } {
+    if std.os.target() is .Windows { return w_open("CONOUT$$", 4) }
+    Sys.open(cstr("/dev/tty"), O_RDWR | O_CLOEXEC, 0) catch { std.os.Errno { .. } => -1 }
+}
 
 /// Says something in the terminal, whatever stdout is.
 pub fn tty_say(s: str) needs { Sys } {
-    let fd: i32 = Sys.open(cstr("/dev/tty"), O_RDWR | O_CLOEXEC, 0) catch { std.os.Errno { .. } => return }
+    let fd: i32 = tty_out()
+    if fd < 0 { return }
     let _ = write_some(fd, std.bytes.of_str("$s\r\n"))
     close(fd)
 }
 
 /// Whether there is a terminal to ask in.
 pub fn has_tty() -> bool needs { Sys } {
-    let fd: i32 = Sys.open(cstr("/dev/tty"), O_RDWR | O_CLOEXEC, 0) catch { std.os.Errno { .. } => return false }
+    let fd: i32 = tty_out()
+    if fd < 0 { return false }
     close(fd)
     true
 }
@@ -78,8 +94,17 @@ pub fn has_tty() -> bool needs { Sys } {
 /// Asks in the terminal, whatever stdin and stdout are. Nothing when there is no terminal or the
 /// user gave up.
 pub fn tty_ask(prompt: str, secret: bool) -> Option<str> needs { Sys, TtySys } {
-    let fd: i32 = Sys.open(cstr("/dev/tty"), O_RDWR | O_CLOEXEC, 0) catch { std.os.Errno { .. } => return .None }
+    let fd: i32 = tty_out()
+    if fd < 0 { return .None }
     defer close(fd)
+    if std.os.target() is .Windows {
+        let keys: i32 = w_open("CONIN$$", 4)
+        if keys < 0 { return .None }
+        defer close(keys)
+        let .Some(old) = raw_mode(keys) else { return .None }
+        defer restore(keys, old)
+        return answer(keys, fd, prompt, secret)
+    }
     // A program in the background may not read; this one takes the front for the question.
     let _ = Sys.signal(SIGTTOU, 1)
     let was: i32 = TtySys.front(fd) catch { std.os.Errno { .. } => return .None }
@@ -87,11 +112,17 @@ pub fn tty_ask(prompt: str, secret: bool) -> Option<str> needs { Sys, TtySys } {
     defer { let _ = TtySys.set_front(fd, was) catch { std.os.Errno { .. } => -1 } }
     let .Some(old) = raw_mode(fd) else { return .None }
     defer restore(fd, old)
+    answer(fd, fd, prompt, secret)
+}
+
+/// Reads one line from `keys` and shows it on `fd`.
+fn answer(keys: i32, fd: i32, prompt: str, secret: bool) -> Option<str> needs { Sys } {
     let _ = write_some(fd, std.bytes.of_str(prompt.replace("\n", "\r\n")))
     let got: str = ""
     loop {
         let b: std.bytes.Bytes = std.bytes.Bytes.new()
-        if read_some(fd, mut b, 256) is .Closed { return .None }
+        if std.os.target() is .Windows { let _ = wait_one(keys, POLLIN, -1) }
+        if read_some(keys, mut b, 256) is .Closed { return .None }
         for c in std.text.from_utf8_lossy(b.view_of()).chars() {
             let u: u32 = c
             if u == 13 || u == 10 {

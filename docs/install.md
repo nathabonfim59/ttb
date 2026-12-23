@@ -1,6 +1,6 @@
 # Install
 
-For a Mac, see [On macOS](macos.md).
+For a Mac, see [On macOS](macos.md); for Windows, [On Windows](windows.md).
 
 ttb59 0.1.0 runs on 64-bit Linux: glibc 2.34 or newer and an x86-64-v3 processor (AVX2, most since 2013).
 

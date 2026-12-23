@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+- Windows: the window, the server and the command line, with PowerShell, Command Prompt, Git Bash and WSL, the tray, the Credential Manager, Mica and Acrylic, and a zip to install from. [What is different there](https://nathabonfim59.github.io/ttb59/windows.html).
 - A window on macOS 15 and newer (Apple silicon), with its menu bar, Cmd shortcuts, input methods, the login keychain and `ttb59.app`. [What is different there](https://nathabonfim59.github.io/ttb59/macos.html).
 - Builds and packages for Linux on arm64.
+- Tabs with an agent show its letter in its color.
+- Pictures in rendered Markdown files, and in issues and pull requests when GitHub hosts them.
 - Fixed: the settings opened at their last line.
 - *Keyboard Shortcuts…* records a shortcut by pressing it, asks before taking it from another action, and gives back one default or all.
 - *Settings…* marks what you changed, can show only that, finds settings by their key and shortcuts too, resets one with Ctrl-E, and lists the fonts.

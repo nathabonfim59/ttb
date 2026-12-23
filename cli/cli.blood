@@ -33,6 +33,7 @@ usage: ttb59 [-m MACHINE] [--json] [-q] <command>
   skill install [--agent claude|agents] [--dir DIR] [--force] | skill show [FILE]
   server start | stop | restart | status | logs
   update [--check]                      get the latest version and put it in place
+  setup [--explorer] [--remove]         Windows: Start menu, PATH and "Open in ttb59" for folders
   version | help
   --config-dir DIR                      use the settings in another folder
 Inside a pane, $$TTB59_PANE and $$TTB59_WS are the defaults.
@@ -54,7 +55,7 @@ fn valued(flag: str) -> bool {
 
 fn known(flag: str) -> bool {
     match flag {
-        "--check" | "--stage" | "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--stay" | "--open" | "--detached" => true,
+        "--check" | "--stage" | "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--stay" | "--open" | "--detached" | "--explorer" | "--remove" | "--register-explorer-menu" | "--unregister-explorer-menu" => true,
         _ => false,
     }
 }
@@ -129,10 +130,13 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
     if far && (verb == "hooks" || verb == "skill" || (verb == "server" && w.word(1) == "logs")) { over_there(std.sys.Env.var("TTB59_MACHINE") ?? "", args)? }
     if far && (verb == "worktree" || verb == "hooks" || verb == "skill" || verb == "server") && w.word(1) != "status" { fail ttb59.client.Fail { msg: "$verb works on its own machine only: run it there" } }
     if w.has("-q") || w.has("--quiet") {
-        // Descriptor 1 becomes one that can't be written; errors go to 2.
-        ttb59.sys.close(1)
-        let _ = ttb59.sys.open_input("/dev/null")
+        // Descriptor 1 becomes one that says nothing; errors go to 2.
+        ttb59.sys.redirect(1, "/dev/null")
     }
+    for (flag, on) in [("--register-explorer-menu", true), ("--unregister-explorer-menu", false)] { if verb == "" && w.has(flag) {
+        explorer_menu(on)?
+        return 0
+    } }
     if verb == "" && w.flags.is_empty() && from_finder() { verb = "window" }
     // Shorthands for the grouped spelling.
     if verb == "status" { return server(Words { plain: ["server", "status"], flags: w.flags.clone() }, json)? }
@@ -176,6 +180,10 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             hooks(w.word(1) == "install", if w.word(2) == "" { "claude" } else { w.word(2) }, json)?
             return 0
         },
+        "setup" => {
+            setup(w, json)?
+            return 0
+        },
         "doctor" => {
             doctor(json)?
             return 0
@@ -211,7 +219,7 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             let all: std.json.Value = l.call("ws.list", "{}")?
             let count: u64 = if all.get_view("workspaces") is .Some(xs) { xs.len() } else { 0 }
             if count == 0 && w.word(1) == "" {
-                let cwd: str = if far { "" } else { std.path.resolve(".") catch { _ => "" } }
+                let cwd: str = if far { "" } else { ttb59.sys.slashes(std.path.resolve(".") catch { _ => "" }) }
                 let _ = l.call("ws.new", "{\"name\":\"main\",\"cwd\":${q(cwd)}}")?
             }
             if verb == "window" { ttb59.gui.run(mut l, w.word(1), w.value("--shown"))? } else { ttb59.client.attach(mut l, w.word(1))? }
@@ -445,7 +453,7 @@ fn run(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.S
     let argv: Vec<str> = w.rest.clone()
     if keep {
         // A shell follows the command in the same terminal; the mark in between carries the code.
-        argv = ["/bin/sh", "-c", "\"$$@\"; printf '\\033]133;D;%d\\007' $$?; exec \"$${SHELL:-/bin/sh}\"", "sh"]
+        argv = [if std.os.windows() && ttb59.sys.which("sh") != "" { ttb59.sys.which("sh") } else { "/bin/sh" }, "-c", "\"$$@\"; printf '\\033]133;D;%d\\007' $$?; exec \"$${SHELL:-/bin/sh}\"", "sh"]
         for a in w.rest { argv.push(a.clone()) }
         let _ = l.call("events", "{}")?
     }
@@ -509,8 +517,7 @@ fn server(w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, t
             if (std.sys.Fs.read_text("$dir/crash.log") catch { _ => "" }).trim() != "" { ttb59.server.put_by("$dir/crash.log") }
             let _ = ttb59.server.write_private("$dir/crash.log", "")
             std.sys.Fs.remove("$dir/crash.log") catch { std.sys.IoError { .. } => {} }
-            ttb59.sys.close(2)
-            let _ = ttb59.sys.create_private("$dir/crash.log")
+            ttb59.sys.redirect(2, "$dir/crash.log")
             ttb59.server.run() catch { ttb59.server.Fail { msg } => fail ttb59.client.Fail { msg } }
         },
         "run" => ttb59.server.run() catch { ttb59.server.Fail { msg } => fail ttb59.client.Fail { msg } },

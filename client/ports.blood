@@ -24,7 +24,30 @@ struct Forward {
     via: str = ""
     /// It belongs to the remote workspace and comes back when that connects again.
     far: bool = false
+    /// The `ssh` that carries this one alone, where connections can't be shared.
+    pid: i32 = 0
 }
+
+/// Windows' `ssh` can't share a connection. There `via` is this, the machine and the arguments that reach
+/// it, and everything signs in for itself with what the Credential Manager knows.
+const ALONE: str = "\u{1f}"
+
+/// What to give `ssh` to go the way `via` says.
+fn along(via: str) -> Vec<str> {
+    if !via.starts_with(ALONE) { return ["-S", via.clone(), "-oControlMaster=no", "-oBatchMode=yes", "ttb59"] }
+    let f: Vec<str> = via.split(ALONE)
+    let out: Vec<str> = ["-oNumberOfPasswordPrompts=1", "-oConnectTimeout=10"]
+    for a in f.slice(2, f.len()) { out.push(a.clone()) }
+    out
+}
+
+/// And the variables for it.
+fn along_env(via: str) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } { if via.starts_with(ALONE) { asking(via.split(ALONE)[1], "quiet") } else { [] } }
+
+fn alone(machine: str, args: Vec<str>) -> str { "$ALONE$machine$ALONE${std.text.join(args, ALONE)}" }
+
+/// Whether the connection is still there.
+fn stands(via: str) -> bool needs { std.sys.Host } { via.starts_with(ALONE) || (std.sys.Fs.exists(via) ?? false) }
 
 /// A folder only we can open for control sockets, or "" when there is none.
 pub fn control_dir() -> str needs { ttb59.sys.Sys, std.sys.Host } {
@@ -32,6 +55,8 @@ pub fn control_dir() -> str needs { ttb59.sys.Sys, std.sys.Host } {
     let old: u32 = ttb59.sys.private_umask(true, 0)
     let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
     let _ = ttb59.sys.private_umask(false, old)
+    // Folders below the user's own are closed to others there.
+    if std.os.windows() { return dir }
     let st: std.sys.Stat = std.sys.Fs.lstat(dir) catch { std.sys.IoError { .. } => return "" }
     if st.kind != .Dir || st.mode & 0o077 != 0 { "" } else { dir }
 }
@@ -65,6 +90,7 @@ fn plain_login(args: Vec<str>) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
 /// The control socket for a new connection, and whether it has to be asked for: someone whose
 /// configuration shares connections already keeps doing it their way.
 fn control_for(args: Vec<str>) -> (str, bool) needs { ttb59.sys.Sys, std.sys.Host } {
+    if std.os.windows() { return ("", false) }
     let own: str = own_control(args)
     if own != "" { return (own, false) }
     let dir: str = control_dir()
@@ -113,9 +139,42 @@ pub fn forward_of(spec: str) -> Option<Forward> {
 }
 
 /// Opens or closes one; "" or what `ssh` said.
-fn forward_ask(f: Forward, what: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
-    let r: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-S", f.via.clone(), "-O", what.clone(), "-${f.kind}", if f.kind == "D" { "${f.bind}:${f.at}" } else { "${f.bind}:${f.at}:${f.to}" }, "ttb59"], "/", [], 5000)
+fn forward_ask(mut f: Forward, what: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let line: str = if f.kind == "D" { "${f.bind}:${f.at}" } else { "${f.bind}:${f.at}:${f.to}" }
+    if f.via.starts_with(ALONE) {
+        if f.pid > 0 { ttb59.sys.end_child(f.pid) }
+        f.pid = 0
+        return if what == "cancel" { "" } else { f.carry_alone(line) }
+    }
+    let r: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-S", f.via.clone(), "-O", what.clone(), "-${f.kind}", line, "ttb59"], "/", [], 5000)
     if r.code == 0 { "" } else { why(r) }
+}
+
+/// Starts an `ssh` for one forward and waits until it says that it goes there; it ends with this program.
+fn Forward.carry_alone(mut f: Forward, line: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = ["ssh", "-N", "-v", "-oExitOnForwardFailure=yes", "-${f.kind}", line.clone()]
+    for a in along(f.via) { argv.push(a.clone()) }
+    let env: Vec<str> = along_env(f.via)
+    for (k, v) in std.sys.Env.vars() { if !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB59_ASK") { env.push("$k=$v") } }
+    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { e => return e.text() }
+    let said: std.bytes.Bytes = std.bytes.Bytes.new()
+    let until: u64 = std.sys.Clock.now() + 10000 * MS
+    while std.sys.Clock.now() < until {
+        let _ = ttb59.sys.wait_one(c.stderr, ttb59.sys.POLLIN, 200)
+        let ended: bool = ttb59.sys.read_some(c.stderr, mut said, 65536) is .Closed
+        // It says this once the ports are open, or were refused.
+        if std.text.from_utf8_lossy(said.view_of()).contains("Entering interactive session") {
+            f.pid = c.pid
+            return ""
+        }
+        if ended { break }
+    }
+    let _ = c.kill_group()
+    c.close_pipes()
+    ttb59.sys.end_child(c.pid)
+    let why: str = "the connection for it didn't come about"
+    for l in std.text.from_utf8_lossy(said.view_of()).lines() { if !l.starts_with("debug1:") && !l.starts_with("OpenSSH") && l.trim() != "" { why = l.trim() } }
+    why
 }
 
 /// Where a listener is reached from its own machine.
@@ -129,7 +188,7 @@ fn Ui.bring(mut u: Ui, port: u64, to: str, name: str, via: str, far: bool, auto:
         let at: u64 = port + add
         if at > 65535 || at < 1024 { continue }
         let f: Forward = Forward { at, to: to.clone(), name: name.clone(), auto, on: true, via: via.clone(), far }
-        failed = forward_ask(f, "forward")
+        failed = forward_ask(mut f, "forward")
         if failed == "" {
             u.forwards.push(f)
             return at
@@ -148,7 +207,7 @@ fn Ui.watch_ports(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } 
     u.ports_at = now
     // An ssh tab that ended took its forwards along.
     let left: Vec<Forward> = []
-    for f in u.forwards { if f.far || (std.sys.Fs.exists(f.via) ?? false) { left.push(f.clone()) } }
+    for f in u.forwards { if f.far || stands(f.via) { left.push(f.clone()) } }
     u.forwards = left
     if !l.far || l.control == "" || !u.conf.forward { return }
     let r: std.json.Value = l.call("ports", "{}") catch { Fail { msg, code, lost } => {
@@ -171,9 +230,10 @@ fn Ui.watch_ports(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } 
         u.side_stale = true
     } }
     let kept: Vec<Forward> = []
-    for f in u.forwards {
+    for x in u.forwards {
+        let f: Forward = x.clone()
         if f.far && f.auto && !open.contains(f.to) {
-            if f.on { let _ = forward_ask(f, "cancel") }
+            if f.on { let _ = forward_ask(mut f, "cancel") }
             u.side_stale = true
         } else { kept.push(f.clone()) }
     }
@@ -185,7 +245,7 @@ fn Ui.forward_again(mut u: Ui, l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
     for i in 0..u.forwards.len() {
         if !u.forwards[i].far { continue }
         u.forwards[i].via = l.control.clone()
-        if u.forwards[i].on { u.forwards[i].on = forward_ask(u.forwards[i], "forward") == "" }
+        if u.forwards[i].on { u.forwards[i].on = forward_ask(mut u.forwards[i], "forward") == "" }
     }
 }
 
@@ -198,8 +258,43 @@ fn Ui.via(u: Ui, mut l: Link, pane: u64) -> str needs { ttb59.sys.Sys, std.sys.H
     let argv: Vec<str> = ttb59.server.texts(x, "argv")
     let named: str = control_of(argv)
     if named != "" || argv.is_empty() { return named }
+    if std.os.windows() {
+        let go: Vec<str> = way_there(argv)
+        return if go.is_empty() { "" } else { alone(go[go.len() - 1], go) }
+    }
     let own: str = own_control(argv.slice(1, argv.len()))
     if own != "" && (std.sys.Fs.exists(own) ?? false) { own } else { "" }
+}
+
+/// The options and the address of an `ssh` command line, without what it does there.
+pub fn way_there(argv: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 1
+    while i < argv.len() {
+        let a: str = argv[i].clone()
+        i += 1
+        if !a.starts_with("-") {
+            out.push(a)
+            return out
+        }
+        if a.len() < 2 { continue }
+        let takes: bool = "BbcDEeFIiJLlmOoPpQRSWw".contains(a[1..2])
+        let wanted: bool = "BbcFIiJlmop46C".contains(a[1..2])
+        if wanted { out.push(a.clone()) }
+        if takes && a.len() == 2 && i < argv.len() {
+            if wanted { out.push(argv[i].clone()) }
+            i += 1
+        }
+    }
+    []
+}
+
+/// The command line that runs something at the other end.
+fn there(via: str, command: str) -> Vec<str> {
+    let argv: Vec<str> = ["ssh"]
+    for a in along(via) { argv.push(a.clone()) }
+    argv.push(command.clone())
+    argv
 }
 
 /// The address that works from here for one that a pane on another machine printed.
@@ -243,7 +338,7 @@ fn Ui.port_rows(u: Ui, mut l: Link, procs: std.json.Value, mut rows: Vec<PanelRo
     let listed: Vec<(u64, str, str)> = []
     if via != "" && !l.far {
         // The far shell's own programs can't be told apart, so this is all that listens there.
-        let r: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-S", via.clone(), "-oControlMaster=no", "-oBatchMode=yes", "ttb59", "cat /proc/net/tcp /proc/net/tcp6"], "/", [], 5000)
+        let r: ttb59.sys.Done = ttb59.sys.finish(there(via, "cat /proc/net/tcp /proc/net/tcp6"), "/", along_env(via), 10000)
         for x in ttb59.server.listeners(r.out) { listed.push((x.1, x.2.clone(), "")) }
     } else if procs.get_view("ports") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { listed.push((ttb59.server.num(x, "port") ?? 0, ttb59.server.text(x, "addr"), ttb59.server.text(x, "name"))) } } }
     listed.sort_by { a, b => a.0.cmp(b.0) }
@@ -285,7 +380,7 @@ fn Ui.port_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { tt
                     u.note = "port ${h.at} is taken by the forward to ${h.to}: switch that off first"
                     return
                 } }
-                let failed: str = if s == "x" && !on { "" } else { forward_ask(u.forwards[i], if on { "cancel" } else { "forward" }) }
+                let failed: str = if s == "x" && !on { "" } else { forward_ask(mut u.forwards[i], if on { "cancel" } else { "forward" }) }
                 if failed == "" || on { u.forwards[i].on = !on && s == " " } else { u.note = failed }
                 if s == "x" { u.forwards[i].gone = true }
             },
@@ -317,7 +412,7 @@ fn Ui.forward_asked(mut u: Ui, mut l: Link, spec: str) needs { ttb59.sys.Sys, st
         u.fill_panel(mut l)?
         return
     }
-    let failed: str = forward_ask(one, "forward")
+    let failed: str = forward_ask(mut one, "forward")
     one.on = failed == ""
     if failed == "" { u.forwards.push(one) } else { u.note = failed }
     u.fill_panel(mut l)?

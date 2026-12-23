@@ -137,7 +137,7 @@ pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col:
         return
     }
     let words: Vec<str> = []
-    for p in paths { words.push(ttb59.server.quoted(p)) }
+    for p in paths { words.push(ttb59.server.typed(p)) }
     let there: bool = u.find_far(mut l)?
     if l.far || there { u.note = "Those files are on this computer: drop them on the Files tab to copy them" } else { u.paste(mut l, "${std.text.join(words, " ")} ")? }
 }
@@ -178,7 +178,7 @@ fn Ui.carry_in(mut u: Ui, mut l: Link, how: str) needs { ttb59.sys.Sys, std.sys.
         u.note = r.err.trim().replace("\n", " ")
         return
     }
-    let temp: str = u.run(mut l, ["mktemp", "-d"], "/").out.trim()
+    let temp: str = u.scratch(mut l)
     if temp == "" {
         u.note = "can't make a temporary folder there"
         return
@@ -189,11 +189,21 @@ fn Ui.carry_in(mut u: Ui, mut l: Link, how: str) needs { ttb59.sys.Sys, std.sys.
         return
     } }
     for p in paths { argv.push("$temp/x/${last_part(p)}") }
-    let open: ttb59.sys.Done = u.run(mut l, ["sh", "-c", "mkdir \"$$1/x\" && tar -C \"$$1/x\" -xf \"$$1/a\"", "sh", temp.clone()], "/")
+    let open: ttb59.sys.Done = u.run(mut l, ["sh", "-c", "mkdir \"$$1/x\" && cd \"$$1/x\" && tar -xf - < ../a", "sh", temp.clone()], "/")
     let done: ttb59.sys.Done = if open.code == 0 { u.run(mut l, argv, "/") } else { open }
     let _ = u.run(mut l, ["rm", "-rf", "--", temp], "/")
     u.note = if done.code == 0 { "copied ${paths.len()} to ${last_part(dir)} on ${l.host}" } else { "${done.out}${done.err}".trim().replace("\n", " ") }
     u.fill_panel(mut l)?
+}
+
+/// A new folder only we can read, where the shells are; "" when there can't be one.
+fn Ui.scratch(u: Ui, mut l: Link) -> str needs { ttb59.sys.Sys, std.sys.Host } { if std.os.windows() && !l.far { near_scratch() } else { u.run(mut l, ["mktemp", "-d"], "/").out.trim() } }
+
+/// The same on this computer, for Windows, whose temporary folder is the user's own.
+fn near_scratch() -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let dir: str = "${ttb59.sys.slashes(std.sys.Env.var("TEMP") ?? "C:/Windows/Temp")}/ttb59-${ttb59.sys.me()}-${std.sys.Clock.now() / 1000}"
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => return "" }
+    dir
 }
 
 /// Hears how the copies went.
@@ -227,8 +237,8 @@ pub fn Ui.lift_out(mut u: Ui, mut l: Link, path: str) -> str needs { ttb59.sys.S
         u.note = "Download it with d instead"
         return ""
     }
-    if u.carry.fetched != "" { let _ = ttb59.sys.finish(["rm", "-rf", "--", std.mem.replace(mut u.carry.fetched, "")], "/", [], 10000) }
-    let temp: str = ttb59.sys.finish(["sh", "-c", "mktemp -d \"$${XDG_RUNTIME_DIR:-/tmp}/ttb59-drag.XXXXXX\""], "/", [], 5000).out.trim()
+    if u.carry.fetched != "" { clear_out(std.mem.replace(mut u.carry.fetched, "")) }
+    let temp: str = if std.os.windows() { near_scratch() } else { ttb59.sys.finish(["sh", "-c", "mktemp -d \"$${XDG_RUNTIME_DIR:-/tmp}/ttb59-drag.XXXXXX\""], "/", [], 5000).out.trim() }
     if temp == "" {
         u.note = "can't make a temporary folder"
         return ""
@@ -253,13 +263,13 @@ pub fn Ui.lift_out(mut u: Ui, mut l: Link, path: str) -> str needs { ttb59.sys.S
         u.note = if r.err.trim() == "" { "can't read ${last_part(path)}" } else { r.err.trim() }
         return ""
     }
-    let bag: str = ttb59.sys.finish(["mktemp", "-d", "$temp/.bag.XXXXXX"], "/", [], 5000).out.trim()
+    let bag: str = if std.os.windows() { near_scratch() } else { ttb59.sys.finish(["mktemp", "-d", "$temp/.bag.XXXXXX"], "/", [], 5000).out.trim() }
     std.sys.Fs.write("$bag/a", raw) catch { std.sys.IoError { .. } => {
         u.note = "can't write to $temp"
         return ""
     } }
-    let open: ttb59.sys.Done = ttb59.sys.finish(["tar", "-C", temp.clone(), "--no-same-owner", "-xf", "$bag/a", "./${last_part(path)}"], "/", [], 20000)
-    let _ = ttb59.sys.finish(["rm", "-rf", "--", bag], "/", [], 5000)
+    let open: ttb59.sys.Done = ttb59.sys.finish(["sh", "-c", "cd \"$$1\" && exec tar --no-same-owner -xf - \"$$3\" < \"$$2/a\"", "sh", temp.clone(), bag.clone(), "./${last_part(path)}"], "/", [], 20000)
+    clear_out(bag)
     if open.code != 0 {
         u.note = open.err.trim().replace("\n", " ")
         return ""

@@ -134,7 +134,7 @@ function global:prompt {
     $$code = if ($$ok) { 0 } elseif ($$last) { $$last } else { 1 }
     $$out = if ($$global:__ttb59_ran) { "$$e]133;D;$$code;cmd=$$($$global:__ttb59_line -replace "\r?\n", [char]0x2424 -replace '[\x00-\x1f]', ' ')$$b" } else { "" }
     $$global:__ttb59_ran = $$false
-    $$here = $$executionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+    $$here = $$executionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath -replace '\\\\', '/' -replace '^(?=[A-Za-z]:)', '/'
     $$out += "$$e]7;file://$$([Environment]::MachineName)$$here$$b$$e]0;$$(Split-Path -Leaf $$here)$$b$$e]133;A$$b"
     $$out += & $$global:__ttb59_own
     $$global:LASTEXITCODE = $$last
@@ -214,34 +214,42 @@ pub fn write_private(path: str, text: str) -> bool needs { ttb59.sys.Sys, std.sy
 /// starts as it is. On macOS they are login shells, as in its other terminals: that is where `PATH`
 /// is put together.
 pub fn hooked(shell: str, dir: str, mut env: Vec<str>) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
-    let mac: bool = std.os.macos()
-    let plain: Vec<str> = if mac { [shell.clone(), "-l"] } else { [shell.clone()] }
-    if shell.ends_with("/bash") {
+    // Git's shells on Windows put `PATH` together there too.
+    let mac: bool = std.os.macos() || std.os.windows()
+    let name: str = "/${std.text.ascii_lower_str(leaf(shell))}"
+    let plain: Vec<str> = if mac && (name == "/bash" || name == "/zsh" || name == "/fish" || !std.os.windows()) { [shell.clone(), "-l"] } else { [shell.clone()] }
+    if name == "/bash" {
         let rc: str = "$dir/shell/bash.sh"
         return if write_private(rc, if mac { bash_login() } else { BASH }) { [shell.clone(), "--rcfile", rc] } else { plain }
     }
-    if shell.ends_with("/zsh") {
+    if name == "/zsh" {
         if !write_private("$dir/shell/.zshrc", ZSH) || !write_private("$dir/shell/.zshenv", ZSHENV) || !write_private("$dir/shell/.zprofile", ZPROFILE) { return plain }
         if std.sys.Env.var_non_empty("ZDOTDIR") is .Some(own) { env.push("TTB59_ZDOTDIR=$own") }
         env.retain { e => !e.starts_with("ZDOTDIR=") }
         env.push("ZDOTDIR=$dir/shell")
         return plain
     }
-    if shell.ends_with("/fish") {
+    if name == "/fish" {
         let rc: str = "$dir/shell/hooks.fish"
         return if write_private(rc, FISH) { if mac { [shell.clone(), "-l", "-C", "source '$rc'"] } else { [shell.clone(), "-C", "source '$rc'"] } } else { plain }
     }
-    if shell.ends_with("/nu") {
-        let home: str = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.config"
+    if name == "/nu" {
+        let home: str = if std.os.windows() { ttb59.sys.slashes(std.sys.Env.var("APPDATA") ?? "") } else { std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.config" }
         let own: str = "$home/nushell/config.nu"
         // A missing file would be an error, so it is only named when it is there.
         let first: str = if std.sys.Fs.exists(own) ?? false { "source ${std.json.encode(own)}\n" } else { "" }
         let rc: str = "$dir/shell/config.nu"
         return if write_private(rc, "$first$NU") { [shell.clone(), "--config", rc] } else { plain }
     }
-    if shell.ends_with("/pwsh") {
+    if name == "/pwsh" || name == "/powershell" {
         let rc: str = "$dir/shell/hooks.ps1"
-        return if write_private(rc, POWERSHELL) { [shell.clone(), "-NoLogo", "-NoExit", "-Command", ". '${rc.replace("'", "''")}'"] } else { plain }
+        return if write_private(rc, POWERSHELL) { [shell.clone(), "-NoLogo", "-NoExit", "-Command", if std.os.windows() { "Invoke-Expression (Get-Content -Raw -LiteralPath '${rc.replace("'", "''")}')" } else { ". '${rc.replace("'", "''")}'" }] } else { plain }
+    }
+    if name == "/cmd" {
+        // The command prompt says its folder with every prompt, and nothing more.
+        let own: str = std.sys.Env.var_non_empty("PROMPT") ?? "$$P$$G"
+        env.retain { e => !std.text.ascii_lower_str(e).starts_with("prompt=") }
+        env.push("PROMPT=$$e]7;file://localhost/$$P$$e\\$own")
     }
     plain
 }

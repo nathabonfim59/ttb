@@ -273,7 +273,7 @@ fn Hub.key(h: Hub) -> str { "${h.slug()} ${h.pulls} ${h.closed} ${h.label}" }
 fn Ui.ask_github(mut u: Ui, paths: Vec<str>, what: str, key: str, page: u64) needs { ttb59.sys.Sys, std.sys.Host } {
     if u.hub.asked.any({ a => a.what == what && a.key == key }) { return }
     // What was asked to be opened before is no longer wanted.
-    if what != "list" { u.hub.drop_asked({ a => a != "list" }) }
+    if what != "list" && what != "image" { u.hub.drop_asked({ a => a != "list" }) }
     if u.hub.token == "-" {
         u.hub.token = std.sys.Env.var_non_empty("GH_TOKEN") ?? std.sys.Env.var_non_empty("GITHUB_TOKEN") ?? ""
         if u.hub.token == "" {
@@ -285,9 +285,9 @@ fn Ui.ask_github(mut u: Ui, paths: Vec<str>, what: str, key: str, page: u64) nee
     }
     // Read by curl from its input: arguments could be read by everyone on the computer.
     let conf: str = ""
-    for p in paths { conf.push("url = \"https://api.github.com/$p\"\n") }
+    for p in paths { conf.push(if what == "image" { "url = \"$p\"\n" } else { "url = \"https://api.github.com/$p\"\n" }) }
     if u.hub.token != "" { conf.push("header = \"Authorization: Bearer ${u.hub.token}\"\n") }
-    let argv: Vec<str> = ["curl", "-sSL", "--proto", "=https", "--proto-redir", "=https", "--globoff", "--connect-timeout", "10", "--max-time", "40", "-H", "User-Agent: ttb59", "-H", "Accept: application/vnd.github${if what == "diff" { ".diff" } else { "+json" }}", "-w", "\nttb59-status %{http_code}\n", "-K", "-"]
+    let argv: Vec<str> = ["curl", "-sSL", "--proto", "=https", "--proto-redir", "=https", "--globoff", "--connect-timeout", "10", "--max-time", "40", "--max-filesize", "12000000", "-H", "User-Agent: ttb59", "-H", if what == "image" { "Accept: image/*" } else { "Accept: application/vnd.github${if what == "diff" { ".diff" } else { "+json" }}" }, "-w", "\nttb59-status %{http_code}\n", "-K", "-"]
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { if u.conf.proxy == "" || !std.text.ascii_lower_str(k).ends_with("_proxy") { env.push("$k=$v") } }
     if u.conf.proxy != "" { for k in ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] { env.push("$k=${u.conf.proxy}") } }
@@ -402,12 +402,13 @@ fn Ui.watch_github(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host }
             continue
         }
         u.hub.asked[i].end()
-        let got: Vec<(u64, str)> = answers(std.text.from_utf8_lossy(u.hub.asked[i].out.view_of()))
+        let raw: Vec<u8> = if u.hub.asked[i].what == "image" { u.hub.asked[i].out.view_of().to_vec() } else { [] }
+        let got: Vec<(u64, str)> = if !raw.is_empty() { [] } else { answers(std.text.from_utf8_lossy(u.hub.asked[i].out.view_of())) }
         let (what, key, page) = (u.hub.asked[i].what.clone(), u.hub.asked[i].key.clone(), u.hub.asked[i].page)
         let left: Vec<Asked> = std.mem.replace(mut u.hub.asked, [])
         let _ = left.remove(i) catch { _ => return }
         u.hub.asked = left
-        u.github_said(what, key, page, got)
+        if what == "image" { u.image_said(key, raw) } else { u.github_said(what, key, page, got) }
         if shown { u.github_rows() }
     }
     if !shown { return }
@@ -469,6 +470,8 @@ fn Ui.github_said(mut u: Ui, what: str, key: str, page: u64, got: Vec<(u64, str)
     let _ = u.show_look([])
     // Nothing to go back to: it was never a file.
     u.doc.source.clear()
+    u.doc.raw = page
+    u.hub_images()
 }
 
 /// Enter on a row.

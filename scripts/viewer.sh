@@ -18,6 +18,7 @@ open(sys.argv[1] + "/a.png", "wb").write(png)
 open(sys.argv[1] + "/b.md", "w").write("# Plan\n\n```mermaid\ngraph LR\n  A[Start here] --> B{Is it ok}\n  B -->|yes| C[Ship it]\n```\n\nAfter it.\n\n```mermaid\nnot a diagram\n```\n")
 open(sys.argv[1] + "/c.svg", "w").write('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40" fill="#00aa00"/></svg>\n')
 open(sys.argv[1] + "/d.png", "wb").write(b"\x89PNG broken")
+open(sys.argv[1] + "/e.md", "w").write("# Shots\n\n![one of them](a.png)\n\n![not there](gone.png)\n\nbelow\n")
 P
 outer new /tmp >/dev/null
 p=%$(outer pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
@@ -39,4 +40,5 @@ check "no code of the drawn one is left" "$(screen | grep -c 'graph LR')" 0
 open 2; check "a drawing opens as a picture" "$(screen)" "▀▀▀▀▀▀"
 key --key C-o; check "with its text behind it" "$(screen)" '<svg xmlns'
 open 3; check "a broken picture is shown as bytes" "$(screen)" "50 4e 47 20 62 72"
+open 4; key --key C-o; s=$(screen); check "a page shows the picture beside it" "$s" "▀▀▀▀▀▀"; check "in place of its name" "$(echo "$s" | grep -c "one of them")" 0; check "but names one that is missing" "$s" "not there"
 exit $bad

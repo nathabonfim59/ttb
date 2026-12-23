@@ -3,7 +3,7 @@
 namespace ttb59.sys
 
 /// The program that opens an address or a file with whatever the user chose for it.
-pub const OPENER: str = if std.os.linux() { "xdg-open" } else { "open" }
+pub const OPENER: str = if std.os.linux() { "xdg-open" } else if std.os.target() is .Windows { "explorer" } else { "open" }
 
 pub struct Proc {
     pub pid: i32
@@ -12,16 +12,21 @@ pub struct Proc {
 }
 
 /// This process's id.
-pub fn me() -> i32 needs { Sys } { Sys.getpid() }
+pub fn me() -> i32 needs { Sys } {
+    if std.os.target() is .Windows { return w_me() }
+    Sys.getpid()
+}
 
 pub fn is_alive(pid: i32) -> bool needs { Sys } {
     if pid <= 0 { return false }
+    if std.os.target() is .Windows { return w_alive(pid) }
     let code: i32 = try { let _ = Sys.kill(pid, 0)?; 0 } catch { std.os.Errno { code } => code }
     code != ESRCH
 }
 
 /// The path of the program that is running, "" when the system won't say.
 pub fn own_program() -> str needs { Sys, std.sys.Fs } {
+    if std.os.target() is .Windows { return w_own_program() }
     if std.os.target() is .MacOs {
         let buf: std.bytes.Bytes = std.bytes.Bytes.zeroed(4096)
         let len: IntOut = IntOut { value: 4096 }
@@ -34,6 +39,8 @@ pub fn own_program() -> str needs { Sys, std.sys.Fs } {
 
 /// The folder a process is in, "" when that can't be told.
 pub fn folder_of(pid: i32) -> str needs { Sys, std.sys.Fs } {
+    // Shells say it themselves there.
+    if std.os.target() is .Windows { return "" }
     if std.os.target() is .MacOs {
         // PROC_PIDVNODEPATHINFO: a path of 1024 bytes behind 152 about the folder, then the same for the root.
         let info: std.bytes.Bytes = std.bytes.Bytes.zeroed(2352)
@@ -51,6 +58,7 @@ fn until_nul(b: [u8], from: u64) -> str {
 
 /// A process's command line, empty when it is gone or not ours to see.
 pub fn command_line(pid: i32) -> Vec<str> needs { Sys, std.sys.Fs } {
+    if std.os.target() is .Windows { return w_command_line(pid) }
     if std.os.target() is .MacOs {
         let buf: std.bytes.Bytes = std.bytes.Bytes.zeroed(262144)
         let len: Vec<u64> = [262144]
@@ -84,6 +92,7 @@ pub fn words_in(b: [u8]) -> Vec<str> {
 
 /// Every process of the machine that the system tells us about.
 pub fn processes() -> Vec<Proc> needs { Sys, std.sys.Fs } {
+    if std.os.target() is .Windows { return w_processes() }
     let out: Vec<Proc> = []
     if std.os.target() is .MacOs {
         let ids: std.bytes.Bytes = std.bytes.Bytes.zeroed(65536)

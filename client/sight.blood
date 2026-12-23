@@ -182,6 +182,12 @@ fn on_rows(shapes: str, cols: u64, rows: u64, tags: Vec<Tag>, id: u32, t: Theme)
     .Some((out, shown(im, cols, rows)))
 }
 
+/// Which of its pictures has this name.
+fn Doc.image_at(d: Doc, name: str) -> Option<u64> {
+    for i in 0..d.images.len() { if d.images[i].0 == name { return .Some(i) } }
+    .None
+}
+
 /// Markdown with its Mermaid blocks drawn; one that can't be stays code.
 fn Doc.pages(mut d: Doc, source: str, width: u64, t: Theme) {
     d.page.clear()
@@ -189,6 +195,7 @@ fn Doc.pages(mut d: Doc, source: str, width: u64, t: Theme) {
     let plain: str = ""
     let block: str = ""
     let inside: bool = false
+    let fenced: bool = false
     for l in source.split("\n") {
         let bare: str = l.trim()
         if !inside && (bare == "```mermaid" || bare == "~~~mermaid") {
@@ -204,7 +211,19 @@ fn Doc.pages(mut d: Doc, source: str, width: u64, t: Theme) {
                 d.page.push(ttb59.vt.blank_rows(1, width)[0].clone())
                 d.pics.push(got.1.clone())
             } else { plain.push("```mermaid\n$block```\n") }
-        } else if inside { block.push("$l\n") } else { plain.push("$l\n") }
+        } else if inside { block.push("$l\n") } else if !fenced && d.pics.len() < 32 && image_line(l) is .Some(x) && d.image_at(x.1) is .Some(i) {
+            if plain.trim() != "" { for r in markdown(plain, width) { d.page.push(r.clone()) } }
+            plain = ""
+            let im: image.Image = d.images[i].1.clone()
+            let (cols, rows) = fitting(im.w.to_u64(), im.h.to_u64(), width, IMAGE_ROWS)
+            d.page.push(ttb59.vt.blank_rows(1, width)[0].clone())
+            for r in piece_rows(d.gen | d.pics.len().to_u32(), cols, rows) { d.page.push(r.clone()) }
+            d.page.push(ttb59.vt.blank_rows(1, width)[0].clone())
+            d.pics.push(shown(im, cols, rows))
+        } else {
+            if bare.starts_with("```") || bare.starts_with("~~~") { fenced = !fenced }
+            plain.push("$l\n")
+        }
     }
     if inside { plain.push("```mermaid\n$block") }
     if plain.trim() != "" || d.page.is_empty() { for r in markdown(plain, width) { d.page.push(r.clone()) } }

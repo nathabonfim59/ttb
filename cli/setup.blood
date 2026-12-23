@@ -1,0 +1,61 @@
+/// Making a folder with ttb59 in it a part of Windows, for this user only: an entry in the Start menu
+/// and among the installed apps, the command on `PATH`, and "Open in ttb59" for folders.
+namespace ttb59.cli
+
+const APP: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ttb59"
+/// Where Explorer looks for what a folder, a drive and the space inside a folder offer.
+const VERBS: [str; 3] = ["Software\\Classes\\Directory\\shell\\ttb59", "Software\\Classes\\Drive\\shell\\ttb59", "Software\\Classes\\Directory\\Background\\shell\\ttb59"]
+
+/// Spellings of the same folder, made one.
+fn plain_folder(s: str) -> str {
+    let one: str = std.text.ascii_lower_str(s.replace("/", "\\"))
+    if one.ends_with("\\") { one[0..one.len() - 1].clone() } else { one }
+}
+
+/// `PATH` with a folder at its end, or without it.
+pub fn path_with(path: str, dir: str, there: bool) -> str {
+    let all: Vec<str> = path.split(";")
+    all.retain { x => x != "" && plain_folder(x) != plain_folder(dir) }
+    if there { all.push(dir.clone()) }
+    std.text.join(all, ";")
+}
+
+fn own_folder() -> str needs { ttb59.sys.Sys, std.sys.Host } { (std.path.parent(ttb59.client.own_program()) ?? ".").replace("/", "\\") }
+
+fn explorer_menu(on: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    if !std.os.windows() { fail usage("that is for Windows") }
+    let program: str = "${own_folder()}\\ttb59w.exe"
+    for key in VERBS {
+        if !on {
+            ttb59.sys.forget_key(key)
+            continue
+        }
+        let ok: bool = ttb59.sys.put_key(key, "", "Open in ttb59", 1) && ttb59.sys.put_key(key, "Icon", program, 1) && ttb59.sys.put_key("$key\\command", "", "\"$program\" \"%V\\.\"", 1)
+        if !ok { fail ttb59.client.Fail { msg: "can't write to the registry" } }
+    }
+}
+
+fn setup(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    if !std.os.windows() { fail usage("setup is for Windows") }
+    let away: bool = w.has("--remove")
+    let dir: str = own_folder()
+    // The value may name other variables, so it keeps its kind.
+    let (path, kind) = ttb59.sys.key_text_in("Environment", "Path")
+    let now: str = path_with(path, dir, !away)
+    if now != path && !ttb59.sys.put_key("Environment", "Path", now, if kind == 0 { 2 } else { kind }) { fail ttb59.client.Fail { msg: "can't change PATH" } }
+    ttb59.sys.tell_environment()
+    let menu: str = "${std.sys.Env.var("APPDATA") ?? ""}\\Microsoft\\Windows\\Start Menu\\Programs\\ttb59.lnk"
+    if away {
+        explorer_menu(false)?
+        ttb59.sys.forget_key(APP)
+        std.sys.Fs.remove(menu) catch { std.sys.IoError { .. } => {} }
+    } else {
+        if w.has("--explorer") { explorer_menu(true)? }
+        // Names go as variables, so nothing in them is read as code.
+        let line: str = "$$s = (New-Object -ComObject WScript.Shell).CreateShortcut($$env:TTB59_LINK); $$s.TargetPath = $$env:TTB59_TO; $$s.WorkingDirectory = $$env:USERPROFILE; $$s.Save()"
+        let r: ttb59.sys.Done = ttb59.sys.finish(["powershell", "-NoProfile", "-NonInteractive", "-Command", line], "/", ["TTB59_LINK=$menu", "TTB59_TO=$dir\\ttb59w.exe"], 30000)
+        if r.code != 0 { fail ttb59.client.Fail { msg: "can't make the entry in the Start menu: ${r.err.trim()}" } }
+        for (name, value) in [("DisplayName", "ttb59"), ("DisplayVersion", ttb59.VERSION), ("DisplayIcon", "$dir\\ttb59w.exe"), ("InstallLocation", dir.clone()), ("Publisher", "ttb59"), ("URLInfoAbout", "https://github.com/nathabonfim59/ttb59"), ("UninstallString", "\"$dir\\ttb59.exe\" setup --remove")] { let _ = ttb59.sys.put_key(APP, name, value, 1) }
+    }
+    if json { say("{\"folder\":${q(dir)},\"installed\":${!away}}") } else if away { say("ttb59 is out of the Start menu, PATH and Explorer. The folder $dir is left for you to delete.") } else { say("ttb59 is in the Start menu, and new terminals know the command.") }
+}

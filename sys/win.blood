@@ -1,0 +1,874 @@
+/// Windows underneath the same functions. A descriptor is a handle's number, which Windows keeps to 32
+/// bits; 0, 1 and 2 stand for the standard ones. Everywhere else these do nothing.
+namespace ttb59.sys
+
+const SOCKET_ERROR: u32 = 0xffff_ffff
+const NO_HANDLE: u64 = 0xffff_ffff_ffff_ffff
+/// What a killed program ends with.
+const KILLED: u32 = 0xc000_0009
+
+fn wide(s: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(s.replace("\0", "")) }
+
+/// What a buffer of the system's says, up to its NUL.
+fn narrow(b: Vec<u16>) -> str {
+    let n: u64 = 0
+    while n < b.len() && b[n] != 0 { n += 1 }
+    std.sys.utf16_to_utf8(b.slice(0, n)) catch { _ => "" }
+}
+
+/// Paths are written with `/`, which Windows takes too.
+pub fn slashes(s: str) -> str { if std.os.windows() { s.replace("\\", "/") } else { s.clone() } }
+
+/// Whether a path starts at a root: `/`, or a drive on Windows.
+pub fn rooted(p: str) -> bool { p.starts_with("/") || (std.os.windows() && p.len() > 1 && p.byte(1) == ':') || (std.os.windows() && p.starts_with("\\")) }
+
+fn w_handle(fd: i32) -> u64 needs { Sys } {
+    if std.os.target() is .Windows { return if fd >= 0 && fd < 3 { Sys.w_std(0xffff_fff6u32 - fd.to_u32()) } else { fd.to_i64().to_u64() } }
+    0
+}
+
+fn w_socket(fd: i32) -> bool needs { Sys } {
+    if std.os.target() is .Windows {
+        let v: Vec<u32> = [0]
+        let n: Vec<u32> = [4]
+        return fd > 2 && Sys.w_getsockopt(fd.to_u64(), 0xffff, 0x1008, mut v.items.slice_mut(0, 1), mut n.items.slice_mut(0, 1)) == 0
+    }
+    false
+}
+
+/// 1 a file, 2 a console, 3 a pipe.
+fn w_kind(h: u64) -> u32 needs { Sys } {
+    if std.os.target() is .Windows { return Sys.w_file_type(h) }
+    0
+}
+
+/// Bytes waiting in a pipe, nothing when its other end is gone.
+fn w_waiting(h: u64) -> Option<u32> needs { Sys } {
+    if std.os.target() is .Windows {
+        let n: Vec<u32> = [0]
+        if Sys.w_peek(h, 0, 0, 0, mut n.items.slice_mut(0, 1), 0) == 0 { return .None }
+        return .Some(n[0])
+    }
+    .None
+}
+
+/// What a descriptor that is no socket is ready for.
+fn w_ready(fd: i32, events: i16) -> i16 needs { Sys } {
+    if std.os.target() is .Windows {
+        let h: u64 = w_handle(fd)
+        // Whether a pipe has room can't be asked, see `w_wait`.
+        let out: i16 = if events & POLLIN == 0 { events & POLLOUT } else { 0 }
+        match w_kind(h) {
+            3 => match w_waiting(h) {
+                .Some(n) => if n > 0 && events & POLLIN != 0 { out = out | POLLIN },
+                // The end one writes to can't be asked.
+                .None => if events & POLLIN != 0 { out = out | POLLHUP },
+            },
+            2 => if events & POLLIN != 0 {
+                let n: Vec<u32> = [0]
+                if Sys.w_console_events(h, mut n.items.slice_mut(0, 1)) != 0 && n[0] > 0 { out = out | POLLIN }
+            },
+            1 => out = events,
+            _ => out = POLLNVAL,
+        }
+        return out
+    }
+    0
+}
+
+/// Sockets wake it at once. Pipes can't be waited for together with them, so while there are any it
+/// looks again after pauses that get longer.
+fn w_wait(mut fds: Vec<PollFd>, ms: i32) -> i32 needs { Sys } {
+    if std.os.target() is .Windows {
+        let end: u64 = if ms < 0 { std.u64.MAX } else { Sys.w_ticks() + ms.to_u64() }
+        let socks: Vec<u64> = []
+        let which: Vec<u64> = []
+        let others: Vec<u64> = []
+        for i in 0..fds.len() {
+            fds[i].revents = 0
+            if fds[i].fd < 0 { continue }
+            if w_socket(fds[i].fd) {
+                socks.push(fds[i].fd.to_u64())
+                socks.push(((if fds[i].events & POLLIN != 0 { 0x300u64 } else { 0 }) | (if fds[i].events & POLLOUT != 0 { 0x10u64 } else { 0 })))
+                which.push(i)
+            } else { others.push(i) }
+        }
+        for i in others { if fds[i].events & (POLLIN | POLLOUT) == POLLIN | POLLOUT { end = std.num.min(end, Sys.w_ticks() + 1) } }
+        let step: u64 = 1
+        loop {
+            let ready: i32 = 0
+            for i in others {
+                fds[i].revents = w_ready(fds[i].fd, fds[i].events)
+                if fds[i].revents != 0 { ready += 1 }
+            }
+            let now: u64 = Sys.w_ticks()
+            let left: u64 = if ready > 0 { 0 } else { end.saturating_sub(now) }
+            let nap: u64 = if others.is_empty() { std.num.min(left, 0x7fff_0000) } else { std.num.min(left, step) }
+            step = std.num.min(step * 2, 16u64)
+            if which.is_empty() { if nap > 0 { Sys.w_sleep(nap.to_u32()) } } else {
+                let n: u64 = socks.len()
+                let got: u32 = Sys.w_poll(mut socks.items.slice_mut(0, n), which.len().to_u32(), nap.to_i32())
+                if got != SOCKET_ERROR && got > 0 { for k in 0..which.len() {
+                    let r: u64 = (socks[k * 2 + 1] >> 16) & 0xffff
+                    socks[k * 2 + 1] = socks[k * 2 + 1] & 0xffff
+                    if r == 0 { continue }
+                    let out: i16 = (if r & 0x300 != 0 { POLLIN } else { 0 }) | (if r & 0x10 != 0 { POLLOUT } else { 0 }) | (if r & 1 != 0 { POLLERR } else { 0 }) | (if r & 2 != 0 { POLLHUP } else { 0 }) | (if r & 4 != 0 { POLLNVAL } else { 0 })
+                    fds[which[k]].revents = out
+                    ready += 1
+                } }
+            }
+            if ready > 0 || Sys.w_ticks() >= end { return ready }
+        }
+    }
+    0
+}
+
+fn w_close(fd: i32) needs { Sys } { if std.os.target() is .Windows { if fd > 2 { if w_socket(fd) { let _ = Sys.w_closesocket(fd.to_u64()) } else { let _ = Sys.w_close_handle(fd.to_u64()) } } } }
+
+fn w_read(fd: i32, mut into: std.bytes.Bytes, max: u64) -> Got needs { Sys } {
+    if std.os.target() is .Windows {
+        let start: u64 = into.len()
+        if w_socket(fd) {
+            into.resize(start + max, 0)
+            let n: u32 = Sys.w_recv(fd.to_u64(), mut into.slice_mut(start, start + max), max.to_u32(), 0)
+            let e: u32 = if n == SOCKET_ERROR { Sys.w_socket_error() } else { 0 }
+            into.truncate(start + (if n == SOCKET_ERROR { 0 } else { n.to_u64() }))
+            return if n == 0 { .Closed } else if n != SOCKET_ERROR { .Data(n.to_u64()) } else if e == 10035 { .Empty } else { .Closed }
+        }
+        let h: u64 = w_handle(fd)
+        let kind: u32 = w_kind(h)
+        if kind == 2 {
+            let s: str = w_keys(h)
+            into.push_str(s)
+            return if s == "" { .Empty } else { .Data(s.len()) }
+        }
+        let want: u64 = max
+        if kind == 3 {
+            let .Some(n) = w_waiting(h) else { return .Closed }
+            if n == 0 { return .Empty }
+            want = std.num.min(max, n.to_u64())
+        }
+        into.resize(start + want, 0)
+        let got: Vec<u32> = [0]
+        let ok: i32 = Sys.w_read(h, mut into.slice_mut(start, start + want), want.to_u32(), mut got.items.slice_mut(0, 1), 0)
+        into.truncate(start + got[0].to_u64())
+        return if ok == 0 || got[0] == 0 { .Closed } else { .Data(got[0].to_u64()) }
+    }
+    .Closed
+}
+
+/// What was typed in the console. In the mode `raw_mode` sets, keys come as the bytes of a terminal.
+fn w_keys(h: u64) -> str needs { Sys } {
+    if std.os.target() is .Windows {
+        let out: Vec<u16> = []
+        loop {
+            let n: Vec<u32> = [0]
+            if Sys.w_console_events(h, mut n.items.slice_mut(0, 1)) == 0 || n[0] == 0 { break }
+            let all: u32 = std.num.min(n[0], 256u32)
+            let recs: std.bytes.Bytes = std.bytes.Bytes.zeroed(all.to_u64() * 20)
+            let got: Vec<u32> = [0]
+            if Sys.w_console_read(h, mut recs.slice_mut(0, all.to_u64() * 20), all, mut got.items.slice_mut(0, 1)) == 0 { break }
+            let b: [u8] = recs.view_of()
+            for i in 0..got[0].to_u64() {
+                let at: u64 = i * 20
+                let c: u16 = std.bytes.load_u16_le(b, at + 14)
+                let down: bool = std.bytes.load_u32_le(b, at + 4) != 0
+                // Letting go of Alt gives the character that was typed by its number.
+                if std.bytes.load_u16_le(b, at) != 1 || c == 0 || (!down && std.bytes.load_u16_le(b, at + 10) != 18) { continue }
+                for _ in 0..std.num.max(std.bytes.load_u16_le(b, at + 8), 1) { out.push(c) }
+            }
+        }
+        return std.sys.utf16_to_utf8(out) catch { _ => "" }
+    }
+    ""
+}
+
+fn w_write(fd: i32, bytes: [u8]) -> Option<u64> needs { Sys } {
+    if std.os.target() is .Windows {
+        if w_socket(fd) {
+            let n: u32 = Sys.w_send(fd.to_u64(), bytes, std.num.min(bytes.len(), 0x1000_0000).to_u32(), 0)
+            return if n != SOCKET_ERROR { .Some(n.to_u64()) } else if Sys.w_socket_error() == 10035 { .Some(0) } else { .None }
+        }
+        let got: Vec<u32> = [0]
+        // A full pipe takes a small piece where it doesn't take a big one.
+        let n: u64 = std.num.min(bytes.len(), 65536)
+        loop {
+            if Sys.w_write(w_handle(fd), bytes[0..n], n.to_u32(), mut got.items.slice_mut(0, 1), 0) == 0 { return .None }
+            if got[0] > 0 || n <= 256 { return .Some(got[0].to_u64()) }
+            n = n / 4
+        }
+    }
+    .None
+}
+
+/// Opens a file: 1 to read, 2 to add to it, 3 to make a new one, 4 the console's ways in and out.
+fn w_open(path: str, how: u32) -> i32 needs { Sys } {
+    if std.os.target() is .Windows {
+        let name: str = if path == "/dev/null" { "NUL" } else { path.clone() }
+        let access: u32 = if how == 1 { 0x8000_0000 } else if how == 4 { 0xc000_0000 } else { 4 }
+        let h: u64 = Sys.w_create_file(wide(name), access, 7, 0, if how == 2 { 4 } else if how == 3 { 1 } else { 3 }, 0x80, 0)
+        return if h == NO_HANDLE { -1 } else { h.to_i32() }
+    }
+    -1
+}
+
+fn w_append(path: str, bytes: [u8]) -> bool needs { Sys } {
+    let fd: i32 = w_open(path, 2)
+    if fd < 0 { return false }
+    let at: u64 = 0
+    while at < bytes.len() {
+        let .Some(n) = w_write(fd, bytes[at..bytes.len()]) else { break }
+        at += n
+    }
+    w_close(fd)
+    at >= bytes.len()
+}
+
+fn w_failed(what: str) -> SysError needs { Sys } {
+    let code: i32 = 5
+    if std.os.target() is .Windows { code = Sys.w_error().to_i32() }
+    // The names of errors are those of Linux.
+    SysError { code: match code { 2 | 3 => 2, 5 => 13, 267 => 20, 109 | 232 => 32, _ => code }, what: what.clone() }
+}
+
+fn w_socket_failed(what: str) -> SysError needs { Sys } {
+    let code: i32 = 5
+    if std.os.target() is .Windows { code = Sys.w_socket_error().to_i32() }
+    SysError { code: match code { 10061 => 111, 10048 => 98, 10054 => 104, 10060 => 110, 10013 => 13, 10022 => 2, _ => code }, what: what.clone() }
+}
+
+fn w_tame(s: u64) needs { Sys } {
+    if std.os.target() is .Windows {
+        let on: Vec<u32> = [1]
+        let _ = Sys.w_ioctl(s, 0x8004_667e, mut on.items.slice_mut(0, 1))
+        let _ = Sys.w_handle_info(s, 1, 0)
+    }
+}
+
+fn w_new_socket(domain: i32) -> u64 needs { Sys } fails { SysError } {
+    if std.os.target() is .Windows {
+        // Overlapped, and nothing inherits it.
+        let s: u64 = Sys.w_make_socket(domain, 1, 0, 0, 0, 0x81)
+        if s == NO_HANDLE { fail w_socket_failed("create a socket") }
+        return s
+    }
+    0
+}
+
+/// Connects a socket, waiting at most `ms` for it; -1 leaves it to connect by itself.
+fn w_connect(domain: i32, addr: Vec<u8>, what: str) -> i32 needs { Sys } fails { SysError } {
+    if std.os.target() is .Windows {
+        let s: u64 = w_new_socket(domain)?
+        if domain != 1 { w_tame(s) }
+        if Sys.w_connect(s, addr, addr.len().to_u32()) != 0 && (domain == 1 || Sys.w_socket_error() != 10035) {
+            let e: SysError = w_socket_failed(what)
+            let _ = Sys.w_closesocket(s)
+            fail e
+        }
+        w_tame(s)
+        return s.to_i32()
+    }
+    -1
+}
+
+fn w_listen(addr: Vec<u8>, what: str) -> i32 needs { Sys } fails { SysError } {
+    if std.os.target() is .Windows {
+        let s: u64 = w_new_socket(1)?
+        if Sys.w_bind(s, addr, addr.len().to_u32()) != 0 || Sys.w_listen(s, 16) != 0 {
+            let e: SysError = w_socket_failed(what)
+            let _ = Sys.w_closesocket(s)
+            fail e
+        }
+        w_tame(s)
+        return s.to_i32()
+    }
+    -1
+}
+
+fn w_accept(fd: i32) -> Option<i32> needs { Sys } {
+    if std.os.target() is .Windows {
+        let s: u64 = Sys.w_accept(fd.to_u64(), 0, 0)
+        if s == NO_HANDLE { return .None }
+        w_tame(s)
+        return .Some(s.to_i32())
+    }
+    .None
+}
+
+/// A pipe; `far` says which end a program we start is to have: 0 the reading one, 1 the writing one.
+fn w_pipe(far: u64) -> FdPair needs { Sys } fails { SysError } {
+    if std.os.target() is .Windows {
+        let r: Vec<u64> = [0]
+        let w: Vec<u64> = [0]
+        if Sys.w_create_pipe(mut r.items.slice_mut(0, 1), mut w.items.slice_mut(0, 1), 0, 65536) == 0 { fail w_failed("create a pipe") }
+        if far < 2 { let _ = Sys.w_handle_info(if far == 0 { r[0] } else { w[0] }, 1, 1) }
+        if far != 1 {
+            // Writing to it never waits.
+            let how: Vec<u32> = [1]
+            let _ = Sys.w_pipe_state(w[0], how, 0, 0)
+        }
+        return FdPair { a: r[0].to_i32(), b: w[0].to_i32() }
+    }
+    FdPair { a: -1, b: -1 }
+}
+
+/// One word of a command line, so that programs read it back as it was.
+pub fn quoted_word(s: str) -> str {
+    if s != "" && !s.contains(" ") && !s.contains("\t") && !s.contains("\"") && !s.contains("\n") { return s.clone() }
+    let out: str = "\""
+    let slashes: u64 = 0
+    for c in s.chars() {
+        let u: u32 = c
+        if u == '\\' {
+            slashes += 1
+            continue
+        }
+        // Backslashes only count before a quote.
+        for _ in 0..(if u == '"' { slashes * 2 + 1 } else { slashes }) { out.push("\\") }
+        slashes = 0
+        out.push(std.text.from_scalar(u))
+    }
+    for _ in 0..slashes * 2 { out.push("\\") }
+    out.push("\"")
+    out
+}
+
+/// The words of a command line as Windows programs read them.
+pub fn split_line(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now: str = ""
+    let any: bool = false
+    let inside: bool = false
+    let slashes: u64 = 0
+    for c in s.chars() {
+        let u: u32 = c
+        if u == '\\' {
+            slashes += 1
+            any = true
+            continue
+        }
+        for _ in 0..(if u == '"' { slashes / 2 } else { slashes }) { now.push("\\") }
+        let literal: bool = u == '"' && slashes % 2 == 1
+        slashes = 0
+        if u == '"' && !literal {
+            inside = !inside
+            any = true
+        } else if (u == ' ' || u == '\t') && !inside {
+            if any { out.push(std.mem.replace(mut now, "")) }
+            any = false
+        } else {
+            now.push(std.text.from_scalar(u))
+            any = true
+        }
+    }
+    for _ in 0..slashes { now.push("\\") }
+    if any { out.push(now) }
+    out
+}
+
+const UNIX_TOOLS: str = " sh bash rm mv cp cat mktemp uname tar sort du env "
+
+/// Where a program is, by the folders of `PATH`, "" when nowhere. Those of Unix come with Git.
+pub fn w_which(name: str, path: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let one: str = name.clone()
+    let tools: str = std.sys.Env.var("TTB59_TOOLS") ?? ""
+    if one.starts_with("/bin/") || one.starts_with("/usr/bin/") {
+        let parts: Vec<str> = one.split("/")
+        one = parts[parts.len() - 1].clone()
+    }
+    if one.contains("/") || one.contains("\\") {
+        for end in ["", ".exe"] { if std.sys.Fs.exists("$one$end") ?? false { return "$one$end" } }
+        return ""
+    }
+    let dirs: Vec<str> = path.split(";")
+    if tools != "" && UNIX_TOOLS.contains(" $one ") { dirs = [tools] }
+    for d in dirs {
+        if d == "" { continue }
+        let at: str = slashes(d)
+        for end in (if one.contains(".") { ["", ".exe", ".cmd", ".bat"] } else { [".exe", ".cmd", ".bat", ".com"] }) {
+            let p: str = "${if at.ends_with("/") { at[0..at.len() - 1].clone() } else { at.clone() }}/$one$end"
+            if std.sys.Fs.exists(p) ?? false { return p }
+        }
+    }
+    ""
+}
+
+/// Whether there is such a program.
+pub fn has_program(name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let path: str = std.sys.Env.var("PATH") ?? ""
+    if std.os.windows() { return w_which(name, path) != "" }
+    if name.contains("/") { return std.sys.Fs.exists(name) ?? false }
+    path.split(":").any({ d => d != "" && (std.sys.Fs.exists("$d/$name") ?? false) })
+}
+
+/// Where a program is, "" when nowhere.
+pub fn which(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path: str = std.sys.Env.var("PATH") ?? ""
+    if std.os.windows() { return w_which(name, path) }
+    if name.contains("/") { return name.clone() }
+    for d in path.split(":") { if d != "" && (std.sys.Fs.exists("$d/$name") ?? false) { return "$d/$name" } }
+    ""
+}
+
+/// A folder as a shell said it: Git's shells write `/c/work` and others `/C:/work` for `C:/work`.
+pub fn told_folder(p: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if !std.os.windows() { return p.clone() }
+    let s: str = slashes(p)
+    if s.len() > 2 && s.byte(0) == '/' && s.byte(2) == ':' { return if s.len() == 3 { "${s[1..3]}/" } else { s[1..s.len()].clone() } }
+    let drive: str = if s.len() > 1 && s.byte(0) == '/' && (s.len() == 2 || s.byte(2) == '/') { std.text.ascii_upper_str(s)[1..2].clone() } else { "" }
+    if drive != "" && (std.sys.Fs.exists("$drive:/") ?? false) { return "$drive:/${if s.len() > 3 { s[3..s.len()].clone() } else { "" }}" }
+    let git: str = std.path.parent(std.path.parent(std.sys.Env.var("TTB59_TOOLS") ?? "") ?? "") ?? ""
+    if s.starts_with("/") && git != "" && (std.sys.Fs.exists("$git$s") ?? false) { "$git$s" } else { s }
+}
+
+/// The variables for a program, sorted as Windows wants them.
+fn w_block(env: Vec<str>) -> Vec<u16> { std.sys.win_build_env_block(std.sys.win_sort_env(env)) }
+
+fn w_line(argv: Vec<str>, program: str) -> str {
+    let all: Vec<str> = []
+    for i in 0..argv.len() { all.push(quoted_word(if i == 0 { program.replace("/", "\\") } else { argv[i].clone() })) }
+    // The command prompt takes the rest of its line as it is.
+    let prompt: bool = argv.len() == 3 && std.text.ascii_lower_str(argv[1]) == "/c"
+    let line: str = if prompt { "${all[0]} /d /s /c \"${argv[2]}\"" } else { std.text.join(all, " ") }
+    // A script of the command prompt only runs in it.
+    if program.ends_with(".cmd") || program.ends_with(".bat") { "cmd.exe /d /s /c \"$line\"" } else { line }
+}
+
+/// Words the command prompt would take for something else, in an argument for one of its scripts.
+fn w_unsafe(argv: Vec<str>, program: str) -> bool {
+    if !program.ends_with(".cmd") && !program.ends_with(".bat") { return false }
+    for i in 1..argv.len() { for c in ["\"", "%", "&", "|", "<", ">", "^", "\n", "\r", "!"] { if argv[i].contains(c) { return true } } }
+    false
+}
+
+fn value_in(env: Vec<str>, name: str) -> str {
+    let out: str = ""
+    for e in env { if std.text.ascii_lower_str(e).starts_with(std.text.ascii_lower_str("$name=")) { out = e[name.len() + 1..e.len()].clone() } }
+    out
+}
+
+/// Starts a program without a console to be seen. With pipes it is in a job, which ends all it starts.
+fn w_spawn(s: Spawn) -> Child needs { Sys, std.sys.Env, std.sys.Fs } fails { SysError } {
+    if std.os.target() is .Windows {
+        let (argv, env) = own_env(s.argv, s.env)
+        let program: str = w_which(argv[0], value_in(env, "PATH"))
+        if program == "" { fail SysError { code: 2, what: "start ${argv[0]}${if git_only(argv[0]) { ", which comes with Git for Windows" } else { "" }}" } }
+        if w_unsafe(argv, program) { fail SysError { code: 22, what: "start ${argv[0]}: a word in its command line isn't safe there" } }
+        with_tools(program, mut env)
+        let none: FdPair = FdPair { a: -1, b: -1 }
+        let inp: FdPair = if s.stdin { w_pipe(0)? } else { none }
+        let out: FdPair = if s.capture { w_pipe(1)? } else { none }
+        let err: FdPair = if s.capture { w_pipe(1)? } else { none }
+        let nul: i32 = w_open("/dev/null", 4)
+        if nul > 0 { let _ = Sys.w_handle_info(nul.to_u64(), 1, 1) }
+        // The flag in the eighth word says that the last three are its standard handles.
+        let start: Vec<u64> = [104, 0, 0, 0, 0, 0, 0, 0x100u64 << 32, 0, 0, 0, 0, 0]
+        start[10] = if s.stdin { inp.a.to_u64() } else { nul.to_u64() }
+        start[11] = if s.capture { out.b.to_u64() } else { nul.to_u64() }
+        start[12] = if s.capture { err.b.to_u64() } else { nul.to_u64() }
+        let line: Vec<u16> = wide(w_line(s.argv, program))
+        let n: u64 = line.len()
+        let info: Vec<u64> = [0, 0, 0]
+        let dir: Vec<u16> = wide(w_folder(s.cwd))
+        let block: Vec<u16> = w_block(env)
+        // No console window, Unicode variables, not running yet; a server leaves the job it was started in.
+        // What asks in the terminal needs ours.
+        let how: u32 = (if env.any({ x => x == "TTB59_ASK_AT=" }) { 0 } else { 0x0800_0000u32 }) | 0x404 | (if s.capture { 0 } else { 0x0100_0000 })
+        let ok: i32 = Sys.w_create_process(0, mut line.items.slice_mut(0, n), 0, 0, 1, how, block, dir, start, mut info.items.slice_mut(0, 3))
+        if ok == 0 && !s.capture { ok = Sys.w_create_process(0, mut line.items.slice_mut(0, n), 0, 0, 1, how & ~0x0100_0000u32, block, dir, start, mut info.items.slice_mut(0, 3)) }
+        let why: SysError = w_failed("start ${s.argv[0]}")
+        for fd in [inp.a, out.b, err.b, nul] { w_close(fd) }
+        if ok == 0 {
+            for fd in [inp.b, out.a, err.a] { w_close(fd) }
+            fail why
+        }
+        let job: u64 = if s.capture { Sys.w_create_job(0, 0) } else { 0 }
+        if job != 0 { let _ = Sys.w_assign_job(job, info[0]) }
+        let _ = Sys.w_resume(info[1])
+        let _ = Sys.w_close_handle(info[1])
+        return Child { pid: (info[2] & 0xffff_ffff).to_i32(), stdin: inp.b, stdout: out.a, stderr: err.a, process: info[0], job }
+    }
+    Child {}
+}
+
+/// A folder as programs expect it, `/` being that of the system's drive.
+fn w_folder(p: str) -> str needs { std.sys.Env } { if p == "" || p == "/" { "${std.sys.Env.var("SystemDrive") ?? "C:"}\\" } else { p.replace("/", "\\") } }
+
+fn w_try_wait(c: Child) -> Exit needs { Sys } {
+    if std.os.target() is .Windows {
+        if c.process == 0 { return .Signal(0) }
+        let how: u32 = Sys.w_wait_for(c.process, 0)
+        if how == 258 { return .Running }
+        if how != 0 { return .Signal(0) }
+        let code: Vec<u32> = [0]
+        let _ = Sys.w_exit_code(c.process, mut code.items.slice_mut(0, 1))
+        let _ = Sys.w_close_handle(c.process)
+        if c.job != 0 { let _ = Sys.w_close_handle(c.job) }
+        return if code[0] == KILLED { .Signal(9) } else if code[0] == 0xc000_013a { .Signal(2) } else { .Code((code[0] & 0x7fff_ffff).to_i32()) }
+    }
+    .Signal(0)
+}
+
+fn w_over(process: u64) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return Sys.w_wait_for(process, 0) != 258 }
+    false
+}
+
+/// How a started connect went: a socket that failed is never writable, so only its error tells.
+fn w_connect_error(fd: i32) -> i32 needs { Sys } {
+    if std.os.target() is .Windows {
+        let v: Vec<u32> = [0]
+        let n: Vec<u32> = [4]
+        if Sys.w_getsockopt(fd.to_u64(), 0xffff, 0x1007, mut v.items.slice_mut(0, 1), mut n.items.slice_mut(0, 1)) != 0 { return Sys.w_socket_error().to_i32() }
+        return v[0].to_i32()
+    }
+    0
+}
+
+fn w_kill(c: Child) -> bool needs { Sys } {
+    if std.os.target() is .Windows {
+        if c.job != 0 { return Sys.w_end_job(c.job, KILLED) != 0 }
+        if c.process != 0 { return Sys.w_end_process(c.process, KILLED) != 0 }
+    }
+    true
+}
+
+/// Runs a program in this one's console and ends with it: Windows can't become another program.
+fn w_replace(program: str, argv: Vec<str>, env: Vec<str>) needs { Sys, std.sys.Env, std.sys.Fs } {
+    if std.os.target() is .Windows {
+        let found: str = w_which(program, value_in(env, "PATH"))
+        if found == "" || w_unsafe(argv, found) { return }
+        let start: Vec<u64> = [104, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for i in 0..3u32 { let _ = Sys.w_handle_info(Sys.w_std(0xffff_fff6 - i), 1, 1) }
+        let line: Vec<u16> = wide(w_line(argv, found))
+        let n: u64 = line.len()
+        let info: Vec<u64> = [0, 0, 0]
+        if Sys.w_create_process(0, mut line.items.slice_mut(0, n), 0, 0, 1, 0x400, w_block(env), wide(w_folder(w_here())), start, mut info.items.slice_mut(0, 3)) == 0 { return }
+        let _ = Sys.w_wait_for(info[0], 0xffff_ffff)
+        let code: Vec<u32> = [1]
+        let _ = Sys.w_exit_code(info[0], mut code.items.slice_mut(0, 1))
+        Sys.w_exit(code[0])
+    }
+}
+
+/// A console of its own for a program, whose picture comes out of a pipe as a terminal's would.
+/// Whether only Git for Windows brings a program of this name.
+fn git_only(name: str) -> bool { ["sh", "/bin/sh", "rm", "mv", "cp", "sed", "touch"].any({ x => x == name }) }
+
+/// Does itself what `env A=1 program` would, which isn't there without Git.
+pub fn own_env(argv: Vec<str>, env: Vec<str>) -> (Vec<str>, Vec<str>) {
+    if argv.len() < 2 || argv[0] != "env" { return (argv.clone(), env.clone()) }
+    let all: Vec<str> = env.clone()
+    let i: u64 = 1
+    while i + 1 < argv.len() && argv[i].contains("=") {
+        let name: str = "${argv[i].split("=")[0]}="
+        all.retain { x => !x.starts_with(name) }
+        all.push(argv[i].clone())
+        i += 1
+    }
+    (argv.slice(i, argv.len()), all)
+}
+
+/// Git's programs find each other, and leave paths in arguments as they are.
+fn with_tools(program: str, mut env: Vec<str>) needs { std.sys.Env } {
+    let tools: str = std.sys.Env.var("TTB59_TOOLS") ?? ""
+    if tools == "" || !program.starts_with(tools) { return }
+    let path: str = value_in(env, "PATH")
+    env.retain { e => !std.text.ascii_lower_str(e).starts_with("path=") }
+    env.push("PATH=${tools.replace("/", "\\")};$path")
+    env.push("MSYS_NO_PATHCONV=1")
+}
+
+fn w_open_pty(argv0: Vec<str>, env0: Vec<str>, cwd: str, size: WinSize) -> Pty needs { Sys, std.sys.Env, std.sys.Fs } fails { SysError } {
+    if std.os.target() is .Windows {
+        let (argv, env) = own_env(argv0, env0)
+        let program: str = w_which(argv[0], value_in(env, "PATH"))
+        if program == "" { fail SysError { code: 2, what: "start ${argv[0]}" } }
+        // A shell for the user keeps what the user has.
+        if argv.contains("-c") { with_tools(program, mut env) }
+        if w_unsafe(argv, program) { fail SysError { code: 22, what: "start ${argv[0]}: a word in its command line isn't safe there" } }
+        let inp: FdPair = w_pipe(2)?
+        let out: FdPair = w_pipe(1)?
+        let _ = Sys.w_handle_info(out.b.to_u64(), 1, 0)
+        let con: Vec<u64> = [0]
+        let rc: u32 = Sys.w_create_console(size.cols.to_u32() | (size.rows.to_u32() << 16), inp.a.to_u64(), out.b.to_u64(), 0, mut con.items.slice_mut(0, 1))
+        w_close(inp.a)
+        w_close(out.b)
+        if rc != 0 {
+            w_close(inp.b)
+            w_close(out.a)
+            fail SysError { code: (rc & 0xffff).to_i32(), what: "open a console" }
+        }
+        let need: Vec<u64> = [0]
+        let list: Vec<u64> = [0]
+        let _ = Sys.w_list_init(mut list.items.slice_mut(0, 0), 1, 0, mut need.items.slice_mut(0, 1))
+        let words: u64 = need[0] / 8 + 2
+        list = std.Vec.filled(words, 0u64)
+        let _ = Sys.w_list_init(mut list.items.slice_mut(0, words), 1, 0, mut need.items.slice_mut(0, 1))
+        let _ = Sys.w_list_set(mut list.items.slice_mut(0, words), 0, 0x20016, con[0], 8, 0, 0)
+        // Without handles of its own the program takes those of the console, not ours.
+        let start: Vec<u64> = [112, 0, 0, 0, 0, 0, 0, 0x100u64 << 32, 0, 0, 0, 0, 0, 0]
+        start[13] = Sys.w_address(mut list.items.slice_mut(0, words), NUL, 0)
+        let line: Vec<u16> = wide(w_line(argv, program))
+        let n: u64 = line.len()
+        let info: Vec<u64> = [0, 0, 0]
+        let ok: i32 = Sys.w_create_process(0, mut line.items.slice_mut(0, n), 0, 0, 0, 0x0008_0400, w_block(env), wide(w_folder(cwd)), start, mut info.items.slice_mut(0, 3))
+        let why: SysError = w_failed("start ${argv[0]}")
+        Sys.w_list_end(mut list.items.slice_mut(0, words))
+        if ok == 0 {
+            Sys.w_close_console(con[0])
+            w_close(inp.b)
+            w_close(out.a)
+            fail why
+        }
+        let _ = Sys.w_close_handle(info[1])
+        return Pty { fd: out.a, pid: (info[2] & 0xffff_ffff).to_i32(), input: inp.b, process: info[0], console: con[0] }
+    }
+    Pty {}
+}
+
+/// Starts a program that outlives this one, in a console of its own if it wants one.
+fn w_launch(argv: Vec<str>) -> bool needs { Sys, std.sys.Env, std.sys.Fs } {
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    let c: Child = w_spawn(Spawn { argv: argv.clone(), env, cwd: "/", capture: false }) catch { SysError { .. } => return false }
+    if std.os.target() is .Windows { let _ = Sys.w_close_handle(c.process) }
+    true
+}
+
+/// Starts a program that outlives this one; false when there is none of that name.
+pub fn launch(argv: Vec<str>) -> bool needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if std.os.windows() { return w_launch(argv) }
+    let all: Vec<str> = ["/bin/sh", "-c", "command -v \"$$1\" >/dev/null || exit 1; $$(command -v setsid) \"$$@\" >/dev/null 2>&1 </dev/null &", "sh"]
+    for a in argv { all.push(a.clone()) }
+    finish(all, "/", [], 3000).code == 0
+}
+
+/// Makes descriptor 1 or 2 write to a file from now on.
+pub fn redirect(fd: i32, path: str) needs { Sys } {
+    if std.os.target() is .Windows {
+        let to: i32 = w_open(path, if path == "/dev/null" { 4 } else { 2 })
+        if to > 0 {
+            let _ = Sys.w_set_std(0xffff_fff6u32 - fd.to_u32(), to.to_u64())
+        }
+        return
+    }
+    close(fd)
+    // The lowest number that is free is the one just closed.
+    let _ = if path == "/dev/null" { open_input(path) } else { create_private(path) }
+}
+
+fn w_resize(p: Pty, size: WinSize) needs { Sys } { if std.os.target() is .Windows { if p.console != 0 { let _ = Sys.w_resize_console(p.console, size.cols.to_u32() | (size.rows.to_u32() << 16)) } } }
+
+fn w_close_pty(p: Pty) needs { Sys } {
+    if std.os.target() is .Windows {
+        // Closing the console waits for its pipe to be read, unless that is gone.
+        w_close(p.fd)
+        w_close(p.input)
+        if p.console != 0 { Sys.w_close_console(p.console) }
+    }
+}
+
+fn w_processes() -> Vec<Proc> needs { Sys } {
+    let out: Vec<Proc> = []
+    if std.os.target() is .Windows {
+        let h: u64 = Sys.w_snapshot(2, 0)
+        if h == NO_HANDLE { return out }
+        let e: std.bytes.Bytes = std.bytes.Bytes.zeroed(0)
+        // It starts with its own size.
+        e.push_u32_le(568)
+        e.resize(568, 0)
+        let ok: i32 = Sys.w_first_process(h, mut e.slice_mut(0, 568))
+        while ok != 0 {
+            let b: [u8] = e.view_of()
+            let name: Vec<u16> = []
+            for i in 0..260u64 {
+                let c: u16 = std.bytes.load_u16_le(b, 44 + i * 2)
+                if c == 0 { break }
+                name.push(c)
+            }
+            let s: str = narrow(name)
+            out.push(Proc { pid: std.bytes.load_u32_le(b, 8).to_i32(), parent: std.bytes.load_u32_le(b, 32).to_i32(), name: if std.text.ascii_lower_str(s).ends_with(".exe") { s[0..s.len() - 4].clone() } else { s.clone() } })
+            ok = Sys.w_next_process(h, mut e.slice_mut(0, 568))
+        }
+        let _ = Sys.w_close_handle(h)
+    }
+    out
+}
+
+/// The program at the end of what was started from `pid`: what is running in that terminal.
+fn w_front(pid: i32) -> i32 needs { Sys } {
+    let all: Vec<Proc> = w_processes()
+    let now: i32 = pid
+    for _ in 0..32 {
+        let next: i32 = -1
+        for p in all { if p.parent == now && p.pid != now && std.text.ascii_lower_str(p.name) != "conhost" { next = p.pid } }
+        if next < 0 { break }
+        now = next
+    }
+    now
+}
+
+fn w_parent() -> i32 needs { Sys } {
+    let me: i32 = w_me()
+    for p in w_processes() { if p.pid == me { return p.parent } }
+    0
+}
+
+fn w_command_line(pid: i32) -> Vec<str> needs { Sys } {
+    if std.os.target() is .Windows {
+        let h: u64 = Sys.w_open_process(0x1000, 0, pid.to_u32())
+        if h == 0 { return [] }
+        let buf: std.bytes.Bytes = std.bytes.Bytes.zeroed(65552)
+        let need: Vec<u32> = [0]
+        // ProcessCommandLineInformation: a UNICODE_STRING and its text behind it.
+        let rc: u32 = Sys.w_about_process(h, 60, mut buf.slice_mut(0, 65552), 65552, mut need.items.slice_mut(0, 1))
+        let _ = Sys.w_close_handle(h)
+        if rc != 0 { return [] }
+        let n: u64 = std.bytes.load_u16_le(buf.view_of(), 0).to_u64() / 2
+        let text: Vec<u16> = []
+        for i in 0..n { if 18 + i * 2 <= 65552 { text.push(std.bytes.load_u16_le(buf.view_of(), 16 + i * 2)) } }
+        let argv: Vec<str> = split_line(narrow(text))
+        for i in 0..argv.len() { argv[i] = slashes(argv[i]) }
+        // Programs are known by their names without the ending.
+        if !argv.is_empty() && std.text.ascii_lower_str(argv[0]).ends_with(".exe") { argv[0] = argv[0][0..argv[0].len() - 4].clone() }
+        return argv
+    }
+    []
+}
+
+fn w_own_program() -> str needs { Sys } {
+    if std.os.target() is .Windows {
+        let b: Vec<u16> = std.Vec.filled(4096, 0u16)
+        let _ = Sys.w_module_name(0, mut b.items.slice_mut(0, 4096), 4096)
+        return slashes(narrow(b))
+    }
+    ""
+}
+
+/// The folder we were started in.
+fn w_here() -> str needs { Sys } {
+    if std.os.target() is .Windows {
+        let b: Vec<u16> = std.Vec.filled(4096, 0u16)
+        let _ = Sys.w_current_dir(4096, mut b.items.slice_mut(0, 4096))
+        return slashes(narrow(b))
+    }
+    ""
+}
+
+fn w_me() -> i32 needs { Sys } {
+    if std.os.target() is .Windows { return Sys.w_pid().to_i32() }
+    0
+}
+
+fn w_alive(pid: i32) -> bool needs { Sys } {
+    if std.os.target() is .Windows {
+        let h: u64 = Sys.w_open_process(0x10_0000, 0, pid.to_u32())
+        if h == 0 { return false }
+        let how: u32 = Sys.w_wait_for(h, 0)
+        let _ = Sys.w_close_handle(h)
+        return how == 258
+    }
+    false
+}
+
+fn w_end(pid: i32) needs { Sys } { if std.os.target() is .Windows {
+    let h: u64 = Sys.w_open_process(1, 0, pid.to_u32())
+    if h != 0 {
+        let _ = Sys.w_end_process(h, 0xc000_013a)
+        let _ = Sys.w_close_handle(h)
+    }
+} }
+
+/// Program, port and address of everything that listens for connections.
+pub fn listeners() -> Vec<(i32, u64, str)> needs { Sys } {
+    let out: Vec<(i32, u64, str)> = []
+    if std.os.target() is .Windows { for family in [2u32, 23] {
+        let size: Vec<u32> = [262144]
+        let b: std.bytes.Bytes = std.bytes.Bytes.zeroed(262144)
+        if Sys.w_tcp_table(mut b.slice_mut(0, 262144), mut size.items.slice_mut(0, 1), 0, family, 3, 0) != 0 { continue }
+        let v: [u8] = b.view_of()
+        let row: u64 = if family == 2 { 24 } else { 56 }
+        for i in 0..std.bytes.load_u32_le(v, 0).to_u64() {
+            let at: u64 = 4 + i * row
+            if at + row > v.len() { break }
+            let port: u64 = std.bytes.load_u16_be(v, at + (if family == 2 { 8 } else { 20 })).to_u64()
+            let all: bool = if family == 2 { std.bytes.load_u32_le(v, at + 4) == 0 } else { std.bytes.load_u32_le(v, at) == 0 && std.bytes.load_u32_le(v, at + 12) == 0 }
+            out.push((std.bytes.load_u32_le(v, at + row - 4).to_i32(), port, if family == 2 { if all { "0.0.0.0" } else { "${v[at + 4]}.${v[at + 5]}.${v[at + 6]}.${v[at + 7]}" } } else if all { "::" } else { "::1" }))
+        }
+    } }
+    out
+}
+
+fn w_console_mode(fd: i32) -> Option<u32> needs { Sys } {
+    if std.os.target() is .Windows {
+        let m: Vec<u32> = [0]
+        if Sys.w_get_mode(w_handle(fd), mut m.items.slice_mut(0, 1)) != 0 { return .Some(m[0]) }
+    }
+    .None
+}
+
+fn w_tty_size() -> (u64, u64) needs { Sys } {
+    if std.os.target() is .Windows {
+        let b: std.bytes.Bytes = std.bytes.Bytes.zeroed(24)
+        if Sys.w_console_info(w_handle(1), mut b.slice_mut(0, 24)) != 0 {
+            let v: [u8] = b.view_of()
+            return (std.bytes.load_u16_le(v, 16).to_u64() + 1 - std.bytes.load_u16_le(v, 12).to_u64(), std.bytes.load_u16_le(v, 14).to_u64() + 1 - std.bytes.load_u16_le(v, 10).to_u64())
+        }
+    }
+    (24, 80)
+}
+
+/// Has the console take and give what a terminal does.
+fn w_raw(fd: i32) -> Option<Termios> needs { Sys } {
+    if std.os.target() is .Windows {
+        let .Some(was) = w_console_mode(fd) else { return .None }
+        let t: Termios = Termios {}
+        t.words[0] = was
+        t.words[1] = w_console_mode(1) ?? 7
+        let _ = Sys.w_set_mode(w_handle(fd), 0x200)
+        let _ = Sys.w_set_mode(w_handle(1), t.words[1] | 0xd)
+        return .Some(t)
+    }
+    .None
+}
+
+fn w_restore(fd: i32, t: Termios) needs { Sys } { if std.os.target() is .Windows {
+    let _ = Sys.w_set_mode(w_handle(fd), t.words[0])
+    if fd < 3 { let _ = Sys.w_set_mode(w_handle(1), t.words[1]) }
+} }
+
+/// Gets Windows ready: sockets, short pauses, UTF-8 in the console, and the variables that are always
+/// there elsewhere.
+pub fn begin() needs { Sys, std.sys.Host } {
+    if std.os.target() is .Windows {
+        let about: Vec<u64> = std.Vec.filled(64, 0u64)
+        let _ = Sys.w_startup(0x202, mut about.items.slice_mut(0, 64))
+        let _ = Sys.w_short_naps(1)
+        // Ctrl-C reaches what we start, also when what started us turned it off.
+        let _ = Sys.w_interrupts(0, 0)
+        // A server we start must not hold on to a pipe someone reads us from.
+        for i in 0..3u32 { let _ = Sys.w_handle_info(Sys.w_std(0xffff_fff6 - i), 1, 0) }
+        let _ = Sys.w_output_page(65001)
+        let _ = Sys.w_input_page(65001)
+        if std.sys.Env.var_non_empty("HOME").is_none() || (std.sys.Env.var("HOME") ?? "").starts_with("/") {
+            let _ = Sys.w_set_env(wide("HOME"), wide(slashes(std.sys.Env.var("USERPROFILE") ?? "C:/")))
+        }
+        // A folder `data` next to the program keeps everything there.
+        let beside: str = "${std.path.parent(w_own_program()) ?? ""}/data"
+        if std.sys.Env.var_non_empty("TTB59_CONFIG_DIR").is_none() && (std.sys.Fs.exists(beside) ?? false) {
+            let _ = Sys.w_set_env(wide("TTB59_CONFIG_DIR"), wide(beside))
+            if std.sys.Env.var_non_empty("TTB59_SOCKET").is_none() { let _ = Sys.w_set_env(wide("TTB59_SOCKET"), wide("$beside/run/server.sock")) }
+        }
+        let git: str = w_which("git", std.sys.Env.var("PATH") ?? "")
+        // ..\cmd\git.exe, ..\bin\git.exe or ..\mingw64\bin\git.exe.
+        let at: str = git
+        for _ in 0..3 {
+            at = std.path.parent(at) ?? ""
+            if at != "" && (std.sys.Fs.exists("$at/usr/bin/sh.exe") ?? false) {
+                let _ = Sys.w_set_env(wide("TTB59_TOOLS"), wide("$at/usr/bin"))
+                break
+            }
+        }
+    }
+}

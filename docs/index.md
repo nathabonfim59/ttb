@@ -9,13 +9,14 @@ ttb59 window     # or in a window of its own
 ```
 
 It has tabs, splits and workspaces, a panel with files, git changes and GitHub, and commands that let
-scripts and coding agents open panes, type into them and wait for the result. It is one binary for Linux and macOS,
+scripts and coding agents open panes, type into them and wait for the result. It is one binary for Linux, macOS and Windows,
 written in [Blood](https://blood-lang.org).
 
-This is an early release. Windows is not there yet, and macOS comes with the version after 0.1.0.
+This is an early release. macOS and Windows come with the version after 0.1.0.
 
 - [Install](install.md)
 - [On macOS](macos.md): its own keys and the app
+- [On Windows](windows.md): setting it up, shells and WSL
 - [Using it](using.md): keys, the prompt and the panel
 - [Settings](settings.md): every setting, your own keys and themes
 - [Coding agents and scripts](agents.md)

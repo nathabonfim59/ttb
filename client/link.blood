@@ -67,6 +67,7 @@ fn near_link(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { 
 /// A link to the server of another machine, through `ssh`, which asks at `ask` (see `asking`).
 fn far_link(host: str, ask: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let env: Vec<str> = asking(host, ask)
+    if in_wsl(host) != "" { return wsl_link(host)? }
     for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB59_ASK") { env.push("$k=$v") } }
     let argv: Vec<str> = ["ssh", "-T", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
     let to: Vec<str> = ssh_args(host)
@@ -86,7 +87,7 @@ fn far_link(host: str, ask: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } f
     argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 server bridge")
     let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
     ttb59.sys.ignore_sigpipe()
-    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), ask: "quiet", pid: c.pid, control, control_ours: ours, io: ttb59.sys.lines(MAX_LINE) }
+    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), ask: "quiet", pid: c.pid, control: if std.os.windows() { alone(host, to) } else { control }, control_ours: ours, io: ttb59.sys.lines(MAX_LINE) }
 }
 
 /// Why the link ended, in the words of `ssh` when it had any.

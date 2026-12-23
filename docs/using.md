@@ -81,6 +81,7 @@ Closing the last tab in such a checkout offers to remove it. What wasn't committ
 
 Tabs are listed under the repository they are in, and `ssh` tabs under their machine. Tabs outside any repository come
 last. A `•` marks a tab where something happened while you were elsewhere.
+A tab with an agent has the first letter of its name in front, always in the same color for the same agent.
 
 - Click a header to fold its group, and the `+` at its end to open a tab there.
 - Drop files from another program on a terminal to type their paths, or on a folder of the Files tab to copy them there;
@@ -141,7 +142,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   words, and Ctrl-A everything; Ctrl-C copies, Ctrl-X cuts and typing replaces it. The line and column are in the title.
   When another program changes the file it is read again; if you had typed something, you are told, and saving asks
   first. Each tab has its own open file, and fills or docks it by itself (*Document: Fill Window or Dock*). Ctrl-O renders Markdown and Mermaid files, and goes back.
-  Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines. Other kinds stay code. Pictures (PNG, JPEG, GIF, WebP,
+  Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines. Other kinds stay code. A picture on a line of its own is shown there too; in issues and pull requests only when GitHub hosts it, so nobody else learns that you read them. Pictures (PNG, JPEG, GIF, WebP,
   BMP, ICO, SVG) open as pictures, whatever they are called, in a terminal as colored blocks. Ctrl and the wheel, or `+`
   and `-`, look closer; the wheel, a drag or the arrows move around. `0` fits the picture and `1` shows it at its own
   size, as do the words in the title and a double click.

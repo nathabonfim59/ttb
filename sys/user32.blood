@@ -1,0 +1,652 @@
+/// What the window on Windows needs of the system, see `gui/win.blood`. Everywhere else these do nothing.
+namespace ttb59.sys
+
+/// Messages of our own: the tray's as they come and once more in the queue, closing, and settings.
+const WM_TRAY: u32 = 0x8001
+pub const TOLD_TRAY: u32 = 0x8002
+pub const TOLD_CLOSE: u32 = 0x8003
+pub const TOLD_SETTINGS: u32 = 0x8004
+pub const PAINT: u32 = 15
+
+const USERDATA: i32 = -21
+
+/// One message from the queue.
+@derive(Copy)
+pub struct Told {
+    pub win: u64
+    pub what: u32
+    pub w: u64
+    pub l: u64
+    raw: [u64; 6]
+}
+
+/// What Windows tells the window directly. Most of it is passed on to the queue, which the window reads
+/// itself; painting copies what was last drawn, also while the user drags an edge.
+@c_fn("ttb_window")
+pub fn window_told(win: u64, what: u32, w: u64, l: u64) -> u64 { provide { Sys } {
+    if std.os.target() is .Windows {
+        match what {
+            // WM_CLOSE, WM_SETTINGCHANGE.
+            16 => {
+                let _ = Sys.u_post(win, TOLD_CLOSE, 0, 0)
+                return 0
+            },
+            26 => { let _ = Sys.u_post(win, TOLD_SETTINGS, 0, 0) },
+            0x8001 => {
+                let _ = Sys.u_post(win, TOLD_TRAY, w, l)
+                return 0
+            },
+            // WM_ERASEBKGND: everything is painted anyway.
+            20 => return 1,
+            // WM_GETMINMAXINFO: the least size is the fourth pair of numbers.
+            36 => {
+                let least: std.bytes.Bytes = std.bytes.Bytes.new()
+                least.push_u32_le(360)
+                least.push_u32_le(240)
+                let _ = Sys.u_poke(l + 24, least.view_of(), 8)
+                return 0
+            },
+            // WM_DPICHANGED: the size it should have now.
+            0x02e0 => {
+                let r: Vec<u32> = [0, 0, 0, 0]
+                let _ = Sys.u_peek(mut r.items.slice_mut(0, 4), l, 16)
+                let _ = Sys.u_set_pos(win, 0, near(r[0]), near(r[1]), near(r[2]) - near(r[0]), near(r[3]) - near(r[1]), 0x14)
+                return 0
+            },
+            15 => {
+                let ps: Vec<u64> = std.Vec.filled(10, 0u64)
+                let to: u64 = Sys.u_begin_paint(win, mut ps.items.slice_mut(0, 10))
+                blit(win, to)
+                let _ = Sys.u_end_paint(win, ps)
+                return 0
+            },
+            _ => {},
+        }
+        return Sys.u_default(win, what, w, l)
+    }
+    0
+} }
+
+/// A 32-bit number with its sign.
+fn near(v: u32) -> i32 { if v >= 0x8000_0000 { (v.to_i64() - 0x1_0000_0000).to_i32() } else { v.to_i32() } }
+
+/// Copies the drawn picture into the window; what is wider or lower than it gets the color of its edge.
+fn blit(win: u64, to: u64) needs { Sys } {
+    if std.os.target() is .Windows {
+        let from: u64 = Sys.u_get_long(win, USERDATA)
+        if from == 0 { return }
+        let size: u64 = Sys.u_get_long(win, 0)
+        let (w, h) = ((size & 0xffff_ffff).to_i32(), (size >> 32).to_i32())
+        let (cw, ch) = client_size(win)
+        let _ = Sys.u_blit(to, 0, 0, w, h, from, 0, 0, 0x00cc0020)
+        if cw.to_i32() > w { let _ = Sys.u_stretch(to, w, 0, cw.to_i32() - w, ch.to_i32(), from, 1, 1, 1, 1, 0x00cc0020) }
+        if ch.to_i32() > h { let _ = Sys.u_stretch(to, 0, h, cw.to_i32(), ch.to_i32() - h, from, 1, 1, 1, 1, 0x00cc0020) }
+    }
+}
+
+/// The size of what is inside the frame.
+pub fn client_size(win: u64) -> (u64, u64) needs { Sys } {
+    if std.os.target() is .Windows {
+        let r: Vec<u32> = [0, 0, 0, 0]
+        let _ = Sys.u_client_rect(win, mut r.items.slice_mut(0, 4))
+        return (r[2].to_u64(), r[3].to_u64())
+    }
+    (0, 0)
+}
+
+/// Opens a window whose inside has this size at 96 dots an inch; 0 when this session has no desktop.
+pub fn open_window(title: str, w: u64, h: u64) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        let me: u64 = Sys.u_module(0)
+        let name: Vec<u16> = wide("ttb59")
+        let n: u64 = name.len()
+        let at: u64 = Sys.u_where(mut name.items.slice_mut(0, n), NUL, 0)
+        // Its own size, redrawn when it changes, room for one number, our icon and the text cursor.
+        let c: Vec<u64> = [80 | (3u64 << 32), Sys.window_cb().raw(), 8u64 << 32, me, Sys.u_icon(me, 1), Sys.u_cursor(0, 32513), 0, 0, at, 0]
+        let _ = Sys.u_class(c)
+        let style: u32 = 0x00cf0000
+        let r: Vec<u32> = [0, 0, w.to_u32(), h.to_u32()]
+        let _ = Sys.u_around(mut r.items.slice_mut(0, 4), style, 0, 0, 96)
+        let win: u64 = Sys.u_create(0, name, wide(title), style, 0x8000_0000u32, 0x8000_0000u32, near(r[2]) - near(r[0]), near(r[3]) - near(r[1]), 0, 0, me, 0)
+        if win != 0 { Sys.u_accept_files(win, 1) }
+        return win
+    }
+    0
+}
+
+pub fn window_dpi(win: u64) -> u32 needs { Sys } {
+    if std.os.target() is .Windows { return std.num.max(Sys.u_dpi(win), 96) }
+    96
+}
+
+/// 0 hides, 1 shows, 3 fills the screen, 6 puts it away, 9 takes it back.
+pub fn show_window(win: u64, how: i32) needs { Sys } { if std.os.target() is .Windows { let _ = Sys.u_show(win, how) } }
+
+pub fn is_window(win: u64) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return Sys.u_is_window(win) != 0 }
+    false
+}
+
+pub fn is_front(win: u64) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return Sys.u_front() == win }
+    false
+}
+
+pub fn is_large(win: u64) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return Sys.u_zoomed(win) != 0 }
+    false
+}
+
+pub fn is_away(win: u64) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return Sys.u_iconic(win) != 0 }
+    false
+}
+
+/// Brings it to the front, or has its button blink where Windows doesn't allow that.
+pub fn window_to_front(win: u64) needs { Sys } { if std.os.target() is .Windows {
+    if is_away(win) { show_window(win, 9) }
+    if Sys.u_to_front(win) == 0 { let _ = Sys.u_flash([32, win, 0xf | (3u64 << 32), 0]) }
+} }
+
+pub fn destroy_window(win: u64) needs { Sys } { if std.os.target() is .Windows { let _ = Sys.u_destroy(win) } }
+
+/// Covers the whole screen without a frame. Answers where it was, for `unfill_screen`.
+pub fn fill_screen(win: u64) -> Vec<u32> needs { Sys } {
+    let was: Vec<u32> = std.Vec.filled(11, 0u32)
+    if std.os.target() is .Windows {
+        was[0] = 44
+        let _ = Sys.u_get_placement(win, mut was.items.slice_mut(0, 11))
+        let m: Vec<u32> = std.Vec.filled(10, 0u32)
+        m[0] = 40
+        let _ = Sys.u_monitor_info(Sys.u_monitor(win, 2), mut m.items.slice_mut(0, 10))
+        let _ = Sys.u_set_long(win, -16, 0x9000_0000)
+        let _ = Sys.u_set_pos(win, 0, near(m[1]), near(m[2]), near(m[3]) - near(m[1]), near(m[4]) - near(m[2]), 0x224)
+    }
+    was
+}
+
+pub fn unfill_screen(win: u64, was: Vec<u32>) needs { Sys } { if std.os.target() is .Windows {
+    let _ = Sys.u_set_long(win, -16, 0x10cf_0000)
+    if was.len() == 11 { let _ = Sys.u_set_placement(win, was) }
+    let _ = Sys.u_set_pos(win, 0, 0, 0, 0, 0, 0x227)
+} }
+
+/// Whether the title bar is dark, and what shows through: 1 nothing, 2 mica, 3 acrylic, 4 mica in the
+/// look of tabs, 0 what is behind the window as it is.
+pub fn dress_window(win: u64, dark: bool, glass: bool, stuff: u32) needs { Sys } { if std.os.target() is .Windows {
+    let _ = Sys.u_dwm_set(win, 20, [if dark { 1 } else { 0 }], 4)
+    if !glass { return }
+    if stuff == 0 {
+        // Blurring an empty area leaves the rest to its opacity.
+        let hole: u64 = Sys.u_region(0, 0, -1, -1)
+        let _ = Sys.u_dwm_behind(win, [3 | (1u64 << 32), hole, 0])
+        let _ = Sys.u_delete(hole)
+    } else {
+        let _ = Sys.u_dwm_extend(win, [0xffff_ffff, 0xffff_ffff, 0xffff_ffff, 0xffff_ffff])
+        let _ = Sys.u_dwm_set(win, 38, [stuff], 4)
+    }
+} }
+
+/// A canvas to draw on: its context, the bitmap, and where its pixels are.
+@derive(Copy)
+pub struct Sheet {
+    pub dc: u64 = 0
+    pub bitmap: u64 = 0
+    pub at: u64 = 0
+    pub w: u64 = 0
+    pub h: u64 = 0
+}
+
+pub fn new_sheet(w: u64, h: u64) -> Sheet needs { Sys } {
+    let s: Sheet = Sheet { w, h }
+    if std.os.target() is .Windows {
+        s.dc = Sys.u_new_dc(0)
+        // Top row first, four bytes a pixel.
+        let head: Vec<u32> = [40, w.to_u32(), 0xffff_ffff - h.to_u32() + 1, 1 | (32u32 << 16), 0, 0, 0, 0, 0, 0, 0]
+        let bits: Vec<u64> = [0]
+        s.bitmap = Sys.u_new_dib(s.dc, head, 0, mut bits.items.slice_mut(0, 1), 0, 0)
+        s.at = bits[0]
+        let _ = Sys.u_select(s.dc, s.bitmap)
+    }
+    s
+}
+
+pub fn drop_sheet(s: Sheet) needs { Sys } { if std.os.target() is .Windows { if s.dc != 0 {
+    let _ = Sys.u_drop_dc(s.dc)
+    let _ = Sys.u_delete(s.bitmap)
+} } }
+
+/// Shows the rows from `from` to `to` of a picture, which the window then keeps.
+pub fn show_sheet(win: u64, s: Sheet, px: [u8], from: u64, to: u64) needs { Sys } { if std.os.target() is .Windows {
+    if s.at == 0 || px.len() < s.w * s.h * 4 || from >= to { return }
+    let _ = Sys.u_gdi_flush()
+    let _ = Sys.u_poke(s.at + from * s.w * 4, px[from * s.w * 4..to * s.w * 4], (to - from) * s.w * 4)
+    let _ = Sys.u_set_long(win, USERDATA, s.dc)
+    let _ = Sys.u_set_long(win, 0, s.w | (s.h << 32))
+    let dc: u64 = Sys.u_get_dc(win)
+    let _ = Sys.u_blit(dc, 0, from.to_i32(), s.w.to_i32(), (to - from).to_i32(), s.dc, 0, from.to_i32(), 0x00cc0020)
+    let _ = Sys.u_release_dc(win, dc)
+} }
+
+/// Something that `await_told` waits for besides messages: the server's socket has news.
+pub fn news_event(fd: i32) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        if fd < 0 || !w_socket(fd) { return 0 }
+        let e: u64 = Sys.u_event(0, 0, 0, 0)
+        // Something to read, or closed.
+        let _ = Sys.u_event_select(fd.to_u64(), e, 0x21)
+        return e
+    }
+    0
+}
+
+pub fn drop_event(e: u64) needs { Sys } { if std.os.target() is .Windows { if e != 0 { let _ = Sys.w_close_handle(e) } } }
+
+/// Waits up to `ms` for a message, the event, or something on `fd` when that is a pipe.
+pub fn await_told(event: u64, fd: i32, ms: u32) needs { Sys } { if std.os.target() is .Windows {
+    let end: u64 = Sys.w_ticks() + ms.to_u64()
+    loop {
+        let left: u64 = end.saturating_sub(Sys.w_ticks())
+        let nap: u32 = (if event == 0 && fd >= 0 { std.num.min(left, 10u64) } else { left }).to_u32()
+        if event == 0 && fd >= 0 && w_ready(fd, POLLIN) != 0 { nap = 0 }
+        let r: u32 = Sys.u_await(if event != 0 { 1 } else { 0 }, [event], nap, 0x4ff, 4)
+        if r != 258 || left == 0 || nap == 0 { return }
+    }
+} }
+
+/// The next message, if there is one.
+pub fn next_told() -> Option<Told> needs { Sys } {
+    if std.os.target() is .Windows {
+        let m: Vec<u64> = std.Vec.filled(6, 0u64)
+        if Sys.u_peek_message(mut m.items.slice_mut(0, 6), 0, 0, 0, 1) == 0 { return .None }
+        return .Some(Told { win: m[0], what: (m[1] & 0xffff_ffff).to_u32(), w: m[2], l: m[3], raw: [m[0], m[1], m[2], m[3], m[4], m[5]] })
+    }
+    .None
+}
+
+/// Leaves a message to Windows.
+pub fn hand_on(t: Told) needs { Sys } { if std.os.target() is .Windows { let _ = Sys.u_dispatch([t.raw[0], t.raw[1], t.raw[2], t.raw[3], t.raw[4], t.raw[5]]) } }
+
+/// Has a key come back as characters, through accents and input methods.
+pub fn as_text(t: Told) needs { Sys } { if std.os.target() is .Windows { let _ = Sys.u_translate([t.raw[0], t.raw[1], t.raw[2], t.raw[3], t.raw[4], t.raw[5]]) } }
+
+/// Whether a key is down as of the last message, and for the locks whether they are on.
+pub fn key_down(key: u32) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return Sys.u_key_state(key.to_i32()) < 0 }
+    false
+}
+
+pub fn key_locked(key: u32) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return Sys.u_key_state(key.to_i32()) & 1 != 0 }
+    false
+}
+
+/// What a key types with these keys held, "" for nothing or an accent. Nothing is changed by asking.
+pub fn key_text(key: u32, scan: u32, held: Vec<u32>, caps: bool) -> str needs { Sys } {
+    if std.os.target() is .Windows {
+        let state: std.bytes.Bytes = std.bytes.Bytes.new()
+        for k in 0..256u32 { state.push_byte(if held.contains(k) { 128 } else if k == 20 && caps { 1 } else { 0 }) }
+        let out: Vec<u16> = [0, 0, 0, 0, 0, 0, 0, 0]
+        let n: i32 = Sys.u_to_unicode(key, scan, state.view_of(), mut out.items.slice_mut(0, 8), 7, 4, Sys.u_layout(0))
+        return if n > 0 { std.sys.utf16_to_utf8(out.slice(0, n.to_u64())) catch { _ => "" } } else { "" }
+    }
+    ""
+}
+
+/// Takes the pointer until its button is up, or lets it go.
+pub fn hold_pointer(win: u64, on: bool) needs { Sys } { if std.os.target() is .Windows { if on { let _ = Sys.u_capture(win) } else { let _ = Sys.u_release_capture() } } }
+
+pub fn show_pointer(on: bool) needs { Sys } { if std.os.target() is .Windows { let _ = Sys.u_show_cursor(if on { 1 } else { 0 }) } }
+
+/// Puts the input method's window at the cursor.
+pub fn place_input(win: u64, x: u64, y: u64) needs { Sys } { if std.os.target() is .Windows {
+    let c: u64 = Sys.u_ime(win)
+    if c == 0 { return }
+    // A point for the text and one for the list, each in its own form.
+    let _ = Sys.u_ime_place(c, [2, x.to_u32(), y.to_u32(), 0, 0, 0, 0])
+    let _ = Sys.u_ime_list(c, [0, 0x40, x.to_u32(), y.to_u32(), 0, 0, 0, 0])
+    let _ = Sys.u_ime_done(win, c)
+} }
+
+/// Whether programs are to be dark.
+pub fn wants_dark() -> bool needs { Sys } {
+    if std.os.target() is .Windows {
+        let v: Vec<u32> = [1]
+        let n: Vec<u32> = [4]
+        let _ = Sys.u_registry(0xffff_ffff_8000_0001, wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), wide("AppsUseLightTheme"), 0x10, 0, mut v.items.slice_mut(0, 1), mut n.items.slice_mut(0, 1))
+        return v[0] == 0
+    }
+    false
+}
+
+/// The names of dropped or copied files, and where they landed.
+pub fn dropped_files(h: u64) -> (Vec<str>, f64, f64) needs { Sys } {
+    let out: Vec<str> = []
+    let p: Vec<u32> = [0, 0]
+    if std.os.target() is .Windows {
+        let none: Vec<u16> = [0]
+        for i in 0..Sys.u_drop_file(h, 0xffff_ffff, mut none.items.slice_mut(0, 1), 0) {
+            let b: Vec<u16> = std.Vec.filled(4096, 0u16)
+            let _ = Sys.u_drop_file(h, i, mut b.items.slice_mut(0, 4096), 4096)
+            out.push(slashes(narrow(b)))
+        }
+        let _ = Sys.u_drop_point(h, mut p.items.slice_mut(0, 2))
+    }
+    (out, near(p[0]).to_f64(), near(p[1]).to_f64())
+}
+
+pub fn done_dropping(h: u64) needs { Sys } { if std.os.target() is .Windows { Sys.u_drop_done(h) } }
+
+/// `win` owns the clipboard while it is changed. Another program may have it for a moment.
+fn open_board(win: u64) -> bool needs { Sys } {
+    if std.os.target() is .Windows { for _ in 0..20 {
+        if Sys.u_open_board(win) != 0 { return true }
+        Sys.w_sleep(10)
+    } }
+    false
+}
+
+/// Puts bytes on the clipboard, as text or under a format's name.
+pub fn give_board(win: u64, what: [u8], format: str) needs { Sys } { if std.os.target() is .Windows {
+    if !open_board(win) { return }
+    let _ = Sys.u_clear_board()
+    let kind: u32 = if format == "" { 13 } else { Sys.u_format(wide(format)) }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    if format == "" { for u in wide(std.text.from_utf8_lossy(what).replace("\r\n", "\n").replace("\n", "\r\n")) { b.push_u16_le(u) } } else { b.push_bytes(what) }
+    let h: u64 = Sys.u_alloc(2, b.len())
+    if h != 0 {
+        let _ = Sys.u_poke(Sys.u_lock(h), b.view_of(), b.len())
+        let _ = Sys.u_unlock(h)
+        let _ = Sys.u_set_board(kind, h)
+    }
+    let _ = Sys.u_close_board()
+} }
+
+/// The text on the clipboard, or the files.
+pub fn take_board(win: u64) -> (str, Vec<str>) needs { Sys } {
+    let text: str = ""
+    let files: Vec<str> = []
+    if std.os.target() is .Windows {
+        if !open_board(win) { return ("", []) }
+        let h: u64 = Sys.u_get_board(15)
+        if h != 0 { files = dropped_files(h).0 } else {
+            let t: u64 = Sys.u_get_board(13)
+            let at: u64 = if t == 0 { 0 } else { Sys.u_lock(t) }
+            if at != 0 {
+                text = text_at(at, Sys.u_size(t) / 2).replace("\r\n", "\n")
+                let _ = Sys.u_unlock(t)
+            }
+        }
+        let _ = Sys.u_close_board()
+    }
+    (text, files)
+}
+
+/// UTF-16 in the system's memory, up to its end or `most`.
+fn text_at(at: u64, most: u64) -> str needs { Sys } {
+    if std.os.target() is .Windows {
+        let n: u64 = most
+        let b: Vec<u16> = std.Vec.filled(n, 0u16)
+        let _ = Sys.u_peek16(mut b.items.slice_mut(0, n), at, n * 2)
+        return narrow(b)
+    }
+    ""
+}
+
+/// An icon from pixels, opacity first and `side` in each direction.
+pub fn new_icon(px: Vec<u8>, side: u64) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        let color: Vec<u8> = []
+        for i in 0..side * side { for k in 0..4u64 { color.push(px[i * 4 + 3 - k]) } }
+        let mask: u64 = Sys.u_bitmap(side.to_i32(), side.to_i32(), 1, 1, std.Vec.filled(side * side, 0u8))
+        let paint: u64 = Sys.u_bitmap(side.to_i32(), side.to_i32(), 1, 32, color)
+        let icon: u64 = Sys.u_new_icon([1, 0, mask, paint])
+        let _ = Sys.u_delete(mask)
+        let _ = Sys.u_delete(paint)
+        return icon
+    }
+    0
+}
+
+pub fn drop_icon(icon: u64) needs { Sys } { if std.os.target() is .Windows { if icon != 0 { let _ = Sys.u_drop_icon(icon) } } }
+
+/// Puts an entry in the tray (0), changes it (1) or takes it out (2); `note` appears as a notification.
+pub fn tray(win: u64, what: u32, icon: u64, tip: str, note: str) needs { Sys } { if std.os.target() is .Windows {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_u64_le(976)
+    b.push_u64_le(win)
+    b.push_u32_le(1)
+    // A message, an icon, a tip, and what it says.
+    b.push_u32_le(7 | (if note == "" { 0 } else { 0x10 }))
+    b.push_u64_le(WM_TRAY.to_u64())
+    b.push_u64_le(icon)
+    put_wide(mut b, tip, 128)
+    b.push_u64_le(0)
+    put_wide(mut b, note, 256)
+    b.push_u32_le(0)
+    put_wide(mut b, if note == "" { "" } else { "ttb59" }, 64)
+    // Its own icon, a large one, without a sound.
+    b.push_u32_le(0x34)
+    b.resize(968, 0)
+    b.push_u64_le(icon)
+    let _ = Sys.u_tray(what, b.view_of())
+} }
+
+/// Text in a field of `n` units with an end.
+fn put_wide(mut b: std.bytes.Bytes, s: str, n: u64) {
+    let all: Vec<u16> = wide(s)
+    for i in 0..n { b.push_u16_le(if i + 1 < n && i < all.len() { all[i] } else { 0 }) }
+}
+
+pub fn new_popup() -> u64 needs { Sys } {
+    if std.os.target() is .Windows { return Sys.u_popup() }
+    0
+}
+
+/// An entry of a menu; `below` is a menu of its own, and without a label it is a line.
+pub fn popup_entry(menu: u64, id: u64, label: str, marked: bool, below: u64) needs { Sys } { if std.os.target() is .Windows {
+    let how: u32 = (if label == "" { 0x800 } else { 0 }) | (if marked { 8 } else { 0 }) | (if below != 0 { 16 } else { 0 })
+    let _ = Sys.u_append(menu, how, if below != 0 { below } else { id }, wide(label.replace("&", "&&")))
+} }
+
+/// Shows a menu at the pointer, answers what was chosen and forgets it.
+pub fn choose(win: u64, menu: u64) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        let p: Vec<u32> = [0, 0]
+        let _ = Sys.u_pointer_at(mut p.items.slice_mut(0, 2))
+        // Without this it stays open when one clicks elsewhere.
+        let _ = Sys.u_to_front(win)
+        let id: i32 = Sys.u_track(menu, 0x102, near(p[0]), near(p[1]), 0, win, 0)
+        let _ = Sys.u_drop_menu(menu)
+        return id.to_u64()
+    }
+    0
+}
+
+/// Drags files out of the window; comes back when they were dropped.
+pub fn drag_out(win: u64, files: Vec<str>) needs { Sys } { if std.os.target() is .Windows {
+    let _ = Sys.u_ole(0)
+    let ids: Vec<u64> = []
+    for f in files {
+        let one: u64 = Sys.u_item(wide(f.replace("/", "\\")))
+        if one != 0 { ids.push(one) }
+    }
+    if !ids.is_empty() {
+        let out: Vec<u64> = [0]
+        // IID_IDataObject.
+        let kind: Vec<u32> = [0x0000010e, 0, 0x000000c0, 0x46000000]
+        if Sys.u_files_object(0, ids.len().to_u32(), ids, 0, kind, mut out.items.slice_mut(0, 1)) == 0 {
+            let effect: Vec<u32> = [0]
+            // Copying only.
+            let _ = Sys.u_drag(win, out[0], 0, 1, mut effect.items.slice_mut(0, 1))
+        }
+    }
+    for i in ids { Sys.u_drop_item(i) }
+} }
+
+/// A font of the system for a sheet, or 0 when there is no family of that name.
+fn new_font(dc: u64, family: str, size: f64, weight: i32, italic: bool) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        // Negative is the size of the letters without the room above them; smooth in shades of grey.
+        let f: u64 = Sys.u_font(-(size + 0.5).to_i32(), 0, 0, 0, weight, if italic { 1 } else { 0 }, 0, 0, 1, 0, 0, 4, 0, wide(family))
+        let _ = Sys.u_select(dc, f)
+        let b: Vec<u16> = std.Vec.filled(64, 0u16)
+        let _ = Sys.u_face(dc, 64, mut b.items.slice_mut(0, 64))
+        if family == "" || std.text.ascii_lower_str(narrow(b)) == std.text.ascii_lower_str(family) { return f }
+        let _ = Sys.u_delete(f)
+    }
+    0
+}
+
+/// The file of a family's font and what the font calls itself, for collections.
+pub fn font_bytes(family: str, bold: bool, italic: bool) -> (std.bytes.Bytes, str) needs { Sys } {
+    let none: std.bytes.Bytes = std.bytes.Bytes.new()
+    if std.os.target() is .Windows {
+        let dc: u64 = Sys.u_new_dc(0)
+        defer { let _ = Sys.u_drop_dc(dc) }
+        let f: u64 = new_font(dc, family, 16.0, if bold { 700 } else { 400 }, italic)
+        if f == 0 { return (none, "") }
+        defer { let _ = Sys.u_delete(f) }
+        // `ttcf` gives all of a collection, 0 the font alone.
+        for what in [0x6663_7474u32, 0] {
+            let nothing: std.bytes.Bytes = std.bytes.Bytes.zeroed(1)
+            let n: u32 = Sys.u_font_data(dc, what, 0, mut nothing.slice_mut(0, 0), 0)
+            if n == 0xffff_ffff || n < 12 || n > 33554432 { continue }
+            let all: std.bytes.Bytes = std.bytes.Bytes.zeroed(n.to_u64())
+            if Sys.u_font_data(dc, what, 0, mut all.slice_mut(0, n.to_u64()), n) != n { continue }
+            let names: std.bytes.Bytes = std.bytes.Bytes.zeroed(65536)
+            let m: u32 = Sys.u_font_data(dc, 0x656d_616e, 0, mut names.slice_mut(0, 65536), 65536)
+            return (move all, if m == 0xffff_ffff { "" } else { own_name_in(names.view_of()) })
+        }
+    }
+    (none, "")
+}
+
+/// The name a font has for programs, from its table of names.
+pub fn own_name_in(b: [u8]) -> str {
+    if b.len() < 6 { return "" }
+    for i in 0..std.bytes.load_u16_be(b, 2).to_u64() {
+        let r: u64 = 6 + i * 12
+        if r + 12 > b.len() { return "" }
+        if std.bytes.load_u16_be(b, r + 6) != 6 { continue }
+        let from: u64 = std.bytes.load_u16_be(b, 4).to_u64() + std.bytes.load_u16_be(b, r + 10).to_u64()
+        let end: u64 = from + std.bytes.load_u16_be(b, r + 8).to_u64()
+        if end > b.len() { return "" }
+        let out: Vec<u8> = []
+        for c in b[from..end] { if c != 0 { out.push(c) } }
+        return std.text.from_utf8_lossy(out)
+    }
+    ""
+}
+
+/// Text drawn by Windows, which finds a font for most signs: `w` by `h` pixels of white, as opaque as it
+/// is there. It gets smaller when it is wider than that.
+pub fn gdi_text(text: str, w: u64, h: u64, base: u64, size: f64) -> Vec<u8> needs { Sys } {
+    let out: Vec<u8> = []
+    if std.os.target() is .Windows {
+        let s: Sheet = new_sheet(w, h)
+        defer drop_sheet(s)
+        if s.at == 0 { return [] }
+        let u: Vec<u16> = wide(text)
+        let _ = u.pop() catch { _ => 0 }
+        let at: f64 = size
+        let f: u64 = new_font(s.dc, "Segoe UI", at, 400, false)
+        let wide_now: Vec<u32> = [0, 0]
+        let _ = Sys.u_extent(s.dc, u, u.len().to_i32(), mut wide_now.items.slice_mut(0, 2))
+        if wide_now[0].to_u64() > w {
+            let _ = Sys.u_delete(Sys.u_select(s.dc, Sys.u_stock(13)))
+            f = new_font(s.dc, "Segoe UI", at * w.to_f64() / wide_now[0].to_f64(), 400, false)
+            let _ = Sys.u_extent(s.dc, u, u.len().to_i32(), mut wide_now.items.slice_mut(0, 2))
+        }
+        let _ = Sys.u_text_color(s.dc, 0xffffff)
+        let _ = Sys.u_back_mode(s.dc, 1)
+        // Placed by the line the letters stand on.
+        let _ = Sys.u_align(s.dc, 24)
+        let _ = Sys.u_text_out(s.dc, (w.saturating_sub(wide_now[0].to_u64()) / 2).to_i32(), base.to_i32(), u, u.len().to_i32())
+        let _ = Sys.u_gdi_flush()
+        let px: Vec<u8> = std.Vec.filled(w * h * 4, 0u8)
+        let _ = Sys.u_peek8(mut px.items.slice_mut(0, w * h * 4), s.at, w * h * 4)
+        for i in 0..w * h { for _ in 0..4u64 { out.push(px[i * 4 + 1]) } }
+        let _ = Sys.u_select(s.dc, Sys.u_stock(13))
+        let _ = Sys.u_delete(f)
+    }
+    out
+}
+
+/// Keeps a password under a name in the Credential Manager.
+pub fn keep_secret(name: str, who: str, value: str) -> bool needs { Sys } {
+    if std.os.target() is .Windows {
+        let (n, u) = (wide(name), wide(who))
+        let (nl, ul) = (n.len(), u.len())
+        let v: std.bytes.Bytes = std.bytes.Bytes.new()
+        v.push_str(value)
+        v.push_byte(0)
+        let vl: u64 = v.len()
+        // A plain secret that stays on this computer.
+        let c: Vec<u64> = [1u64 << 32, Sys.u_where(mut n.items.slice_mut(0, nl), NUL, 0), 0, 0, value.len(), Sys.u_where8(mut v.slice_mut(0, vl), NUL, 0), 2, 0, 0, Sys.u_where(mut u.items.slice_mut(0, ul), NUL, 0)]
+        let ok: bool = Sys.u_cred_write(c, 0) != 0
+        // What it points to must live until here.
+        return ok && n.len() + u.len() + v.len() > 0
+    }
+    false
+}
+
+pub fn find_secret(name: str) -> Option<str> needs { Sys } {
+    if std.os.target() is .Windows {
+        let p: Vec<u64> = [0]
+        if Sys.u_cred_read(wide(name), 1, 0, mut p.items.slice_mut(0, 1)) == 0 { return .None }
+        let c: Vec<u64> = std.Vec.filled(10, 0u64)
+        let _ = Sys.u_peek64(mut c.items.slice_mut(0, 10), p[0], 80)
+        let n: u64 = c[4] & 0xffff_ffff
+        let b: Vec<u8> = std.Vec.filled(n, 0u8)
+        if n > 0 { let _ = Sys.u_peek8(mut b.items.slice_mut(0, n), c[5], n) }
+        Sys.u_cred_free(p[0])
+        return .Some(std.text.from_utf8_lossy(b))
+    }
+    .None
+}
+
+/// Takes out all that begin with this; how many there were.
+pub fn drop_secrets(start: str) -> u64 needs { Sys } {
+    let gone: u64 = 0
+    if std.os.target() is .Windows {
+        let n: Vec<u32> = [0]
+        let p: Vec<u64> = [0]
+        if Sys.u_cred_list(wide("$start*"), 0, mut n.items.slice_mut(0, 1), mut p.items.slice_mut(0, 1)) == 0 { return 0 }
+        for i in 0..n[0].to_u64() {
+            let one: Vec<u64> = [0]
+            let _ = Sys.u_peek64(mut one.items.slice_mut(0, 1), p[0] + i * 8, 8)
+            let c: Vec<u64> = [0, 0]
+            let _ = Sys.u_peek64(mut c.items.slice_mut(0, 2), one[0], 16)
+            if Sys.u_cred_delete(wide(text_at(c[1], start.len() + 512)), 1, 0) != 0 { gone += 1 }
+        }
+        Sys.u_cred_free(p[0])
+    }
+    gone
+}
+
+/// The text this user's registry has at a key, and its kind: 1 plain, 2 with variables, 0 for none.
+pub fn key_text_in(key: str, name: str) -> (str, u32) needs { Sys } {
+    if std.os.target() is .Windows {
+        let b: Vec<u16> = std.Vec.filled(32768, 0u16)
+        let n: Vec<u32> = [65536]
+        let kind: Vec<u32> = [0]
+        if Sys.u_registry_text(0xffff_ffff_8000_0001, wide(key), wide(name), 0x1000_0006, mut kind.items.slice_mut(0, 1), mut b.items.slice_mut(0, 32768), mut n.items.slice_mut(0, 1)) == 0 { return (narrow(b), kind[0]) }
+    }
+    ("", 0)
+}
+
+/// Writes text to this user's registry; the key is made when it isn't there.
+pub fn put_key(key: str, name: str, value: str, kind: u32) -> bool needs { Sys } {
+    if std.os.target() is .Windows {
+        let v: Vec<u16> = wide(value)
+        return Sys.u_registry_put(0xffff_ffff_8000_0001, wide(key), wide(name), kind, v, (v.len() * 2).to_u32()) == 0
+    }
+    false
+}
+
+/// Takes a key out of it with all below.
+pub fn forget_key(key: str) needs { Sys } { if std.os.target() is .Windows { let _ = Sys.u_registry_drop(0xffff_ffff_8000_0001, wide(key)) } }
+
+/// Has programs started from now on see the changed variables.
+pub fn tell_environment() needs { Sys } { if std.os.target() is .Windows { let _ = Sys.u_send(0xffff, 26, 0, wide("Environment"), 2, 2000, 0) } }

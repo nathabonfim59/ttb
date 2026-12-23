@@ -38,6 +38,8 @@ struct Pane {
     /// Typed at the first prompt, or after a while if none is announced.
     first_line: str = ""
     born: u64 = 0
+    /// When its program was last running or saying something, on Windows.
+    heard: u64 = 0
     /// Its shell says when it is at a prompt.
     hooked: bool = false
     /// A program that copies waits to hear how it went: what it called that, and until when.
@@ -77,7 +79,7 @@ pub struct Daemon {
     sessions: Vec<Had> = []
     ran_new: bool = false
     /// Processes of panes that are gone, until they have ended.
-    leaving: Vec<i32> = []
+    leaving: Vec<ttb59.sys.Child> = []
     listener: i32
     path: str
     conns: Vec<Conn> = []
@@ -101,7 +103,8 @@ pub struct Daemon {
 fn win_size(rows: u64, cols: u64) -> ttb59.sys.WinSize { ttb59.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16(), xpixel: (cols * ttb59.vt.CELL_W).to_u16(), ypixel: (rows * ttb59.vt.CELL_H).to_u16() } }
 
 pub fn socket_path() -> str needs { ttb59.sys.Sys, std.sys.Host } {
-    if std.sys.Env.var("TTB59_SOCKET") is .Some(p) && p != "" { return p }
+    if std.sys.Env.var("TTB59_SOCKET") is .Some(p) && p != "" { return ttb59.sys.slashes(p) }
+    if std.os.windows() { return "${ttb59.sys.slashes(std.sys.Env.var("LOCALAPPDATA") ?? "")}/ttb59/run/server.sock" }
     let dir: str = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
     if dir == "" { return "/tmp/ttb59-${ttb59.sys.my_uid()}/server.sock" }
     "$dir/ttb59/server.sock"
@@ -115,7 +118,7 @@ fn listen(path: str) -> i32 needs { ttb59.sys.Sys, std.sys.Host } fails { Fail }
     if !made { fail Fail { msg: "can't create $dir" } }
     let st: std.sys.Stat = std.sys.Fs.lstat(dir) catch { std.sys.IoError { .. } => fail Fail { msg: "can't read $dir" } }
     // Under /tmp someone else could have made it first.
-    if st.kind != .Dir || st.mode & 0o077 != 0 { fail Fail { msg: "$dir must be a directory only you can open (chmod 700)" } }
+    if st.kind != .Dir || (!std.os.windows() && st.mode & 0o077 != 0) { fail Fail { msg: "$dir must be a directory only you can open (chmod 700)" } }
     let other: i32 = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => -1 }
     if other >= 0 {
         ttb59.sys.close(other)
@@ -141,7 +144,7 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
         for c in d.conns { fds.push(ttb59.sys.PollFd { fd: c.fd, events: if c.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, revents: 0 }) }
         for p in d.panes { if !p.ended { fds.push(ttb59.sys.PollFd { fd: p.pty.fd, events: if p.input.is_empty() { ttb59.sys.POLLIN } else { ttb59.sys.POLLIN | ttb59.sys.POLLOUT }, revents: 0 }) } }
         // Children that closed their terminal early are noticed on the next tick.
-        let _ = ttb59.sys.wait(mut fds, 500)
+        let _ = ttb59.sys.wait(mut fds, if std.os.windows() && !d.panes.is_empty() { 50 } else { 500 })
         accept_all(mut d)
         pump_panes(mut d)
         watch(mut d)
@@ -176,12 +179,12 @@ fn accept_all(mut d: Daemon) needs { ttb59.sys.Sys } {
 
 fn broadcast(mut d: Daemon, text: str) { for c in mut d.conns { if c.events || c.ws != 0 { c.io.put(text) } } }
 
-fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Clock } {
+fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     for i in 0..d.panes.len() {
         if d.panes[i].ended { continue }
         let fd: i32 = d.panes[i].pty.fd
         if !d.panes[i].input.is_empty() {
-            let n: u64 = ttb59.sys.write_some(fd, d.panes[i].input.view_of()) ?? 0
+            let n: u64 = ttb59.sys.write_some(d.panes[i].pty.typed(), d.panes[i].input.view_of()) ?? 0
             d.panes[i].input.consume(n)
         }
         let got: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -195,6 +198,8 @@ fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Cl
                 },
             }
         }
+        // What a program said last still comes out for a moment after it ended.
+        if !got.is_empty() || !d.panes[i].pty.over() { d.panes[i].heard = std.sys.Clock.now() } else if std.sys.Clock.now() - d.panes[i].heard > 150 * MS { d.panes[i].ended = true }
         if got.is_empty() { continue }
         d.panes[i].term.feed(got.view_of())
         d.panes[i].dirty = true
@@ -219,7 +224,7 @@ fn type_first(mut p: Pane) {
     p.first_line = ""
 }
 
-fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys, std.sys.Clock } {
+fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let events: Vec<ttb59.vt.Event> = std.mem.replace(mut d.panes[i].term.events, [])
     let id: u64 = d.panes[i].id
     for e in events {
@@ -242,7 +247,7 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys, std.sys.Clock }
                 broadcast(mut d, "{\"event\":\"command_end\",\"pane\":$id,\"exit\":${code ?? 0}}")
             },
             .Cwd(dir) => {
-                d.panes[i].cwd = dir.clone()
+                d.panes[i].cwd = ttb59.sys.told_folder(dir)
                 d.panes[i].says_folder = true
             },
             .Title(text) => broadcast(mut d, "{\"event\":\"title\",\"pane\":$id,\"title\":${std.json.encode(text)}}"),
@@ -281,20 +286,17 @@ fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
     let gone: Vec<u64> = []
     for p in mut d.panes {
         if !p.ended || p.lost { continue }
-        let child: ttb59.sys.Child = ttb59.sys.Child { pid: p.pty.pid }
+        let child: ttb59.sys.Child = p.pty.child()
         match child.try_wait() {
             .Running => continue,
             .Code(c) => p.exit = .Some(c),
             .Signal(s) => p.exit = .Some(128 + s),
         }
-        ttb59.sys.close(p.pty.fd)
+        p.pty.shut()
         gone.push(p.id)
     }
-    let still: Vec<i32> = []
-    for pid in d.leaving {
-        let child: ttb59.sys.Child = ttb59.sys.Child { pid }
-        if child.try_wait() is .Running { still.push(pid) }
-    }
+    let still: Vec<ttb59.sys.Child> = []
+    for c in d.leaving { if c.try_wait() is .Running { still.push(c) } }
     d.leaving = still
     for id in gone {
         if lost(mut d, id) { continue }
@@ -339,8 +341,7 @@ fn take_out(mut d: Daemon, pane: u64) {
 fn hang_up(p: Pane) needs { ttb59.sys.Sys } {
     // That number may be another program's by now.
     if p.lost { return }
-    let _ = ttb59.sys.Sys.kill(-p.pty.pid, 1) catch { std.os.Errno { .. } => -1 }
-    let _ = ttb59.sys.Sys.kill(-p.pty.pid, 18) catch { std.os.Errno { .. } => -1 }
+    p.pty.hang_up()
 }
 
 fn pump_conns(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
@@ -399,20 +400,24 @@ fn find_space(d: Daemon, key: str) -> u64 fails { Fail } {
     fail Fail { msg: if key == "" { "there is no workspace yet" } else { "no workspace $key" } }
 }
 
+/// The best shell Windows has.
+fn w_shell() -> str needs { std.sys.Host } {
+    for s in ["pwsh", "powershell"] { if ttb59.sys.which(s) != "" { return ttb59.sys.which(s) } }
+    ttb59.sys.slashes(std.sys.Env.var("ComSpec") ?? "C:/Windows/System32/cmd.exe")
+}
+
 /// The shell of a new pane: the one in the settings, with its own arguments left as they are, or the
 /// user's.
 fn shell_of(conf: std.json.Value, near: str, mut env: Vec<str>) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
-    let program: str = std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh"
+    let usual: str = if std.os.windows() { w_shell() } else { std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh" }
+    let program: str = usual.clone()
     if conf.get_view("shell") is .Some(s) && text(s, "program") != "" {
         program = home_path(text(s, "program"))
-        if !program.contains("/") { for d in (std.sys.Env.var("PATH") ?? "").split(":") { if std.sys.Fs.exists("$d/$program") ?? false {
-            program = "$d/$program"
-            break
-        } } }
+        if (std.os.windows() || !program.contains("/")) && ttb59.sys.which(program) != "" { program = ttb59.sys.which(program) }
         let args: Vec<str> = texts(s, "args")
         // A shell that isn't there would leave no way in to fix the setting.
-        if !(std.sys.Fs.exists(program) ?? false) { program = "/bin/sh" } else if !args.is_empty() {
-            let all: Vec<str> = [program]
+        if !(std.sys.Fs.exists(program) ?? false) { program = if std.os.windows() { usual } else { "/bin/sh" } } else if !args.is_empty() {
+            let all: Vec<str> = [program.clone()]
             for a in args { all.push(a.clone()) }
             return all
         }

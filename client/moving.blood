@@ -145,23 +145,26 @@ fn Ui.watch_moves(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } 
 }
 
 /// Brings a file or folder of the remote workspace to the downloads of this computer. $1 is the
-/// control socket, $2 the folder there and $3 the name, both quoted, $4 the name.
+/// folder there and $2 the name, both quoted, $3 the name, and the rest reaches the machine.
 const FETCH: str = """
-exec 2>&1; d=$$HOME/Downloads; mkdir -p "$$d" && t=$$(mktemp -d "$$d/.ttb59-XXXXXX") || exit 1; trap 'rm -rf "$$t"' EXIT
-{ ssh -S "$$1" -oControlMaster=no -oBatchMode=yes ttb59 "tar -C $$2 -cf - ./$$3" || echo "the other machine couldn't send it" >&3; } 3>"$$t/.why" | tar -C "$$t" --no-same-owner -xf - || exit 1
+exec 2>&1; f=$$1; q=$$2; m=$$3; shift 3; d=$$HOME/Downloads; mkdir -p "$$d" && t=$$(mktemp -d "$$d/.ttb59-XXXXXX") || exit 1; trap 'rm -rf "$$t"' EXIT
+{ "$$@" "tar -C $$f -cf - ./$$q" || echo "the other machine couldn't send it" >&3; } 3>"$$t/.why" | (cd "$$t" && tar --no-same-owner -xf -) || exit 1
 [ -s "$$t/.why" ] && { cat "$$t/.why"; exit 1; }
-n=$$4; i=0; while [ -e "$$d/$$n" ] || [ -L "$$d/$$n" ]; do i=$$((i + 1)); n=$$4.$$i; done
-mv -- "$$t/$$4" "$$d/$$n" && echo ok
+n=$$m; i=0; while [ -e "$$d/$$n" ] || [ -L "$$d/$$n" ]; do i=$$((i + 1)); n=$$m.$$i; done
+mv -- "$$t/$$m" "$$d/$$n" && echo ok
 """
 
 fn Ui.bring_home(mut u: Ui, l: Link, path: str) needs { ttb59.sys.Sys, std.sys.Host } {
-    if !l.far || l.control == "" {
+    if !l.far || (l.control == "" && in_wsl(l.host) == "") {
         u.note = "this file is on this computer already"
         return
     }
     let name: str = last_part(path)
-    let argv: Vec<str> = ["sh", "-c", FETCH, "sh", l.control.clone(), ttb59.server.quoted(std.path.parent(path) ?? "/"), ttb59.server.quoted(name), name.clone()]
-    let env: Vec<str> = []
+    let argv: Vec<str> = ["sh", "-c", FETCH, "sh", ttb59.server.quoted(std.path.parent(path) ?? "/"), ttb59.server.quoted(name), name.clone()]
+    let go: Vec<str> = if in_wsl(l.host) != "" { ["wsl.exe", "-d", in_wsl(l.host), "--", "sh", "-c"] } else { there(l.control, "") }
+    if in_wsl(l.host) == "" { let _ = go.pop() catch { _ => "" } }
+    for a in go { argv.push(a.clone()) }
+    let env: Vec<str> = along_env(l.control)
     for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
     let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { e => {
         u.note = e.text()

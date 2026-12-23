@@ -3,7 +3,7 @@ namespace ttb59.client
 
 const FEED: str = "https://api.github.com/repos/nathabonfim59/ttb59/releases"
 /// The end of the name of the build for this very system.
-fn own_build() -> str needs { ttb59.sys.Sys, std.sys.Host } { build_for(ttb59.sys.output(["uname", "-sm"]).trim()) }
+fn own_build() -> str needs { ttb59.sys.Sys, std.sys.Host } { if std.os.windows() { "-windows-x86_64.zip" } else { build_for(ttb59.sys.output(["uname", "-sm"]).trim()) } }
 const CHECK_EVERY: u64 = 21600000
 
 /// What a check or an update came to: "current", "found", "ready", "installed" or "failed".
@@ -118,15 +118,48 @@ fn must(argv: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
 /// Whether a package manager looks after this program.
 pub fn packaged(program: str) -> bool { program.starts_with("/nix/") || (program.starts_with("/usr/") && !program.starts_with("/usr/local/")) || program.contains("/Cellar/") }
 
+/// What a package for Windows brings.
+const PARTS: [str; 3] = ["ttb59.exe", "ttb59w.exe", "linux/ttb59"]
+
+/// Windows keeps a program that runs from being deleted, but it can get another name. The new ones are
+/// put in place, or with `back` the old ones again.
+fn swap_parts(back: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let dir: str = std.path.parent(own_program()) ?? "."
+    for f in PARTS {
+        let (here, old) = ("$dir/$f", "$dir/.ttb59-old-${f.replace("/", "-")}")
+        if back {
+            if !(std.sys.Fs.exists(old) ?? false) { continue }
+            std.sys.Fs.rename(here, "$old-${std.sys.Clock.now() / MS}") catch { std.sys.IoError { .. } => {} }
+            std.sys.Fs.rename(old, here) catch { std.sys.IoError { .. } => {} }
+            continue
+        }
+        let fresh: str = "${update_dir()}/$f"
+        if !(std.sys.Fs.exists(fresh) ?? false) { continue }
+        std.sys.Fs.remove(old) catch { std.sys.IoError { .. } => {} }
+        // The server may still run from it.
+        if std.sys.Fs.exists(old) ?? false { std.sys.Fs.rename(old, "$old-${std.sys.Clock.now() / MS}") catch { std.sys.IoError { .. } => {} } }
+        if std.sys.Fs.exists(here) ?? false { std.sys.Fs.rename(here, old) catch { std.sys.IoError { .. } => fail Fail { msg: "can't replace $here" } } }
+        let data: Vec<u8> = std.sys.Fs.read(fresh) catch { std.sys.IoError { .. } => [] }
+        std.sys.Fs.write(here, data) catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $here" } }
+    }
+}
+
 /// Fetches a release, checks it and leaves the program in `update_dir`.
 fn stage(conf: Settings, r: Release) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let dir: str = update_dir()
     let work: str = "$dir/work-${ttb59.sys.me()}"
-    defer { let _ = ttb59.sys.finish(["rm", "-rf", "--", work.clone()], "/", [], 10000) }
+    defer { clear_out(work) }
     let program: str = unpacked(conf, r, work)?
     let said: str = version_said(program)
     if said != r.version { fail Fail { msg: if said == "" { "ttb59 ${r.version} doesn't run on this computer" } else { "the package for ${r.version} has version $said" } } }
-    std.sys.Fs.rename(program, "$dir/ttb59") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } }
+    if std.os.windows() {
+        let from: str = std.path.parent(program) ?? "."
+        std.sys.Fs.make_dir_all("$dir/linux") catch { std.sys.IoError { .. } => {} }
+        for f in PARTS { if std.sys.Fs.exists("$from/$f") ?? false {
+            std.sys.Fs.remove("$dir/$f") catch { std.sys.IoError { .. } => {} }
+            std.sys.Fs.rename("$from/$f", "$dir/$f") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } }
+        } }
+    } else { std.sys.Fs.rename(program, "$dir/ttb59") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } } }
     let _ = ttb59.server.write_private("$dir/version", "${conf.channel} ${r.version}")
 }
 
@@ -149,13 +182,18 @@ fn unpacked(conf: Settings, r: Release, work: str) -> str needs { ttb59.sys.Sys,
     let _ = fetch(conf, r.url, pack)?
     let data: Vec<u8> = std.sys.Fs.read(pack) catch { std.sys.IoError { .. } => fail Fail { msg: "can't read $pack" } }
     if hex_sum(data) != sum { fail Fail { msg: "${r.file} doesn't match its checksum, so it was thrown away" } }
+    // Windows' own tar also reads zip files.
+    if r.file.ends_with(".zip") {
+        must(["${ttb59.sys.slashes(std.sys.Env.var("SystemRoot") ?? "C:/Windows")}/System32/tar.exe", "-xf", pack, "-C", work.clone()])?
+        return "$work/ttb59-${r.version}/ttb59.exe"
+    }
     must(["tar", "-xzf", pack, "-C", work.clone(), "--no-same-owner"])?
     "$work/ttb59-${r.version}/ttb59"
 }
 
 fn staged(conf: Settings) -> str needs { ttb59.sys.Sys, std.sys.Host } {
     let f: Vec<str> = (std.sys.Fs.read_text("${update_dir()}/version") catch { _ => return "" }).trim().split(" ")
-    if f.len() == 2 && f[0] == conf.channel && (std.sys.Fs.exists("${update_dir()}/ttb59") catch { std.sys.IoError { .. } => false }) { f[1].clone() } else { "" }
+    if f.len() == 2 && f[0] == conf.channel && (std.sys.Fs.exists("${update_dir()}/ttb59${if std.os.windows() { ".exe" } else { "" }}") catch { std.sys.IoError { .. } => false }) { f[1].clone() } else { "" }
 }
 
 fn beside(program: str, name: str) -> str { "${std.path.parent(program) ?? "."}/.ttb59-$name" }
@@ -163,6 +201,18 @@ fn beside(program: str, name: str) -> str { "${std.path.parent(program) ?? "."}/
 /// Puts the program that was fetched in place of this one. The old one stays beside it as `.ttb59-old`.
 fn install(version: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let program: str = own_program()
+    if std.os.windows() {
+        swap_parts(false) catch { Fail { msg, .. } => {
+            put_back()
+            fail Fail { msg }
+        } }
+        if version_said(program) != version {
+            put_back()
+            fail Fail { msg: "ttb59 $version didn't start, so the old version is back" }
+        }
+        clear_out(update_dir())
+        return
+    }
     let fresh: str = beside(program, "new")
     must(["cp", "-p", "--", program.clone(), beside(program, "old")])?
     must(["cp", "-p", "--", "${update_dir()}/ttb59", fresh.clone()])?
@@ -171,12 +221,28 @@ fn install(version: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
         put_back()
         fail Fail { msg: "ttb59 $version didn't start, so the old version is back" }
     }
-    let _ = ttb59.sys.finish(["rm", "-rf", "--", update_dir()], "/", [], 10000)
+    clear_out(update_dir())
 }
 
-fn put_back() needs { ttb59.sys.Sys, std.sys.Host } { std.sys.Fs.rename(beside(own_program(), "old"), own_program()) catch { std.sys.IoError { .. } => {} } }
+/// Removes a folder of ours.
+pub fn clear_out(dir: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
+}
 
-pub fn forget_old() needs { ttb59.sys.Sys, std.sys.Host } { std.sys.Fs.remove(beside(own_program(), "old")) catch { std.sys.IoError { .. } => {} } }
+fn put_back() needs { ttb59.sys.Sys, std.sys.Host } {
+    if std.os.windows() {
+        swap_parts(true) catch { Fail { .. } => {} }
+        return
+    }
+    std.sys.Fs.rename(beside(own_program(), "old"), own_program()) catch { std.sys.IoError { .. } => {} } }
+
+pub fn forget_old() needs { ttb59.sys.Sys, std.sys.Host } {
+    if std.os.windows() {
+        let dir: str = std.path.parent(own_program()) ?? "."
+        for x in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] } { if x.name.starts_with(".ttb59-old-") { std.sys.Fs.remove("$dir/${x.name}") catch { std.sys.IoError { .. } => {} } } }
+        return
+    }
+    std.sys.Fs.remove(beside(own_program(), "old")) catch { std.sys.IoError { .. } => {} } }
 
 /// Looks for a new version and goes as far as asked: 0 only looks, 1 fetches, 2 installs.
 pub fn update(far: u8) -> Update needs { ttb59.sys.Sys, std.sys.Host } {
@@ -318,6 +384,6 @@ pub fn start_again(ws: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
         if !up { let _ = c.kill_group() }
     } catch { ttb59.sys.SysError { .. } => {} }
     if up { forget_old() } else { put_back() }
-    let _ = ttb59.sys.finish(["rm", "-rf", "--", update_dir()], "/", [], 10000)
+    clear_out(update_dir())
     up
 }

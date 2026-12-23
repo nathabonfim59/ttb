@@ -29,6 +29,9 @@ pub struct Child {
     pub stdin: i32 = -1
     pub stdout: i32 = -1
     pub stderr: i32 = -1
+    /// Handles that Windows knows it and all it starts by.
+    pub process: u64 = 0
+    pub job: u64 = 0
 }
 
 @derive(Copy, Eq)
@@ -39,6 +42,7 @@ pub enum Exit {
 }
 
 fn pipe_pair() -> FdPair needs { Sys } fails { SysError } {
+    if std.os.target() is .Windows { return w_pipe(2)? }
     let p: FdPair = FdPair { a: -1, b: -1 }
     if std.os.target() is .Linux {
         let _ = Sys.pipe2(mut p, O_CLOEXEC) catch { std.os.Errno { code } => fail SysError { code, what: "create a pipe" } }
@@ -72,7 +76,8 @@ fn c_array(items: Vec<str>) -> CArray needs { Sys } {
     }
     text.push_byte(0)
     let len: u64 = text.len()
-    let base: u64 = Sys.addr_of(mut text.slice_mut(0, len), NUL, 0)
+    let base: u64 = 0
+    if !(std.os.target() is .Windows) { base = Sys.addr_of(mut text.slice_mut(0, len), NUL, 0) }
     let words: Vec<u64> = []
     for o in offsets { words.push(base + o) }
     words.push(0)
@@ -80,7 +85,8 @@ fn c_array(items: Vec<str>) -> CArray needs { Sys } {
 }
 
 /// Starts a process in its own group with default signals.
-pub fn spawn(s: Spawn) -> Child needs { Sys } fails { SysError } {
+pub fn spawn(s: Spawn) -> Child needs { Sys, std.sys.Env, std.sys.Fs } fails { SysError } {
+    if std.os.target() is .Windows { return w_spawn(s)? }
     let none: FdPair = FdPair { a: -1, b: -1 }
     let inp: FdPair = if s.stdin { pipe_pair()? } else { none }
     let out: FdPair = if s.capture { pipe_pair()? } else { none }
@@ -129,6 +135,7 @@ pub fn spawn(s: Spawn) -> Child needs { Sys } fails { SysError } {
 
 /// Reaps the child if it ended.
 pub fn Child.try_wait(c: Child) -> Exit needs { Sys } {
+    if std.os.target() is .Windows { return w_try_wait(c) }
     let st: IntOut = IntOut { value: 0 }
     let r: i32 = Sys.waitpid(c.pid, mut st, WNOHANG) catch { std.os.Errno { .. } => return .Signal(0) }
     if r == 0 { return .Running }
@@ -138,6 +145,7 @@ pub fn Child.try_wait(c: Child) -> Exit needs { Sys } {
 
 /// Kills the child's whole process group. A group that is already gone counts as killed.
 pub fn Child.kill_group(c: Child) -> bool needs { Sys } {
+    if std.os.target() is .Windows { return w_kill(c) }
     if c.pid <= 1 { return true }
     try {
         let _ = Sys.kill(-c.pid, SIGKILL)?
@@ -156,10 +164,13 @@ pub fn Child.close_pipes(mut c: Child) needs { Sys } {
 }
 
 /// Broken pipes are reported by `write`, never by a signal.
-pub fn ignore_sigpipe() needs { Sys } { let _ = Sys.signal(SIGPIPE, 1) }
+pub fn ignore_sigpipe() needs { Sys } {
+    if std.os.target() is .Windows { return }
+    let _ = Sys.signal(SIGPIPE, 1)
+}
 
 /// What a short helper program prints, "" when it fails to start. Waits up to three seconds.
-pub fn output(argv: Vec<str>) -> str needs { Sys, std.sys.Env } {
+pub fn output(argv: Vec<str>) -> str needs { Sys, std.sys.Env, std.sys.Fs } {
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
     let c: Child = spawn(Spawn { argv: argv.clone(), env, cwd: "/" }) catch { SysError { .. } => return "" }
@@ -185,19 +196,24 @@ pub struct Done {
 }
 
 /// Runs a helper to its end with `more` added to our environment. It is killed after `limit_ms`.
-pub fn finish(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64) -> Done needs { Sys, std.sys.Env, std.sys.Clock } { finish_with(argv, cwd, more, limit_ms, "") }
+pub fn finish(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64) -> Done needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } { finish_with(argv, cwd, more, limit_ms, "") }
 
 /// The same with a few words on its input.
-pub fn finish_with(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, input: str) -> Done needs { Sys, std.sys.Env, std.sys.Clock } {
+pub fn finish_with(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, input: str) -> Done needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } { finish_fed(argv, cwd, more, limit_ms, std.bytes.of_str(input)) }
+
+/// The same with a file on its input.
+pub fn finish_from(argv: Vec<str>, more: Vec<str>, limit_ms: u64, path: str) -> Done needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let all: Vec<u8> = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return Done { code: 1, out: "", err: "can't read $path" } }
+    ignore_sigpipe()
+    finish_fed(argv, "/", more, limit_ms, all)
+}
+
+fn finish_fed(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, input: Vec<u8>) -> Done needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { if !more.any({ m => m.starts_with("$k=") }) { env.push("$k=$v") } }
     for m in more { env.push(m.clone()) }
-    let c: Child = spawn(Spawn { argv: argv.clone(), env, cwd: cwd.clone(), stdin: input != "" }) catch { e => return Done { code: 127, out: "", err: "${argv[0]}: ${e.text()}" } }
-    if input != "" {
-        let _ = write_some(c.stdin, std.bytes.of_str(input))
-        close(c.stdin)
-        c.stdin = -1
-    }
+    let c: Child = spawn(Spawn { argv: argv.clone(), env, cwd: cwd.clone(), stdin: !input.is_empty() }) catch { e => return Done { code: 127, out: "", err: "${argv[0]}: ${e.text()}" } }
+    let fed: u64 = 0
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let err: std.bytes.Bytes = std.bytes.Bytes.new()
     let end: u64 = std.sys.Clock.now() + limit_ms * 1000000
@@ -207,6 +223,16 @@ pub fn finish_with(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, inpu
         let fds: Vec<PollFd> = []
         if out_open { fds.push(PollFd { fd: c.stdout, events: POLLIN, revents: 0 }) }
         if err_open { fds.push(PollFd { fd: c.stderr, events: POLLIN, revents: 0 }) }
+        if c.stdin >= 0 {
+            match write_some(c.stdin, input[fed..std.num.min(fed + 32768, input.len())]) {
+                .Some(n) => fed += n,
+                .None => fed = input.len(),
+            }
+            if fed >= input.len() {
+                close(c.stdin)
+                c.stdin = -1
+            } else { fds.push(PollFd { fd: c.stdin, events: POLLOUT, revents: 0 }) }
+        }
         let _ = wait(mut fds, 100)
         if out_open && read_some(c.stdout, mut out, 65536) is .Closed { out_open = false }
         if err_open && read_some(c.stderr, mut err, 65536) is .Closed { err_open = false }
@@ -227,7 +253,11 @@ pub fn finish_with(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, inpu
 }
 
 /// Becomes another program, found through `PATH`; comes back only when that failed.
-pub fn replace(program: str, argv: Vec<str>, env: Vec<str>) needs { Sys } {
+pub fn replace(program: str, argv: Vec<str>, env: Vec<str>) needs { Sys, std.sys.Env, std.sys.Fs } {
+    if std.os.target() is .Windows {
+        w_replace(program, argv, env)
+        return
+    }
     let a: CArray = c_array(argv)
     let e: CArray = c_array(env)
     if std.os.target() is .Linux {
@@ -248,6 +278,10 @@ pub fn replace(program: str, argv: Vec<str>, env: Vec<str>) needs { Sys } {
 
 /// Ends a helper program and forgets it.
 pub fn end_child(pid: i32) needs { Sys } {
+    if std.os.target() is .Windows {
+        w_end(pid)
+        return
+    }
     let _ = Sys.kill(pid, 9) catch { std.os.Errno { .. } => 0 }
     let status: IntOut = IntOut { value: 0 }
     let _ = Sys.waitpid(pid, mut status, 0) catch { std.os.Errno { .. } => 0 }
