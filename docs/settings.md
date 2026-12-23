@@ -42,9 +42,10 @@ at once.
 | `sidebar_agents_switch` | `true` | the Terminal / Agents switch under the sidebar |
 | `tab_bar_position` | `"left"` | `top` puts the tabs in a strip on top, without the sidebar |
 | `sidebar_collapsed`, `sidebar_columns` | `false`, `26` | |
+| `right_panel_width`, `right_panel_visible`, `right_panel_tab` | `44`, `false`, `"info"` | the panel as it was left; the page is `info`, `files`, `search`, `changes` or `github` |
 | `new_tab_position` | `"after-current"` | or `end` |
 | `diff_view` | `"split"` | or `unified` |
-| `document_layout`, `document_ratio` | `"dock"`, `0.5` | files beside the terminal, or `fill` |
+| `document_layout`, `document_ratio` | `"dock"`, `0.5` | files beside the terminal, or `fill`; the share of the width, 0.2 to 0.8 |
 | `files_show_hidden` | `false` | files whose names start with a dot, in Files and Search |
 | `scm_graph_expanded` | `false` | the history below the changes |
 | `copy_join_wrapped` | `false` | copying from Claude Code puts lines together that it broke at the edge |

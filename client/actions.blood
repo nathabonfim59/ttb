@@ -73,6 +73,8 @@ FontSizeUp|Font Size Up|View|ctrl-+
 FontSizeDown|Font Size Down|View|ctrl--
 FontSizeReset|Font Size Reset|View|ctrl-0
 ToggleFullscreen|Enter Full Screen|View|f11
+ZoomWindow|Maximize or Restore the Window|View|
+About|About ttb59|View|
 ToggleRightPanel|Toggle Right Panel|View|ctrl-shift-j
 ShowRightPanelInfo|Right Panel: Info|View|
 ShowRightPanelFiles|Right Panel: Files|View|ctrl-shift-e
@@ -94,6 +96,7 @@ ToggleDocumentBytes|Document: Bytes or Text|View|
 ToggleDiffViewMode|Toggle Unified and Split Diff|View|
 ToggleDocumentWrap|Document: Wrap Long Lines|View|
 ToggleDocumentPreview|Document: Preview, or Split Diff|View|
+ScmDiffAll|Open All Changes|Git|
 ScmSwitchRepository|Switch Repository…|Git|
 ScmCommit|Commit…|Git|
 ScmCommitAmend|Commit (Amend)…|Git|
@@ -118,6 +121,7 @@ FindNext|Find Next|Terminal|f3
 FindPrev|Find Previous|Terminal|shift-f3
 ClearScrollback|Clear Scrollback|Terminal|ctrl-shift-k
 CopyText|Copy|Terminal|ctrl-shift-c
+CutText|Cut|Terminal|
 CopyRaw|Copy as Shown|Terminal|ctrl-alt-c
 AlternatePaste|Paste (outside full-screen programs)|Terminal|ctrl-v
 RestartSshSession|Connect This SSH Session Again|Terminal|ctrl-shift-r
@@ -282,6 +286,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
     if name.starts_with("Scm") && u.scm(mut l, name, arg)? { return true }
     let q: str = std.json.encode(arg)
     let active: u64 = u.active
+    if arg == "yes" && (name == "ClosePane" || name.starts_with("CloseT") || name == "CloseOtherTabs" || name == "DeleteWorkspace") { u.throw_away(name) }
     if arg == "" && (name == "ClosePane" || name.starts_with("CloseT") || name == "CloseOtherTabs" || name == "DeleteWorkspace") { if u.asks_first(mut l, name)? { return true } }
     // These show in the tabs.
     if u.inbox.open && (name == "NewTab" || name == "ReopenClosedTab" || name == "SplitRight" || name == "SplitDown" || name == "ZoomPane") { u.show_inbox(mut l, false, false)? }
@@ -527,6 +532,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "ToggleRightPanel" => {
             u.panel.open = !u.panel.open
             u.panel.focus = u.panel.open
+            u.keep_panel()
             arrange(mut u, mut l)?
             u.fill_panel(mut l)?
         },
@@ -540,8 +546,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "ToggleDocumentBytes" => if u.doc.open { u.swap_bytes(mut l)? },
         "ToggleDocumentPreview" => if u.doc.open { u.other_view() },
         "ToggleDocumentFill" => {
-            u.conf.doc_fills = !u.conf.doc_fills
-            let _ = save_setting("document_layout", json_of(if u.conf.doc_fills { "fill" } else { "dock" }))
+            u.fill = .Some(!u.fills())
         },
         "DocumentWidthThird" | "DocumentWidthHalf" | "DocumentWidthTwoThirds" => {
             u.conf.doc_ratio = if name == "DocumentWidthThird" { 0.333 } else if name == "DocumentWidthHalf" { 0.5 } else { 0.667 }
@@ -557,6 +562,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "FindNext" => u.find_step(true),
         "FindPrev" => u.find_step(false),
         "ClearScrollback" => { let _ = l.call("pane.clear", "{\"pane\":$active}")? },
+        "SelectAll" if u.doc.open && u.doc.focus => u.doc_keys(mut l, [1u8])?,
         "SelectAll" => for v in u.views {
             if v.id != active { continue }
             u.selection = .Some(Selection { pane: active, from: Spot { line: 0, col: 0 }, to: Spot { line: v.term.old() + v.term.rows - 1, col: v.term.cols - 1 }, history: v.term.old() })
@@ -575,8 +581,10 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         },
         "SendSelection" | "SendDiff" => u.to_agent(mut l, name == "SendDiff")?,
         "CopyText" => u.to_copy = u.copied(),
+        "CutText" => if u.doc.open && u.doc.focus { u.doc_keys(mut l, [24u8])? } else if !u.edit_key(mut l, [24u8], "")? { u.note = "only what is typed at the prompt can be cut" },
+        "About" => u.menu("ttb59 ${ttb59.VERSION}", [("Copy Version", "CopyThis", "ttb59 ${ttb59.VERSION}"), ("Check for Updates", "CheckUpdate", ""), ("Open the Documentation", "OpenDocumentation", ""), ("Report an Issue", "ReportIssue", "")]),
         "CopyRaw" => u.to_copy = u.selected(),
-        "PasteText" | "FontSizeUp" | "FontSizeDown" | "FontSizeReset" | "ToggleFullscreen" if u.windowed => u.asked.push(name.clone()),
+        "PasteText" | "FontSizeUp" | "FontSizeDown" | "FontSizeReset" | "ToggleFullscreen" | "ZoomWindow" if u.windowed => u.asked.push(name.clone()),
         _ => u.note = "$name can't be done here",
     }
     true
@@ -624,7 +632,7 @@ fn Ui.to_agent(mut u: Ui, mut l: Link, diff: bool) needs { ttb59.sys.Sys, std.sy
     if diff {
         let cwd: str = "/"
         for x in u.side { if x.tab == u.current() { cwd = x.cwd.clone() } }
-        text = ttb59.sys.finish(["git", "diff", "HEAD"], cwd, ["GIT_PAGER=cat"], 10000).out
+        text = u.run(mut l, ["git", "diff", "HEAD"], cwd).out
     }
     if text.trim() == "" {
         u.note = if diff { "there is nothing to review" } else { "nothing is selected" }
@@ -636,11 +644,19 @@ fn Ui.to_agent(mut u: Ui, mut l: Link, diff: bool) needs { ttb59.sys.Sys, std.sy
 
 /// Asks before closing something that still runs; false when it can go ahead.
 fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let lost: str = ""
+    for t in u.closing(name) { if lost == "" { lost = u.unsaved_in(t) } }
+    if lost != "" {
+        u.finder = Finder { open: true, mode: "pick", title: "$lost has unsaved changes", all: [Hit { label: "Close anyway", act: name.clone(), arg: "yes" }, Hit { label: "Keep it open", act: "KeepOpen" }] }
+        u.filter_hits()
+        return true
+    }
     if u.conf.confirm == "never" && !u.conf.warn_ssh { return false }
     let tabs: Vec<u64> = u.tab_ids()
     let here: u64 = 0
     for i in 0..tabs.len() { if tabs[i] == u.current() { here = i } }
     let busy: u64 = 0
+    let names: Vec<str> = []
     let r: std.json.Value = l.call("pane.list", "{}")?
     if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() {
         let .Some(x) = xs.at_view(i) else { break }
@@ -656,10 +672,16 @@ fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb59.sys.Sy
         if !goes { continue }
         let st: std.json.Value = l.call("pane.state", "{\"pane\":$id}")?
         if ttb59.server.flag(st, "free") { continue }
-        if u.conf.confirm != "never" || (st.get_view("remote") is .Some(r) && r.is_object()) { busy += 1 }
+        if u.conf.confirm != "never" || (st.get_view("remote") is .Some(r) && r.is_object()) {
+            busy += 1
+            let ps: std.json.Value = l.call("pane.procs", "{\"pane\":$id}")?
+            let what: str = ""
+            if ps.get_view("procs") is .Some(all) { for k in 0..all.len() { if all.at_view(k) is .Some(p) && ttb59.server.flag(p, "foreground") && what == "" { what = ttb59.server.text(p, "name") } } }
+            if what != "" && !names.contains(what) { names.push(what) }
+        }
     } }
     if busy == 0 && (u.conf.confirm == "never" || (u.conf.confirm != "always" && name != "DeleteWorkspace")) { return false }
-    let title: str = if busy == 0 { "Close it?" } else if busy == 1 { "Something is still running there" } else { "$busy programs are still running there" }
+    let title: str = if busy == 0 { "Close it?" } else if names.len() > 3 { "${std.text.join(names.slice(0, 3), ", ")} and more are still running there" } else if !names.is_empty() { "${std.text.join(names, ", ")} ${if names.len() == 1 { "is" } else { "are" }} still running there" } else { "Something is still running there" }
     u.finder = Finder { open: true, mode: "pick", title, all: [Hit { label: "Close anyway", act: name.clone(), arg: "yes" }, Hit { label: "Keep it open", act: "KeepOpen" }] }
     u.filter_hits()
     true

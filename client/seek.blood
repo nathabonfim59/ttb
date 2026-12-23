@@ -8,6 +8,8 @@ struct Found {
     path: str
     line: str
     text: str
+    /// The repository or folder it is in.
+    root: str = ""
 }
 
 struct Seek {
@@ -206,10 +208,14 @@ fn Ui.find_in_files(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host 
         argv.push(if u.panel.repo == "" { "." } else { "--" })
         // Neither hidden files nor what is in hidden folders.
         if u.panel.repo != "" && !u.conf.hidden { for a in [":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"] { argv.push(a.clone()) } }
-        let r: ttb59.sys.Done = u.run(mut l, argv, u.root())
-        u.seek.found = found_in(r.out)
+        let roots: Vec<str> = [u.root()]
+        if u.panel.repo != "" { for x in u.repos_here(mut l) { if !roots.contains(x) && roots.len() < 8 { roots.push(x.clone()) } } }
+        for root in roots {
+            let r: ttb59.sys.Done = u.run(mut l, argv, root)
+            for f in found_in(r.out) { if u.seek.found.len() < MOST_LINES { u.seek.found.push(Found { path: f.path.clone(), line: f.line.clone(), text: f.text.clone(), root: root.clone() }) } }
+            if r.code > 1 && u.seek.found.is_empty() { u.seek.why = r.err.trim().replace("\n", " ") }
+        }
         u.seek.cut = u.seek.found.len() >= MOST_LINES
-        if r.code > 1 && u.seek.found.is_empty() { u.seek.why = r.err.trim().replace("\n", " ") }
     }
     u.seek_rows()
     let n: u64 = u.seek.found.len()
@@ -219,22 +225,34 @@ fn Ui.find_in_files(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host 
 fn Ui.seek_rows(mut u: Ui) {
     u.panel.rows.clear()
     if u.seek.why != "" { u.panel.rows.push(PanelRow { label: u.seek.why.clone(), color: ttb59.vt.PALETTE + 1 }) }
-    let root: str = u.root()
+    let here: str = u.root()
+    let q: str = if u.seek.regex || pattern_in(u.panel.query) != "" { "" } else { u.panel.query.clone() }
     let i: u64 = 0
     while i < u.seek.found.len() {
+        let root: str = u.seek.found[i].root.clone()
         let path: str = u.seek.found[i].path.clone()
         let end: u64 = i
-        while end < u.seek.found.len() && u.seek.found[end].path == path { end += 1 }
-        let shut: bool = u.seek.folded.contains(path)
+        while end < u.seek.found.len() && u.seek.found[end].path == path && u.seek.found[end].root == root { end += 1 }
+        let shut: bool = u.seek.folded.contains("$root/$path")
         // One more than a hundred was asked for, to know whether there are more.
-        u.panel.rows.push(PanelRow { label: "${if shut { "▸" } else { "▾" }} $path", detail: if end - i > 100 { "100+" } else { "${end - i}" }, color: ACCENT, act: "found-in", arg: path.clone() })
+        u.panel.rows.push(PanelRow { label: "${if shut { "▸" } else { "▾" }} ${if root == here { "" } else { "${last_part(root)}/" }}$path", detail: if end - i > 100 { "100+" } else { "${end - i}" }, color: ACCENT, act: "found-in", arg: "$root/$path" })
         for k in i..std.num.min(end, i + 100) { if !shut {
             let f: Found = u.seek.found[k].clone()
-            u.panel.rows.push(PanelRow { label: "${f.line}: ${f.text.trim()}", depth: 1, act: "hit", arg: "${f.line} $root/$path" })
+            let said: str = f.text.trim()
+            let (hit, hits) = match_at(said, q, u.seek.cased)
+            u.panel.rows.push(PanelRow { label: "${f.line}: $said", depth: 1, act: "hit", arg: "${f.line} $root/$path", hit: hit + f.line.len() + 2, hits })
         } }
         i = end
     }
     u.panel.at = std.num.min(u.panel.at, u.panel.rows.len().saturating_sub(1))
+}
+
+/// The column a text is at in a line, and how many it takes; none when it isn't there.
+pub fn match_at(line: str, q: str, cased: bool) -> (u64, u64) {
+    if q == "" { return (0, 0) }
+    let (l, w) = if cased { (line.clone(), q.clone()) } else { (std.text.ascii_lower_str(line), std.text.ascii_lower_str(q)) }
+    let at: u64 = l.find(w) catch { NotFound { .. } => return (0, 0) }
+    (breadth(line[0..at]), breadth(line[at..at + w.len()]))
 }
 
 /// Opens a file where something was found, at the match.

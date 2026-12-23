@@ -15,6 +15,12 @@ pub fn is_picture(path: str) -> bool {
     false
 }
 
+/// The format of a picture, told by how it begins.
+fn kind_of(b: [u8]) -> str {
+    if b.len() < 4 { return "" }
+    match b[0] { 0x89 => "PNG", 0xff => "JPEG", 'G' => "GIF", 'B' => "BMP", 'R' => "WebP", _ => "ICO" }
+}
+
 /// A file with a rendered look next to its text.
 fn has_look(path: str) -> bool {
     let p: str = lowered(path)
@@ -40,7 +46,7 @@ pub fn picture_in(path: str, bytes: [u8]) -> image.Image {
         // Small drawings gain from being drawn larger than they say.
         return drawn(bytes, if vp.width < 1024 { vp.width * 2 } else { vp.width }, 0)
     }
-    if p.ends_with(".ico") {
+    if p.ends_with(".ico") || (bytes.len() > 6 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0) {
         let .Some(part) = largest_icon(bytes) else { return nothing() }
         return image.decode(bytes[part.0..part.0 + part.1], image.Caps.default()) catch { _ => nothing() }
     }
@@ -211,14 +217,19 @@ fn Ui.show_look(mut u: Ui, whole: [u8]) -> bool {
     u.pic_gen = (u.pic_gen + 1) % 0x7fffff
     u.doc.gen = u.pic_gen << 8
     let p: str = lowered(u.doc.path)
-    if is_picture(p) {
+    let whole_size: u64 = if whole.len() == 0 { text.len() } else { whole.len() }
+    if is_picture(p) || whole.len() > 0 {
         let im: image.Image = if whole.len() == 0 { picture_in(p, std.bytes.of_str(text)) } else { picture_in(p, whole) }
         if im.w == 0 || im.h == 0 { return false }
-        let (cols, rows) = fitting(im.w.to_u64(), im.h.to_u64(), width, std.num.max(u.rows, 5) - 3)
-        u.doc.page = piece_rows(u.doc.gen, cols, rows)
-        u.doc.pics = [shown(im, cols, rows)]
-        if !p.ends_with(".svg") { u.doc.title = "${u.doc.title}  ${im.w} × ${im.h}" }
+        if whole.len() == 0 { u.doc.source = u.doc.lines.clone() }
+        u.doc.full = [im.clone()]
+        u.doc.zoom = 1.0
+        u.doc.eye_x = 0.5
+        u.doc.eye_y = 0.5
+        if !u.doc.title.contains("  ") { u.doc.title = "${u.doc.title}  ${if p.ends_with(".svg") { "SVG" } else { "${kind_of(whole)}  ${im.w} × ${im.h}" }}  ${sized(whole_size)}" }
         u.doc.kind = "picture"
+        u.lay_look()
+        return true
     } else if p.ends_with(".mmd") || p.ends_with(".mermaid") {
         let .Some(got) = diagram(text, width, u.doc.gen, u.theme) else { return false }
         u.doc.page = got.0.clone()

@@ -151,6 +151,17 @@ struct Ui {
     /// The line between panes being dragged.
     divider: Option<ttb59.server.Divider> = .None
     divided_at: u64 = 0
+    /// The edge of the sidebar, the panel or the document being dragged.
+    edge: u8 = 0
+    /// Selecting in a document with the button down, and where a picture was taken hold of.
+    doc_held: bool = false
+    look_held: Option<Spot> = .None
+    /// When the open file was last looked at on disk.
+    doc_seen: u64 = 0
+    /// The tab the document is of, those of other tabs, and whether documents fill this one.
+    doc_tab: u64 = 0
+    stash: Vec<Stash> = []
+    fill: Option<bool> = .None
     divided_to: u64 = 0
     side_top: u64 = 0
     /// The tab clicked last, and when.
@@ -186,7 +197,9 @@ pub fn ui(space: std.json.Value, rows: u64, cols: u64) -> Ui needs { std.sys.Hos
     let theme: Theme = theme_named(conf.theme)
     let inbox: bool = conf.open_inbox
     let words: Words = words(conf.language)
-    Ui { ws: "${ttb59.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words }
+    let panel: Panel = Panel { open: conf.panel_open }
+    for i in 0..5 { if std.text.ascii_lower_str(PANELS[i]) == conf.panel_tab { panel.tab = i } }
+    Ui { ws: "${ttb59.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words, panel }
 }
 
 fn node_of(v: std.json.Value) -> ttb59.server.Node {
@@ -325,6 +338,7 @@ fn drop_output(mut l: Link, pane: u64) {
 
 /// Gives every pane of the current tab its place and takes a fresh copy of each.
 fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.change_doc()
     u.room = u.doc_room()
     let rects: Vec<ttb59.server.Rect> = []
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0

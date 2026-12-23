@@ -1,0 +1,51 @@
+namespace ttb59.client
+
+test "a selection in the editor goes over lines, is copied and deleted" {
+    let d: Doc = text_doc("file", "a", "/a", "one two\nthree\nfour\n")
+    d.mark = .Some((0, 4))
+    d.row = 2
+    d.col = 2
+    assert d.marked_text() == "two\nthree\nfo"
+    // Backwards it is the same.
+    let e: Doc = text_doc("file", "a", "/a", "one two\nthree\nfour\n")
+    e.mark = .Some((2, 2))
+    e.col = 4
+    assert e.marked_text() == "two\nthree\nfo"
+    d.keep(false)
+    assert d.drop_marked() && d.text() == "one ur\n" && d.row == 0 && d.col == 4 && d.dirty
+    assert !d.drop_marked()
+    d.undo()
+    assert d.text() == "one two\nthree\nfour\n" && !d.dirty && d.mark.is_none()
+}
+
+test "words are walked and taken whole" {
+    let d: Doc = text_doc("file", "a", "/a", "let na\u{ef}ve = 1\nend\n")
+    d.by_word(true)
+    assert d.col == 4
+    d.by_word(true)
+    assert d.lines[0][d.col..d.lines[0].len()] == "1"
+    d.by_word(false)
+    assert d.col == 4
+    d.mark_word(false)
+    assert d.marked_text() == "na\u{ef}ve"
+    d.mark_word(true)
+    assert d.marked_text() == "let na\u{ef}ve = 1"
+}
+
+test "long diffs are folded and rows lead to their files" {
+    let long: str = ""
+    for i in 0..500 { long.push("+line $i\n") }
+    let text: str = "diff --git a/x.txt b/x.txt\n--- a/x.txt\n+++ b/x.txt\n@@ -3,2 +5,3 @@\n same\n-gone\n+new\n+more\ndiff --git a/big b/big\n--- /dev/null\n+++ b/big\n@@ -0,0 +1,500 @@\n$long"
+    let l: Vec<str> = gathered(text).split("\n")
+    assert l.len() == 12 && l[11] == "\u{25b8} 504 lines: Enter shows them"
+    assert changed_at(l, 7) == ("x.txt", 7)
+    assert changed_at(l, 4) == ("x.txt", 5)
+    assert changed_at(l, 0) == ("x.txt", 1) && changed_at(l, 11) == ("big", 1)
+    assert changed_at(["nothing"], 0) == ("", 1) && changed_at([], 3) == ("", 1)
+}
+
+test "pictures are told by how they begin, and matches by their columns" {
+    let png: Vec<u8> = [0x89u8, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0]
+    assert pictured(png) && kind_of(png) == "PNG" && !pictured(std.bytes.of_str("just some text")) && !pictured(std.bytes.of_str("GIF8"))
+    assert match_at("say \u{4e2d} Hello", "hello", false) == (7, 5) && match_at("Hello", "hello", true) == (0, 0) && match_at("x", "", false) == (0, 0)
+}

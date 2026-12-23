@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The editor selects, copies and cuts, shows line and column, and notices when another program changes the file. Each tab has its own open file.
+- The edges of the sidebar, the panel and an open file can be dragged. Widths, and whether the panel is open, are kept.
+- Pictures can be looked at closely and moved around, and are known by their content.
+- *Open All Changes*: one diff for everything, new files too. Enter on a diff opens the file at that line.
+- Search looks in the repositories of every pane and marks what matched. Info has the shell and the changes, and copies.
+- Closing names the programs that still run, and asks about files that aren't saved.
+- *About*, *Maximize or Restore the Window*, *Cut*.
 - At the prompt, a click places the caret, a selection can be replaced, deleted or cut, and Ctrl-Z takes back. fish has the prompt features too.
 - Shells over `ssh` say their folder, prompts and exit codes. Saved machines have *Shell Integration* and *Run After Signing In*.
 - Ctrl over a link underlines it. Paths broken over several lines open, and `file:12:5` opens at the column.

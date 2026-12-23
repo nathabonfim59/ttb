@@ -1,0 +1,286 @@
+/// What is selected in the editor, by keys and by the pointer, and files that change on disk while
+/// they are open.
+namespace ttb59.client
+
+fn earlier(a: (u64, u64), b: (u64, u64)) -> bool { a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) }
+
+/// The two ends of what is selected, the first one first.
+fn Doc.ends(d: Doc) -> Option<(u64, u64, u64, u64)> {
+    let .Some(m) = d.mark else { return .None }
+    let here: (u64, u64) = (d.row, d.col)
+    if m == here || m.0 >= d.lines.len() { return .None }
+    let col: u64 = std.num.min(m.1, d.lines[m.0].len())
+    let at: (u64, u64) = (m.0, d.lines[m.0].floor_char_boundary(col))
+    if earlier(at, here) { .Some((at.0, at.1, here.0, here.1)) } else { .Some((here.0, here.1, at.0, at.1)) }
+}
+
+pub fn Doc.marked_text(d: Doc) -> str {
+    let .Some(e) = d.ends() else { return "" }
+    if e.0 == e.2 { return d.lines[e.0][e.1..e.3].clone() }
+    let out: str = d.lines[e.0][e.1..d.lines[e.0].len()].clone()
+    for i in e.0 + 1..e.2 {
+        out.push("\n")
+        out.push(d.lines[i])
+    }
+    out.push("\n")
+    out.push(d.lines[e.2][0..e.3])
+    out
+}
+
+/// Deletes what is selected; false when nothing was.
+pub fn Doc.drop_marked(mut d: Doc) -> bool {
+    let e: Option<(u64, u64, u64, u64)> = d.ends()
+    d.mark = .None
+    let .Some(x) = e else { return false }
+    let joined_line: str = "${d.lines[x.0][0..x.1]}${d.lines[x.2][x.3..d.lines[x.2].len()]}"
+    d.lines[x.0] = joined_line
+    for _ in x.0..x.2 { let _ = try d.lines.remove(x.0 + 1) }
+    d.row = x.0
+    d.col = x.1
+    d.dirty = true
+    true
+}
+
+/// Whether the character at a byte of a line is selected.
+fn holds(e: Option<(u64, u64, u64, u64)>, row: u64, at: u64) -> bool {
+    let .Some(x) = e else { return false }
+    !earlier((row, at), (x.0, x.1)) && earlier((row, at), (x.2, x.3))
+}
+
+/// The start of the next word, or of this one or the one before.
+pub fn Doc.by_word(mut d: Doc, on: bool) {
+    let l: str = d.lines[d.row].clone()
+    if on {
+        if d.col >= l.len() {
+            if d.row + 1 < d.lines.len() {
+                d.row += 1
+                d.col = 0
+            }
+            return
+        }
+        let inside_word: bool = named(std.text.decode_char(l, d.col).c)
+        while d.col < l.len() && inside_word && named(std.text.decode_char(l, d.col).c) { d.col += std.text.decode_char(l, d.col).len }
+        while d.col < l.len() && !named(std.text.decode_char(l, d.col).c) { d.col += std.text.decode_char(l, d.col).len }
+        return
+    }
+    if d.col == 0 {
+        if d.row > 0 {
+            d.row -= 1
+            d.col = d.lines[d.row].len()
+        }
+        return
+    }
+    let seen: bool = false
+    while d.col > 0 {
+        let at: u64 = l.floor_char_boundary(d.col - 1)
+        let letter: bool = named(std.text.decode_char(l, at).c)
+        if seen && !letter { return }
+        if letter { seen = true }
+        d.col = at
+    }
+}
+
+/// Selects the word or the line the cursor is in.
+fn Doc.mark_word(mut d: Doc, whole: bool) {
+    let l: str = d.lines[d.row].clone()
+    let (a, b) = (if whole { 0 } else { d.col }, if whole { l.len() } else { d.col })
+    if !whole {
+        while a > 0 && named(std.text.decode_char(l, l.floor_char_boundary(a - 1)).c) { a = l.floor_char_boundary(a - 1) }
+        while b < l.len() && named(std.text.decode_char(l, b).c) { b += std.text.decode_char(l, b).len }
+        if a == b && b < l.len() { b += std.text.decode_char(l, b).len }
+    }
+    d.mark = .Some((d.row, a))
+    d.col = b
+}
+
+/// Ctrl-A, and cursor keys with Shift, Ctrl or both; false for anything else.
+fn Ui.doc_select(mut u: Ui, b: [u8], mut i: u64) -> bool {
+    if b[i] == 1 {
+        i += 1
+        u.doc.mark = .Some((0, 0))
+        u.doc.row = u.doc.lines.len() - 1
+        u.doc.col = u.doc.lines[u.doc.row].len()
+        return true
+    }
+    if i + 5 >= b.len() || !ttb59.server.starts(b[i..b.len()], "\x1b[1;") { return false }
+    let shift: bool = b[i + 4] == '2' || b[i + 4] == '6'
+    let ctrl: bool = b[i + 4] == '5' || b[i + 4] == '6'
+    let k: u8 = b[i + 5]
+    if (!shift && !ctrl) || !(k >= 'A' && k <= 'D' || k == 'H' || k == 'F') { return false }
+    i += 6
+    if !shift { u.doc.mark = .None } else if u.doc.mark.is_none() { u.doc.mark = .Some((u.doc.row, u.doc.col)) }
+    let end: u64 = u.doc.lines[u.doc.row].len()
+    let last: u64 = u.doc.lines.len() - 1
+    let wide: u64 = u.doc.room
+    if k == 'A' || k == 'B' { if u.conf.wrap { u.doc.step(k == 'B', wide) } else { u.doc.move_by(k == 'B', 1) } }
+    if k == 'C' || k == 'D' { if ctrl { u.doc.by_word(k == 'C') } else { u.doc.along(k == 'C') } }
+    if k == 'H' {
+        u.doc.col = 0
+        if ctrl { u.doc.row = 0 }
+    }
+    if k == 'F' {
+        if ctrl { u.doc.row = last }
+        u.doc.col = if ctrl { u.doc.lines[last].len() } else { end }
+    }
+    true
+}
+
+/// One character along, over the ends of lines too.
+fn Doc.along(mut d: Doc, on: bool) {
+    let l: str = d.lines[d.row].clone()
+    if on {
+        if d.col < l.len() { d.col += std.text.decode_char(l, d.col).len } else if d.row + 1 < d.lines.len() {
+            d.row += 1
+            d.col = 0
+        }
+    } else if d.col > 0 { d.col = l.floor_char_boundary(d.col - 1) } else if d.row > 0 {
+        d.row -= 1
+        d.col = d.lines[d.row].len()
+    }
+}
+
+/// A press in the text of a document, `row` and `col` in cells of the client.
+fn Ui.press_doc(mut u: Ui, row: u64, col: u64, count: u32, more: bool) {
+    if row == 0 { return }
+    let was: (u64, u64) = (u.doc.row, u.doc.col)
+    u.doc.click(row - 1, col.saturating_sub(u.cols - u.panel_width() - u.doc_cols() + u.doc.gutter))
+    u.doc_held = true
+    if more {
+        if u.doc.mark.is_none() { u.doc.mark = .Some(was) }
+        return
+    }
+    u.doc.mark = .None
+    if count >= 2 { u.doc.mark_word(count >= 3) }
+}
+
+/// The pointer moved after that, with the button still down.
+fn Ui.drag_doc(mut u: Ui, row: u64, col: u64) {
+    if u.doc.mark.is_none() { u.doc.mark = .Some((u.doc.row, u.doc.col)) }
+    if row == 0 {
+        u.doc.move_by(false, 1)
+        return
+    }
+    if row + 1 >= u.rows {
+        u.doc.move_by(true, 1)
+        return
+    }
+    u.doc.click(row - 1, col.saturating_sub(u.cols - u.panel_width() - u.doc_cols() + u.doc.gutter))
+}
+
+/// What the file of a path is like now, "" when it is gone or was never there.
+fn stamp_of(mut l: Link, path: str) -> str needs { ttb59.sys.Sys, std.sys.Host } { ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return "" }, "stamp") }
+
+/// Reads the open file again when another program changed it, and says so when that can't be done
+/// without losing what was typed.
+fn Ui.watch_doc(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let now: u64 = std.sys.Clock.now()
+    if !u.doc.open || u.doc.path == "" || !u.doc.far.is_empty() || now < u.doc_seen + 1000 * MS { return }
+    u.doc_seen = now
+    let path: str = u.doc.path.clone()
+    let stamp: str = stamp_of(mut l, path)
+    if stamp == "" || stamp == u.doc.stamp { return }
+    let first: bool = u.doc.stamp == ""
+    if first {
+        u.doc.stamp = stamp
+        return
+    }
+    if u.doc.dirty {
+        if u.doc.clash != stamp { u.note = "${u.doc.title} changed on disk too" }
+        u.doc.clash = stamp
+        return
+    }
+    let (row, col, top, focus) = (u.doc.row, u.doc.col, u.doc.top, u.doc.focus)
+    let (kind, panel) = (u.doc.kind.clone(), u.panel.focus)
+    u.as_bytes = kind == "hex"
+    u.open_file(mut l, path, 1)?
+    u.as_bytes = false
+    if kind == "page" && u.doc.kind == "file" { u.other_view() }
+    u.doc.stamp = stamp
+    u.doc.focus = focus
+    u.panel.focus = panel
+    u.doc.row = std.num.min(row, u.doc.lines.len() - 1)
+    u.doc.col = u.doc.lines[u.doc.row].floor_char_boundary(std.num.min(col, u.doc.lines[u.doc.row].len()))
+    u.doc.top = std.num.min(top, u.doc.row)
+}
+
+/// Whether saving now would write over somebody else's change. Asked twice, it goes ahead.
+fn Ui.would_overwrite(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    if !u.doc.far.is_empty() || u.doc.stamp == "" { return false }
+    let now: str = stamp_of(mut l, u.doc.path)
+    if now == "" || now == u.doc.stamp { return false }
+    u.doc.stamp = now
+    u.note = "${u.doc.title} was changed by another program: Ctrl-S again writes over that"
+    true
+}
+
+struct Stash {
+    tab: u64
+    doc: Doc
+    fill: Option<bool>
+}
+
+/// Every tab has its own document. Called when another one may be in front.
+fn Ui.change_doc(mut u: Ui) {
+    let now: u64 = u.current()
+    if now == u.doc_tab || now == 0 { return }
+    if u.doc_tab == 0 {
+        u.doc_tab = now
+        return
+    }
+    let fresh: Doc = Doc {}
+    let doc: Doc = std.mem.replace(mut u.doc, move fresh)
+    let fill: Option<bool> = u.fill
+    u.fill = .None
+    if doc.open || fill.is_some() { u.stash.push(Stash { tab: u.doc_tab, doc: move doc, fill }) }
+    u.doc_tab = now
+    let there: Vec<u64> = u.tab_ids()
+    let kept: Vec<Stash> = []
+    for s in move u.take_stash() {
+        if s.tab == now {
+            u.fill = s.fill
+            u.doc = s.doc
+        } else if there.contains(s.tab) || s.doc.dirty { kept.push(move s) }
+    }
+    u.stash = kept
+    if u.doc.open { return }
+    // What wasn't saved is not lost with its tab.
+    for i in 0..u.stash.len() { if !there.contains(u.stash[i].tab) {
+        let s: Stash = u.stash.remove(i) catch { _ => return }
+        u.doc = s.doc
+        u.note = "${u.doc.title} has unsaved changes"
+        return
+    } }
+}
+
+fn Ui.take_stash(mut u: Ui) -> Vec<Stash> { std.mem.replace(mut u.stash, []) }
+
+/// The unsaved file of a tab, "" when there is none.
+fn Ui.unsaved_in(u: Ui, tab: u64) -> str {
+    if tab == u.doc_tab { return if u.doc.open && u.doc.dirty { u.doc.title.clone() } else { "" } }
+    for s in u.stash { if s.tab == tab && s.doc.dirty { return s.doc.title.clone() } }
+    ""
+}
+
+/// The tabs an action closes.
+fn Ui.closing(u: Ui, name: str) -> Vec<u64> {
+    let tabs: Vec<u64> = u.tab_ids()
+    let here: u64 = 0
+    for i in 0..tabs.len() { if tabs[i] == u.current() { here = i } }
+    match name {
+        "ClosePane" => if u.rects.len() <= 1 && !u.zoom { [u.current()] } else { [] },
+        "CloseTab" => [u.current()],
+        "CloseOtherTabs" => tabs.filter({ t => t != u.current() }),
+        "CloseTabsToTheRight" => tabs.slice(std.num.min(here + 1, tabs.len()), tabs.len()),
+        _ => tabs,
+    }
+}
+
+/// Lets go of what wasn't saved in tabs that are closed anyway.
+fn Ui.throw_away(mut u: Ui, name: str) {
+    let gone: Vec<u64> = u.closing(name)
+    if gone.contains(u.doc_tab) { u.doc.dirty = false }
+    for s in mut u.stash { if gone.contains(s.tab) { s.doc.dirty = false } }
+}
+
+/// Whether documents cover the panes in this tab.
+fn Ui.fills(u: Ui) -> bool { u.fill ?? u.conf.doc_fills }

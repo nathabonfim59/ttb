@@ -69,18 +69,16 @@ Done:
 - [x] Mouse editing and undo at the prompt, prompt features in fish, typing on its own row behind a long prompt
 - [x] Links underlined under the pointer, paths broken over lines, columns
 - [x] Scrollback over 10,000 lines, OSC 99, folders without shell integration
+- [x] Editor: selecting, changes on disk, line and column, one document for each tab
+- [x] Dragging the edges of the sidebar, the panel and the document; looking closely at pictures
+- [x] All changes in one diff; Search in the repositories of every pane; more in Info
+- [x] Asking before closing names what runs, *About*
 
 Missing:
 
 - [ ] Remote: installing for another system, downloads and *Copy as host:path* in Files, a list of transfers, other bind addresses and descriptions for ports, remote workspaces in their own window, searching sessions and sending diffs there
 - [ ] Color emoji
 - [ ] Completions for the values of flags
-- [ ] Editor: selecting text, noticing changes on disk, line and column, one document for each tab
-- [ ] Dragging the edges of the sidebar, the panel and the document, and keeping their widths
-- [ ] Pictures: zoom, moving around, telling them by content
-- [ ] All changed files in one diff, new files as a diff
-- [ ] Info: shell, changes, copying from its rows. Search in the repositories of every pane
-- [ ] Asking before closing names what runs. *About*
 - [ ] Settings: recording shortcuts, resetting them, showing only what was changed, choosing a font
 - [ ] Agents: hooks from the settings page, a mark when they are outdated, progress (OSC 9;4), `LaunchAgent:<name>` as a key, more programs in quick launch
 - [ ] Command line: `ttb59 PATH`, `--group`, `new --open`, JSON from every command, a skill in several files

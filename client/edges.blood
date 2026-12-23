@@ -1,0 +1,175 @@
+/// The lines beside the sidebar, the panel and the document, which can be dragged, and a picture that
+/// is looked at closely.
+namespace ttb59.client
+
+/// 1 for the sidebar's edge, 2 for the panel's, 3 for the document's, 0 for none.
+fn Ui.edge_at(u: Ui, row: u64, col: u64) -> u8 {
+    if row + 1 >= u.rows || u.inbox.open || u.finder.open { return 0 }
+    let panel: u64 = u.panel_width()
+    if u.side_width() > 0 && col + 1 == u.side_width() { return 1 }
+    if panel > 0 && col + panel == u.cols { return 2 }
+    if u.doc_room() > 0 && col + panel + u.doc_room() == u.cols { 3 } else { 0 }
+}
+
+/// Takes hold of an edge; twice in a row sets the usual widths.
+fn Ui.hold_edge(mut u: Ui, mut l: Link, edge: u8, count: u32) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.edge = edge
+    if count < 2 { return }
+    match edge {
+        1 => u.conf.side_cols = 26,
+        2 => u.conf.panel_cols = 44,
+        _ => u.conf.doc_ratio = if u.conf.doc_ratio < 0.4 { 0.5 } else if u.conf.doc_ratio < 0.6 { 0.667 } else { 0.333 },
+    }
+    u.let_go_of_edge()
+    arrange(mut u, mut l)?
+}
+
+fn Ui.pull_edge(mut u: Ui, mut l: Link, col: u64, last: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let now: u64 = std.sys.Clock.now()
+    // Every step lays the panes out again.
+    if !last && now < u.divided_at + 50 * MS { return }
+    u.divided_at = now
+    let (side, panel) = (u.side_width(), u.panel_width())
+    match u.edge {
+        1 => u.conf.side_cols = std.num.clamp(col + 1, 12, std.num.clamp(u.cols.saturating_sub(40), 12, 80)),
+        2 => u.conf.panel_cols = std.num.clamp(u.cols.saturating_sub(col), 24, std.num.clamp(u.cols.saturating_sub(side + 30), 24, 120)),
+        3 => {
+            let all: f64 = u.doc_width().to_f64()
+            u.conf.doc_ratio = std.f64.clamp(u.cols.saturating_sub(panel + col).to_f64() / all, 0.2, 0.8)
+        },
+        _ => {},
+    }
+    arrange(mut u, mut l)?
+}
+
+/// Writes down the width that was chosen.
+fn Ui.let_go_of_edge(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    let ok: bool = match std.mem.replace(mut u.edge, 0u8) {
+        1 => save_setting("sidebar_columns", std.json.Value.from_f64(u.conf.side_cols.to_f64())),
+        2 => save_setting("right_panel_width", std.json.Value.from_f64(u.conf.panel_cols.to_f64())),
+        _ => save_setting("document_ratio", std.json.Value.from_f64((u.conf.doc_ratio * 1000.0).round() / 1000.0)),
+    }
+    if !ok { u.note = "couldn't write ${config_dir()}/config.json" }
+}
+
+/// Whether a picture that can be looked at closely is under a cell.
+pub fn Ui.over_picture(u: Ui, row: u64, col: u64) -> bool {
+    u.doc.open && u.doc.kind == "picture" && !u.doc.full.is_empty() && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols
+}
+
+/// Columns and rows there are for a picture.
+fn Ui.look_room(u: Ui) -> (u64, u64) { (std.num.max(u.doc_cols().saturating_sub(3), 20), std.num.max(u.rows, 5) - 3) }
+
+/// Lays the picture out as large as it is looked at now, and only the part that shows.
+fn Ui.lay_look(mut u: Ui) {
+    if u.doc.full.is_empty() { return }
+    let (wide, high) = u.look_room()
+    u.doc.laid_for = wide * 1000 + high
+    let (iw, ih) = (u.doc.full[0].w.to_u64(), u.doc.full[0].h.to_u64())
+    let (fc, fr) = fitting(iw, ih, wide, high)
+    let (tc, tr) = (fc.to_f64() * u.doc.zoom, fr.to_f64() * u.doc.zoom)
+    let cols: u64 = std.num.clamp(tc.round().to_u64(), 1, wide)
+    let rows: u64 = std.num.clamp(tr.round().to_u64(), 1, high)
+    // The share of the picture that fits, and where its middle can be.
+    let (sx, sy) = (std.f64.min(cols.to_f64() / tc, 1.0), std.f64.min(rows.to_f64() / tr, 1.0))
+    u.doc.eye_x = std.f64.clamp(u.doc.eye_x, sx / 2.0, 1.0 - sx / 2.0)
+    u.doc.eye_y = std.f64.clamp(u.doc.eye_y, sy / 2.0, 1.0 - sy / 2.0)
+    let w: u64 = std.num.max((iw.to_f64() * sx).round().to_u64(), 1)
+    let h: u64 = std.num.max((ih.to_f64() * sy).round().to_u64(), 1)
+    let x: u64 = std.num.min((std.f64.max(u.doc.eye_x - sx / 2.0, 0.0) * iw.to_f64()).round().to_u64(), iw - std.num.min(w, iw))
+    let y: u64 = std.num.min((std.f64.max(u.doc.eye_y - sy / 2.0, 0.0) * ih.to_f64()).round().to_u64(), ih - std.num.min(h, ih))
+    let part: image.Image = cut(u.doc.full[0], x, y, w, h)
+    u.pic_gen = (u.pic_gen + 1) % 0x7fffff
+    u.doc.gen = u.pic_gen << 8
+    u.doc.page = piece_rows(u.doc.gen, cols, rows)
+    u.doc.pics = [shown(part, cols, rows)]
+    u.doc.lines.clear()
+    for _ in 0..rows { u.doc.lines.push("") }
+    u.doc.row = 0
+    u.doc.top = 0
+}
+
+/// How much larger than fitted a picture is when each of its pixels is one of the screen's.
+fn Ui.own_size(u: Ui) -> f64 {
+    let (wide, high) = u.look_room()
+    let (iw, ih) = (u.doc.full[0].w.to_u64(), u.doc.full[0].h.to_u64())
+    let (_, fr) = fitting(iw, ih, wide, high)
+    let cell: u64 = if u.cell_px > 0 { u.cell_px } else { ttb59.vt.CELL_H }
+    std.f64.clamp(ih.to_f64() / (fr * cell).to_f64(), 0.1, 40.0)
+}
+
+/// What the title says of the size.
+fn Ui.look_size(u: Ui) -> str { if u.doc.full.is_empty() { "" } else { "  ${(u.doc.zoom / u.own_size() * 100.0).round().to_u64()} %" } }
+
+/// Makes the picture `by` times as large; what is `across` and `down` of the middle, in cells, stays there.
+fn Ui.zoom_look(mut u: Ui, to: f64, across: f64, down: f64) {
+    let (wide, high) = u.look_room()
+    let (fc, fr) = fitting(u.doc.full[0].w.to_u64(), u.doc.full[0].h.to_u64(), wide, high)
+    let was: f64 = u.doc.zoom
+    u.doc.zoom = std.f64.clamp(to, 0.1, 40.0)
+    let k: f64 = 1.0 / was - 1.0 / u.doc.zoom
+    u.doc.eye_x += across / fc.to_f64() * k
+    u.doc.eye_y += down / fr.to_f64() * k
+    u.lay_look()
+}
+
+/// Presses in the title of a picture, and on the picture itself.
+fn Ui.press_look(mut u: Ui, row: u64, col: u64, count: u32) {
+    if row == 0 {
+        let at: u64 = u.cols - u.panel_width() - u.doc_cols() + 1 + breadth(u.look_title())
+        if col >= at && col < at + 5 { u.fit_look(false) } else if col >= at + 5 && col < at + 12 { u.fit_look(true) }
+        return
+    }
+    if count == 2 {
+        u.fit_look((u.doc.zoom - 1.0).abs() < 0.001)
+        return
+    }
+    u.look_held = .Some(Spot { line: row, col })
+}
+
+fn Ui.look_title(u: Ui) -> str { "${u.doc.title}${u.look_size()}  " }
+
+/// The wheel turned with Ctrl over the picture.
+pub fn Ui.wheel_look(mut u: Ui, closer: bool, row: u64, col: u64) {
+    let left: f64 = (u.cols - u.panel_width() - u.doc_cols() + 1).to_f64()
+    let across: f64 = col.to_f64() - left - u.doc.page[0].cells.len().to_f64() / 2.0
+    let down: f64 = row.to_f64() - 1.0 - u.doc.page.len().to_f64() / 2.0
+    u.zoom_look(u.doc.zoom * (if closer { 1.25 } else { 0.8 }), across, down)
+}
+
+/// Moves over the picture by some cells.
+fn Ui.pan_look(mut u: Ui, right: f64, down: f64) {
+    let (wide, high) = u.look_room()
+    let (fc, fr) = fitting(u.doc.full[0].w.to_u64(), u.doc.full[0].h.to_u64(), wide, high)
+    u.doc.eye_x += right / (fc.to_f64() * u.doc.zoom)
+    u.doc.eye_y += down / (fr.to_f64() * u.doc.zoom)
+    u.lay_look()
+}
+
+fn Ui.fit_look(mut u: Ui, own: bool) { u.zoom_look(if own { u.own_size() } else { 1.0 }, 0.0, 0.0) }
+
+/// A key over a picture; false for one that means nothing there.
+fn Ui.look_key(mut u: Ui, k: Key) -> bool {
+    if u.doc.kind != "picture" || u.doc.full.is_empty() { return false }
+    match k {
+        .Left => u.pan_look(-6.0, 0.0),
+        .Right => u.pan_look(6.0, 0.0),
+        .Up => u.pan_look(0.0, -3.0),
+        .Down => u.pan_look(0.0, 3.0),
+        .Text(s) => match s {
+            "+" | "=" => u.zoom_look(u.doc.zoom * 1.25, 0.0, 0.0),
+            "-" => u.zoom_look(u.doc.zoom * 0.8, 0.0, 0.0),
+            "0" => u.fit_look(false),
+            "1" => u.fit_look(true),
+            _ => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// Whether bytes begin like a picture, whatever the file is called.
+pub fn pictured(b: [u8]) -> bool {
+    if b.len() < 12 { return false }
+    (b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') || (b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff) || ttb59.server.starts(b, "GIF8") || ttb59.server.starts(b, "BM") || (ttb59.server.starts(b, "RIFF") && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') || (b[0] == 0 && b[1] == 0 && b[2] == 1 && b[3] == 0)
+}

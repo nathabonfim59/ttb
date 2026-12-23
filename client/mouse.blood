@@ -43,6 +43,10 @@ fn spot(u: Ui, pane: u64, row: u64, col: u64) -> Spot {
 
 /// The selected text; wrapped rows are joined.
 pub fn Ui.selected(u: Ui) -> str {
+    if u.doc.open && (u.doc.focus || u.doc_room() == 0) {
+        let t: str = u.doc.marked_text()
+        if t != "" { return t }
+    }
     let .Some(s) = u.selection else { return "" }
     let (a, b) = if before(s.from, s.to) { (s.from, s.to) } else { (s.to, s.from) }
     let out: str = ""
@@ -177,6 +181,12 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         u.finder.open = false
         return
     }
+    u.doc_held = false
+    let edge: u8 = if button == 0 { u.edge_at(row, col) } else { 0 }
+    if edge != 0 {
+        u.hold_edge(mut l, edge, count)?
+        return
+    }
     if u.inbox.open && row + 1 < u.rows && col + 1 < std.num.max(u.side_width(), 1) + (if u.inbox.board { 1 } else { 0 }) {
         u.inbox_click(mut l, row, col, count >= 2)?
         return
@@ -198,8 +208,12 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     u.panel.focus = false
     let over: bool = u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols
     u.doc.focus = over || u.doc_room() == 0
-    if over && row + 1 < u.rows && u.doc.kind == "file" {
-        if row > 0 { u.doc.click(row - 1, col.saturating_sub(u.cols - u.panel_width() - u.doc_cols() + u.doc.gutter)) }
+    if row + 1 < u.rows && u.over_picture(row, col) {
+        if button < 2 { u.press_look(row, col, count) }
+        return
+    }
+    if over && row + 1 < u.rows && u.doc.kind != "hex" && u.doc.kind != "picture" {
+        if button == 0 { u.press_doc(row, col, count, force) }
         return
     }
     if over && row + 1 < u.rows {
@@ -316,6 +330,19 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
         if u.panel.at < u.panel.rows.len() { u.carry.out = u.panel.rows[u.panel.at].arg.clone() }
         return
     }
+    if u.edge != 0 {
+        u.pull_edge(mut l, col, false)?
+        return
+    }
+    if u.look_held is .Some(from) {
+        u.look_held = .Some(Spot { line: row, col })
+        if u.over_picture(row, col) { u.pan_look(from.col.to_f64() - col.to_f64(), from.line.to_f64() - row.to_f64()) }
+        return
+    }
+    if u.doc_held {
+        if u.doc.open { u.drag_doc(row, col) }
+        return
+    }
     if u.divider.is_some() {
         u.pull_divider(mut l, row, col, false)?
         return
@@ -350,6 +377,16 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
 pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.dragging = false
     u.pointer = Spot { line: row, col }
+    if u.edge != 0 {
+        u.pull_edge(mut l, col, true)?
+        u.let_go_of_edge()
+        return
+    }
+    if u.doc_held || u.look_held.is_some() {
+        u.doc_held = false
+        u.look_held = .None
+        return
+    }
     if u.carry.pressed.is_some() {
         u.carry.pressed = .None
         u.panel_open(mut l)?
@@ -405,6 +442,10 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
     if u.panel_width() > 0 && row < FAR && col >= u.cols - u.panel_width() {
         let last: u64 = u.panel.rows.len().saturating_sub(1)
         u.panel.at = if up { u.panel.at.saturating_sub(rows) } else { std.num.min(u.panel.at + rows, last) }
+        return
+    }
+    if u.over_picture(row, col) {
+        u.pan_look(0.0, if up { 0.0 - rows.to_f64() } else { rows.to_f64() })
         return
     }
     if u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols {
@@ -488,7 +529,7 @@ pub fn mouse_event(b: [u8], mut at: u64) -> Option<MouseEvent> {
 /// What the terminal around the client said about the mouse.
 fn Ui.mouse(mut u: Ui, mut l: Link, e: MouseEvent, mut clicks: (u64, u64, u64, u32)) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let kind: u32 = e.button & 3
-    if e.button & 64 != 0 { u.wheel(mut l, e.row, e.col, kind == 0, 3)? } else if e.button & 32 != 0 { u.drag(mut l, e.row, e.col)? } else if e.press {
+    if e.button & 64 != 0 && e.button & 16 != 0 && u.over_picture(e.row, e.col) { u.wheel_look(kind == 0, e.row, e.col) } else if e.button & 64 != 0 { u.wheel(mut l, e.row, e.col, kind == 0, 3)? } else if e.button & 32 != 0 { u.drag(mut l, e.row, e.col)? } else if e.press {
         let now: u64 = std.sys.Clock.now()
         let again: bool = clicks.1 == e.row && clicks.2 == e.col && now - clicks.0 < 400 * MS
         clicks = (now, e.row, e.col, if again { clicks.3 % 3 + 1 } else { 1 })

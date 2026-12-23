@@ -27,7 +27,7 @@ key "cd $dir/docs; env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$dir/in/s.sock $t"
 # Opens the file so many rows down the Files page.
 open() { key --key escape; key --key C-b; key e; for _ in $(seq "$1"); do outer send $p --key down; done; sleep 0.3; key --key enter; sleep 0.3; }
 key --key C-b; key e; key --key enter; sleep 0.3
-check "a picture opens as one" "$(screen)" "a.png  120 × 80"
+check "a picture opens as one" "$(screen)" "a.png  PNG  120 × 80"
 check "drawn in half blocks" "$(screen)" "▀▀▀▀▀▀▀▀▀▀"
 key --key C-o; check "and as bytes" "$(screen)" "89 50 4e 47"
 key --key C-o; check "and back" "$(screen)" "120 × 80"

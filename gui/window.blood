@@ -67,6 +67,7 @@ struct Window {
     begun_typed: str = ""
     begun_at: u64 = 0
     full: bool = false
+    large: bool = false
     /// Wheel movement not yet worth a row.
     wheel: f64 = 0.0
     fine: bool = false
@@ -299,7 +300,10 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, a
             .Wheel(by) | .Slide(by) => {
                 w.wheel += by
                 let rows: u64 = (w.wheel.abs() * u.conf.scroll / 5.0).to_u64()
-                if rows > 0 && w.zooms(u) {
+                if rows > 0 && w.keys.controlled() && u.over_picture(row, col) {
+                    u.wheel_look(w.wheel < 0.0, row, col)
+                    w.wheel = 0.0
+                } else if rows > 0 && w.zooms(u) {
                     w.todo.push(if w.wheel < 0.0 { "FontSizeUp" } else { "FontSizeDown" })
                     w.wheel = 0.0
                 } else if rows > 0 {
@@ -327,6 +331,14 @@ fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, na
         "FontSizeUp" | "FontSizeDown" | "FontSizeReset" => {
             u.zoomed_by = if name == "FontSizeReset" { 0.0 } else { u.text_size() + (if name == "FontSizeUp" { 1.0 } else { -1.0 }) - u.conf.font_size }
             w.resized = true
+        },
+        "ZoomWindow" => {
+            w.large = !w.large
+            if !w.x11.is_empty() {
+                let tall: u32 = w.x11[0].atom(mut w.conn, "_NET_WM_STATE_MAXIMIZED_VERT")?
+                let wide: u32 = w.x11[0].atom(mut w.conn, "_NET_WM_STATE_MAXIMIZED_HORZ")?
+                w.x11[0].tell(mut w.conn, "_NET_WM_STATE", [if w.large { 1 } else { 0 }, tall, wide, 1])?
+            } else { w.conn.send(w.top, if w.large { 9 } else { 10 }, args()) }
         },
         "ToggleFullscreen" => {
             w.full = !w.full
@@ -523,6 +535,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys,
         w.h = s.1
     }
     w.full = conf.startup == "fullscreen"
+    w.large = conf.startup == "maximized"
     if wayland { w.open_wayland(conf.startup)? } else {
         let (c, x) = dial_x()?
         w.conn = move c

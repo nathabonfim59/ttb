@@ -69,6 +69,8 @@ Closing the last tab in such a checkout offers to remove it. What wasn't committ
   With Alt held, drag from anywhere in the pane, which works in a terminal too.
 - The place it would land is tinted. Beside a pane it joins that row or column; in a pane's middle the two trade
   places; at the outer edge it gets that whole side.
+- Drag the edge of the sidebar, the panel or an open file to make it wider; the width is kept. A double click on the
+  edge goes back to the usual width, and for a file from half to two thirds to a third.
 - Drop a pane on the sidebar and it gets a tab of its own. Drag a tab from the sidebar over the panes and it becomes
   part of the tab you see. Nothing restarts.
 
@@ -82,6 +84,7 @@ last. A `•` marks a tab where something happened while you were elsewhere.
   a name that is taken asks first. A folder dropped on the sidebar becomes a pinned group. In the window, a file or
   folder of the Files tab can be dragged out to another program. In a far workspace both copy between the machines, up
   to 12 MB.
+- A click on the `+5 −1` of a tab shows all its changes in one diff.
 - Drag a tab onto another to take its place. Middle click closes a tab.
 - Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread.
 - **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent
@@ -130,13 +133,20 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 
 - **Files:** `.` shows hidden files, `/` goes to a file by name, and letters on the right are what git says.
   `m` or a right click offers new files and folders, renaming, deleting and copying the path. A file opens in a small editor: Ctrl-S saves, Ctrl-Z and Ctrl-Y undo and
-  redo, Ctrl-F finds, Alt-Z wraps long lines. Ctrl-O renders Markdown and Mermaid files, and goes back.
+  redo, Ctrl-F finds, Alt-Z wraps long lines. Shift with the arrows, a drag or a double click selects, with Ctrl by
+  words, and Ctrl-A everything; Ctrl-C copies, Ctrl-X cuts and typing replaces it. The line and column are in the title.
+  When another program changes the file it is read again; if you had typed something, you are told, and saving asks
+  first. Each tab has its own open file, and fills or docks it by itself (*Document: Fill Window or Dock*). Ctrl-O renders Markdown and Mermaid files, and goes back.
   Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines. Other kinds stay code. Pictures (PNG, JPEG, GIF, WebP,
-  BMP, SVG) open as pictures, in a terminal as colored blocks.
+  BMP, ICO, SVG) open as pictures, whatever they are called, in a terminal as colored blocks. Ctrl and the wheel, or `+`
+  and `-`, look closer; the wheel, a drag or the arrows move around. `0` fits the picture and `1` shows it at its own
+  size, as do the words in the title and a double click.
   Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or
   press Tab to type over the text beside them. There, Ctrl-F takes text, `x1f 8b` for bytes and `@1f0` for an
   offset.
-- **Search:** searches as you type. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as
+- **Info:** the shell, folder, branch, changes, processes and ports of the pane. Enter copies a branch or host, opens
+  the changes, or offers what can be done with the folder.
+- **Search:** searches as you type, in the repositories of every pane, this one's first. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as
   does text between slashes, like `/fn \w+/`. Down goes to the results, and Enter on a file folds it. Hidden files
   are searched when Files shows them. At most 2,000 matches are shown, and 100 for each file.
 - **Changes:** `s` stages or unstages, `a` stages everything, `c` commits, `p` pushes, `h` shows the history. With panes in several
@@ -144,6 +154,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   `x` discards a change after you type yes. `m` or a right click offers more: for a file in conflict, to take
   your side or theirs; for a group, to commit, stash or discard all of it. A branch nobody else has can be
   published, and a merge, rebase, cherry-pick or revert that stopped can go on or be aborted.
+  *Open All Changes*, on a group's menu and in Search Everywhere, shows everything in one diff, new files too. Files with
+  over 400 changed lines are folded, and at most 300 files are shown. Enter on a line of a diff opens the file there, or
+  unfolds it.
 - **History:** Enter shows a commit, `a` switches between all branches and this one, `/` filters by message.
   `m` offers a commit's menu: check it out, branch from it, cherry-pick, revert, reset the branch to it, or copy
   its SHA. A hard reset asks first, as it loses changes that aren't committed.

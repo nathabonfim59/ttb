@@ -44,6 +44,7 @@ check "two clicks pick a word, and it can be copied" "$c" pick
 "$t" send $p 'clear; seq 200' --enter; sleep 0.4; xdotool click --repeat 5 --delay 40 4; sleep 0.4; import -window "$id" "$dir/a.png"; cp "$dir/a.png" "$pics/x11.png"
 c1=$("$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1); xdotool windowsize --sync "$id" 700 500; sleep 0.6
 check "the terminal follows the size" "$("$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1 | sed "s/^$c1\$/same/")" cols
+echo '{"keybindings": {"ZoomWindow": "ctrl-alt-m"}}' > "$dir/conf/config.json"; sleep 2; xdotool key ctrl+alt+m; sleep 0.6; check "maximized" "$(xprop -id "$id" _NET_WM_STATE)" MAXIMIZED_VERT; xdotool key ctrl+alt+m; sleep 0.5; check "and restored" "$(xprop -id "$id" _NET_WM_STATE | grep -c MAXIMIZED)" 0
 xdotool key F11; sleep 0.6; check "full screen" "$(xprop -id "$id" _NET_WM_STATE)" FULLSCREEN; xdotool key F11; sleep 0.5; check "and back" "$(xprop -id "$id" _NET_WM_STATE | grep -c FULLSCREEN)" 0
 echo '{"program_clipboard": true}' > "$dir/conf/config.json"; sleep 2.4
 "$t" send $p "clear; awk 'BEGIN { for (i = 0; i < 300000; i++) printf \"k\" }' | base64 -w0 | (printf '\\033]52;c;'; cat; printf '\\007')" --enter; sleep 1.2
