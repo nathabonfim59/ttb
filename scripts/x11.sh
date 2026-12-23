@@ -6,6 +6,13 @@ t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}; mkdir -
 unset WAYLAND_DISPLAY TTB59_PANE TTB59_WS
 export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 x= wm= win= own=
+# Another machine: this one, through an ssh that starts the real sftp server, or reads one line.
+mkdir "$dir/bin"; export PATH="$dir/bin:$PATH"; cat > "$dir/bin/ssh" <<'S'
+#!/bin/bash
+case "$*" in *" sftp") cd "$HOME" && exec /usr/lib/openssh/sftp-server ;; esac
+exec -a ssh python3 -c 'import sys; open("over", "w").write(sys.stdin.readline())' "${@: -1}"
+S
+chmod +x "$dir/bin/ssh"
 trap '"$t" server stop >/dev/null 2>&1; kill $win $own $wm $x 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 key=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
@@ -56,6 +63,17 @@ xdotool key ctrl+comma; sleep 0.4; xdotool type 'zoompane'; sleep 0.2; xdotool k
 xdotool key Escape; sleep 0.2; xdotool key ctrl+comma; sleep 0.4; xdotool type 'closepane'; sleep 0.2; xdotool key Return; sleep 0.3; xdotool key ctrl+alt+j; sleep 1.7; xdotool key Return; sleep 0.4; check "taken from another action when told" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ZoomPane":[],"ClosePane":["ctrl-alt-j"]'
 xdotool key Return; sleep 0.3; xdotool key BackSpace; sleep 0.4; check "and taken away" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ClosePane":[]'; xdotool key Escape; sleep 0.2
 xdotool key F11; sleep 0.6; check "full screen" "$(xprop -id "$id" _NET_WM_STATE)" FULLSCREEN; xdotool key F11; sleep 0.5; check "and back" "$(xprop -id "$id" _NET_WM_STATE | grep -c FULLSCREEN)" 0
+# A message to an agent, which `cat` stands in for: Shift-Enter is a line of it and Enter sends it.
+"$t" send $p 'clear; cat > said' --enter; sleep 0.3; says() { TTB59_PANE=${p#%} "$t" hook claude <<<"{\"hook_event_name\":\"$1\",\"session_id\":\"m1\"}"; sleep 0.4; }
+says UserPromptSubmit; xdotool key ctrl+shift+i; sleep 0.3; xdotool type 'one'; xdotool key shift+Return; xdotool type 'two'; sleep 0.2; import -window "$id" "$pics/message.png"
+xdotool key ctrl+shift+i; sleep 0.2; check "the message isn't sent before it is asked for" "$(wc -c < "$dir/said")" 0; xdotool key ctrl+shift+i; sleep 0.2; xdotool type ' three'; xdotool key Return; sleep 0.6; xdotool key ctrl+d; sleep 0.3
+# A picture on the clipboard becomes a file, and its path is what an agent gets.
+convert -size 40x30 xc:red "$dir/red.png"; xclip -selection clipboard -t image/png "$dir/red.png"; "$t" send $p 'clear; cat > said2' --enter; sleep 0.3
+xdotool key ctrl+shift+v; sleep 0.6; xdotool key ctrl+shift+i; sleep 0.3; xdotool type 'see '; xdotool key ctrl+shift+v; sleep 0.5; xdotool key Return; sleep 0.6; xdotool key ctrl+d; sleep 0.3
+read -r first _ second < "$dir/said2"; check "a picture is pasted as a file" "$(identify "$first" 2>&1)" "PNG 40x30"; check "also into a message" "$([ "$first" != "$second" ] && identify "$second" 2>&1)" "PNG 40x30"; rm -rf "$(dirname "${first:-/none/x}")" "$(dirname "${second:-/none/x}")" 2>/dev/null
+"$t" send $p 'clear; ssh me@box.test' --enter; sleep 0.6; xdotool key ctrl+shift+v; sleep 1.2; xdotool key Return; sleep 0.4; f=$(tr -d ' \n' < "$dir/over")
+check "over ssh it is copied there" "$f $(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "/tmp/ttb59-tmp."; check "for its user alone" "$(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "sRGB"; check "in a folder of its own" "$(stat -c %a "$(dirname "$f")")" 700; case "$f" in /tmp/ttb59-*) rm -rf "$(dirname "$f")" ;; esac
+check "a message of two lines, kept while the box was away" "$(tr '\n' '|' < "$dir/said")" "one|two three|"; says SessionEnd
 # The sidebar's edge stays under the pointer, also where that is over a terminal; programs hear of the new size once.
 xdotool windowsize --sync "$id" 1000 600; sleep 0.8; mkdir -p "$dir/bin"; "$t" send $p "clear; trap 'echo sized' WINCH" --enter; sleep 0.4
 xdotool mousemove --window "$id" 208 300 mousedown 1; for to in $(seq 218 10 308); do xdotool mousemove --window "$id" $to 300; sleep 0.06; done; 
@@ -66,6 +84,7 @@ wide() { tr -d ' \n' < "$dir/conf/config.json" | grep -o '"sidebar_columns":[0-9
 xdotool mouseup 1; sleep 0.5; w=$(wide); check "the sidebar is as wide as it was dragged" "$([ "${w:-0}" -ge 37 ] && [ "$w" -le 40 ] && echo right || echo "$w columns")" right
 "$t" send $p "" --enter; sleep 0.3; check "and the terminal took one new size" "$("$t" capture $p | grep -c '^sized')" 1
 xdotool mousemove --window "$id" 308 300 mousedown 1; for to in $(seq 298 -10 208); do xdotool mousemove --window "$id" $to 300; sleep 0.03; done; xdotool mouseup 1; sleep 0.5; w=$(wide); check "and back again" "$([ "${w:-0}" -ge 25 ] && [ "$w" -le 27 ] && echo right || echo "$w columns")" right
+xdotool mousemove --window "$id" 212 300 mousedown 1 mousemove --window "$id" 240 300 mousemove --window "$id" 292 300 mouseup 1; sleep 0.6; w=$(wide); check "also in one quick movement" "$([ "${w:-0}" -ge 35 ] && [ "$w" -le 38 ] && echo right || echo "$w columns")" right
 echo '{"tab_bar_position": "top"}' > "$dir/conf/config.json"; sleep 2.2; check "tabs move to the top" "$(kill -0 $win && echo up; "$t" pane ls --json; cat "$dir/win.log")" up
 echo '{"program_clipboard": true}' > "$dir/conf/config.json"; sleep 2.4
 "$t" send $p "clear; awk 'BEGIN { for (i = 0; i < 300000; i++) printf \"k\" }' | base64 -w0 | (printf '\\033]52;c;'; cat; printf '\\007')" --enter; sleep 1.2

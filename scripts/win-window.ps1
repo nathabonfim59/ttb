@@ -65,6 +65,12 @@ try {
   Line 'echo "$([char]27)[1;32mgreen$([char]27)[0m $([char]27)[44m blue $([char]27)[0m 漢字 ⌘ ☃ ελλ"; echo "😀 👩‍💻 🇧🇷 ✅ end"'
   Shot text
   Set-Clipboard "echo pasted-x"; Keys $C $S 0x56; Check "ctrl-shift-v pastes" (All) 'echo pasted-x'; Keys 13
+  # A copied screen, to an agent that a line read from the keyboard stands in for.
+  $env:TTB59_PANE = @(Panes)[0]; '{"hook_event_name":"UserPromptSubmit","session_id":"m1"}' | & $t hook claude; Line 'Read-Host | Set-Content "$env:TTB59_CONFIG_DIR\said"'
+  $i = [Drawing.Bitmap]::new(40, 30); $g = [Drawing.Graphics]::FromImage($i); $g.Clear([Drawing.Color]::Red); $g.Dispose(); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()
+  Keys $C $S 0x56; Start-Sleep 1; Keys 13; $f = "$(Get-Content -Raw "$dir\conf\said")".Trim().Trim("'")
+  Check "a picture is pasted to an agent as a file" "$f $(try { $i = [Drawing.Bitmap]::new($f); "$($i.RawFormat) $($i.Width) $($i.GetPixel(5, 5).Name)"; $i.Dispose() } catch { $_ })" "Png 40 ffff0000"
+  '{"hook_event_name":"SessionEnd","session_id":"m1"}' | & $t hook claude; $env:TTB59_PANE = $null; Set-Clipboard none
   Keys $C $S 0x44; Check "ctrl-shift-d splits" (T ls --json) '"Split"'
   Keys $C $S 0x54; Check "ctrl-shift-t makes a tab" @(Panes).Count 3
   Start-Sleep 1; Line 'echo copy-me; Start-Sleep 1; Clear-Host; echo word-one'

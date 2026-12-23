@@ -28,6 +28,7 @@ In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts 
 | Panel: info, search, GitHub | `i`, `f`, `G` | |
 | Next agent that needs you | `a` | Ctrl-Shift-U |
 | Agent inbox, agent board | `A`, `B` | Ctrl-Shift-Y, Ctrl-Alt-Shift-Y |
+| [Write a longer message](agents.md#writing-a-longer-message) to the agent | `M` | Ctrl-Shift-I |
 | Settings | `s` | Ctrl-, |
 | Leave, shells keep running | `d` | Ctrl-Shift-Q |
 

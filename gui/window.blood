@@ -67,7 +67,8 @@ struct Window {
     x: f64 = 0.0
     y: f64 = 0.0
     left: bool = false
-    acts: Vec<Act> = []
+    /// With where the pointer was then.
+    acts: Vec<(Act, f64, f64)> = []
     /// Actions asked for by name.
     todo: Vec<str> = []
     bound: Map<str, str>
@@ -186,9 +187,16 @@ fn Window.point(mut w: Window, has: bool) {
     }
 }
 
+/// Notes what the pointer did, and where; of moves in a row only the last one counts.
+fn Window.acted(mut w: Window, a: Act) {
+    let n: u64 = w.acts.len()
+    if n > 0 && ((a is .Move && w.acts[n - 1].0 is .Move) || (a is .Hover && w.acts[n - 1].0 is .Hover)) { let _ = w.acts.pop() catch { _ => return } }
+    w.acts.push((a.clone(), w.x, w.y))
+}
+
 fn Window.button(mut w: Window, button: u32, down: bool) {
     w.left = down
-    w.acts.push(if down { .Press(button) } else { .Release })
+    w.acted(if down { .Press(button) } else { .Release })
 }
 
 /// Shows the pointer; 9 is the text cursor.
@@ -246,7 +254,7 @@ fn Window.pointed(mut w: Window, mut m: Msg) needs { ttb59.sys.Sys } {
             w.x = m.fixed()
             w.y = m.fixed()
             w.unhide()
-            w.acts.push(if w.left { .Move } else { .Hover })
+            w.acted(if w.left { .Move } else { .Hover })
         },
         3 => {
             w.serial = m.u32()
@@ -263,7 +271,7 @@ fn Window.pointed(mut w: Window, mut m: Msg) needs { ttb59.sys.Sys } {
         },
         4 => {
             let _ = m.u32()
-            if m.u32() == 0 { w.acts.push(if w.fine { .Slide(m.fixed()) } else { .Wheel(m.fixed()) }) }
+            if m.u32() == 0 { w.acted(if w.fine { .Slide(m.fixed()) } else { .Wheel(m.fixed()) }) }
         },
         // Anything but a wheel with notches moves by as much as it says.
         6 => w.fine = m.u32() != 0,
@@ -297,10 +305,17 @@ fn Window.spot(w: Window, u: ttb59.client.Ui, f: Face, cv: Canvas) -> (u64, u64)
 }
 
 /// Carries out what the pointer and the shortcuts asked for.
-fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, at: (u64, u64), scale: u64, mut clicks: (u64, u64, u64, u32)) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let (row, col) = at
+fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f: Face, cv: Canvas, mut clicks: (u64, u64, u64, u32)) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let (x, y, scale) = (w.x, w.y, cv.scale)
+    defer {
+        w.x = x
+        w.y = y
+    }
     for a in std.mem.replace(mut w.acts, []) {
-        match a {
+        w.x = a.1
+        w.y = a.2
+        let (row, col) = w.spot(u, f, cv)
+        match a.0 {
             .Press(b) => {
                 let now: u64 = std.sys.Clock.now()
                 let again: bool = clicks.1 == row && clicks.2 == col && now - clicks.0 < 400000000
@@ -354,6 +369,10 @@ fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, na
         "AlternatePaste" => if u.full_screen() { return ttb59.client.on_keys(mut u, mut l, [22])? } else { return w.do(mut u, mut l, "PasteText")? },
         "PasteText" => {
             let text: str = w.take()?
+            if text == "" && (u.writes() || !u.covered()) {
+                let pic: Vec<u8> = w.picture()?
+                if !pic.is_empty() { u.paste_picture(mut l, pic)? }
+            }
             if text != "" { if u.writes() { u.write_in(text) } else if u.finder.open || u.find.open { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str(text.replace("\n", " ")))? } else if u.doc.open && u.doc.focus { return ttb59.client.on_keys(mut u, mut l, std.bytes.of_str("\x1b[200~$text\x1b[201~"))? } else { u.paste(mut l, text)? } }
         },
         "FontSizeUp" | "FontSizeDown" | "FontSizeReset" => {
@@ -508,6 +527,9 @@ fn Window.give_as(mut w: Window, what: [u8], kinds: Vec<str>) needs { ttb59.sys.
 
 /// The text on the clipboard.
 fn Window.take(mut w: Window) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { if w.on_mac() { take_mac() } else if w.on_win() { w.take_win() } else if w.x11.is_empty() { w.clip.read(mut w.conn)? } else { w.x11[0].read(mut w.conn)? } }
+
+/// The picture on the clipboard, empty when there is none.
+fn Window.picture(mut w: Window) -> Vec<u8> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { if w.on_mac() { picture_mac() } else if w.on_win() { w.picture_win() } else if w.x11.is_empty() { w.clip.read_picture(mut w.conn)? } else { w.x11[0].read_picture(mut w.conn)? } }
 
 /// Takes in everything that came.
 fn Window.pump(mut w: Window, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
@@ -914,7 +936,9 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             if w.fancy { w.presses.push((code, .Repeat)) } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
         }
         if w.begun != "" && now > w.begun_at + 1000000000 { w.unbegun() }
-        w.act(mut u, mut l, w.spot(u, f, cv), cv.scale, mut cv.clicks) catch { e => u.survive(e)? }
+        let clicks: (u64, u64, u64, u32) = cv.clicks
+        w.act(mut u, mut l, f, cv, mut clicks) catch { e => u.survive(e)? }
+        cv.clicks = clicks
         if u.leaving { break }
         if u.carry.out != "" {
             let what: str = u.lift_out(mut l, std.mem.replace(mut u.carry.out, ""))?

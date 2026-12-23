@@ -42,6 +42,12 @@ printf 'echo pasted-%s' x | pbcopy
 events 'keystroke "v" using command down'; sleep 0.6
 check "cmd-v pastes" "$(all)" 'echo pasted-x'
 events 'key code 36'; sleep 0.4
+# A screenshot is a TIFF there; `cat` stands in for the agent.
+echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== | base64 -d > "$dir/one.png"
+sips -s format tiff -z 30 40 "$dir/one.png" --out "$dir/one.tiff" >/dev/null; osascript -e "set the clipboard to (read (POSIX file \"$dir/one.tiff\") as TIFF picture)"
+says() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"m1\"}" | TTB59_PANE=$(panes | head -1) "$t" hook claude; }
+says UserPromptSubmit; line "cat > $dir/said"; events 'keystroke "v" using command down'; sleep 1.5; events 'key code 36'; sleep 0.3; events 'keystroke "d" using control down'; sleep 0.5; says SessionEnd
+f=$(tr -d " '\n" < "$dir/said"); check "a picture is pasted to an agent as a file" "$(file -b "$f") $f" "PNG image data, 40 x 30"; printf none | pbcopy
 events 'keystroke "d" using command down'; sleep 1
 check "cmd-d splits" "$("$t" ls --json)" '"Split"'
 events 'keystroke "t" using command down'; sleep 1

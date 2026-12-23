@@ -454,17 +454,45 @@ fn X11.offer(mut x: X11, mut c: Conn, what: [u8], kinds: Vec<str>) needs { ttb59
 fn X11.read(mut x: X11, mut c: Conn) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
     if !x.ours.is_empty() { return if x.kinds.contains("UTF8_STRING") { std.text.from_utf8_lossy(x.ours) } else { "" } }
     let (clip, utf8) = (x.atom(mut c, CLIP)?, x.atom(mut c, "UTF8_STRING")?)
+    // Some programs hand over a picture also when asked for text.
+    let there: Vec<u32> = x.offered(mut c, clip)?
+    for kind in ["image/png", "image/jpeg"] { if there.contains(x.atom(mut c, kind)?) && !there.contains(utf8) { return "" } }
     x.fetch(mut c, clip, utf8, x.time)?
 }
 
+/// The types another program offers a selection as.
+fn X11.offered(mut x: X11, mut c: Conn, clip: u32) -> Vec<u32> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let targets: u32 = x.atom(mut c, "TARGETS")?
+    let b: Vec<u8> = x.fetch_bytes(mut c, clip, targets, x.time)?
+    let out: Vec<u32> = []
+    for i in 0..b.len() / 4 { out.push(std.bytes.load_u32_le(b, i * 4)) }
+    out
+}
+
+/// The picture on the clipboard, empty when there is none.
+fn X11.read_picture(mut x: X11, mut c: Conn) -> Vec<u8> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    if !x.ours.is_empty() { return if x.kinds.contains("UTF8_STRING") { [] } else { x.ours.clone() } }
+    let clip: u32 = x.atom(mut c, CLIP)?
+    let there: Vec<u32> = x.offered(mut c, clip)?
+    for kind in ["image/png", "image/jpeg"] {
+        let a: u32 = x.atom(mut c, kind)?
+        if !there.contains(a) { continue }
+        let got: Vec<u8> = x.fetch_bytes(mut c, clip, a, x.time)?
+        if !got.is_empty() { return got }
+    }
+    []
+}
+
 /// Asks for what another program selected, as one of its types.
-fn X11.fetch(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.fetch(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { std.text.from_utf8_lossy(x.fetch_bytes(mut c, clip, as_kind, time)?) }
+
+fn X11.fetch_bytes(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> Vec<u8> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
     let (spot, pieces) = (x.atom(mut c, "TTB59_PASTE")?, x.atom(mut c, "INCR")?)
     x.send(mut c, words(24, 0, [x.win, clip, as_kind, spot, time]))
-    let .Some(m) = x.until(mut c, 0, 31, 12, clip, 2000)? else { return "" }
-    if word_at(m, 20) == 0 { return "" }
+    let .Some(m) = x.until(mut c, 0, 31, 12, clip, 2000)? else { return [] }
+    if word_at(m, 20) == 0 { return [] }
     let (kind, got) = x.get(mut c, x.win, spot, true)?
-    if kind != pieces { return std.text.from_utf8_lossy(got) }
+    if kind != pieces { return got }
     let all: Vec<u8> = []
     while all.len() < MAX_PASTE {
         let .Some(e) = x.until(mut c, 0, 28, 8, spot, 2000)? else { break }
@@ -474,7 +502,7 @@ fn X11.fetch(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> str
         if part.is_empty() { break }
         for b in part { all.push(b) }
     }
-    std.text.from_utf8_lossy(all)
+    all
 }
 
 /// Hands the clipboard to a program that asks for it.
@@ -560,7 +588,7 @@ fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, st
             w.keys.modifiers(state & 255, (state >> 13) & 3)
             match m[1] {
                 1 | 2 | 3 => w.button(m[1].to_u32() - 1, kind == 4),
-                4 | 5 => if kind == 4 { w.acts.push(.Wheel(if m[1] == 4 { -15.0 } else { 15.0 })) },
+                4 | 5 => if kind == 4 { w.acted(.Wheel(if m[1] == 4 { -15.0 } else { 15.0 })) },
                 _ => {},
             }
         },
@@ -568,7 +596,7 @@ fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, st
             w.x = signed_at(m, 24) / unit
             w.y = signed_at(m, 26) / unit
             w.unhide()
-            w.acts.push(if w.left { .Move } else { .Hover })
+            w.acted(if w.left { .Move } else { .Hover })
         },
         9 | 10 => {
             // Not when a menu or a shortcut of the desktop holds the keyboard for a moment.

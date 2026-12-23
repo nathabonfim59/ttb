@@ -49,9 +49,17 @@ trust new hooks before it runs them.
 
 Ctrl-Shift-I, or Ctrl-B `M`, opens a box to write to the agent in front. Enter sends it; Ctrl-J, Alt-Enter or
 Shift-Enter begins a new line. `@` names a file of the project and `/` at the start a command: the agent's own, and
-those in the project's and your folders for commands and skills. Files dropped on the window come in as their paths.
+those in the project's and your folders for commands and skills. Files dropped on the window come in as their paths, and pasted
+pictures as the path of a PNG.
 Undo, words and selecting work as in the editor. Esc puts the box away and keeps the text for that pane. When the agent
 asks something, the box does that by itself, so your keys reach the question.
+
+## Pictures and files
+
+In the window, pasting a picture into an agent's pane saves it to a temporary folder and gives the agent its path.
+Bitmaps and TIFFs, which is what copied screens often are, become PNGs. Files dropped on a pane give their paths too.
+When the pane is in ssh, both are copied to that machine first, to a new folder in `/tmp` that only you can read; up to
+20 MB there, more goes with the *Files* tab.
 
 ## The inbox and the board
 
