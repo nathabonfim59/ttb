@@ -196,7 +196,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   size, as do the words in the title and a double click.
   Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or
   press Tab to type over the text beside them. There, Ctrl-F takes text, `x1f 8b` for bytes and `@1f0` for an
-  offset.
+  offset. The last row says what the bytes at the cursor are as numbers. Files of up to 4 GiB open this way, a part at a
+  time, and saving writes only the bytes you changed; on another machine reached with ssh alone the limit is 16 MB.
+  *Save to Downloads* and *Copy the Picture* (in the window) are in the right-click menu.
 - **Info:** the shell, folder, branch, changes, processes and ports of the pane, with the processor and memory each process takes. Enter copies a branch or host, opens
   the changes, or offers what can be done with the folder.
 - **Search:** searches as you type, in the repositories of every pane, this one's first. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as

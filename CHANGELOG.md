@@ -169,6 +169,8 @@
 - `hooks install all` says so when it finds no agents.
 - The editor speaks with language servers that are installed (rust-analyzer, TypeScript, pyright, gopls, clangd and others): errors and warnings, completion, definitions, uses, renaming in the whole project, remedies, formatting and what something is. `editor_lsp` turns it off.
 - Ctrl-\ shows the editor in two halves, with one file or two; files in GB18030, GBK and GB2312 are read and written.
+- Files of up to 4 GiB open as bytes, a part at a time; searching goes through all of it, and only the bytes you changed are written. The last row says what the bytes at the cursor are as numbers.
+- A picture that is shown can be copied, and a file in front saved to the downloads.
 
 ## 0.1.0 (2026-12-23)
 

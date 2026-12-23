@@ -51,6 +51,19 @@ pub struct Doc {
     changes: Vec<ByteChange> = []
     unchanged: Vec<ByteChange> = []
     saved_at: u64 = 0
+    /// Of a long file only a part is here: where that begins, and the size of all of it. 0 when it
+    /// is here whole.
+    start: u64 = 0
+    size: u64 = 0
+    /// A byte to go to that isn't in this part, and bytes that are looked for: from where, and how
+    /// much is left.
+    goal: Option<u64> = .None
+    hunt: Vec<u8> = []
+    hunt_at: u64 = 0
+    hunt_left: u64 = 0
+    /// For each changed byte what is on the disk and what it is here.
+    seen: Map<u64, u8> = Map.new()
+    now: Map<u64, u8> = Map.new()
     /// Where a selection began, as line and byte; the cursor is its other end.
     mark: Option<(u64, u64)> = .None
     /// What the file on disk was like when it was read, and like after a change that was told about.
@@ -481,7 +494,8 @@ fn Ui.open_file(mut u: Ui, mut l: Link, path: str, line: u64) needs { ttb59.sys.
     }
     let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(path)}}") catch {
         Fail { msg, .. } => {
-            u.note = msg.clone()
+            // Too long to be edited as text.
+            if !u.open_long(mut l, path) { u.note = msg.clone() }
             return
         }
     }
@@ -506,7 +520,7 @@ fn Ui.open_file(mut u: Ui, mut l: Link, path: str, line: u64) needs { ttb59.sys.
     } else {
         let title: str = u.shown_name(path)
         u.doc = Doc { open: true, kind: "file", title, path: path.clone(), lines: [""] }
-        if u.as_bytes || !(is_picture(path) || pictured(bytes)) || !u.show_look(bytes) { u.doc = byte_doc(path, bytes) }
+        if u.as_bytes || !(is_picture(path) || pictured(bytes)) || !u.show_look(bytes) { if bytes.len() <= HEX_SHOWN || !u.open_long(mut l, path, true) { u.doc = byte_doc(path, bytes) } }
         u.doc.stamp = stamp_of(mut l, path)
         u.panel.focus = false
     }
@@ -533,6 +547,7 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
                 let _ = u.doc.drop_marked()
                 u.doc.insert(text[0..end])
             }
+            if u.doc.kind == "hex" { u.doc.type_bytes(text[0..end]) }
             i += 6 + end + 6
             continue
         }
@@ -596,11 +611,15 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
                 u.note = why.clone()
                 continue
             }
-            let data: str = if raw { std.enc.base64_str(u.doc.bytes, .Standard) } else { std.enc.base64_str(text.ok() ?? [], .Standard) }
-            let failed: str = if !u.doc.far.is_empty() { u.far_save(mut l, data) } else { try { let _ = l.call("file.write", "{\"path\":${std.json.encode(u.doc.path)},\"data\":\"$data\"}")?; "" } catch { Fail { msg, .. } => msg.clone() } }
+            let data: str = if raw && u.doc.far.is_empty() { "" } else if raw { std.enc.base64_str(u.doc.bytes, .Standard) } else { std.enc.base64_str(text.ok() ?? [], .Standard) }
+            let failed: str = if !u.doc.far.is_empty() { u.far_save(mut l, data) } else if raw { u.save_bytes(mut l) } else { try { let _ = l.call("file.write", "{\"path\":${std.json.encode(u.doc.path)},\"data\":\"$data\"}")?; "" } catch { Fail { msg, .. } => msg.clone() } }
             if failed == "" {
                 u.doc.dirty = false
-                if raw { u.doc.saved_at = u.doc.changes.len() } else { u.doc.saved = u.doc.lines.clone() }
+                if raw {
+                    u.doc.saved_at = u.doc.changes.len()
+                    u.doc.seen.clear()
+                    u.doc.now.clear()
+                } else { u.doc.saved = u.doc.lines.clone() }
                 u.doc.typing = false
                 if u.doc.far.is_empty() { u.doc.stamp = stamp_of(mut l, u.doc.path) }
                 if edit { u.learn_base(mut l) }

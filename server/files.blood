@@ -2,6 +2,8 @@
 namespace ttb59.server
 
 const FILE_MAX: u64 = 16777216
+/// So much of a file is searched at once; others wait meanwhile.
+const STRETCH: u64 = 33554432
 
 fn home_path(p: str) -> str needs { std.sys.Env } {
     if p == "~" || p.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}${p[1..p.len()]}" } else { p.clone() }
@@ -13,7 +15,60 @@ fn stamp(path: str) -> str needs { std.sys.Host } {
     if st is .Some(x) { "${x.modified.ns}:${x.len}" } else { "" }
 }
 
-/// Answers `file.list`, `file.stat`, `file.read`, `file.write` and `exec`.
+/// Opens an ordinary file; its size comes with it.
+fn plain_file(path: str, how: std.sys.OpenHow) -> (std.os.Fd, u64) needs { std.sys.Fs } fails { Fail } {
+    let st: std.sys.Stat = std.sys.Fs.stat(path) catch { _ => fail Fail { msg: "can't read $path" } }
+    // A pipe or a device could keep us waiting for ever.
+    if st.kind != .File { fail Fail { msg: "$path isn't an ordinary file" } }
+    let fd: std.os.Fd = std.sys.Fs.open(path, how) catch { _ => fail Fail { msg: "can't open $path" } }
+    (move fd, st.len)
+}
+
+fn part_at(fd: std.os.Fd, at: u64, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Fail } {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    while b.len() < len {
+        let n: u64 = std.sys.Fs.read_at(fd, at + b.len(), len - b.len(), mut b) catch { _ => fail Fail { msg: "can't read the file" } }
+        if n == 0 { break }
+    }
+    move b
+}
+
+/// Where bytes are at `at` or after it within the next stretch of a file, or how far that went.
+fn find_part(path: str, at: u64, want: [u8]) -> str needs { std.sys.Fs } fails { Fail } {
+    let (fd, size) = plain_file(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let from: u64 = at
+    if want.is_empty() || want.len() > 4096 { fail Fail { msg: "nothing to look for" } }
+    while from < std.num.min(size, at + STRETCH) {
+        let b: std.bytes.Bytes = part_at(fd, from, 1048576 + want.len() - 1)?
+        let v: [u8] = b.view_of()
+        if v.len() < want.len() { break }
+        for i in 0..v.len() - want.len() + 1 { if v[i] == want[0] && v[i..i + want.len()] == want { return "{\"at\":${from + i}}" } }
+        from += 1048576
+    }
+    "{\"next\":${std.num.min(from, size)}}"
+}
+
+/// Writes single bytes where they are, when what they take the place of is what was seen there.
+/// Each change is `offset:old:new`.
+fn patch_file(path: str, all: Vec<str>) needs { std.sys.Fs } fails { Fail } {
+    let (fd, size) = plain_file(path, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let work: Vec<(u64, u8, u8)> = []
+    for x in all {
+        let f: Vec<str> = x.split(":")
+        if f.len() != 3 { fail Fail { msg: "bad change" } }
+        let at: u64 = std.num.parse_u64(f[0]) catch { _ => fail Fail { msg: "bad change" } }
+        let (old, new) = (std.num.parse_u64(f[1]) ?? 256, std.num.parse_u64(f[2]) ?? 256)
+        if old > 255 || new > 255 { fail Fail { msg: "bad change" } }
+        if at >= size { fail Fail { msg: "$path is shorter now" } }
+        work.push((at, old.to_u8(), new.to_u8()))
+    }
+    for w in work { if part_at(fd, w.0, 1)?.view_of() != [w.1] { fail Fail { msg: "$path was changed by another program, so nothing was saved" } } }
+    for w in work { if (std.sys.Fs.write_at(fd, w.0, [w.2]) catch { _ => 0 }) != 1 { fail Fail { msg: "can't write $path" } } }
+}
+
+/// Answers `file.list`, `file.stat`, `file.read`, `file.write`, `file.part`, `file.find`, `file.patch` and `exec`.
 fn files(method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let path: str = home_path(text(v, "path"))
     match method {
@@ -34,6 +89,20 @@ fn files(method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, std.sys.H
         "file.read" => {
             let b: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, FILE_MAX) catch { std.sys.IoError { .. } => fail Fail { msg: "can't read $path (only ordinary files up to 16 MiB)" } }
             "{\"data\":\"${std.enc.base64_str(b.view_of(), .Standard)}\"}"
+        },
+        "file.part" => {
+            let (fd, size) = plain_file(path, .Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let b: std.bytes.Bytes = part_at(fd, num(v, "at") ?? 0, std.num.min(num(v, "len") ?? 0, FILE_MAX))?
+            "{\"size\":$size,\"data\":\"${std.enc.base64_str(b.view_of(), .Standard)}\"}"
+        },
+        "file.find" => {
+            let want: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(text(v, "want")), .Standard) catch { std.Malformed { .. } => fail Fail { msg: "bad data" } }
+            find_part(path, num(v, "at") ?? 0, want)?
+        },
+        "file.patch" => {
+            patch_file(path, texts(v, "changes"))?
+            "true"
         },
         "file.write" => {
             let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(text(v, "data")), .Standard) catch { std.Malformed { .. } => fail Fail { msg: "bad data" } }

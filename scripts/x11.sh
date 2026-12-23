@@ -89,6 +89,9 @@ echo '{"tab_bar_position": "top"}' > "$dir/conf/config.json"; sleep 2.2; check "
 echo '{"program_clipboard": true}' > "$dir/conf/config.json"; sleep 2.4
 "$t" send $p "clear; awk 'BEGIN { for (i = 0; i < 300000; i++) printf \"k\" }' | base64 -w0 | (printf '\\033]52;c;'; cat; printf '\\007')" --enter; sleep 1.2
 check "copying in many pieces" "$(timeout 5 xclip -o -selection clipboard | wc -c)" 300000
+palette() { xdotool key ctrl+shift+p; sleep 0.4; xdotool type --delay 15 "$1"; sleep 0.5; xdotool key Return; sleep 0.6; }
+mkdir "$dir/w"; git init -q "$dir/w"; cp "$pics/menu.png" "$dir/w/pic.png"; "$t" send $p "cd $dir/w; clear" --enter; sleep 0.6; palette 'go to file'; xdotool type --delay 15 'pic.png'; sleep 0.8; xdotool key Return; sleep 1.2
+palette 'copy the picture'; check "a picture that is shown is copied" "$(timeout 5 xclip -o -selection clipboard -t image/png | file -)" "PNG image data"
 xdotool windowclose "$id" 2>/dev/null || true; sleep 0.1; "$t" window >"$dir/win.log" 2>&1 & win=$!; sleep 1.5
 id=$(xdotool search --class ttb59 | tail -1); wmctl() { xprop -id "$id" WM_PROTOCOLS; }
 check "it can be asked to close" "$(wmctl)" WM_DELETE_WINDOW
