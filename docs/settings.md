@@ -53,6 +53,7 @@ suit a terminal; *Another Name…* takes any other.
 | `diff_view` | `"split"` | or `unified` |
 | `document_layout`, `document_ratio` | `"dock"`, `0.5` | files beside the terminal, or `fill`; the share of the width, 0.2 to 0.8 |
 | `files_show_hidden` | `false` | files whose names start with a dot, in Files and Search |
+| `scm_tree_view` | `false` | changed files under their folders |
 | `scm_graph_expanded` | `false` | the history below the changes |
 | `copy_join_wrapped` | `false` | copying from Claude Code puts lines together that it broke at the edge |
 | `custom_shells` | `[]` | more shells for Search Everywhere: `[{"name": "Nix", "command": "nix develop"}]`; those in `/etc/shells` are there already |

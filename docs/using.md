@@ -188,7 +188,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   published, and a merge, rebase, cherry-pick or revert that stopped can go on or be aborted.
   *Open All Changes*, on a group's menu and in Search Everywhere, shows everything in one diff, new files too. Files with
   over 400 changed lines are folded, and at most 300 files are shown. Enter on a line of a diff opens the file there, or
-  unfolds it.
+  unfolds it. Space folds and unfolds the file at the cursor, `z` all of them. An open diff keeps up with the files.
+  `/` shows only files with some text in their path, and `t` puts the files under their folders, where `s` on a folder
+  stages all of it.
 - **History:** Enter shows a commit, `a` switches between all branches and this one, `/` filters by message.
   `m` offers a commit's menu: check it out, branch from it, cherry-pick, revert, reset the branch to it, or copy
   its SHA. A hard reset asks first, as it loses changes that aren't committed.

@@ -25,6 +25,9 @@ struct Panel {
     top: u64 = 0
     rows: Vec<PanelRow> = []
     unfolded: Vec<str> = []
+    /// On the Changes page: folded folders, and what the files are filtered by.
+    shut: Vec<str> = []
+    only: str = ""
     query: str = ""
     far: Far = Far {}
     cwd: str = ""
@@ -209,6 +212,14 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
         "new" | "merge" => { let _ = u.scm(mut l, "ScmOpen", arg)? },
         "staged" | "changed" => { let _ = u.scm(mut l, if act == "staged" { "ScmDiffStaged" } else { "ScmDiffChanged" }, arg)? },
         "group" => u.change_menu(act, arg),
+        "change-folder" => {
+            if u.panel.shut.contains(arg) { u.panel.shut.retain { p => p != arg } } else { u.panel.shut.push(arg) }
+            u.fill_panel(mut l)?
+        },
+        "unfilter" => {
+            u.panel.only = ""
+            u.fill_panel(mut l)?
+        },
         "commit" => if arg != "" { let _ = u.scm(mut l, "ScmShow", arg)? },
         // An action, with what it is about after a space.
         "git" => {
@@ -280,6 +291,12 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb59.sys.Sys, std.sy
         "Y" if u.panel.tab == 1 && l.far && (act == "file" || act == "folder") => u.to_copy = "${l.host}:$arg",
         "t" if u.panel.tab == 1 => u.moves_page(),
         "/" if u.panel.tab == 1 => { let _ = u.file_act(mut l, "GoToFile", "")? },
+        "/" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmFind", "")? },
+        "t" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmToggleTree", "")? },
+        "s" | " " if act == "change-folder" => {
+            let f: Vec<str> = arg.split("\t")
+            if f.len() == 2 { let _ = u.scm(mut l, if f[0] == "staged" { "ScmUnstage" } else { "ScmStage" }, f[1].clone())? }
+        },
         "m" if u.panel.tab == 3 => u.change_menu(act, arg),
         "a" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmStageAll", "")? },
         "c" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmCommit", "")? },
@@ -340,7 +357,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
     let hint: str = match u.panel.tab {
         1 => if u.panel.far.args.is_empty() { "Enter open  / find  m more  . hidden files" } else { "d get  u put  m name  x delete  , more" },
         2 => "› ${u.panel.query}",
-        3 => "s stage  x discard  c commit  p push  m more",
+        3 => "s stage  x discard  c commit  p push  / find  m more",
         4 => "${if u.hub.closed { "Closed" } else { "Open" }} ${if u.hub.pulls { "pulls" } else { "issues" }}: i p o l u  b web${if u.hub.pulls { "  d diff" } else { "" }}",
         _ => u.root(),
     }

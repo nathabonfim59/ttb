@@ -12,6 +12,7 @@
 - The editor keeps several files open in a tab, has several cursors, replaces, goes to lines, names and brackets, comments, moves, doubles, joins and sorts lines, saves under another name and has a menu.
 - Fixed: the edges of the sidebar, panel and document jumped while they were dragged in the window. The programs in the panes hear of the new size once, when the edge is let go.
 - Fixed: a bright strip in the shadow below menus, and a stray corner beside them.
+- Changes can be filtered with `/` and shown as a tree with `t`. Files of a diff fold with Space, and an open diff keeps up with the files.
 - The window: icons for files and folders, room between the sidebar and the terminal, lighter shadows on light themes, lists as high as what they have.
 - Pasting a picture gives an agent the path of a file with it, over `ssh` too; files dropped on a pane in `ssh` are copied there.
 - Fixed: a quick press and drag missed a thin edge, as the place counted where the pointer was a moment later.

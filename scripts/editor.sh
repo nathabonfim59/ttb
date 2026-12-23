@@ -56,6 +56,8 @@ key '1'; check "1 is its own size" "$(screen | head -1)" " 100 %   Fit"; key --k
 m 80 100 10 M; check "ctrl and the wheel too" "$([ "$(screen | head -1 | grep -o '[0-9]* %' | head -1)" != "$was" ] && echo turned)" turned
 key --key escape; printf 'brand new\n' > new.txt; pick 'open all changes'; soon "all changes are one diff" "All Changes"
 check "with what was changed" "$(screen)" "+xonce more"; check "and files git doesn't know" "$(screen)" "+brand new"
+key ' '; soon "space folds a file" "lines: Enter shows them"; key ' '; soon "and unfolds it" "+xonce more"; printf 'changed since\n' > a.txt; soon "an open diff keeps up" "+changed since"
+key z; check "z folds all" "$(screen | grep -c 'Enter shows them') $(screen | grep -c '+brand new')" " 0"; key z; soon "and shows all" "+brand new"
 key --key down --key down --key down --key down --key down; key --key enter; soon "enter goes to the file" "a.txt  1:"; key --key escape
 pre i; soon "info names the shell" "Shell sh"; check "and what changed" "$(screen)" "Changes +"
 pre i; key 'sleep 30' --enter; pre x; check "closing names what runs" "$(screen)" "sleep is still running there"; key --key escape; key --key C-c
