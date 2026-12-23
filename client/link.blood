@@ -1,0 +1,73 @@
+/// A client's connection to the daemon.
+namespace ttb59.client
+
+const MAX_LINE: u64 = 134217728
+const MS: u64 = 1000000
+
+pub struct Fail {
+    pub msg: str
+    pub code: u8 = 1
+}
+
+pub struct Link {
+    pub fd: i32
+    pub io: ttb59.sys.Lines
+    seq: u64 = 0
+    /// Events that arrived while an answer was awaited.
+    pub events: Vec<std.json.Value> = []
+}
+
+/// Connects, starting the daemon first when none is running.
+pub fn open(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let path: str = ttb59.server.socket_path()
+    let fd: i32 = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => -1 }
+    if fd < 0 && start {
+        let env: Vec<str> = []
+        for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+        let exe: str = std.sys.Fs.read_link("/proc/self/exe") catch { _ => fail Fail { msg: "can't find my own program" } }
+        let _ = ttb59.sys.spawn(ttb59.sys.Spawn { argv: [exe, "server", "run"], env, cwd: "/", capture: false }) catch { e => fail Fail { msg: e.text() } }
+        for _ in 0..100 {
+            ttb59.sys.pause(20)
+            fd = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => -1 }
+            if fd >= 0 { break }
+        }
+    }
+    if fd < 0 { fail Fail { msg: "no server is running (start one with `ttb59 server start`)" } }
+    Link { fd, io: ttb59.sys.lines(MAX_LINE) }
+}
+
+/// Asks one thing and waits for the answer. `params` is JSON.
+pub fn Link.call(mut l: Link, method: str, params: str) -> std.json.Value needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    l.seq += 1
+    let id: u64 = l.seq
+    l.io.put("{\"id\":$id,\"method\":\"$method\",\"params\":$params}")
+    let end: u64 = std.sys.Clock.now() + 30000 * MS
+    while std.sys.Clock.now() < end {
+        let .Some(v) = l.next(200)? else { continue }
+        if ttb59.server.num(v, "id") is .Some(got) && got == id {
+            let e: str = ttb59.server.text(v, "error")
+            if e != "" { fail Fail { msg: e } }
+            if v.get_view("result") is .Some(r) { return r.to_owned() }
+            return .Null
+        }
+        l.events.push(v)
+    }
+    fail Fail { msg: "the server didn't answer in time" }
+}
+
+/// The next message, waiting at most `ms`.
+pub fn Link.next(mut l: Link, ms: i32) -> Option<std.json.Value> needs { ttb59.sys.Sys } fails { Fail } {
+    let fd: i32 = l.fd
+    if !l.io.flush(fd) { fail Fail { msg: "the server went away" } }
+    if l.io.next() is .Some(line) { return parse(line) }
+    if l.io.ended { fail Fail { msg: "the server went away" } }
+    let _ = ttb59.sys.wait_one(fd, if l.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, ms)
+    l.io.fill(fd)
+    if l.io.next() is .Some(line) { return parse(line) }
+    .None
+}
+
+fn parse(line: Vec<u8>) -> Option<std.json.Value> {
+    let r: Result<std.json.Value, str> = try { Result.Ok(std.json.Value.parse_bytes(line)?) } catch { std.json.Bad { .. } => Result.Err("") }
+    r.ok()
+}

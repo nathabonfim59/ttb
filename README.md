@@ -1,0 +1,51 @@
+# ttb59
+
+A terminal workbench whose shells outlive its windows, written in [Blood](https://blood-lang.org)
+with nothing but the standard library and libc.
+
+> [!WARNING]
+> **Early.** Linux only. The daemon, terminal engine and command line work. The interactive client,
+> the window, agents, git and remote machines are still being written.
+
+A background daemon owns every shell. Close the client and they keep running; scripts and agents can
+open panes, type into them, wait for commands and read the result.
+
+## Build
+
+Needs Blood 0.0.19 and Clang 19.
+
+```sh
+BLOOD_CC=clang-19 blood build -o bin/ttb59
+scripts/smoke.sh bin/ttb59      # end-to-end check, on its own socket
+```
+
+## Use
+
+```sh
+ttb59 new ~/code --name demo    # a workspace with a shell in it; starts the daemon
+ttb59 pane ls
+ttb59 split %3 --h              # a second pane to the right
+ttb59 send %3 'make test' --enter
+ttb59 wait %3 --until free
+ttb59 capture %3 --tail 20
+ttb59 run -- make lint          # streams the output, exits with its code
+```
+
+`ttb59 help` lists the rest. Inside a pane, `$TTB59_PANE` and `$TTB59_WS` are the defaults.
+
+## Status
+
+| Works | Not yet |
+|---|---|
+| Persistent shells, workspaces, tabs, split panes | Interactive client and window |
+| VT engine: colors, wide characters, alternate screen, scroll regions, scrollback | Text reflow on resize, images |
+| `run`, `split`, `send`, `capture`, `wait`, `events`, JSON output | Agent status, shell integration scripts, search |
+| | Restore after a reboot, git panels, SSH and remote workspaces, settings and themes |
+
+## Credits
+
+ttb59 follows the ideas and command line of [tty59](https://github.com/nathabonfim59/tty59), a fork of
+[tty7](https://github.com/l0ng-ai/tty7) by l0ng-ai. It is a new implementation and shares no code with
+either.
+
+MIT, see [LICENSE](LICENSE).
