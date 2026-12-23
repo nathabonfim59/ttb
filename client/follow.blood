@@ -250,7 +250,9 @@ pub fn Ui.follow(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb
     let top: ttb59.sys.Done = if ttb59.sys.rooted(path) && broken.is_empty() { ttb59.sys.Done { code: 1, out: "", err: "" } } else { u.run(mut l, ["git", "rev-parse", "--show-toplevel"], cwd) }
     let root: str = if top.code == 0 { top.out.trim() } else { "" }
     let folder: str = ""
-    for p in tries_for(path, cwd, root) {
+    let tries: Vec<str> = tries_for(path, cwd, root)
+    if !ttb59.sys.rooted(path) && !path.starts_with("~/") && path != "" && u.bases.lookup(at.0) is .Some(b) { tries.push("$b/$path") }
+    for p in tries {
         let kind: str = ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind")
         if kind == "file" { return u.go_to(mut l, p, line, column)? }
         if kind == "dir" && folder == "" { folder = p.clone() }
@@ -264,7 +266,17 @@ pub fn Ui.follow(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb
             if kind == "dir" { return u.unfold_to(mut l, p)? }
         }
     }
-    if folder != "" { u.unfold_to(mut l, folder)? } else { false }
+    if folder != "" { return u.unfold_to(mut l, folder)? }
+    if ttb59.sys.rooted(path) || path.starts_with("~/") || !path.contains("/") { return false }
+    // Agents name files from where they work, which needn't be the folder of the pane.
+    let base: str = ttb59.server.text(l.call("file.near", "{\"path\":${std.json.encode(path)},\"cwd\":${std.json.encode(cwd)},\"root\":${std.json.encode(root)}}")?, "base")
+    if base == "" {
+        u.note = "can't find $path"
+        return false
+    }
+    u.bases.insert(at.0, base.clone())
+    let p: str = "${if base == "/" { "" } else { base }}/$path"
+    if ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?, "kind") == "file" { u.go_to(mut l, p, line, column)? } else { u.unfold_to(mut l, p)? }
 }
 
 /// Where a path that something printed may be: in the pane's folder, or counted from the top of the
@@ -281,8 +293,10 @@ fn tries_for(path: str, cwd: str, root: str) -> Vec<str> {
 }
 
 fn Ui.go_to(mut u: Ui, mut l: Link, path: str, line: u64, column: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if !l.far && u.open_outside(path, line, column) { return true }
-    u.open_file(mut l, path, std.num.max(line, 1))?
+    // `./` and `a/../` are gone from its name.
+    let tidy: str = if ttb59.sys.rooted(path) { std.path.normalize(path) } else { path.clone() }
+    if !l.far && u.open_outside(tidy, line, column) { return true }
+    u.open_file(mut l, tidy, std.num.max(line, 1))?
     if column > 1 && u.doc.kind == "file" && u.doc.source.is_empty() { u.doc.to_column(column - 1) }
     true
 }

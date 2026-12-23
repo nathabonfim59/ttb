@@ -34,6 +34,7 @@ suit a terminal; *Another Name…* takes any other.
 | `agent_commands` | `{}` | your own names for agents: `{"cc": "claude"}` |
 | `cursor_blink` | `true` | unless the program in the pane says otherwise |
 | `font_ligatures` | `false` | draw `->` or `!=` as one sign, with a font that has them |
+| `font_thicken` | `false` | heavier strokes, for light text most of all |
 | `font_features` | | OpenType features by their four letters, like `{"zero": 1, "ss01": true}`; naming any turns ligatures on, unless `calt`, `liga` and `clig` are named as `0` |
 | `ui_font_family`, `ui_font_size` | as the terminals | the font of everything around the terminals; the size from 12 to 24 |
 | `font_family_bold`, `font_family_italic` | the family's own | |
@@ -60,7 +61,7 @@ suit a terminal; *Another Name…* takes any other.
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |
 | `copy_on_select` | `false` | |
-| `window_backdrop` | `"auto"` | On Windows, what shows through a window that isn't opaque: `mica`, `mica-alt`, `acrylic`, `blur`, or `off` for nothing but what is behind it |
+| `window_backdrop` | `"auto"` | What shows through a window that isn't opaque, on Windows and macOS: `off` for just what is behind it; otherwise macOS blurs that, and Windows has `mica`, `mica-alt`, `acrylic` and `blur` |
 | `macos_option_as_alt` | `false` | Option is Alt for programs on a Mac, instead of typing signs |
 | `program_clipboard` | `false` | programs on this machine may put text (OSC 52) and pictures (OSC 5522) on the clipboard; for another machine see [there](remote.md#copying-from-there) |
 | `mouse_scroll_multiplier` | `1` | |

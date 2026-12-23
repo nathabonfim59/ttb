@@ -110,6 +110,10 @@ same ones.
 In the window, hold Ctrl over an address or a path to see it underlined, and click to open it. A path that a program
 broke over several lines opens too, if the joined path exists. `file:12:5` opens at that line and column.
 
+A path is counted from the folder of the pane and from the top of its repository. Agents often work elsewhere, so one
+with a folder in it that is in neither is looked for: in the folders above, then inside the folder and the repository,
+then in the folders beside the repository. Where it was found is remembered for the pane.
+
 ## Copy and paste
 
 Ctrl-Shift-C copies and Ctrl-Shift-V pastes. Ctrl-V pastes too, except in programs that take the whole screen, which get

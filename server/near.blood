@@ -1,0 +1,53 @@
+/// Looking for a path that something printed without saying where it was.
+namespace ttb59.server
+
+/// Folders full of what tools made; nobody means a path in there.
+const HEAPS: Vec<str> = ["node_modules", "target", "__pycache__", "vendor", "dist", "build"]
+const NEAR_MS: u64 = 700
+const NEAR_FOLDERS: u64 = 20000
+
+/// The folder `path` is counted from: one above `cwd`, else one inside it or its repository `root`,
+/// else one beside that. "" when there is none, or finding it takes too long.
+fn near_base(path: str, cwd: str, root: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let rel: str = path.clone()
+    while rel.starts_with("./") { rel = rel[2..rel.len()].clone() }
+    // Only with a folder in it: a mere name could be any of a dozen files.
+    if !rel.contains("/") || rel.starts_with("/") || rel.split("/").any({ x => x == ".." || x == "" }) || cwd == "" { return "" }
+    let until: u64 = std.sys.Clock.now() + NEAR_MS * MS
+    let up: str = cwd.clone()
+    for _ in 0..64 {
+        let over: str = std.path.parent(up) catch { NotFound { .. } => break }
+        if over == up || over == "" { break }
+        up = over
+        if is_there("${if up == "/" { "" } else { up }}/$rel") { return up }
+    }
+    let seen: Set<str> = Set.new()
+    for start in [cwd.clone(), root.clone()] {
+        if start == "" || start == "/" { continue }
+        // Nearest first, so what is found is the least deep.
+        let todo: Vec<str> = [start.clone()]
+        let i: u64 = 0
+        while i < todo.len() && i < NEAR_FOLDERS {
+            if std.sys.Clock.now() > until { return "" }
+            let dir: str = todo[i].clone()
+            i += 1
+            if !seen.insert(dir.clone()) { continue }
+            if is_there("$dir/$rel") { return dir }
+            for e in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => continue } {
+                if e.kind == .Dir && e.name != ".git" && !HEAPS.contains(e.name) { todo.push("$dir/${e.name}") }
+            }
+        }
+    }
+    if root == "" { return "" }
+    let around: str = std.path.parent(root) catch { NotFound { .. } => return "" }
+    let beside: Vec<str> = []
+    for e in std.sys.Fs.list(around) catch { std.sys.IoError { .. } => return "" } { if e.kind == .Dir { beside.push(e.name.clone()) } }
+    beside.sort()
+    for name in beside {
+        if std.sys.Clock.now() > until { return "" }
+        if is_there("$around/$name/$rel") { return "$around/$name" }
+    }
+    ""
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }

@@ -46,6 +46,17 @@ mouse 'to 40 14' down up; check "a click on the strip shows a tab" "$(front)" "$
 echo '{"tab_group_shortcuts": true}' > "$dir/conf/config.json"; git init -q "$dir/repo"; "$t" send $p "cd $dir/repo; printf '\\033]7;file://localhost%s\\007\\033]0;in repo\\007' \"\$PWD\"" --enter; sleep 2
 keys -M alt -M shift 2 -m shift -m alt; sleep 0.4; check "alt-shift-2 goes to the tab last used in the second group" "$(front)" "$three"
 keys -M alt 1 -m alt; sleep 0.4; check "and alt-1 to the first tab of that group" "$(front)" "$two"
+# The key that zooms a pane lets an open file fill the window, and docks it again.
+echo '{"font_size": 9, "sidebar_collapsed": true}' > "$dir/conf/config.json"; echo in-file > "$dir/repo/f.txt"; "$t" "$dir/repo" >/dev/null 2>&1; sleep 2.4; f=$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
+wide() { "$t" pane ls --json | grep -o "\"pane\":$f,.*" | grep -o '"cols":[0-9]*' | head -1 | cut -d: -f2; }
+"$t" send "%$f" 'clear; echo ./f.txt' --enter; sleep 0.5; was=$(wide)
+keys -M ctrl -s 2000 -m ctrl & held=$!; sleep 0.4; mouse 'to 40 14' 'to 32 12' down up; wait $held; sleep 0.4; now=$(wide); grim "$pics/docked.png"
+check "ctrl and a click open a file beside the terminal" "$([ "$now" -lt "$was" ] && echo narrower)" narrower
+zoom() { keys -M ctrl -M shift -k Return -m shift -m ctrl; sleep 0.5; grim "$pics/$1.png"; }
+zoom filled; zoom again
+check "ctrl-shift-enter lets it fill the window" "$(cmp -s "$pics/docked.png" "$pics/filled.png" || echo other)" other
+check "and docks it again" "$(cmp -s "$pics/docked.png" "$pics/again.png" && echo same)" same
+keys -k Escape; sleep 0.3
 check "the window is still there" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
 # The agents' inbox, with a stand-in that asks and has no hooks.
 printf '#!%s\nimport time\nprint("\\033[2J\\033[HRun the tests?\\n❯ 1. Yes\\n  2. No", flush=True)\ntime.sleep(60)\n' "$(command -v python3)" > "$dir/aider"; chmod +x "$dir/aider"

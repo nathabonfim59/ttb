@@ -3,7 +3,15 @@ title: What is still missing
 ---
 # What is still missing
 
-ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documents. This is what it doesn't do yet.
+ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) does. This is what it doesn't do yet.
+
+The lists below come from tty59's documentation. Its changelog names more, which is being compared now. Known to be
+missing from there so far:
+
+- [ ] Editor: language servers, several cursors, a split, opening files by name, *Save As*
+- [ ] GitHub: checks, reviews and whether a pull request can be merged
+- [ ] Sidebar: selecting several tabs to move or close them together
+- [ ] Telling programs whether the theme is light or dark (DEC 2031)
 
 ## Platforms
 

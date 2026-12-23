@@ -7,6 +7,9 @@
 - Builds and packages for Linux on arm64.
 - Tabs with an agent show its letter in its color.
 - Pictures in rendered Markdown files, and in issues and pull requests when GitHub hosts them.
+- Paths that an agent prints from another folder than the pane's are found and open.
+- Ctrl-Shift-Enter in an open file lets it fill the window, and docks it again.
+- `font_thicken` draws heavier letters. On macOS a window that isn't opaque blurs what is behind it.
 - Fixed: the settings opened at their last line.
 - *Keyboard Shortcuts…* records a shortcut by pressing it, asks before taking it from another action, and gives back one default or all.
 - *Settings…* marks what you changed, can show only that, finds settings by their key and shortcuts too, resets one with Ctrl-E, and lists the fonts.
