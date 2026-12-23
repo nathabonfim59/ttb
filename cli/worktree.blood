@@ -2,8 +2,6 @@
 namespace ttb59.cli
 
 const HOME: str = ".ttb59/worktrees"
-const FIRST: [str; 12] = ["quiet", "brisk", "amber", "clever", "gentle", "lucky", "misty", "nimble", "rapid", "sunny", "tidy", "bold"]
-const SECOND: [str; 12] = ["otter", "maple", "comet", "heron", "pebble", "willow", "falcon", "harbor", "cedar", "lynx", "meadow", "raven"]
 
 fn git(dir: str, args: Vec<str>) -> ttb59.sys.Done needs { ttb59.sys.Sys, std.sys.Host } { git_with(dir, args, [], 60000) }
 
@@ -42,6 +40,15 @@ fn main_checkout(dir: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { 
 
 fn worktree(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let root: str = main_checkout(w.value("--repo"))?
+    // In a tab of its own, a complaint has to stay to be read.
+    if w.has("--stay") {
+        try { if w.word(1) == "new" { worktree_new(w, root, json)? } else { worktree_rm(w, root, json)? } } catch { ttb59.client.Fail { msg, .. } => {
+            say("ttb59: $msg\n\nEnter closes this tab.")
+            let none: std.bytes.Bytes = std.bytes.Bytes.new()
+            let _ = std.sys.Stdio.read_in(mut none) catch { std.sys.IoError { .. } => 0 }
+        } }
+        return
+    }
     match w.word(1) {
         "new" => worktree_new(w, root, json)?,
         "ls" => worktree_ls(root, json)?,
@@ -81,8 +88,7 @@ fn worktree_new(w: Words, root: str, json: bool) needs { ttb59.sys.Sys, std.sys.
     if name == "" {
         let seed: u64 = std.sys.Clock.now() / 1000
         for i in 0..144 {
-            let n: u64 = (seed + i) % 144
-            name = "${FIRST[n / 12]}-${SECOND[n % 12]}"
+            name = ttb59.client.tree_name(seed + i)
             if !taken(root, name) { break }
         }
     }
@@ -119,6 +125,7 @@ fn worktree_new(w: Words, root: str, json: bool) needs { ttb59.sys.Sys, std.sys.
     let setup: bool = !w.has("--no-setup") && present("$path/.ttb59/setup")
     let parts: Vec<str> = []
     if setup { parts.push("TTB59_ROOT_PATH=${shell_quote(root)} TTB59_WORKTREE_PATH=${shell_quote(path)} TTB59_WORKTREE_NAME=${shell_quote(name)} TTB59_PORT=$port ./.ttb59/setup") }
+    if w.value("--setup") != "" { parts.push(w.value("--setup")) }
     if agent != "" {
         let start: str = if agent == "gemini" && task != "" { "gemini -i" } else { agent.clone() }
         parts.push(if task == "" { start } else { "$start ${shell_quote(task.replace("\n", " "))}" })

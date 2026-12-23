@@ -12,6 +12,9 @@ pub struct Action {
 
 const ACTIONS: str = """
 NewTab|New Tab|Tabs & Panes|ctrl-shift-t
+NewWorktreeTab|New Worktree Tab…|Tabs & Panes|
+HibernateTab|Hibernate Tab|Tabs & Panes|
+MarkTabUnread|Mark Tab as Unread|Tabs & Panes|
 ClosePane|Close Pane|Tabs & Panes|ctrl-shift-w
 CloseTab|Close Tab|Tabs & Panes|
 ReopenClosedTab|Reopen Closed Tab|Tabs & Panes|alt-shift-t
@@ -53,7 +56,11 @@ SelectWorkspace7|Go to Workspace 7|Workspaces|
 SelectWorkspace8|Go to Workspace 8|Workspaces|
 SelectWorkspace9|Go to Workspace 9|Workspaces|
 RenameWorkspace|Rename Workspace…|Workspaces|
+StopWorkspace|Stop Workspace…|Workspaces|
+OpenWorkspaceWindow|Open Workspace in Another Window|Workspaces|
 DeleteWorkspace|Delete Workspace…|Workspaces|
+OpenDocumentation|Open the Documentation|View|
+ReportIssue|Report an Issue|View|
 SearchEverywhere|Search Everywhere|View|ctrl-shift-p
 GroupNew|New Group…|Tabs & Panes|
 GroupFolder|Open Folder as Group…|Tabs & Panes|
@@ -108,6 +115,9 @@ FindNext|Find Next|Terminal|f3
 FindPrev|Find Previous|Terminal|shift-f3
 ClearScrollback|Clear Scrollback|Terminal|ctrl-shift-k
 CopyText|Copy|Terminal|ctrl-shift-c
+CopyRaw|Copy as Shown|Terminal|ctrl-alt-c
+AlternatePaste|Paste (outside full-screen programs)|Terminal|ctrl-v
+RestartSshSession|Connect This SSH Session Again|Terminal|ctrl-shift-r
 PasteText|Paste|Terminal|ctrl-shift-v
 InsertNewline|New Line at the Prompt|Terminal|shift-enter
 SelectAll|Select All|Terminal|
@@ -119,7 +129,12 @@ ToggleAgentBoard|Agent Kanban|Agents|ctrl-alt-shift-y
 MarkAgentHandled|Mark Agent Handled|Agents|ctrl-alt-shift-u
 SendSelection|Send Selection to Agent|Agents|
 SendDiff|Send Git Diff for Review|Agents|
+NewAgentTab|New Agent Tab|Agents|ctrl-alt-shift-a
 ForkAgentSession|Fork Agent Session|Agents|
+ForkAgentRight|Fork Agent Session to the Right|Agents|
+ForkAgentLeft|Fork Agent Session to the Left|Agents|
+ForkAgentDown|Fork Agent Session Below|Agents|
+ForkAgentUp|Fork Agent Session Above|Agents|
 CopyAgentSessionId|Copy Session ID|Agents|
 StopServer|Quit and Stop Server…|Application|
 RestartServer|Restart the Server…|Application|
@@ -259,7 +274,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         u.far_act(mut l, name, arg)?
         return true
     }
-    if u.file_act(mut l, name, arg)? { return true }
+    if u.file_act(mut l, name, arg)? || u.tree_act(mut l, name, arg)? || u.rest_act(mut l, name, arg)? { return true }
     if name.starts_with("Scm") && u.scm(mut l, name, arg)? { return true }
     let q: str = std.json.encode(arg)
     let active: u64 = u.active
@@ -320,9 +335,10 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "Setting" => u.change_setting(arg),
         "Shortcut" => u.change_shortcut(arg),
         "KeepOpen" => {},
-        "LaunchAgent" => {
-            let line: str = ttb59.server.text(u.conf.launch, arg)
-            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"type\":${std.json.encode(if line == "" { ttb59.server.agent_program(arg) } else { line })}}")?
+        "LaunchAgent" => u.start_agent(mut l, arg)?,
+        "LaunchShell" => {
+            let argv: Vec<str> = ["/bin/sh", "-c", "exec $arg"]
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"argv\":${std.json.encode(argv)}}")?
         },
         "ResumeSession" => {
             let f: Vec<str> = arg.split("\t")
@@ -385,8 +401,15 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
                 let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"next\":true,\"type\":${std.json.encode(line)}}")?
             }
         },
+        "ClosePane" if u.rects.len() == 1 && !u.zoom && !u.inbox.open => {
+            let now: u64 = u.current()
+            u.close_tab(mut l, now)?
+        },
         "ClosePane" => { let _ = l.call("pane.close", "{\"pane\":$active}")? },
-        "CloseTab" => { let _ = l.call("tab.close", "{\"tab\":${u.current()}}")? },
+        "CloseTab" => {
+            let now: u64 = u.current()
+            u.close_tab(mut l, now)?
+        },
         "GoTab" => {
             let f: Vec<str> = arg.split(" ")
             if f.len() == 2 {
@@ -471,7 +494,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "SearchEverywhere" => if u.finder.open { u.finder.open = false } else { u.search(mut l, 0)? },
         "SwitchWorkspace" => {
             u.search(mut l, 2)?
-            u.finder.only = "GoWorkspace GoFar NewFar"
+            u.finder.only = "GoWorkspace GoFar NewFar GoTab"
             u.filter_hits()
         },
         "EditTheme" => u.edit_theme(arg),
@@ -542,7 +565,8 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             u.mark_handled(mut l, at)?
         },
         "SendSelection" | "SendDiff" => u.to_agent(mut l, name == "SendDiff")?,
-        "CopyText" => u.to_copy = u.selected(),
+        "CopyText" => u.to_copy = u.copied(),
+        "CopyRaw" => u.to_copy = u.selected(),
         "PasteText" | "FontSizeUp" | "FontSizeDown" | "FontSizeReset" | "ToggleFullscreen" if u.windowed => u.asked.push(name.clone()),
         _ => u.note = "$name can't be done here",
     }

@@ -22,9 +22,9 @@ usage: ttb59 [-m MACHINE] [--json] [-q] <command>
   events                                print what happens, one JSON object per line
   doctor                                check that everything is in place
   ws ls | tree [WS] | new [NAME] | rename WS NAME | rm WS | attach WS | detach WS
-  tab ls [WS] | new [WS] [--cwd DIR] [--pane %PANE] | close @TAB | rename @TAB NAME | move @TAB INDEX
+  tab ls [WS] | new [WS] [--cwd DIR] [--pane %PANE] | close @TAB | rename @TAB NAME | move @TAB INDEX | sleep @TAB [--force]
   pane ls [WS] [--all] | state %PANE | split ... | close %PANE... | close --orphans
-  worktree new [NAME] [--branch B] [--from REF] [--agent A] [--task TEXT] [--no-setup] [--repo DIR]
+  worktree new [NAME] [--branch B] [--from REF] [--agent A] [--task TEXT] [--no-setup] [--setup COMMAND] [--repo DIR]
   worktree ls | worktree rm NAME [--force] [--close-panes]
   machine ls | add NAME ADDRESS [-- SSH OPTIONS] | rm NAME | clipboard NAME on|off | install HOST | forward HOST PORT[:THERE]...
                                         -m HOST sends any command there, over ssh
@@ -32,6 +32,7 @@ usage: ttb59 [-m MACHINE] [--json] [-q] <command>
   server start | stop | restart | status | logs
   update [--check]                      get the latest version and put it in place
   version | help
+  --config-dir DIR                      use the settings in another folder
 Inside a pane, $$TTB59_PANE and $$TTB59_WS are the defaults.
 """
 
@@ -44,14 +45,14 @@ struct Words {
 
 fn valued(flag: str) -> bool {
     match flag {
-        "--shown" | "--name" | "--cwd" | "--ratio" | "--key" | "--tail" | "--until" | "--timeout" | "--ws" | "--interval" | "--pane" | "--from-file" | "--branch" | "--from" | "--agent" | "--task" | "--repo" | "--dir" | "-m" | "--machine" => true,
+        "--shown" | "--name" | "--cwd" | "--ratio" | "--key" | "--tail" | "--until" | "--timeout" | "--ws" | "--interval" | "--pane" | "--from-file" | "--branch" | "--from" | "--agent" | "--task" | "--setup" | "--config-dir" | "--repo" | "--dir" | "-m" | "--machine" => true,
         _ => false,
     }
 }
 
 fn known(flag: str) -> bool {
     match flag {
-        "--check" | "--stage" | "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--open" | "--detached" => true,
+        "--check" | "--stage" | "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--stay" | "--open" | "--detached" => true,
         _ => false,
     }
 }
@@ -119,6 +120,7 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
         std.sys.Stdio.write_out(USAGE) catch { std.sys.IoError { .. } => {} }
         return 0
     }
+    if w.value("--config-dir") != "" && std.sys.Env.var("TTB59_CONFIG_DIR") != Option.Some(w.value("--config-dir")) { with_config(w.value("--config-dir"), args)? }
     let machine: str = "${w.value("-m")}${w.value("--machine")}"
     let far: bool = std.sys.Env.var_non_empty("TTB59_MACHINE").is_some()
     if machine != "" { on_machine(machine, args)? }
@@ -253,6 +255,11 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
         },
         "ws" => match w.word(1) {
             "rename" => { let _ = l.call("ws.rename", "{\"ws\":${q(w.word(2))},\"name\":${q(w.word(3))}}")? },
+            "stop" => {
+                if w.word(2) == "" { fail usage("name the workspace to stop") }
+                let r: std.json.Value = l.call("ws.stop", "{\"ws\":${q(w.word(2))},\"force\":${w.has("--force")}}")?
+                if json { say(r.encode()) }
+            },
             "rm" => {
                 if w.word(2) == "" { fail usage("name the workspace to remove") }
                 let _ = l.call("ws.close", "{\"ws\":${q(w.word(2))}}")?
@@ -266,7 +273,7 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
                 let r: std.json.Value = l.call("ws.detach", "{\"ws\":${q(if w.word(2) == "" { ws } else { w.word(2) })}}")?
                 if json { say(r.encode()) }
             },
-            _ => fail usage("ws takes ls, tree, new, rename, rm, attach or detach"),
+            _ => fail usage("ws takes ls, tree, new, rename, stop, rm, attach or detach"),
         },
         "tab" => match w.word(1) {
             "ls" => tab_ls(mut l, if w.word(2) == "" { ws } else { w.word(2) }, json)?,
@@ -283,9 +290,10 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
                 let r: std.json.Value = l.call("tab.new", "{\"ws\":${q(if w.word(2) == "" { ws } else { w.word(2) })},\"cwd\":${q(w.value("--cwd"))},\"argv\":${std.json.encode(w.rest)}}")?
                 say(if json { r.encode() } else { "@${ttb59.server.num(r, "tab") ?? 0} %${ttb59.server.num(r, "pane") ?? 0}" })
             },
+            "sleep" => { let _ = l.call("tab.sleep", "{\"tab\":${tab_of(w.word(2))?},\"force\":${w.has("--force")}}")? },
             "close" => { let _ = l.call("tab.close", "{\"tab\":${tab_of(w.word(2))?}}")? },
             "rename" => { let _ = l.call("tab.rename", "{\"tab\":${tab_of(w.word(2))?},\"name\":${q(w.word(3))}}")? },
-            _ => fail usage("tab takes ls, new, close, rename or move"),
+            _ => fail usage("tab takes ls, new, close, rename, move or sleep"),
         },
         _ => match w.word(1) {
             "ls" => {

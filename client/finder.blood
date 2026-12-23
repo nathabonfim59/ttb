@@ -15,6 +15,8 @@ pub struct Hit {
     score: i64 = 0
     /// The label in the language of the interface, when that is another.
     also: str = ""
+    /// How much it is used.
+    often: f64 = 0.0
     /// Shown as a patch before the detail.
     color: Option<u32> = .None
 }
@@ -33,6 +35,8 @@ pub struct Finder {
     /// Follows the typed text of an "ask".
     extra: str = ""
     pub query: str = ""
+    /// Of a "form".
+    fields: Vec<Field> = []
     at: u64 = 0
     all: Vec<Hit> = []
     pub hits: Vec<Hit> = []
@@ -108,15 +112,23 @@ pub fn Finder.filter(mut f: Finder) {
     let groups: Vec<Vec<Hit>> = [[], [], [], [], []]
     for h in f.all {
         if f.only != "" && !" ${f.only} ".contains(" ${h.act} ") { continue }
+        // Workspaces first; their tabs once something is typed.
+        if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
         let s: i64 = scored(mut m, f.query, "${h.label} ${h.also} ${h.detail}")
         if s < 0 { continue }
         let one: Hit = h.clone()
-        one.score = s
+        // What was typed in full, or its beginning, comes before what is used a lot.
+        let typed: str = std.text.ascii_lower_str(f.query)
+        let name: str = std.text.ascii_lower_str(if h.also != "" { h.also } else { h.label })
+        one.score = s + (if typed == "" { 0 } else if name == typed || name == "$typed…" { 1000 } else if name.starts_with(typed) { 100 } else { 0 })
         groups[h.tab].push(one)
     }
     if f.mode == "" && looks_like_host(f.query) { groups[4].insert(0, Hit { label: "Connect to ${f.query}", tab: 4, act: "Connect", arg: f.query.clone(), score: 1000 }) catch { _ => {} } }
-    if f.query != "" { for g in mut groups { g.sort_by { a, b => b.score.cmp(a.score) } } }
+    // Among rows that fit about as well, the one used more; with nothing typed, only actions and hosts
+    // go by that, as tabs and sessions have an order of their own.
+    if f.mode == "" { for g in [1u64, 4] { if f.query == "" { groups[g].sort_by { a, b => thousandths(b.often).cmp(thousandths(a.often)) } } } }
+    if f.query != "" { for g in mut groups { g.sort_by { a, b => (b.score * 1000 + thousandths(std.f64.clamp(b.often, 0.0, 20.0))).cmp(a.score * 1000 + thousandths(std.f64.clamp(a.often, 0.0, 20.0))) } } }
     // The tab with the best row comes first.
     let order: Vec<u64> = [2, 1, 3, 4]
     if f.query != "" { order.sort_by { a, b => top(groups[b]).cmp(top(groups[a])) } }
@@ -169,12 +181,10 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Ho
         if "$id" != u.ws { all.push(Hit { label: name, detail: "workspace", tab: 2, act: "GoWorkspace", arg: "$id" }) }
     } }
     u.find_others(mut all)
-    for d in (std.sys.Env.var("PATH") ?? "").split(":") {
-        for a in ["claude", "codex", "gemini", "opencode", "copilot", "cursor-agent", "amp", "goose", "aider", "droid", "qwen", "crush"] {
-            if all.any({ h => h.act == "LaunchAgent" && h.arg == a }) || !(std.sys.Fs.exists("$d/$a") ?? false) { continue }
-            all.push(Hit { label: "Agent: $a", detail: "new tab", tab: 2, act: "LaunchAgent", arg: a.clone() })
-        }
-    }
+    let often: Uses = uses()
+    let now: u64 = seconds_now()
+    for a in u.agents_here(l) { all.push(Hit { label: "Agent: $a", detail: "new tab", tab: 2, act: "LaunchAgent", arg: a.clone() }) }
+    for s in shells_here(u.conf.shells) { all.push(Hit { label: "Shell: ${s.0}", detail: "new tab", tab: 2, act: "LaunchShell", arg: s.1.clone() }) }
     for a in actions() { if a.name != "SearchEverywhere" { all.push(Hit { label: a.label.clone(), detail: "${u.say(a.group)}${if a.keys == "" { "" } else { "  ${a.keys}" }}", tab: 1, act: a.name.clone() }) } }
     for h in saved_hosts() { all.push(Hit { label: h.name.clone(), detail: h.host.clone(), tab: 4, act: "Connect", arg: h.name.clone() }) }
     let own: Vec<str> = []
@@ -183,6 +193,11 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Ho
     let here: str = ""
     for x in u.side { if x.tab == u.current() { here = x.cwd.clone() } }
     for h in agent_sessions(here) { all.push(h.clone()) }
+    for h in mut all {
+        h.often = often.score("${h.act}:${if h.tab == 1 { "" } else { h.arg.clone() }}", now)
+        if h.act == "ResumeSession" && u.conf.hidden_sessions.contains(h.arg.split("\t")[0]) { h.act = "" }
+    }
+    all.retain { h => h.act != "" }
     u.finder = Finder { open: true, title: "Search Everywhere", tab, all }
     u.filter_hits()
 }
@@ -287,7 +302,17 @@ fn agent_sessions(here: str) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
 fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let i: u64 = 0
     while i < b.len() && u.finder.open {
+        // Ctrl-E: what else there is for a row.
+        if b[i] == 5 {
+            i += 1
+            u.row_menu()
+            continue
+        }
         let k: Key = next_key(b, mut i)
+        if u.finder.mode == "form" {
+            if u.finder.form_key(k) is .Some(said) { if !u.act(mut l, u.finder.act.clone(), said)? { return false } }
+            continue
+        }
         let count: u64 = u.finder.hits.len()
         match k {
             .Escape => {
@@ -297,6 +322,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             .Enter => {
                 let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.secret { u.finder.query.clone() } else if u.finder.query.trim() == "" { "" } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
                 u.finder.open = false
+                if u.finder.mode == "" && act != "" && act != "GoTab" && act != "GoWorkspace" && act != "ResumeSession" && act != "LaunchAgent" { used("$act:${if count > 0 && u.finder.hits[u.finder.at].tab == 1 { "" } else { arg.clone() }}") }
                 if act != "" && (u.finder.mode != "ask" || arg != "") { if !u.act(mut l, act, arg)? { return false } }
             },
             .Up => if count > 0 { u.finder.at = (u.finder.at + count - 1) % count },
@@ -330,14 +356,8 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
     true
 }
 
-/// Draws the finder over everything else; answers where the cursor goes.
-fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
-    let f: view Finder = u.finder
-    let w: u64 = std.num.min(u.cols.saturating_sub(2), 76)
-    let list: u64 = if f.mode == "ask" { 0 } else { std.num.min(u.rows.saturating_sub(6), 16) }
-    let h: u64 = std.num.min(list + 4, u.rows)
-    let x: u64 = (u.cols - w) / 2
-    let y: u64 = std.num.min((u.rows - h) / 3, 6)
+/// An empty box with a title.
+fn Ui.frame(u: Ui, mut rows: Vec<ttb59.vt.Row>, y: u64, x: u64, h: u64, w: u64, title: str) {
     let line: str = ""
     for _ in 0..w.saturating_sub(2) { line.push("─") }
     for r in 0..h {
@@ -346,6 +366,19 @@ fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         put(mut rows, y + r, x + w - 1, 1, if r == 0 { "╮" } else if r + 1 == h { "╯" } else { "│" }, ACCENT, 0)
         if r == 0 || r + 1 == h { put(mut rows, y + r, x + 1, w - 2, line, ACCENT, 0) }
     }
+    if title != "" { let _ = put(mut rows, y, x + 2, w - 4, " ${u.say(title)} ", ACCENT, ttb59.vt.BOLD) }
+}
+
+/// Draws the finder over everything else; answers where the cursor goes.
+fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
+    if u.finder.mode == "form" { return u.draw_form(mut rows) }
+    let f: view Finder = u.finder
+    let w: u64 = std.num.min(u.cols.saturating_sub(2), 76)
+    let list: u64 = if f.mode == "ask" { 0 } else { std.num.min(u.rows.saturating_sub(6), 16) }
+    let h: u64 = std.num.min(list + 4, u.rows)
+    let x: u64 = (u.cols - w) / 2
+    let y: u64 = std.num.min((u.rows - h) / 3, 6)
+    u.frame(mut rows, y, x, h, w, if f.mode == "" { "" } else { f.title.clone() })
     if f.mode == "" {
         let c: u64 = x + 2
         for i in 0..5 {
@@ -354,7 +387,7 @@ fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
             c += breadth(label)
             if c + 12 > x + w { break }
         }
-    } else { put(mut rows, y, x + 2, w - 4, " ${u.say(f.title)} ", ACCENT, ttb59.vt.BOLD) }
+    }
     // A long query shows its end.
     let q: str = if f.secret { "•".repeat(std.text.char_count(f.query)) } else { f.query.clone() }
     while std.text.char_count(q) + 6 > w && q != "" {

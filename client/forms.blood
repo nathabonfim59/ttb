@@ -1,0 +1,77 @@
+/// A question with several fields, shown where Search Everywhere is.
+namespace ttb59.client
+
+pub struct Field {
+    pub label: str
+    pub value: str = ""
+    /// Left and Right go through these, when there are any.
+    pub choices: Vec<str> = []
+}
+
+fn Ui.form(mut u: Ui, title: str, act: str, extra: str, fields: Vec<Field>) { u.finder = Finder { open: true, mode: "form", title: title.clone(), act: act.clone(), extra: extra.clone(), fields: fields.clone() } }
+
+/// One key; answers the values once they are to be used.
+pub fn Finder.form_key(mut f: Finder, k: Key) -> Option<str> {
+    let n: u64 = f.fields.len()
+    if n == 0 { return .None }
+    let at: u64 = std.num.min(f.at, n - 1)
+    let v: str = f.fields[at].value.clone()
+    let all: Vec<str> = f.fields[at].choices.clone()
+    match k {
+        .Escape => f.open = false,
+        .Up | .BackTab => f.at = (at + n - 1) % n,
+        .Down | .Tab => f.at = (at + 1) % n,
+        .Left | .Right if !all.is_empty() => {
+            let i: u64 = 0
+            for j in 0..all.len() { if all[j] == v { i = j } }
+            f.fields[at].value = all[(i + (if k is .Left { all.len() - 1 } else { 1 })) % all.len()].clone()
+        },
+        // Typing goes to the first choice that starts so.
+        .Text(s) => if all.is_empty() { f.fields[at].value.push(s.replace("\t", " ")) } else {
+            for c in all { if std.text.ascii_lower_str(c).starts_with(std.text.ascii_lower_str(s)) {
+                f.fields[at].value = c.clone()
+                break
+            } }
+        },
+        .Backspace => if all.is_empty() && v != "" { f.fields[at].value = v[0..v.floor_char_boundary(v.len() - 1)].clone() },
+        .Clear => if all.is_empty() { f.fields[at].value = "" },
+        .Enter => {
+            f.open = false
+            let out: Vec<str> = []
+            for x in f.fields { out.push(x.value.trim()) }
+            return .Some("${std.text.join(out, "\t")}${f.extra}")
+        },
+        _ => {},
+    }
+    .None
+}
+
+fn Ui.draw_form(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
+    let f: view Finder = u.finder
+    let w: u64 = std.num.min(u.cols.saturating_sub(2), 76)
+    let h: u64 = std.num.min(f.fields.len() * 2 + 3, u.rows)
+    let x: u64 = (u.cols - w) / 2
+    let y: u64 = std.num.min((u.rows - h) / 3, 6)
+    u.frame(mut rows, y, x, h, w, f.title)
+    let wide: u64 = 0
+    for a in f.fields { wide = std.num.max(wide, breadth(u.say(a.label))) }
+    wide = std.num.min(wide, w / 2)
+    let cursor: (u64, u64) = (y, x)
+    for i in 0..f.fields.len() {
+        let r: u64 = y + 1 + i * 2
+        if r + 1 >= y + h { break }
+        put(mut rows, r, x + 2, wide, u.say(f.fields[i].label), if i == f.at { ACCENT } else { 0 }, if i == f.at { ttb59.vt.BOLD } else { ttb59.vt.DIM })
+        let room: u64 = w - wide - 6
+        let v: str = f.fields[i].value.clone()
+        while breadth(v) + 1 > room && v != "" {
+            let first: u64 = std.text.decode_char(v, 0).len
+            v = v[first..v.len()].clone()
+        }
+        let c: u64 = x + wide + 4
+        for k in c..c + room { rows[r].cells[k].attr = ttb59.vt.UNDERLINE }
+        let used: u64 = put(mut rows, r, c, room, if f.fields[i].choices.is_empty() { v } else { "‹ ${u.say(v)} ›" }, 0, ttb59.vt.UNDERLINE)
+        if i == f.at { cursor = (r, std.num.min(c + (if f.fields[i].choices.is_empty() { used } else { 0 }), x + w - 2)) }
+    }
+    put(mut rows, y + h - 2, x + 2, w - 4, u.say("Tab next  ←→ choose  Enter go  Esc cancel"), 0, ttb59.vt.DIM)
+    cursor
+}

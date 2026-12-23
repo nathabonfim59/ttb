@@ -12,7 +12,7 @@ out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 export TTB59_UPDATE_URL=file:///nowhere
 bad=0; declare -A pids
 most=$(nproc); [ "$most" -lt 3 ] && most=3
-for s in smoke attach restore agents window verbs worktree panel files reconnect crossing groups settings desktop viewer drag pointer strip inbox themes shells pictures fonts x11 updates git seek; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; timeout 50 "scripts/$s.sh" bin/ttb59 >"$out/$s" 2>&1 & pids[$s]=$!; done
+for s in smoke attach restore agents window verbs worktree panel files reconnect crossing groups settings desktop viewer drag pointer strip inbox themes shells pictures fonts x11 updates git seek tabs launch; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; timeout 50 "scripts/$s.sh" bin/ttb59 >"$out/$s" 2>&1 & pids[$s]=$!; done
 for s in "${!pids[@]}"; do
     if wait "${pids[$s]}"; then echo "$s: $(grep -c '^ok' "$out/$s") ok"; else echo "$s FAILED"; cat "$out/$s"; bad=1; fi
 done

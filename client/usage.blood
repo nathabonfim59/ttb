@@ -1,0 +1,85 @@
+/// What is used how often, so that it comes first: a score for each thing, which halves in a week.
+namespace ttb59.client
+
+const WEEK: f64 = 604800.0
+
+struct Uses { all: Map<str, (f64, u64)> = Map.new() }
+
+fn uses_path() -> str needs { ttb59.sys.Sys, std.sys.Host } { "${ttb59.server.state_dir(ttb59.server.socket_path())}/used.json" }
+
+/// Each line is a score, when, and what.
+pub fn uses_in(text: str) -> Uses {
+    let out: Uses = Uses {}
+    for l in text.lines() {
+        let f: Vec<str> = l.split("\t")
+        if f.len() != 3 { continue }
+        out.all.insert(f[2].clone(), (std.num.parse_f64(f[0]) catch { _ => 0.0 }, std.num.parse_u64(f[1]) catch { _ => 0 }))
+    }
+    out
+}
+
+pub fn Uses.score(s: Uses, what: str, now: u64) -> f64 {
+    let (n, at) = s.all.lookup(what) ?? (0.0, now)
+    n / std.f64.pow(2.0, now.saturating_sub(at).to_f64() / WEEK)
+}
+
+pub fn Uses.add(mut s: Uses, what: str, now: u64) {
+    let n: f64 = s.score(what, now) + 1.0
+    s.all.insert(what.clone(), (n, now))
+}
+
+pub fn Uses.text(s: Uses, now: u64) -> str {
+    let out: str = ""
+    for k in s.all.keys_view() {
+        let (n, at) = s.all.lookup(k) ?? (0.0, 0)
+        if s.score(k, now) > 0.05 { out.push("${(n * 1000.0).round() / 1000.0}\t$at\t$k\n") }
+    }
+    out
+}
+
+/// The one of these used last, or "".
+fn Uses.latest(s: Uses, kind: str) -> str {
+    let out: str = ""
+    let best: u64 = 0
+    for k in s.all.keys_view() {
+        let (_, at) = s.all.lookup(k) ?? (0.0, 0)
+        if k.starts_with(kind) && at >= best {
+            best = at
+            out = k[kind.len()..k.len()].clone()
+        }
+    }
+    out
+}
+
+fn thousandths(n: f64) -> i64 { (n * 1000.0).round().to_i64() }
+
+fn seconds_now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+
+fn uses() -> Uses needs { ttb59.sys.Sys, std.sys.Host } { uses_in(std.sys.Fs.read_text(uses_path()) catch { _ => "" }) }
+
+/// Counts one use. `what` is a kind and a name, like `agent:claude`.
+fn used(what: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if what.contains("\n") || what.contains("\t") { return }
+    let s: Uses = uses()
+    let now: u64 = seconds_now()
+    s.add(what, now)
+    let _ = ttb59.server.write_private(uses_path(), s.text(now))
+}
+
+/// The shells of this machine and those of the settings: a name and what runs.
+fn shells_here(own: Vec<(str, str)>) -> Vec<(str, str)> needs { std.sys.Host } {
+    let out: Vec<(str, str)> = own.clone()
+    for l in (std.sys.Fs.read_text("/etc/shells") catch { _ => "" }).lines() {
+        let p: str = l.trim()
+        if !p.starts_with("/") || p.ends_with("/sh") || p.ends_with("/rbash") || p.ends_with("/nologin") || p.ends_with("/git-shell") || p.ends_with("/systemd-home-fallback-shell") { continue }
+        let name: str = last_part(p)
+        if !out.any({ x => x.0 == name }) && (std.sys.Fs.exists(p) ?? false) { out.push((name, "$p -l")) }
+    }
+    out
+}
+
+/// Whether the active pane shows a program that takes the whole screen.
+pub fn Ui.full_screen(u: Ui) -> bool {
+    for v in u.views { if v.id == u.active { return v.term.modes().alternate } }
+    false
+}

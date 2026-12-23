@@ -43,6 +43,25 @@ closes a tab, a double click names it and a right click has the rest.
 A scrollbar shows at a pane's right edge while you scroll; drag it to go anywhere in the scrollback. A zoomed pane
 says so in its corner, and a click there brings the others back.
 
+**Hibernate Tab** in Search Everywhere or a tab's menu ends the programs of a tab and keeps its place, folder and what it
+showed. The sidebar marks it `z`; opening it, or typing into it with `ttb59 send`, starts its shells again, and an agent
+goes on with its session. It asks first when something is running. **Stop Workspace…** does that to a whole workspace.
+
+What you use most comes first in Search Everywhere. Ctrl-E on a workspace there offers to rename, stop or delete it, or to
+open it in another window; on a past agent session, to fork it, copy its id, or take it out of the list.
+
+## A tab with a worktree
+
+**New Worktree Tab…** gives a task its own checkout and branch. The dialog suggests a free name, the branch to start from
+and the program to open it with, and an agent can get its first task there. Tab goes to the next field, Left and Right
+choose, Enter makes it. [More about these checkouts](agents.md#a-checkout-per-task).
+
+A repository can bring a script that readies a new checkout, `.ttb59/setup`. It runs only after you agreed to it, and again
+after it changed. Without one, the dialog suggests a command that fits the lock file.
+
+Closing the last tab in such a checkout offers to remove it. What wasn't committed is kept under
+`refs/ttb59/trash/NAME`.
+
 ## Dragging
 
 - Drag the line between two panes to give one of them more room.
@@ -74,6 +93,12 @@ same ones.
   Tabs whose folder is inside join by themselves; with folders inside each other, the deepest one wins.
 - A tab only leaves a group when you take it out: drag it onto a tab or header below the pinned groups.
 - Drag headers to change the order of pinned groups. A click on the `◆` deletes the group; its tabs stay open.
+
+## Copy and paste
+
+Ctrl-Shift-C copies and Ctrl-Shift-V pastes. Ctrl-V pastes too, except in programs that take the whole screen, which get
+the key; `{"keybindings": {"AlternatePaste": ""}}` gives it to the shell as well. With `copy_join_wrapped`, copying from Claude Code
+puts paragraphs together that it broke at the edge of the pane, and Ctrl-Alt-C copies them as shown.
 
 ## At the prompt
 

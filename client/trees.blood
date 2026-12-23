@@ -1,0 +1,285 @@
+/// A new tab with a git worktree of its own, and what becomes of the worktree when the tab closes.
+namespace ttb59.client
+
+const FIRST: [str; 12] = ["quiet", "brisk", "amber", "clever", "gentle", "lucky", "misty", "nimble", "rapid", "sunny", "tidy", "bold"]
+const SECOND: [str; 12] = ["otter", "maple", "comet", "heron", "pebble", "willow", "falcon", "harbor", "cedar", "lynx", "meadow", "raven"]
+pub const TREES: str = "/.ttb59/worktrees/"
+
+/// The name for a number; there are 144.
+pub fn tree_name(n: u64) -> str { "${FIRST[n % 144 / 12]}-${SECOND[n % 12]}" }
+
+/// The repository and name of the worktree a folder is in, if ttb59 made it.
+pub fn tree_of(cwd: str) -> Option<(str, str)> {
+    let at: u64 = cwd.find(TREES) catch { NotFound { .. } => return .None }
+    let rest: str = cwd[at + TREES.len()..cwd.len()].clone()
+    let name: str = rest.split("/")[0].clone()
+    if name == "" { .None } else { .Some((cwd[0..at].clone(), name)) }
+}
+
+/// What makes a checkout ready, going by the lock file it has.
+pub fn setup_for(files: Vec<str>) -> str {
+    for x in [("pnpm-lock.yaml", "pnpm install"), ("yarn.lock", "yarn install"), ("bun.lock", "bun install"), ("bun.lockb", "bun install"), ("package-lock.json", "npm ci"), ("uv.lock", "uv sync"), ("poetry.lock", "poetry install"), ("Gemfile.lock", "bundle install"), ("composer.lock", "composer install"), ("mix.lock", "mix deps.get")] { if files.contains(x.0) { return x.1.clone() } }
+    ""
+}
+
+/// Agents that can be started: on the way of programs here, or seen running over there.
+fn Ui.agents_here(u: Ui, l: Link) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+    let out: Vec<str> = []
+    if l.far { for x in u.names.keys_view() { if u.names.lookup(x) is .Some(r) && r.agent != "" && !out.contains(r.agent) { out.push(r.agent.clone()) } } } else {
+        for d in (std.sys.Env.var("PATH") ?? "").split(":") { for a in ["claude", "codex", "gemini", "opencode", "copilot", "cursor-agent", "amp", "goose", "aider", "droid", "qwen", "crush", "grok", "pi", "kimi", "qodercli", "auggie"] { if d != "" && !out.contains(a) && (std.sys.Fs.exists("$d/$a") ?? false) { out.push(a.clone()) } } }
+        if u.conf.launch is .Object { keys, .. } { for i in 0..keys.len() { if !out.contains(keys.get(i)) { out.push(keys.get(i).clone()) } } }
+    }
+    let s: Uses = uses()
+    let now: u64 = seconds_now()
+    out.sort_by { a, b => thousandths(s.score("agent:$b", now)).cmp(thousandths(s.score("agent:$a", now))) }
+    out
+}
+
+fn Ui.start_agent(mut u: Ui, mut l: Link, agent: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let line: str = ttb59.server.text(u.conf.launch, agent)
+    used("agent:$agent")
+    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":${u.active},\"type\":${std.json.encode(if line == "" { ttb59.server.agent_program(agent) } else { line })}}")?
+}
+
+fn trusted_path() -> str needs { ttb59.sys.Sys, std.sys.Host } { "${ttb59.server.state_dir(ttb59.server.socket_path())}/trusted-setups" }
+
+/// The actions of worktrees and their tabs; false when `name` isn't one.
+fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = arg.split("\t")
+    match name {
+        "NewAgentTab" => {
+            let last: str = uses().latest("agent:")
+            let all: Vec<str> = u.agents_here(l)
+            if last == "" && !all.is_empty() { last = all[0].clone() }
+            if last == "" { u.note = "no coding agent was found on this machine" } else { u.start_agent(mut l, last)? }
+        },
+        "NewWorktreeTab" => {
+            u.find_repo(mut l)?
+            if u.panel.repo == "" {
+                u.note = "not in a git repository"
+                return true
+            }
+            let main: str = u.run(mut l, ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], u.panel.repo).out.trim()
+            if !main.ends_with("/.git") {
+                u.note = "this repository has no checkout of its own"
+                return true
+            }
+            main = main[0..main.len() - 5].clone()
+            let known: str = "${u.run(mut l, ["git", "for-each-ref", "--format=%(refname)\t", "refs/heads", "refs/ttb59/trash"], main).out}${u.run(mut l, ["ls", "$main$TREES"], main).out.replace("\n", "/\t\n")}"
+            let seed: u64 = std.sys.Clock.now() / 1000
+            let fresh: str = ""
+            for i in 0..144 {
+                fresh = tree_name(seed + i)
+                if !known.contains("/$fresh\t") && !known.contains("$fresh/\t") { break }
+            }
+            let base: ttb59.sys.Done = u.run(mut l, ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], main)
+            let from: str = if base.code == 0 { base.out.trim() } else { u.run(mut l, ["git", "rev-parse", "--abbrev-ref", "HEAD"], u.panel.repo).out.trim() }
+            let open: Vec<str> = ["Shell"]
+            for a in u.agents_here(l) { open.push(a.clone()) }
+            let last: str = uses().latest("tree:")
+            let fields: Vec<Field> = [
+                Field { label: "Worktree Name", value: fresh.clone() }, Field { label: "New Branch", value: "" }, Field { label: "Base Branch", value: from.clone() },
+                Field { label: "Open With", value: if open.contains(last) { last } else { "Shell" }, choices: open }, Field { label: "First Task" },
+            ]
+            // Without a script in the repository, one command can stand in for it.
+            let script: bool = u.run(mut l, ["git", "cat-file", "-e", "$from:.ttb59/setup"], main).code == 0
+            if !script { fields.push(Field { label: "Setup Command", value: setup_for(u.run(mut l, ["git", "ls-tree", "--name-only", from.clone()], main).out.lines()) }) }
+            u.form("New Worktree Tab", "WorktreeMake", "\t$main", fields)
+        },
+        "WorktreeMake" => {
+            // Name, branch, base, agent, task, perhaps a command, and the repository.
+            if f.len() < 6 { return true }
+            let main: str = f[f.len() - 1].clone()
+            if f[0] == "" || f[0].contains("/") || f[0].starts_with(".") || f[0].starts_with("-") || f[0].contains(" ") {
+                u.note = "${f[0]} can't name a folder"
+                return true
+            }
+            let agent: str = if f[3] == "Shell" { "" } else { f[3].clone() }
+            if f[4] != "" && agent != "claude" && agent != "codex" && agent != "gemini" { u.note = "only claude, codex and gemini take a first task" }
+            used("tree:${f[3]}")
+            if agent != "" { used("agent:$agent") }
+            let argv: Vec<str> = ["@self", "worktree", "new", f[0].clone(), "--repo", main.clone(), "--stay", "--ws", u.ws.clone()]
+            for x in [("--branch", f[1].clone()), ("--from", f[2].clone()), ("--agent", agent.clone()), ("--task", if agent == "claude" || agent == "codex" || agent == "gemini" { f[4].clone() } else { "" }), ("--setup", if f.len() == 7 { f[5].clone() } else { "" })] {
+                if x.1 == "" { continue }
+                argv.push(x.0.clone())
+                argv.push(x.1.clone())
+            }
+            let go: str = "$main\t${std.json.encode(argv)}"
+            if f.len() == 7 { return u.tree_act(mut l, "WorktreeGo", go)? }
+            // The script is the repository's: it runs once somebody has agreed to it as it is.
+            let script: str = u.run(mut l, ["git", "show", "${f[2]}:.ttb59/setup"], main).out
+            let mark: str = hex_sum(std.bytes.of_str("$main\n$script"))
+            if (std.sys.Fs.read_text(trusted_path()) catch { _ => "" }).contains(mark) { return u.tree_act(mut l, "WorktreeGo", go)? }
+            argv.push("--no-setup")
+            u.menu("This repository has a script to set up a worktree, .ttb59/setup", [("Run it, also next time", "WorktreeTrust", "$mark\t$go"), ("Read it first", "WorktreeRead", "$main\t${f[2]}"), ("Go on without it", "WorktreeGo", "$main\t${std.json.encode(argv)}")])
+        },
+        "WorktreeRead" => u.doc = text_doc("text", ".ttb59/setup", "", u.run(mut l, ["git", "show", "${f[1]}:.ttb59/setup"], f[0]).out),
+        "WorktreeTrust" => {
+            let _ = ttb59.server.write_private(trusted_path(), "${std.sys.Fs.read_text(trusted_path()) catch { _ => "" }}${f[0]}\n")
+            return u.tree_act(mut l, "WorktreeGo", arg[f[0].len() + 1..arg.len()])?
+        },
+        // It fetches first, and may fail: a tab shows that, and goes away by itself when all is well.
+        "WorktreeGo" => if f.len() == 2 { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":${u.active},\"cwd\":${std.json.encode(f[0])},\"argv\":${f[1]}}")? },
+        "WorktreeRemove" => if f.len() == 2 {
+            let argv: Vec<str> = [if l.far { "@self" } else { own_program() }, "worktree", "rm", f[1].clone(), "--force", "--close-panes", "--repo", f[0].clone()]
+            if l.far {
+                argv.push("--stay")
+                let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(f[0])},\"argv\":${std.json.encode(argv)}}")?
+            } else {
+                let r: ttb59.sys.Done = u.run(mut l, argv, f[0])
+                u.note = if r.code == 0 { r.out.trim().replace("\n", "; ") } else { r.err.trim() }
+            }
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// Closes a tab, and offers to remove the worktree nobody else is in then.
+fn Ui.close_tab(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let cwd: str = if u.names.lookup(tab) is .Some(x) { x.cwd.clone() } else { "" }
+    let _ = l.call("tab.close", "{\"tab\":$tab}")?
+    let .Some(t) = tree_of(cwd) else { return }
+    for k in u.names.keys_view() { if k != tab && u.names.lookup(k) is .Some(x) && tree_of(x.cwd) == Option.Some(t.clone()) { return } }
+    let path: str = "${t.0}$TREES${t.1}"
+    let st: ttb59.sys.Done = u.run(mut l, ["git", "status", "--porcelain"], path)
+    if st.code != 0 { return }
+    let clean: bool = st.out.trim() == ""
+    u.menu(if clean { "Remove the worktree ${t.1} too?" } else { "Remove the worktree ${t.1} too? It has changes that aren't committed" }, [("Keep", "KeepOpen", ""), (if clean { "Remove Worktree" } else { "Discard Changes & Remove" }, "WorktreeRemove", "${t.0}\t${t.1}")])
+}
+
+/// Hibernating, stopping, forking and the like; false when `name` isn't one of them.
+fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    match name {
+        "HibernateTab" => {
+            let f: Vec<str> = arg.split("\t")
+            let tab: str = if arg == "" { "${u.current()}" } else { f[0].clone() }
+            let _ = l.call("tab.sleep", "{\"tab\":$tab,\"force\":${f.len() == 2}}") catch { Fail { msg, .. } => {
+                if msg.contains("still running") { u.menu("$msg. Hibernating ends it", [("Keep it running", "KeepOpen", ""), ("End it and hibernate", "HibernateTab", "$tab\tyes")]) } else { u.note = msg.clone() }
+                return true
+            } }
+            u.note = "the tab sleeps; opening it wakes it"
+        },
+        "StopWorkspace" => {
+            let f: Vec<str> = arg.split("\t")
+            let ws: str = if f[0] == "" { u.ws.clone() } else { f[0].clone() }
+            if f.len() == 1 {
+                u.menu("Stop the workspace? Its programs end; tabs, folders and what they showed stay", [("Keep it running", "KeepOpen", ""), ("Stop it", "StopWorkspace", "$ws\tyes")])
+                return true
+            }
+            if ws == u.ws { u.elsewhere(mut l)? }
+            let _ = l.call("ws.stop", "{\"ws\":\"$ws\",\"force\":true}")?
+        },
+        "MarkTabUnread" => if !u.unread.contains(u.current()) {
+            // The tab in front is read, so this is for after leaving it.
+            u.unread_later = u.current()
+            u.note = "marked as unread once you leave this tab"
+        },
+        "RestartSshSession" => {
+            let _ = l.call("pane.restart", "{\"pane\":${u.active}}") catch { Fail { msg, .. } => {
+                u.note = msg.clone()
+                return true
+            } }
+        },
+        "OpenDocumentation" => if !open_url("https://nathabonfim59.github.io/ttb59/") { u.note = "https://nathabonfim59.github.io/ttb59/" },
+        "ReportIssue" => if !open_url("https://github.com/nathabonfim59/ttb59/issues/new") { u.note = "https://github.com/nathabonfim59/ttb59/issues" },
+        "ForkAgentRight" | "ForkAgentDown" | "ForkAgentLeft" | "ForkAgentUp" => {
+            let r: std.json.Value = l.call("agent.line", "{\"pane\":${u.active}}")?
+            let line: str = ttb59.server.text(r, "fork")
+            if line == "" {
+                u.note = "no agent here has a session it can fork"
+                return true
+            }
+            let was: u64 = u.active
+            let down: bool = name == "ForkAgentDown" || name == "ForkAgentUp"
+            let n: std.json.Value = l.call("pane.split", "{\"pane\":$was,\"down\":$down,\"type\":${std.json.encode(line)}}")?
+            if name == "ForkAgentLeft" || name == "ForkAgentUp" { let _ = l.call("pane.swap", "{\"pane\":$was,\"with\":${ttb59.server.num(n, "pane") ?? was}}")? }
+        },
+        "OpenWorkspaceWindow" => {
+            let ws: str = if arg == "" { u.ws.clone() } else { arg.clone() }
+            if l.far { u.note = "only workspaces of this machine open in a window of their own" } else if !launch([own_program(), "window", ws]) { u.note = "couldn't open a window" }
+        },
+        "WorkspaceName" => {
+            let f: Vec<str> = arg.split("\t")
+            if f.len() == 1 { u.group_ask("Workspace name", name, arg) } else { let _ = l.call("ws.rename", "{\"ws\":\"${f[1]}\",\"name\":${std.json.encode(f[0])}}")? }
+        },
+        "WorkspaceDelete" => {
+            let f: Vec<str> = arg.split("\t")
+            if f.len() == 1 { u.menu("Delete the workspace? Its shells end", [("Keep it", "KeepOpen", ""), ("Delete it", "WorkspaceDelete", "$arg\tyes")]) } else if f[0] == u.ws { let _ = u.act(mut l, "DeleteWorkspace", "yes")? } else { let _ = l.call("ws.close", "{\"ws\":\"${f[0]}\"}")? }
+        },
+        "ForkSession" => {
+            let f: Vec<str> = arg.split("\t")
+            let agent: str = if f.len() == 3 { f[2].clone() } else { "claude" }
+            let line: str = ttb59.server.text(u.conf.launch, agent)
+            if line == "" { line = agent.clone() }
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(f[1])},\"type\":${std.json.encode(if agent == "codex" { "$line fork ${f[0]}" } else { "$line --resume ${f[0]} --fork-session" })}}")?
+        },
+        "HideSession" => {
+            let now: std.json.Value = read_config() ?? .Null
+            let ids: Vec<str> = ttb59.server.texts(now, "hidden_agent_sessions")
+            if !ids.contains(arg) { ids.push(arg.clone()) }
+            if !save_setting("hidden_agent_sessions", std.json.Value.parse(std.json.encode(ids)) ?? .Null) { u.note = "couldn't write ${config_dir()}/config.json" } else { u.note = "the session is out of the list; its file stays" }
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// Goes to another workspace, if there is one.
+fn Ui.elsewhere(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let gone: str = u.ws.clone()
+    let r: std.json.Value = l.call("ws.list", "{}")?
+    if r.get_view("workspaces") is .Some(ws) { for i in 0..ws.len() { if ws.at_view(i) is .Some(w) && u.ws == gone {
+        let id: str = "${ttb59.server.num(w, "id") ?? 0}"
+        if id != gone { u.move_to(mut l, id)? }
+    } } }
+}
+
+/// What else can be done with a row of Search Everywhere.
+fn Ui.row_menu(mut u: Ui) {
+    if u.finder.at >= u.finder.hits.len() { return }
+    let h: Hit = u.finder.hits[u.finder.at].clone()
+    let f: Vec<str> = h.arg.split("\t")
+    match h.act {
+        "GoWorkspace" => {
+            let all: Vec<(str, str, str)> = [("Open", "GoWorkspace", h.arg.clone())]
+            if u.windowed { all.push(("Open in a New Window", "OpenWorkspaceWindow", h.arg.clone())) }
+            for x in [("Rename…", "WorkspaceName"), ("Stop…", "StopWorkspace"), ("Delete…", "WorkspaceDelete")] { all.push((x.0.clone(), x.1.clone(), h.arg.clone())) }
+            u.menu(h.label, all)
+        },
+        "ResumeSession" => u.menu(h.label, [("Resume", "ResumeSession", h.arg.clone()), ("Fork", "ForkSession", h.arg.clone()), ("Copy Session ID", "CopyThis", f[0].clone()), ("Take out of the List", "HideSession", f[0].clone())]),
+        _ => {},
+    }
+}
+
+/// Lines an agent broke at the edge of its pane, put together again. `wide` is the pane's width.
+pub fn rejoined(text: str, wide: u64) -> str {
+    let out: str = ""
+    let last: str = ""
+    let lines: Vec<str> = text.lines()
+    for i in 0..lines.len() {
+        let l: str = trimmed_end(lines[i])
+        let t: str = l.trim()
+        let head: str = t.split(" ")[0].clone()
+        let c: u32 = if t == "" { 0 } else { std.text.decode_char(t, 0).c }
+        let item: bool = head == "-" || head == "*" || head == "•" || head == "●" || head == "⏺" || head == "⎿" || head == ">" || head == "›" || head.starts_with("#") || head.starts_with("```") || (head.len() < 5 && (head.ends_with(".") || head.ends_with(")")) && c >= '0' && c <= '9') || (c >= 0x2500 && c < 0x2580)
+        // The next word didn't fit, so the break isn't the writer's.
+        let broke: bool = i > 0 && last != "" && t != "" && !item && breadth(last) + 1 + breadth(head) + 3 > wide
+        if broke { out.push(" $t") } else {
+            if i > 0 { out.push("\n") }
+            out.push(l)
+        }
+        last = l
+    }
+    if text.ends_with("\n") { out.push("\n") }
+    out
+}
+
+/// The selection as Copy takes it.
+pub fn Ui.copied(u: Ui) -> str {
+    let s: str = u.selected()
+    if !u.conf.join_wrapped { return s }
+    let .Some(x) = u.selection else { return s }
+    for e in u.inbox.all { if e.pane == x.pane && e.agent == "claude" { for r in u.rects { if r.pane == x.pane { return rejoined(s, r.cols) } } } }
+    s
+}

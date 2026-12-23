@@ -77,6 +77,12 @@ pub struct Settings {
     pub preset: str = "default"
     pub keys: std.json.Value = std.json.Value.Null
     pub launch: std.json.Value = std.json.Value.Null
+    /// Copying from Claude Code puts lines together that it broke.
+    pub join_wrapped: bool = false
+    /// Other shells to offer: a name and what runs.
+    shells: Vec<(str, str)> = []
+    /// Sessions taken out of the list.
+    hidden_sessions: Vec<str> = []
     /// Files whose names start with a dot.
     pub hidden: bool = false
     /// The history is open on the Changes page.
@@ -175,6 +181,9 @@ pub fn settings_of(v: std.json.Value) -> Settings {
     s.history_search = boolean(v, "history_search", true)
     if ttb59.server.text(v, "keybinding_preset") == "tmux" { s.preset = "tmux" }
     if v.get_view("keybindings") is .Some(k) { s.keys = k.to_owned() }
+    s.join_wrapped = boolean(v, "copy_join_wrapped", false)
+    s.hidden_sessions = ttb59.server.texts(v, "hidden_agent_sessions")
+    if v.get_view("custom_shells") is .Some(xs) { if xs.is_array() { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.text(x, "command") != "" { s.shells.push((if ttb59.server.text(x, "name") == "" { ttb59.server.text(x, "command") } else { ttb59.server.text(x, "name") }, ttb59.server.text(x, "command"))) } } } }
     s.hidden = boolean(v, "files_show_hidden", false)
     s.graph = boolean(v, "scm_graph_expanded", false)
     s.updates = boolean(v, "check_for_updates", true)
@@ -187,7 +196,16 @@ pub fn settings_of(v: std.json.Value) -> Settings {
 
 fn read_config() -> Option<std.json.Value> needs { std.sys.Host } { ttb59.server.read_config() }
 
-pub fn load_settings() -> Settings needs { std.sys.Host } { settings_of(read_config() ?? .Null) }
+pub fn load_settings() -> Settings needs { std.sys.Host } {
+    let v: Option<std.json.Value> = read_config()
+    // A file that can't be read is kept beside it, so that nothing written there is lost.
+    if v.is_none() {
+        let path: str = "${config_dir()}/config.json"
+        let raw: Vec<u8> = std.sys.Fs.read(path) catch { _ => [] }
+        if !raw.is_empty() && raw != (std.sys.Fs.read("$path.corrupt") catch { _ => [] }) { std.sys.Fs.write_atomic("$path.corrupt", raw) catch { std.sys.IoError { .. } => {} } }
+    }
+    settings_of(v ?? .Null)
+}
 
 /// `old` with `key` set to `value`, everything else as it was.
 pub fn with_key(old: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {

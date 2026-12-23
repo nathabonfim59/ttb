@@ -1,0 +1,209 @@
+/// Tabs put to sleep: their programs end, their place and what they showed stay. And panes whose
+/// `ssh` lost its connection, which wait to be connected again.
+namespace ttb59.server
+
+struct Sleeper {
+    id: u64
+    ws: u64
+    cwd: str
+    title: str
+    rows: u64
+    cols: u64
+    /// What goes on with the agent that was there.
+    resume: str
+}
+
+fn Daemon.sleeps(d: Daemon, t: Tab) -> bool {
+    if d.sleepers.is_empty() { return false }
+    let ids: Vec<u64> = []
+    t.root.panes(mut ids)
+    ids.any({ id => d.sleepers.any({ s => s.id == id }) })
+}
+
+/// Opens a shell under a number that was used before, showing what is on disk for it.
+fn reopen(mut d: Daemon, id: u64, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: u64, line: str) -> bool needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    if id == 0 { return false }
+    let seq: u64 = d.seq
+    // `open_pane` numbers a pane one after `seq`.
+    d.seq = id - 1
+    let there: bool = std.sys.Fs.exists(cwd) ?? false
+    let opened: bool = try { open_pane(mut d, ws, argv, if there { cwd.clone() } else { "" }, rows, cols)?; true } catch { Fail { .. } => false }
+    d.seq = std.num.max(seq, id)
+    if !opened { return false }
+    let old: str = std.sys.Fs.read_text("${d.state}/pane-$id") catch { _ => "" }
+    let at: u64 = d.panes.len() - 1
+    d.panes[at].term.feed_str(old)
+    d.panes[at].first_line = line.clone()
+    d.panes[at].term.feed_str("\x1b[?1049l\x1b[!p\x1b[0m\r\n")
+    d.panes[at].term.replies.clear()
+    d.panes[at].term.events.clear()
+    true
+}
+
+/// What a pane is doing that would be lost, "" when nothing is.
+fn busy(p: Pane) -> str needs { ttb59.sys.PtySys, std.sys.Host } {
+    if p.ended { return "" }
+    let a: std.json.Value = std.json.Value.parse(agent_json(p, false)) ?? .Null
+    if text(a, "agent") != "" {
+        let goes_on: bool = if p.agent is .Some(x) { resume_line(x, false) != "" } else { false }
+        return if goes_on && text(a, "status") != "working" { "" } else { text(a, "agent") }
+    }
+    let front: i32 = p.pty.foreground()
+    if front <= 0 || front == p.pty.pid { return "" }
+    let argv: Vec<str> = command_line(front)
+    if argv.is_empty() { "" } else { leaf(argv[0]) }
+}
+
+/// Ends the programs of a tab and keeps the rest.
+fn put_to_sleep(mut d: Daemon, t: Tab, force: bool) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+    let ids: Vec<u64> = []
+    t.root.panes(mut ids)
+    if !force { for p in d.panes { if ids.contains(p.id) {
+        let what: str = busy(p)
+        if what != "" { fail Fail { msg: "$what is still running in %${p.id}" } }
+    } } }
+    for p in d.panes {
+        if !ids.contains(p.id) { continue }
+        let resume: str = if p.agent is .Some(a) && agent_json(p, false) != "null" { resume_line(a, false) } else { "" }
+        let _ = write_private("${d.state}/pane-${p.id}", p.term.replay_last(KEPT_ROWS))
+        d.sleepers.push(Sleeper { id: p.id, ws: p.ws, cwd: p.cwd.clone(), title: p.term.title.clone(), rows: p.term.rows, cols: p.term.cols, resume })
+        if p.ended { continue }
+        hang_up(p)
+        ttb59.sys.close(p.pty.fd)
+        d.leaving.push(p.pty.pid)
+    }
+    d.panes.retain { p => !ids.contains(p.id) }
+}
+
+fn wake(mut d: Daemon, t: Tab) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    let ids: Vec<u64> = []
+    t.root.panes(mut ids)
+    let up: Vec<Sleeper> = []
+    for s in d.sleepers { if ids.contains(s.id) { up.push(s.clone()) } }
+    if up.is_empty() { return }
+    d.sleepers.retain { s => !ids.contains(s.id) }
+    for s in up { if !reopen(mut d, s.id, s.ws, [], s.cwd, s.rows, s.cols, s.resume) { take_out(mut d, s.id) } }
+    broadcast(mut d, "{\"event\":\"layout\"}")
+}
+
+/// Wakes the tab in front wherever somebody looks.
+fn rouse(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    if d.sleepers.is_empty() { return }
+    let due: Vec<Tab> = []
+    for w in d.spaces {
+        if !d.conns.any({ c => c.ws == w.id }) { continue }
+        for t in w.tabs { if t.id == w.active && d.sleeps(t) { due.push(t.clone()) } }
+    }
+    for t in due { wake(mut d, t) }
+}
+
+/// Wakes the tab a request about one of its panes is for, when the request needs it.
+fn wake_for(mut d: Daemon, method: str, v: std.json.Value) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    if d.sleepers.is_empty() || (method != "pane.send" && method != "pane.split" && method != "pane.focus") { return }
+    let tab: u64 = tab_holding(d, num(v, "pane") ?? 0)
+    let due: Vec<Tab> = []
+    for w in d.spaces { for t in w.tabs { if t.id == tab { due.push(t.clone()) } } }
+    for t in due { wake(mut d, t) }
+}
+
+/// Forgets the sleeping panes of a tab that closes; whether there were any.
+fn let_go(mut d: Daemon, ids: Vec<u64>) -> bool needs { std.sys.Host } {
+    let gone: Vec<u64> = []
+    for s in d.sleepers { if ids.contains(s.id) { gone.push(s.id) } }
+    d.sleepers.retain { s => !ids.contains(s.id) }
+    for id in gone { take_out(mut d, id) }
+    !gone.is_empty()
+}
+
+fn sleeper_json(d: Daemon, s: Sleeper) -> str { "{\"pane\":${s.id},\"workspace\":${s.ws},\"tab\":${tab_holding(d, s.id)},\"orphan\":false,\"title\":${std.json.encode(s.title)},\"cwd\":${std.json.encode(s.cwd)},\"pid\":0,\"rows\":${s.rows},\"cols\":${s.cols},\"live\":false,\"asleep\":true,\"resume\":${std.json.encode(s.resume)}}" }
+
+fn sleep_request(mut d: Daemon, method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+    let force: bool = flag(v, "force")
+    if method == "ws.stop" {
+        let s: u64 = find_space(d, text(v, "ws"))?
+        let id: u64 = d.spaces[s].id
+        let all: Vec<Tab> = []
+        for t in d.spaces[s].tabs { if !d.sleeps(t) { all.push(t.clone()) } }
+        // All or nothing.
+        if !force { for t in all {
+            let ids: Vec<u64> = []
+            t.root.panes(mut ids)
+            for p in d.panes { if ids.contains(p.id) && busy(p) != "" { fail Fail { msg: "${busy(p)} is still running in %${p.id}" } } }
+        } }
+        for c in mut d.conns {
+            if c.ws != id { continue }
+            c.ws = 0
+            c.io.put("{\"event\":\"detached\"}")
+        }
+        for t in all { put_to_sleep(mut d, t, true)? }
+        broadcast(mut d, "{\"event\":\"layout\"}")
+        return "{\"stopped\":$id,\"tabs\":${all.len()}}"
+    }
+    let tab: u64 = num(v, "tab") ?? 0
+    for i in 0..d.spaces.len() { for j in 0..d.spaces[i].tabs.len() {
+        let t: Tab = d.spaces[i].tabs[j].clone()
+        if t.id != tab { continue }
+        if d.sleeps(t) { return "{\"tab\":$tab,\"asleep\":true}" }
+        let next: u64 = 0
+        for k in 0..d.spaces[i].tabs.len() { if k != j && !d.sleeps(d.spaces[i].tabs[k]) && (next == 0 || k < j) { next = d.spaces[i].tabs[k].id } }
+        let watched: bool = d.conns.any({ c => c.ws == d.spaces[i].id })
+        if d.spaces[i].active == tab && next == 0 && watched { fail Fail { msg: "this is the only tab awake" } }
+        put_to_sleep(mut d, t, force)?
+        if d.spaces[i].active == tab && next != 0 { d.spaces[i].active = next }
+        broadcast(mut d, "{\"event\":\"layout\"}")
+        return "{\"tab\":$tab,\"asleep\":true}"
+    } }
+    fail Fail { msg: "no tab @$tab" }
+}
+
+/// Shows a text in a pane as if its program had printed it.
+fn tell(mut d: Daemon, i: u64, s: str) {
+    d.panes[i].term.feed_str(s)
+    d.panes[i].dirty = true
+    let (id, ws) = (d.panes[i].id, d.panes[i].ws)
+    let line: str = "{\"event\":\"output\",\"pane\":$id,\"data\":\"${std.enc.base64_str(std.bytes.of_str(s), .Standard)}\"}"
+    for c in mut d.conns { if c.pane == id || (c.ws != 0 && c.ws == ws) { c.io.put(line) } }
+}
+
+/// Whether what a pane was opened for is `ssh`, also behind `env NAME=value`.
+pub fn over_ssh(argv: Vec<str>) -> bool { remote(without_env(argv)) != "" }
+
+/// `ssh` ends with 255 when the connection fails; the pane then stays and offers another go.
+fn lost(mut d: Daemon, id: u64) -> bool {
+    for i in 0..d.panes.len() {
+        if d.panes[i].id != id || d.panes[i].ws == 0 || d.panes[i].exit != Option.Some(255) || !over_ssh(d.panes[i].argv) { continue }
+        d.panes[i].lost = true
+        d.panes[i].input.clear()
+        let host: str = remote(without_env(d.panes[i].argv))
+        tell(mut d, i, "\x1b[?1049l\x1b[!p\x1b[0m\r\n\x1b[2mThe connection to $host ended. Enter connects again, Ctrl-D closes this pane.\x1b[0m\r\n")
+        return true
+    }
+    false
+}
+
+/// Runs the pane's command anew in the same place, whether it still runs or not.
+fn again(mut d: Daemon, id: u64) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+    let at: u64 = find_pane(d, id)?
+    let _ = write_private("${d.state}/pane-$id", d.panes[at].term.replay_last(KEPT_ROWS))
+    let (ws, rows, cols) = (d.panes[at].ws, d.panes[at].term.rows, d.panes[at].term.cols)
+    let (argv, cwd) = (d.panes[at].argv.clone(), d.panes[at].cwd.clone())
+    if !d.panes[at].lost {
+        hang_up(d.panes[at])
+        ttb59.sys.close(d.panes[at].pty.fd)
+        d.leaving.push(d.panes[at].pty.pid)
+    }
+    d.panes.retain { p => p.id != id }
+    if !reopen(mut d, id, ws, argv, cwd, rows, cols, "") {
+        take_out(mut d, id)
+        fail Fail { msg: "couldn't start it again" }
+    }
+    broadcast(mut d, "{\"event\":\"layout\"}")
+}
+
+/// Keys for a pane that lost its connection.
+fn lost_keys(mut d: Daemon, id: u64, b: Vec<u8>) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+    if b.contains(13) { again(mut d, id)? } else if b.contains(4) || b.contains(3) {
+        d.panes.retain { p => p.id != id }
+        take_out(mut d, id)
+    }
+}

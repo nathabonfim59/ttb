@@ -47,6 +47,10 @@ at once.
 | `document_layout`, `document_ratio` | `"dock"`, `0.5` | files beside the terminal, or `fill` |
 | `files_show_hidden` | `false` | files whose names start with a dot, in Files and Search |
 | `scm_graph_expanded` | `false` | the history below the changes |
+| `copy_join_wrapped` | `false` | copying from Claude Code puts lines together that it broke at the edge |
+| `custom_shells` | `[]` | more shells for Search Everywhere: `[{"name": "Nix", "command": "nix develop"}]`; those in `/etc/shells` are there already |
+| `hidden_agent_sessions` | `[]` | ids of sessions taken out of the list |
+| `restore_session` | `true` | bring tabs back when the server starts |
 | `editor_soft_wrap` | `false` | wrap long lines in the editor; Alt-Z switches it |
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |

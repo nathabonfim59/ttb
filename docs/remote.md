@@ -15,6 +15,9 @@ ttb59 machine rm devbox
 
 They are kept in `~/.config/ttb59/servers.json`.
 
+When the connection of an `ssh` tab fails, the tab stays: Enter connects again and Ctrl-D closes it. Ctrl-Shift-R connects
+anew at any time.
+
 ## Passwords
 
 When `ssh` needs a password or the passphrase of a key, ttb59 asks for it and offers to keep it in the

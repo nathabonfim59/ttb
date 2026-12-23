@@ -35,6 +35,7 @@ fn save(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
         let resume: str = if p.agent is .Some(a) && agent_json(p, false) != "null" { resume_line(a, false) } else { "" }
         panes.push("${line[0..line.len() - 1]},\"resume\":${std.json.encode(resume)}}")
     }
+    for p in d.sleepers { panes.push(sleeper_json(d, p)) }
     let all: str = "{\"seq\":${d.seq},\"workspaces\":[${std.text.join(spaces, ",")}],\"panes\":[${std.text.join(panes, ",")}]}"
     if all != d.saved && write_private("${d.state}/layout.json", all) { d.saved = all }
     if !d.logged && write_private("${d.state}/server.log", d.log) { d.logged = true }
@@ -48,6 +49,7 @@ fn save(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
 fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
     let raw: str = std.sys.Fs.read_text("${d.state}/layout.json") catch { _ => return }
     let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
+    if read_config() is .Some(c) && c.get_view("restore_session") is .Some(b) && b.as_bool() == Option.Some(false) { return }
     let next: u64 = num(v, "seq") ?? 0
     let alive: Vec<u64> = []
     let resumes: bool = if read_config() is .Some(c) && c.get_view("restore_agent_sessions") is .Some(b) { b.as_bool() ?? true } else { true }
@@ -56,19 +58,8 @@ fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host 
             let .Some(p) = ps.at_view(i) else { break }
             let id: u64 = num(p, "pane") ?? 0
             let (rows, cols) = size_of(p)
-            let cwd: str = text(p, "cwd")
-            if !(std.sys.Fs.exists(cwd) ?? false) { cwd = "" }
-            // `open_pane` numbers a pane one after `seq`.
-            if id == 0 { continue }
-            d.seq = id - 1
-            let _ = open_pane(mut d, num(p, "workspace") ?? 0, [], cwd, rows, cols) catch { Fail { .. } => continue }
-            let old: str = std.sys.Fs.read_text("${d.state}/pane-$id") catch { _ => "" }
-            let at: u64 = d.panes.len() - 1
-            d.panes[at].term.feed_str(old)
-            if resumes { d.panes[at].first_line = text(p, "resume") }
-            d.panes[at].term.feed_str("\x1b[?1049l\x1b[!p\x1b[0m\r\n")
-            d.panes[at].term.replies.clear()
-            d.panes[at].term.events.clear()
+            let resume: str = if resumes { text(p, "resume") } else { "" }
+            if flag(p, "asleep") { d.sleepers.push(Sleeper { id, ws: num(p, "workspace") ?? 0, cwd: text(p, "cwd"), title: text(p, "title"), rows, cols, resume }) } else if !reopen(mut d, id, num(p, "workspace") ?? 0, [], text(p, "cwd"), rows, cols, resume) { continue }
             alive.push(id)
         }
     }

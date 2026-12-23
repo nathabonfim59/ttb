@@ -76,6 +76,9 @@ ttb59 worktree ls
 ttb59 worktree rm fix-login --close-panes
 ```
 
+In the window, **New Worktree Tab…** does the same with a dialog. **New Agent Tab** (Ctrl-Alt-Shift-A) starts the agent
+you used last, and **Fork Agent Session to the Right** and its siblings put a fork beside the pane.
+
 Worktrees are made in `.ttb59/worktrees` of the repository. Ignored files named in `.worktreeinclude`
 are copied along, and an executable `.ttb59/setup` runs first, with `TTB59_ROOT_PATH`,
 `TTB59_WORKTREE_PATH`, `TTB59_WORKTREE_NAME` and `TTB59_PORT` set.

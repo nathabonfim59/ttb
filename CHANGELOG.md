@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- *New Worktree Tab…* asks for name, branch and agent. Closing the last tab in a worktree offers to remove it.
+- Tabs can hibernate and workspaces stop: their programs end, the rest stays. `ttb59 tab sleep`, `ttb59 ws stop`.
+- *New Agent Tab*, and forks of an agent's session beside, above or below its pane.
+- Search Everywhere puts first what you use most, lists other shells, and has a menu for workspaces and sessions (Ctrl-E).
+- An `ssh` tab whose connection failed stays and connects again on Enter; Ctrl-Shift-R does it at any time.
+- Ctrl-V pastes at the prompt. `copy_join_wrapped`, and *Copy as Shown* (Ctrl-Alt-C).
+- `--config-dir`, `restore_session`. A `config.json` that can't be read is kept as `config.json.corrupt`.
 - Changes: menus for files, groups and commits, stash, commit and push in one step, publishing a branch, solving conflicts, and going on with or aborting a merge or rebase.
 - The history draws branches in color, filters by message and shows all branches or one. From a commit: cherry-pick, revert, reset, branch.
 - Files shows what git says of each file, goes to a file by name, and makes, renames and deletes files. `files_show_hidden` keeps hidden files shown.
