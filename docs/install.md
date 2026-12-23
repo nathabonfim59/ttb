@@ -68,7 +68,7 @@ and when the server is 0.1.0, programs end: layout, folders and screens come bac
 | `check_for_updates` | `false` never looks by itself |
 | `auto_download_updates` | `false` only tells you, for metered connections |
 | `update_channel` | `stable`, or `nightly` for builds of the latest code when there are any. They are not tested like a release |
-| `http_proxy` | like `http://127.0.0.1:7890` or `socks5://127.0.0.1:1080`, for updates only. Without it `HTTPS_PROXY` and `ALL_PROXY` count |
+| `http_proxy` | like `http://127.0.0.1:7890` or `socks5://127.0.0.1:1080`, for updates and the GitHub page. Without it the proxy that macOS or Windows is set to is taken, then `HTTPS_PROXY` and `ALL_PROXY`. Programs in the panes go by their own environment |
 
 Looking asks GitHub for the latest release, and sends nothing else. It needs `curl`. A ttb59 from a system package is
 never replaced: it tells you about the new version, and your package manager brings it.

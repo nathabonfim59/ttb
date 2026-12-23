@@ -171,6 +171,10 @@
 - Ctrl-\ shows the editor in two halves, with one file or two; files in GB18030, GBK and GB2312 are read and written.
 - Files of up to 4 GiB open as bytes, a part at a time; searching goes through all of it, and only the bytes you changed are written. The last row says what the bytes at the cursor are as numbers.
 - A picture that is shown can be copied, and a file in front saved to the downloads.
+- Links that programs write have a faint dotted line before the pointer is there.
+- A branch that all tabs of a repository are on is said once, in its head. Workspaces in the switcher have numbers, and Alt-1 to Alt-9 take them.
+- `ttb59 DIR DIR…` opens a tab for each folder. Updates and the GitHub page go through the proxy that macOS or Windows is set to.
+- Info says when a shell's integration didn't start. Pi started with `--no-session` isn't resumed.
 
 ## 0.1.0 (2026-12-23)
 

@@ -354,6 +354,9 @@ pub fn agent_sessions(here: str) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host
 }
 
 /// Keys while the finder is open; false when what it ran means leaving.
+/// The switcher, whose first rows have numbers.
+fn Finder.numbered(f: Finder) -> bool { f.only.starts_with("GoWorkspace") }
+
 fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.finder.mode == "write" {
         u.write_keys(mut l, b)?
@@ -365,6 +368,16 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
         if b[i] == 5 {
             i += 1
             u.row_menu()
+            continue
+        }
+        // Alt and a number: that row of the switcher.
+        if b[i] == 27 && i + 1 < b.len() && b[i + 1] >= '1' && b[i + 1] <= '9' && u.finder.numbered() {
+            let n: u64 = (b[i + 1] - '1').to_u64()
+            i += 2
+            if n < u.finder.hits.len() {
+                u.finder.at = n
+                return u.finder_keys(mut l, [13u8])?
+            }
             continue
         }
         // Alt-Enter, or Ctrl-Enter in the window: runs the command instead of only taking it.
@@ -477,7 +490,9 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         let at: u64 = y + 2 + r
         let attr: u16 = if i == f.at { ttb59.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
-        let used: u64 = put(mut rows, at, x + 2, w - 4, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
+        let nth: u64 = if f.numbered() && w > 20 { 2 } else { 0 }
+        if nth > 0 && i < 9 { put(mut rows, at, x + 2, 1, "${i + 1}", 0, attr | ttb59.vt.DIM) }
+        let used: u64 = nth + put(mut rows, at, x + 2 + nth, w - 4 - nth, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
         if f.hits[i].color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb59.vt.RGB | c, 0) + 1 }
         if used + 6 < w {
             let detail: str = u.words.exact(f.hits[i].detail)

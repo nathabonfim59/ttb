@@ -13,7 +13,7 @@ export TTB59_UPDATE_URL=file:///nowhere
 bad=0; declare -A pids
 # They mostly wait, so there can be more than cores. The longest ones start first.
 most=$(($(nproc) * 3 / 2)); [ "$most" -lt 3 ] && most=3
-for s in prompt editor tongues long message changes git seek panel tabs hub carry fonts emoji hosts shells strip launch pictures files groups themes window drag smoke attach restore agents verbs worktree reconnect crossing settings desktop viewer pointer paths several writing renew inbox x11 updates; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; (TIMEFORMAT=%0R; time timeout 75 "scripts/$s.sh" bin/ttb59 >"$out/$s" 2>&1) 2>"$out/$s.took" & pids[$s]=$!; done
+for s in prompt editor tongues long small message changes git seek panel tabs hub carry fonts emoji hosts shells strip launch pictures files groups themes window drag smoke attach restore agents verbs worktree reconnect crossing settings desktop viewer pointer paths several writing renew inbox x11 updates; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; (TIMEFORMAT=%0R; time timeout 75 "scripts/$s.sh" bin/ttb59 >"$out/$s" 2>&1) 2>"$out/$s.took" & pids[$s]=$!; done
 for s in "${!pids[@]}"; do
     if wait "${pids[$s]}"; then echo "$s ($(cat "$out/$s.took") s): $(grep -c '^ok' "$out/$s") ok"; else echo "$s FAILED"; cat "$out/$s"; bad=1; fi
 done

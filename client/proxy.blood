@@ -1,0 +1,64 @@
+/// The proxy that the system is set to, which curl doesn't know of on macOS and Windows.
+namespace ttb59.client
+
+/// The first proxy in what `scutil --proxy` prints.
+pub fn proxy_in_scutil(s: str) -> str {
+    let all: Map<str, str> = Map.new()
+    for l in s.lines() {
+        let f: Vec<str> = l.split(" : ")
+        if f.len() == 2 { all.insert(f[0].trim(), f[1].trim()) }
+    }
+    for x in [("HTTPS", "http"), ("HTTP", "http"), ("SOCKS", "socks5h")] {
+        let host: str = all.lookup("${x.0}Proxy") ?? ""
+        let port: str = all.lookup("${x.0}Port") ?? ""
+        if (all.lookup("${x.0}Enable") ?? "") == "1" && host != "" { return "${x.1}://$host${if port == "" { "" } else { ":$port" }}" }
+    }
+    ""
+}
+
+/// The proxy in what `reg query` prints of Windows' Internet Settings.
+pub fn proxy_in_reg(s: str) -> str {
+    let (on, server) = (false, "")
+    for l in s.lines() {
+        let f: Vec<str> = []
+        for x in l.trim().split(" ") { if x != "" { f.push(x.clone()) } }
+        if f.len() < 3 { continue }
+        if f[0] == "ProxyEnable" { on = f[2] != "0x0" }
+        if f[0] == "ProxyServer" { server = f[2].clone() }
+    }
+    if !on || server == "" { return "" }
+    // One for everything, or one for each kind.
+    if !server.contains("=") { return if server.contains("://") { server } else { "http://$server" } }
+    for want in ["https=", "http=", "socks="] { for x in server.split(";") { if x.starts_with(want) {
+        let at: str = x[want.len()..x.len()].clone()
+        return if at.contains("://") { at } else { "${if want == "socks=" { "socks5h" } else { "http" }}://$at" }
+    } } }
+    ""
+}
+
+/// What our own requests go through: the setting, else what the system says, else "" and curl goes
+/// by the environment.
+fn Settings.way_out(s: Settings) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    if s.proxy != "" { return s.proxy.clone() }
+    if std.os.macos() { return proxy_in_scutil(ttb59.sys.finish(["scutil", "--proxy"], "/", [], 2000).out) }
+    if std.os.windows() { return proxy_in_reg(ttb59.sys.finish(["reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"], "", [], 2000).out) }
+    ""
+}
+
+test "the proxy a system is set to" {
+    assert proxy_in_scutil("<dictionary> {\n  HTTPEnable : 1\n  HTTPPort : 3128\n  HTTPProxy : proxy.lan\n  HTTPSEnable : 0\n}") == "http://proxy.lan:3128"
+    assert proxy_in_scutil("<dictionary> {\n  SOCKSEnable : 1\n  SOCKSPort : 1080\n  SOCKSProxy : ::1\n}") == "socks5h://::1:1080"
+    assert proxy_in_scutil("<dictionary> {\n}") == ""
+    assert proxy_in_reg("    ProxyEnable    REG_DWORD    0x1\r\n    ProxyServer    REG_SZ    proxy.lan:8080\r\n") == "http://proxy.lan:8080"
+    assert proxy_in_reg("ProxyEnable REG_DWORD 0x0\nProxyServer REG_SZ a:1") == ""
+    assert proxy_in_reg("ProxyEnable REG_DWORD 0x1\nProxyServer REG_SZ ftp=f:1;http=h:2;https=s:3") == "http://s:3"
+}
+
+test "a branch that all tabs of a group are on is said once" {
+    let row: SideRow = SideRow { tab: 1, label: "a", branch: "main" }
+    let head: SideRow = SideRow { tab: 0, label: "r" }
+    let other: SideRow = SideRow { tab: 3, label: "b", branch: "fix" }
+    assert shared_branch([head.clone(), row.clone(), row.clone()], 0) == "main" && shared_branch([head.clone(), row.clone(), row.clone()], 2) == "main"
+    assert shared_branch([head.clone(), row.clone()], 0) == "" && shared_branch([head.clone(), row.clone(), other.clone()], 1) == ""
+    assert shared_branch([head.clone(), row.clone(), row, head, other], 4) == ""
+}
