@@ -1,0 +1,329 @@
+/// Past conversations with agents, from the files that each keeps of its own. Nothing here writes to
+/// them, and what can't be made out is left out.
+namespace ttb59.client
+
+/// A file of a past session, when it was written, and whose it is.
+struct Kept { at: i64, path: str, agent: str }
+
+fn kept_in(agent: str, dir: str, depth: u64, end: str, mut out: Vec<Kept>) needs { std.sys.Host } {
+    let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    for f in inside {
+        let path: str = "$dir/${f.name}"
+        if f.name.ends_with(end) {
+            let st: std.sys.Stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
+            out.push(Kept { at: st.modified.ns, path, agent: agent.clone() })
+        } else if depth > 0 && !f.name.contains(".jsonl") && (!f.name.starts_with(".") || agent == "copilot") { kept_in(agent, path, depth - 1, end, mut out) }
+    }
+}
+
+/// The beginning of a file.
+fn head_of(path: str, most: u64) -> str needs { ttb59.sys.Sys } {
+    let fd: i32 = ttb59.sys.open_input(path)
+    if fd < 0 { return "" }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    while b.len() < most {
+        let was: u64 = b.len()
+        let _ = ttb59.sys.read_some(fd, mut b, std.num.min(most - was, 65536))
+        if b.len() == was { break }
+    }
+    ttb59.sys.close(fd)
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+/// The words in a message: a text, or the texts among its parts.
+fn words_in(m: view std.json.Value) -> str {
+    for k in ["content", "parts", "text"] {
+        let .Some(c) = m.get_view(k) else { continue }
+        if c.is_array() { for i in 0..c.len() { if c.at_view(i) is .Some(x) {
+            let s: str = ttb59.server.text(x, "text").trim()
+            // What a program put in front isn't what was asked.
+            if s != "" && !s.starts_with("<") { return s }
+        } } } else {
+            let s: str = ttb59.server.text(m, k).trim()
+            if s != "" && !s.starts_with("<") { return s }
+        }
+    }
+    ""
+}
+
+/// What a session is about, from lines of JSON in the ways that agents write them.
+pub fn told_session(agent: str, name: str, text: str) -> Option<Hit> {
+    let (id, cwd, title, asked) = ("", "", "", "")
+    for l in text.lines() {
+        // The last line may be cut off.
+        let v: std.json.Value = std.json.Value.parse(l) catch { std.json.Bad { .. } => continue }
+        if boolean(v, "isSidechain", false) { return .None }
+        let kind: str = ttb59.server.text(v, "type")
+        if cwd == "" { cwd = ttb59.server.text(v, "cwd") }
+        if id == "" { id = ttb59.server.text(v, "sessionId") }
+        if kind == "session" || kind == "session_start" {
+            if id == "" { id = ttb59.server.text(v, "id") }
+            if title == "" { title = ttb59.server.text(v, "title") }
+        }
+        // A name given later counts.
+        if kind == "session_info" && ttb59.server.text(v, "name") != "" { title = ttb59.server.text(v, "name") }
+        if kind == "summary" && ttb59.server.text(v, "summary") != "" { title = ttb59.server.text(v, "summary") }
+        if asked != "" || boolean(v, "isMeta", false) { continue }
+        if v.get_view("message") is .Some(m) && !m.is_null() && (kind == "user" || ttb59.server.text(m, "role") == "user") { asked = words_in(m) } else if kind == "user" || ttb59.server.text(v, "role") == "user" { asked = words_in(v) }
+    }
+    session_hit(agent, if id == "" { name.clone() } else { id }, cwd, if title == "" { asked } else { title })
+}
+
+fn session_hit(agent: str, id: str, cwd: str, title: str) -> Option<Hit> {
+    let t: str = title.trim().replace("\n", " ").replace("\t", " ")
+    if id == "" || t == "" || !ttb59.sys.rooted(cwd) || cwd.contains("\t") || cwd.contains("\n") { return .None }
+    if t.len() > 80 { t = "${t[0..t.floor_char_boundary(80)]}…" }
+    let a: ttb59.server.Agent = ttb59.server.Agent { name: agent.clone(), status: .Idle, session: id.clone(), since: 0, argv: [] }
+    if ttb59.server.resume_line(a, false) == "" { return .None }
+    .Some(Hit { label: t, detail: "$agent  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd\t$agent" })
+}
+
+/// A session that is one JSON document, as Gemini CLI has them.
+pub fn whole_session(agent: str, text: str, where: str) -> Option<Hit> {
+    let v: std.json.Value = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+    if ttb59.server.text(v, "kind") == "subagent" { return .None }
+    let cwd: str = where.clone()
+    let dirs: Vec<str> = ttb59.server.texts(v, "directories")
+    if cwd == "" && !dirs.is_empty() { cwd = dirs[0].clone() }
+    let asked: str = ""
+    for m in list_in(v, "messages") { if asked == "" && ttb59.server.text(m, "type") == "user" { asked = words_in(m) } }
+    session_hit(agent, ttb59.server.text(v, "sessionId"), cwd, asked)
+}
+
+/// A value at the start of a line in simple YAML, also one that is on the lines below.
+pub fn yaml_text(text: str, key: str) -> str {
+    let lines: Vec<str> = text.lines()
+    for i in 0..lines.len() {
+        if !lines[i].starts_with("$key:") { continue }
+        let v: str = lines[i][key.len() + 1..lines[i].len()].trim()
+        if v.starts_with("|") || v.starts_with(">") { return if i + 1 < lines.len() { lines[i + 1].trim() } else { "" } }
+        if v.len() >= 2 && ((v.starts_with("\"") && v.ends_with("\"")) || (v.starts_with("'") && v.ends_with("'"))) { v = v[1..v.len() - 1].clone() }
+        return v
+    }
+    ""
+}
+
+/// The folder of one of Gemini's projects, by the name its files are under.
+fn gemini_folder(home: str, slot: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let said: str = head_of("$home/tmp/$slot/.project_root", 4096).trim()
+    if said != "" { return said }
+    let v: std.json.Value = std.json.Value.parse(head_of("$home/projects.json", 1000000)) catch { std.json.Bad { .. } => return "" }
+    let .Some(p) = v.get_view("projects") else { return "" }
+    if p is .Object { keys, .. } { for i in 0..keys.len() { if ttb59.server.text(p, keys.get(i)) == slot { return keys.get(i).clone() } } }
+    ""
+}
+
+/// The name in a chat of Cursor's command line, whose file has it as hex in a table of its own.
+pub fn cursor_name(raw: str) -> str {
+    let at: u64 = raw.find("7b226167656e744964223a22") catch { NotFound { .. } => return "" }
+    let b: Vec<u8> = []
+    let i: u64 = at
+    let all: Vec<u8> = std.bytes.of_str(raw)
+    while i + 1 < all.len() && b.len() < 4096 {
+        let (hi, lo) = (hex_digit(all[i]), hex_digit(all[i + 1]))
+        if hi > 15 || lo > 15 { break }
+        b.push((hi * 16 + lo).to_u8())
+        i += 2
+    }
+    let s: str = std.text.from_utf8_lossy(b)
+    // Letters of what comes next in the file can look like hex.
+    let end: u64 = s.find("}") catch { NotFound { .. } => return "" }
+    let v: std.json.Value = std.json.Value.parse(s[0..end + 1]) catch { std.json.Bad { .. } => return "" }
+    ttb59.server.text(v, "name")
+}
+
+fn hex_digit(c: u8) -> u32 { if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a' + 10).to_u32() } else { 99 } }
+
+fn hex_of_bytes(b: [u8]) -> str {
+    let out: str = ""
+    for x in b { for d in [x / 16, x % 16] { out.push(std.text.from_scalar((if d < 10 { '0' + d } else { 'a' + d - 10 }).to_u32())) } }
+    out
+}
+
+/// What one file says its session is about.
+fn Kept.hit(k: Kept, here: str) -> Option<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
+    let name: str = last_part(k.path)
+    let up: str = std.path.parent(k.path) ?? ""
+    let bare: str = if name.ends_with(".jsonl") { name[0..name.len() - 6].clone() } else { name.clone() }
+    match k.agent {
+        "claude" => {
+            let text: str = head_of(k.path, 65536)
+            let .Some(h) = session_of(bare, text) else { return .None }
+            with_branch(h, branch_in(text))
+        },
+        "codex" => {
+            let text: str = head_of(k.path, 65536)
+            let .Some(h) = codex_session_of(text) else { return .None }
+            with_branch(h, branch_in(text))
+        },
+        "gemini" => {
+            let home: str = std.path.parent(std.path.parent(std.path.parent(up) ?? "") ?? "") ?? ""
+            let where: str = gemini_folder(home, last_part(std.path.parent(up) ?? ""))
+            if name.ends_with(".json") { return whole_session("gemini", head_of(k.path, 4000000), where) }
+            let text: str = head_of(k.path, 65536)
+            told_session("gemini", bare, "{\"cwd\":${std.json.encode(where)}}\n$text")
+        },
+        "copilot" => {
+            let text: str = head_of(k.path, 65536)
+            let title: str = yaml_text(text, "name")
+            let .Some(h) = session_hit("copilot", last_part(up), yaml_text(text, "cwd"), if title == "" { yaml_text(text, "summary") } else { title }) else { return .None }
+            with_branch(h, yaml_text(text, "branch"))
+        },
+        "cursor" => session_hit("cursor", last_part(up), here, cursor_name(head_of(k.path, 262144))),
+        _ => {
+            let text: str = head_of(k.path, 65536)
+            let .Some(h) = told_session(k.agent, bare, text) else { return .None }
+            with_branch(h, branch_in(text))
+        },
+    }
+}
+
+fn with_branch(h: Hit, branch: str) -> Option<Hit> {
+    let one: Hit = h.clone()
+    if branch != "" { one.keys = branch.clone() }
+    .Some(one)
+}
+
+/// Kimi Code keeps a list of its sessions, and what each is about beside it.
+fn kimi_sessions(home: str, mut out: Vec<(i64, Hit)>) needs { ttb59.sys.Sys, std.sys.Host } {
+    let lines: Vec<str> = head_of("$home/session_index.jsonl", 4000000).lines()
+    let from: u64 = lines.len().saturating_sub(60)
+    for l in lines.slice(from, lines.len()) {
+        let v: std.json.Value = std.json.Value.parse(l) catch { std.json.Bad { .. } => continue }
+        let dir: str = ttb59.server.text(v, "sessionDir")
+        if !ttb59.sys.rooted(dir) { dir = "$home/$dir" }
+        let s: std.json.Value = std.json.Value.parse(head_of("$dir/state.json", 1000000)) catch { std.json.Bad { .. } => continue }
+        let st: std.sys.Stat = std.sys.Fs.lstat("$dir/state.json") catch { std.sys.IoError { .. } => continue }
+        let title: str = ttb59.server.text(s, "title")
+        if session_hit("kimi", ttb59.server.text(v, "sessionId"), ttb59.server.text(v, "workDir"), if title == "" { ttb59.server.text(s, "lastPrompt") } else { title }) is .Some(h) { out.push((st.modified.ns, h.clone())) }
+    }
+}
+
+/// What `opencode session list --format json` says.
+pub fn opencode_sessions(said: str) -> Vec<(i64, Hit)> {
+    let out: Vec<(i64, Hit)> = []
+    let v: std.json.Value = std.json.Value.parse(said) catch { std.json.Bad { .. } => return out }
+    if !v.is_array() { return out }
+    for i in 0..v.len() {
+        let .Some(x) = v.at_view(i) else { continue }
+        if session_hit("opencode", ttb59.server.text(x, "id"), ttb59.server.text(x, "directory"), ttb59.server.text(x, "title")) is .Some(h) { out.push(((ttb59.server.num(x, "updated") ?? 0).to_i64() * 1000000, h.clone())) }
+    }
+    out
+}
+
+const OPENCODE_LIST: str = "opencode session list --format json -n 30"
+
+/// Past sessions of agents on this computer, newest first, those of this folder before the others.
+/// `all` also asks the agents that have to be started for it, which takes a second.
+pub fn agent_sessions(here: str, all: bool = false) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
+    let home: str = std.sys.Env.var_non_empty("HOME") ?? std.sys.Env.var("USERPROFILE") ?? ""
+    let files: Vec<Kept> = []
+    kept_in("claude", "${std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"}/projects", 1, ".jsonl", mut files)
+    // By year, month and day.
+    kept_in("codex", "${std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"}/sessions", 3, ".jsonl", mut files)
+    kept_in("qwen", "$home/.qwen/projects", 2, ".jsonl", mut files)
+    kept_in("qodercli", "${std.sys.Env.var_non_empty("QODER_CONFIG_DIR") ?? "$home/.qoder"}/projects", 1, ".jsonl", mut files)
+    kept_in("codebuddy", "$home/.codebuddy/projects", 1, ".jsonl", mut files)
+    kept_in("droid", "$home/.factory/sessions", 1, ".jsonl", mut files)
+    kept_in("pi", "${std.sys.Env.var_non_empty("PI_CODING_AGENT_DIR") ?? "$home/.pi/agent"}/sessions", 1, ".jsonl", mut files)
+    kept_in("omp", "$home/.omp/agent/sessions", 1, ".jsonl", mut files)
+    kept_in("copilot", "$home/.copilot/session-state", 1, "workspace.yaml", mut files)
+    for d in std.sys.Fs.list("$home/.gemini/tmp") catch { std.sys.IoError { .. } => [] } { for end in [".json", ".jsonl"] { kept_in("gemini", "$home/.gemini/tmp/${d.name}/chats", 0, end, mut files) } }
+    // Cursor's folders go by a sum of the project's.
+    if here != "" { kept_in("cursor", "$home/.cursor/chats/${hex_of_bytes(std.crypto.md5(std.bytes.of_str(here)))}", 1, "store.db", mut files) }
+    files.sort_by { a, b => b.at.cmp(a.at) }
+    let found: Vec<(i64, Hit)> = []
+    for i in 0..std.num.min(files.len(), 90) { if files[i].hit(here) is .Some(h) { found.push((files[i].at, h.clone())) } }
+    kimi_sessions(std.sys.Env.var_non_empty("KIMI_CODE_HOME") ?? "$home/.kimi-code", mut found)
+    if all && ttb59.sys.has_program("opencode") { for x in opencode_sessions(ttb59.sys.finish(OPENCODE_LIST.split(" "), if here == "" { home } else { here }, [], 6000).out) { found.push(x.clone()) } }
+    found.sort_by { a, b => b.0.cmp(a.0) }
+    let mine: Vec<Hit> = []
+    let rest: Vec<Hit> = []
+    let now: i64 = std.sys.Clock.wall().ns
+    for x in found {
+        let h: Hit = dated(x.1, x.0, now)
+        if here != "" && h.arg.split("\t")[1] == here { mine.push(h) } else { rest.push(h) }
+    }
+    for h in rest { mine.push(h.clone()) }
+    mine
+}
+
+/// With how long ago it was, and its branch, between the agent and the folder.
+fn dated(h: Hit, at: i64, now: i64) -> Hit {
+    let one: Hit = h.clone()
+    let f: Vec<str> = h.detail.split("  ")
+    one.detail = "${f[0]}  ${ago(std.num.max((now - at) / 1000000000, 0).to_u64())}${if h.keys == "" { "" } else { "  ${h.keys}" }}  ${h.arg.split("\t")[1]}"
+    one.keys = ""
+    one
+}
+
+/// Has OpenCode say its sessions while the search is open already.
+fn Ui.ask_opencode(mut u: Ui, l: Link, here: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    for t in mut u.opencode { t.stop() }
+    u.opencode.clear()
+    if l.far || !ttb59.sys.has_program("opencode") { return }
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv: OPENCODE_LIST.split(" "), env, cwd: if here == "" { "/" } else { here.clone() } }) catch { ttb59.sys.SysError { .. } => return }
+    u.opencode.push(Other { name: "opencode", child: c, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until: std.sys.Clock.now() / MS + 15000 })
+}
+
+/// Adds what it said.
+fn Ui.settle_opencode(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.opencode.is_empty() { return }
+    let ended: bool = ttb59.sys.read_some(u.opencode[0].child.stdout, mut u.opencode[0].out, 1048576) is .Closed
+    let _ = ttb59.sys.read_some(u.opencode[0].child.stderr, mut u.opencode[0].err, 65536)
+    if !ended && std.sys.Clock.now() / MS < u.opencode[0].until && u.finder.open { return }
+    let said: str = std.text.from_utf8_lossy(u.opencode[0].out.view_of())
+    for t in mut u.opencode { t.stop() }
+    u.opencode.clear()
+    if !ended || !u.finder.open || u.finder.mode != "" { return }
+    let now: i64 = std.sys.Clock.wall().ns
+    let more: Vec<Hit> = []
+    for x in opencode_sessions(said) {
+        let id: str = x.1.arg.split("\t")[0]
+        if u.conf.hidden_sessions.contains(id) || u.finder.all.any({ h => h.act == "ResumeSession" && h.arg.starts_with("$id\t") }) { continue }
+        more.push(dated(x.1, x.0, now))
+    }
+    if more.is_empty() { return }
+    for h in more { u.finder.all.push(h.clone()) }
+    let at: u64 = u.finder.at
+    u.filter_hits()
+    u.finder.at = std.num.min(at, u.finder.hits.len().saturating_sub(1))
+    u.stale = true
+}
+
+/// The command that goes on with a session of the list, or with a copy of it: as the agent's launch
+/// command says, or as it was started that time. "" when there is none.
+pub fn session_line(launch: str, f: Vec<str>, fork: bool) -> str {
+    if f.len() == 5 { return if fork { f[4].clone() } else { f[3].clone() } }
+    let agent: str = if f.len() >= 3 { f[2].clone() } else { "claude" }
+    let a: ttb59.server.Agent = ttb59.server.Agent { name: agent.clone(), status: .Idle, session: f[0].clone(), since: 0, argv: [] }
+    let on: str = ttb59.server.resume_line(a, fork)
+    if on == "" || launch == "" { return on }
+    let program: str = if on.starts_with("${ttb59.server.agent_program(agent)} ") { ttb59.server.agent_program(agent) } else { on.split(" ")[0].clone() }
+    let after: str = on[program.len()..on.len()].clone()
+    "$launch$after"
+}
+
+test "sessions in the ways that agents write them" {
+    assert session_line("claude --model opus", ["ab", "/srv"], false) == "claude --model opus --resume ab" && session_line("", ["ab", "/srv", "codex"], true) == "codex fork ab"
+    assert session_line("wrap claude", ["ab", "/srv", "claude", "claude --x --resume ab", ""], false) == "claude --x --resume ab" && session_line("", ["a;b", "/srv"], false) == ""
+    let p: Hit = told_session("pi", "2026_x", "{\"type\":\"session\",\"version\":3,\"id\":\"ab-1\",\"cwd\":\"/srv/shop\"}\n{\"type\":\"message\",\"id\":\"1\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"paint\\nit\"}]}}") ?? Hit { label: "", act: "" }
+    assert p.label == "paint it" && p.arg == "ab-1\t/srv/shop\tpi"
+    let n: Hit = told_session("pi", "x", "{\"type\":\"session\",\"id\":\"ab-1\",\"cwd\":\"/srv\"}\n{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"first\"}}\n{\"type\":\"session_info\",\"name\":\"The shed\"}") ?? Hit { label: "", act: "" }
+    assert n.label == "The shed"
+    let q: Hit = told_session("qwen", "f", "{\"sessionId\":\"q-1\",\"type\":\"user\",\"cwd\":\"/srv\",\"message\":{\"role\":\"user\",\"parts\":[{\"text\":\"fix it\"}]}}") ?? Hit { label: "", act: "" }
+    assert q.label == "fix it" && q.arg == "q-1\t/srv\tqwen"
+    let d: Hit = told_session("droid", "f", "{\"type\":\"session_start\",\"id\":\"d-1\",\"title\":\"Tests\",\"cwd\":\"/srv\"}") ?? Hit { label: "", act: "" }
+    assert d.label == "Tests" && told_session("droid", "f", "{\"type\":\"session_start\",\"id\":\"d;rm\",\"title\":\"T\",\"cwd\":\"/srv\"}").is_none() && told_session("pi", "f", "nothing").is_none()
+}
+
+test "sessions in one document, a list and simple YAML" {
+    let g: Hit = whole_session("gemini", "{\"sessionId\":\"g-1\",\"messages\":[{\"type\":\"info\",\"content\":\"x\"},{\"type\":\"user\",\"content\":[{\"text\":\"Hello\"}]}]}", "/srv") ?? Hit { label: "", act: "" }
+    assert g.label == "Hello" && g.detail == "gemini  /srv" && whole_session("gemini", "{\"sessionId\":\"g\",\"kind\":\"subagent\",\"messages\":[{\"type\":\"user\",\"content\":\"x\"}]}", "/srv").is_none()
+    assert yaml_text("id: a\nname: |-\n  Two words\ncwd: \"/a b\"\n", "name") == "Two words" && yaml_text("cwd: \"/a b\"\n", "cwd") == "/a b" && yaml_text("x: 1", "cwd") == ""
+    let o: Vec<(i64, Hit)> = opencode_sessions("[{\"id\":\"ses_1\",\"title\":\"Greeting\",\"updated\":1700000000000,\"directory\":\"/srv\"}]")
+    assert o.len() == 1 && o[0].1.arg == "ses_1\t/srv\topencode" && opencode_sessions("oops").is_empty()
+    assert cursor_name("junk7b226167656e744964223a2261222c226e616d65223a225368656473227dff00") == "Sheds" && cursor_name("nothing") == ""
+}

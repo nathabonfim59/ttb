@@ -257,6 +257,7 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Ho
     }
     all.retain { h => h.act != "" }
     u.finder = Finder { open: true, title: "Search Everywhere", tab, all }
+    u.ask_opencode(l, here)
     u.filter_hits()
 }
 
@@ -315,18 +316,6 @@ pub fn codex_session_of(head: str) -> Option<Hit> {
     .Some(Hit { label: title, detail: "codex  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd\tcodex" })
 }
 
-/// Files under `dir` ending in `.jsonl`, with when they were written.
-fn session_files(dir: str, depth: u64, mut out: Vec<(i64, str)>) needs { std.sys.Host } {
-    let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
-    for f in inside {
-        let path: str = "$dir/${f.name}"
-        if f.name.ends_with(".jsonl") {
-            let st: std.sys.Stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
-            out.push((st.modified.ns, path))
-        } else if depth > 0 && !f.name.contains(".") { session_files(path, depth - 1, mut out) }
-    }
-}
-
 /// The branch a session file names first, "" when it has none.
 pub fn branch_in(text: str) -> str {
     for k in ["\"gitBranch\":\"", "\"branch\":\""] {
@@ -349,38 +338,6 @@ fn Ui.past_sessions(mut u: Ui, mut l: Link, here: str) -> Vec<Hit> needs { ttb59
     u.far_past_at = now
     u.far_past = all.clone()
     all
-}
-
-/// Past sessions of Claude Code and Codex, newest first, those of this folder before the others.
-pub fn agent_sessions(here: str) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
-    let home: str = std.sys.Env.var("HOME") ?? ""
-    let files: Vec<(i64, str)> = []
-    let claude: str = "${std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"}/projects"
-    let dirs: Vec<std.sys.DirEntry> = std.sys.Fs.list(claude) catch { std.sys.IoError { .. } => [] }
-    for d in dirs { session_files("$claude/${d.name}", 0, mut files) }
-    let codex: str = "${std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"}/sessions"
-    // By year, month and day.
-    session_files(codex, 3, mut files)
-    files.sort_by { a, b => b.0.cmp(a.0) }
-    let mine: Vec<Hit> = []
-    let rest: Vec<Hit> = []
-    for i in 0..std.num.min(files.len(), 60) {
-        let path: str = files[i].1.clone()
-        let fd: i32 = ttb59.sys.open_input(path)
-        if fd < 0 { continue }
-        let head: std.bytes.Bytes = std.bytes.Bytes.new()
-        let _ = ttb59.sys.read_some(fd, mut head, 65536)
-        ttb59.sys.close(fd)
-        let text: str = std.text.from_utf8_lossy(head.view_of())
-        let name: str = last_part(path)
-        let .Some(h) = (if path.starts_with("$codex/") { codex_session_of(text) } else { session_of(name[0..name.len() - 6], text) }) else { continue }
-        let f: Vec<str> = h.detail.split("  ")
-        let branch: str = branch_in(text)
-        h.detail = "${f[0]}  ${ago((std.sys.Clock.wall().ns - files[i].0).to_u64() / 1000000000)}${if branch == "" { "" } else { "  $branch" }}  ${h.arg.split("\t")[1]}"
-        if here != "" && h.arg.split("\t")[1] == here { mine.push(h.clone()) } else { rest.push(h.clone()) }
-    }
-    for h in rest { mine.push(h.clone()) }
-    mine
 }
 
 /// Keys while the finder is open; false when what it ran means leaving.
