@@ -70,6 +70,7 @@ try {
   $i = [Drawing.Bitmap]::new(40, 30); $g = [Drawing.Graphics]::FromImage($i); $g.Clear([Drawing.Color]::Red); $g.Dispose(); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()
   Keys $C $S 0x56; Start-Sleep 1; Keys 13; $f = "$(Get-Content -Raw "$dir\conf\said")".Trim().Trim("'")
   Check "a picture is pasted to an agent as a file" "$f $(try { $i = [Drawing.Bitmap]::new($f); "$($i.RawFormat) $($i.Width) $($i.GetPixel(5, 5).Name)"; $i.Dispose() } catch { $_ })" "Png 40 ffff0000"
+  if (!(Test-Path $f)) { "agents: $(T agents --json)"; "has a picture: $([Windows.Forms.Clipboard]::ContainsImage()) $([Windows.Forms.Clipboard]::GetDataObject().GetFormats())"; All; Shot picture }
   '{"hook_event_name":"SessionEnd","session_id":"m1"}' | & $t hook claude; $env:TTB59_PANE = $null; Set-Clipboard none
   Keys $C $S 0x44; Check "ctrl-shift-d splits" (T ls --json) '"Split"'
   Keys $C $S 0x54; Check "ctrl-shift-t makes a tab" @(Panes).Count 3
