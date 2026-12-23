@@ -15,6 +15,8 @@ struct Pane {
     pty: ttb59.sys.Pty
     term: ttb59.vt.Term
     argv: Vec<str>
+    /// What a split of it runs as well: the other machine or the shell that was picked for it.
+    kind: Vec<str> = []
     cwd: str
     input: std.bytes.Bytes
     ended: bool = false
@@ -70,9 +72,12 @@ struct Closed {
     ws: u64
     tab: Tab
     dirs: Vec<(u64, str)>
+    kinds: Map<u64, Vec<str>>
 }
 
 pub struct Daemon {
+    /// Background, text, cursor and the sixteen colors of who showed a workspace last.
+    look: Vec<u32> = []
     closed: Vec<Closed> = []
     sleepers: Vec<Sleeper> = []
     ran: Vec<Ran> = []
@@ -444,12 +449,15 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let id: u64 = d.seq
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() {
-        if k == "TERM" || k == "COLORTERM" || k == "TERM_PROGRAM" || (k.starts_with("TTB59_") && k != "TTB59_CONFIG_DIR") { continue }
+        if k == "TERM" || k == "COLORTERM" || k == "TERM_PROGRAM" || k == "TERM_PROGRAM_VERSION" || (k.starts_with("TTB59_") && k != "TTB59_CONFIG_DIR") { continue }
         env.push("$k=$v")
     }
     env.push("TERM=xterm-256color")
     env.push("COLORTERM=truecolor")
     env.push("TERM_PROGRAM=ttb59")
+    env.push("TERM_PROGRAM_VERSION=${ttb59.VERSION}")
+    // Some programs write links only when told that they work here.
+    if std.sys.Env.var("FORCE_HYPERLINK").is_none() { env.push("FORCE_HYPERLINK=1") }
     env.push("TTB59_PANE=$id")
     env.push("TTB59_WS=$ws")
     env.push("TTB59_SOCKET=${d.path}")
@@ -475,6 +483,7 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let kept: u64 = 10000
     if num(conf, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
     let term: ttb59.vt.Term = ttb59.vt.Term.keeping(rows, cols, kept)
+    if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19]) }
     d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new(), hooked: cmd.len() > 1 && argv.is_empty() && cmd.any({ c => c.starts_with("$near/shell/") || c.contains("'$near/shell/") }) })
     id
 }
@@ -499,9 +508,13 @@ fn remember(mut d: Daemon, ws: u64, t: Tab) {
     let ids: Vec<u64> = []
     t.root.panes(mut ids)
     let dirs: Vec<(u64, str)> = []
-    for p in d.panes { if ids.contains(p.id) { dirs.push((p.id, p.cwd.clone())) } }
+    let kinds: Map<u64, Vec<str>> = Map.new()
+    for p in d.panes { if ids.contains(p.id) {
+        dirs.push((p.id, p.cwd.clone()))
+        kinds.insert(p.id, p.kind.clone())
+    } }
     for p in d.sleepers { if ids.contains(p.id) { dirs.push((p.id, p.cwd.clone())) } }
-    d.closed.push(Closed { ws, tab: t.clone(), dirs })
+    d.closed.push(Closed { ws, tab: t.clone(), dirs, kinds })
     if d.closed.len() > 20 { let _ = try d.closed.remove(0) }
 }
 
@@ -576,7 +589,7 @@ fn context(p: Pane) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Fs }
 fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     wake_for(mut d, method, v)
     match method {
-        "tab.sleep" | "ws.stop" => sleep_request(mut d, method, v)?,
+        "tab.sleep" | "tab.wake" | "ws.stop" => sleep_request(mut d, method, v)?,
         "pane.restart" => {
             let id: u64 = num(v, "pane") ?? 0
             if !over_ssh(d.panes[find_pane(d, id)?].argv) { fail Fail { msg: "this pane wasn't opened for ssh" } }
@@ -685,6 +698,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let pane: u64 = open_pane(mut d, id, texts(v, "argv"), cwd, rows, cols)?
             let last: u64 = d.panes.len() - 1
             d.panes[last].first_line = text(v, "type")
+            if flag(v, "shell") || over_ssh(texts(v, "argv")) { d.panes[last].kind = texts(v, "argv") }
             let was: u64 = d.spaces[s].active
             let tab: u64 = add_tab(mut d, s, pane)
             if flag(v, "next") { beside(mut d.spaces[s], was) }
@@ -705,7 +719,9 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let first: u64 = 0
             for x in c.dirs {
                 let cwd: str = if std.sys.Fs.exists(x.1) ?? false { x.1.clone() } else { "" }
-                let pane: u64 = open_pane(mut d, id, [], cwd, 24, 80)?
+                let pane: u64 = open_pane(mut d, id, c.kinds.lookup(x.0) ?? [], cwd, 24, 80)?
+                let newest: u64 = d.panes.len() - 1
+                d.panes[newest].kind = c.kinds.lookup(x.0) ?? []
                 // Fresh numbers are higher than any old one, so none is replaced twice.
                 root = swapped(root, x.0, pane)
                 if first == 0 { first = pane }
@@ -756,8 +772,10 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let ratio: f64 = std.num.clamp(if v.get_view("ratio") is .Some(x) { x.as_f64() ?? 0.5 } else { 0.5 }, 0.05, 0.95)
             let rows: u64 = d.panes[at].term.rows
             let cols: u64 = d.panes[at].term.cols
-            let fresh: u64 = open_pane(mut d, ws, texts(v, "argv"), cwd, rows, cols)?
+            let kind: Vec<str> = if texts(v, "argv").is_empty() && text(v, "type") == "" { d.panes[at].kind.clone() } else { [] }
+            let fresh: u64 = open_pane(mut d, ws, if kind.is_empty() { texts(v, "argv") } else { kind.clone() }, cwd, rows, cols)?
             let newest: u64 = d.panes.len() - 1
+            d.panes[newest].kind = kind
             d.panes[newest].first_line = text(v, "type")
             for w in mut d.spaces { for t in mut w.tabs {
                 let ids: Vec<u64> = []
@@ -951,6 +969,22 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let there: bool = agent_json(d.panes[at], false) != "null"
             if d.panes[at].agent is .Some(a) && there { "{\"session\":${std.json.encode(a.session)},\"resume\":${std.json.encode(resume_line(a, false))},\"fork\":${std.json.encode(resume_line(a, true))}}" } else { "{\"session\":\"\",\"resume\":\"\",\"fork\":\"\"}" }
+        },
+        "theme.show" => {
+            let all: Vec<u32> = []
+            for x in texts(v, "colors") {
+                let c: u64 = std.num.parse_u64(x) catch { _ => fail Fail { msg: "bad color" } }
+                all.push((c & 0xffffff).to_u32())
+            }
+            if all.len() != 19 { fail Fail { msg: "nineteen colors are needed" } }
+            d.look = all.clone()
+            for i in 0..d.panes.len() {
+                d.panes[i].term.wear(all[0], all[1], all[2], all[3..19])
+                // Those that want to know are told now, not when they next say something.
+                let answers: std.bytes.Bytes = std.mem.replace(mut d.panes[i].term.replies, std.bytes.Bytes.new())
+                d.panes[i].input.push_bytes(answers.view_of())
+            }
+            "true"
         },
         "agent.list" => {
             let all: Vec<str> = []

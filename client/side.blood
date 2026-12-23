@@ -83,6 +83,16 @@ fn tab_rows(t: std.json.Value, agents: bool, mut out: Vec<SideRow>) {
 /// tabs outside any repository last. `auto` off puts those in one flat list.
 pub fn side_rows(view_of: std.json.Value, agents: bool, auto: bool) -> Vec<SideRow> { rows_folded(view_of, agents, auto, ttb59.server.texts(view_of, "folded")) }
 
+/// The name of a repository's folder, with the one it is in when another here is called the same.
+fn leaf_among(g: str, all: Vec<str>) -> str {
+    let name: str = ttb59.server.leaf(g)
+    let twins: u64 = 0
+    for x in all { if ttb59.server.leaf(x) == name { twins += 1 } }
+    if twins < 2 { return name }
+    let over: str = std.path.parent(g) catch { NotFound { .. } => return name }
+    "${ttb59.server.leaf(over)}/$name"
+}
+
 fn rows_folded(view_of: std.json.Value, agents: bool, auto: bool, folded: Vec<str>) -> Vec<SideRow> {
     let tabs: Vec<std.json.Value> = list_in(view_of, "tabs")
     let out: Vec<SideRow> = []
@@ -115,7 +125,7 @@ fn rows_folded(view_of: std.json.Value, agents: bool, auto: bool, folded: Vec<st
         if inside.is_empty() { continue }
         let shut: bool = folded.contains(if g == "" { "-" } else { g })
         let headed: bool = g != "" || groups.len() > 1 || !pinned.is_empty()
-        if headed { out.push(SideRow { tab: 0, label: "${if g == "" { "Ungrouped" } else if g.starts_with("ssh:") { g[4..g.len()].clone() } else { ttb59.server.leaf(g) }}${if shut { " ${inside.len()}" } else { "" }}", key: if g == "" { "-" } else { g.clone() }, folder: if g.starts_with("/") { g.clone() } else { "" }, folded: shut }) }
+        if headed { out.push(SideRow { tab: 0, label: "${if g == "" { "Ungrouped" } else if g.starts_with("ssh:") { g[4..g.len()].clone() } else { leaf_among(g, groups) }}${if shut { " ${inside.len()}" } else { "" }}", key: if g == "" { "-" } else { g.clone() }, folder: if g.starts_with("/") { g.clone() } else { "" }, folded: shut }) }
         if shut && headed { continue }
         for r in inside { out.push(r.clone()) }
     }
@@ -163,6 +173,7 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
         }
         let on: bool = x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
         let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
+        if !on && x.tab != 0 && u.picked.contains(x.tab) { attr = ttb59.vt.INVERSE | ttb59.vt.DIM }
         for c in 0..w - 1 { rows[i].cells[c].attr = attr }
         let color: u32 = status_color(x.status)
         let news: bool = u.unread.contains(x.tab)
@@ -196,7 +207,20 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
         if !u.unread.contains(u.unread_later) { u.unread.push(u.unread_later) }
         u.unread_later = 0
     }
+    let now: u64 = std.sys.Clock.now()
+    for x in u.soon { if x.0 <= now {
+        u.notices.push(x.2.clone())
+        u.notice_panes.push(x.1)
+    } }
+    u.soon.retain { x => x.0 > now }
     u.watch_config()
+    if u.worn != u.theme.id && u.theme.ansi.len() >= 16 {
+        u.worn = u.theme.id.clone()
+        let all: Vec<str> = ["${u.theme.back}", "${u.theme.front}", "${u.theme.cursor}"]
+        for c in u.theme.ansi { if all.len() < 19 { all.push("$c") } }
+        // An older server on another machine doesn't know this.
+        let _ = l.call("theme.show", "{\"colors\":${std.json.encode(all)}}") catch { Fail { .. } => .Null }
+    }
     u.settle_recording()
     u.watch_doc(mut l)?
     u.settle_others()

@@ -52,7 +52,7 @@ key 'git log --pretty='; key --key tab; key 'full'; check "values of a flag" "$(
 pre s; key 'copy on'; key --key enter; check "a setting is a switch" "$(cat "$dir/conf/config.json")" '"copy_on_select": true'
 check "and shows as on" "$(screen)" "on"
 key --key escape; pre c; key 'cd sub' --enter; key 'sleep 30' --enter; pre x; check "closing asks when something runs" "$(screen)" "still running"
-key --key enter; sleep 0.3; check "and closes when told" "$(inner pane ls --json | grep -o '"pane":' | grep -c .)" 1
+key --key down; key --key enter; sleep 0.3; check "and closes when told" "$(inner pane ls --json | grep -o '"pane":' | grep -c .)" 1
 pre T; check "a closed tab comes back in its folder" "$(inner pane ls --json)" "$dir/repo/sub"
 key --key escape; mkdir -p "$dir/home/.codex/sessions/2026/12/23"; printf '%s\n' '{"type":"session_meta","payload":{"id":"0199-abc","cwd":"'$dir'/repo"}}' '{"type":"event_msg","payload":{"type":"user_message","message":"mend the fence"}}' > "$dir/home/.codex/sessions/2026/12/23/rollout-1.jsonl"
 printf '#!/bin/sh\necho "codex got: $*"; read -r _\n' > "$dir/bin/codex"; chmod +x "$dir/bin/codex"

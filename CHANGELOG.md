@@ -10,6 +10,15 @@
 - Paths that an agent prints from another folder than the pane's are found and open.
 - Ctrl-Shift-Enter in an open file lets it fill the window, and docks it again.
 - `font_thicken` draws heavier letters. On macOS a window that isn't opaque blurs what is behind it.
+- Ctrl and Shift with a click pick several tabs, to move them to a group or close them together, with one question about all their worktrees.
+- Closing what still runs has *Keep it open* as the first answer. A click on the `◆` of a group no longer deletes it.
+- Programs hear whether the theme is light or dark (DEC 2031), and its real colors when they ask.
+- A split of a tab on another machine, or with a shell you picked, has the same in it; so has a tab that is reopened.
+- Tab numbers, *Next Tab* and *Close Tabs Below* go by the order in the sidebar. Repositories with the same name show the folder they are in.
+- *Wake Tab*, *Copy Pane Address*. Going left and then right again ends in the pane it began in.
+- That an agent is done is told a moment later, and not at all when it goes on.
+- Fixed: a worktree was offered for removal although a pane in the background was still in it.
+- Fixed: a theme chosen while following the desktop was forgotten.
 - Fixed: the settings opened at their last line.
 - *Keyboard Shortcuts…* records a shortcut by pressing it, asks before taking it from another action, and gives back one default or all.
 - *Settings…* marks what you changed, can show only that, finds settings by their key and shortcuts too, resets one with Ctrl-E, and lists the fonts.

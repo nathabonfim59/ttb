@@ -138,6 +138,14 @@ fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
         },
         // It fetches first, and may fail: a tab shows that, and goes away by itself when all is well.
         "WorktreeGo" => if f.len() == 2 { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":${u.active},\"cwd\":${std.json.encode(f[0])},\"argv\":${f[1]}}")? },
+        "WorktreeRemove" if arg.contains("\n") => {
+            let said: Vec<str> = []
+            for one in arg.split("\n") {
+                let _ = u.tree_act(mut l, name, one)?
+                if u.note != "" { said.push(u.note.clone()) }
+            }
+            u.note = std.text.join(said, "; ")
+        },
         "WorktreeRemove" => if f.len() == 2 {
             let argv: Vec<str> = [if l.far { "@self" } else { own_program() }, "worktree", "rm", f[1].clone(), "--force", "--close-panes", "--repo", f[0].clone()]
             if l.far {
@@ -153,17 +161,38 @@ fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
     true
 }
 
-/// Closes a tab, and offers to remove the worktree nobody else is in then.
-fn Ui.close_tab(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let cwd: str = if u.names.lookup(tab) is .Some(x) { x.cwd.clone() } else { "" }
-    let _ = l.call("tab.close", "{\"tab\":$tab}")?
-    let .Some(t) = tree_of(cwd) else { return }
-    for k in u.names.keys_view() { if k != tab && u.names.lookup(k) is .Some(x) && tree_of(x.cwd) == Option.Some(t.clone()) { return } }
-    let path: str = "${t.0}$TREES${t.1}"
-    let st: ttb59.sys.Done = u.run(mut l, ["git", "status", "--porcelain"], path)
-    if st.code != 0 { return }
-    let clean: bool = st.out.trim() == ""
-    u.menu(if clean { "Remove the worktree ${t.1} too?" } else { "Remove the worktree ${t.1} too? It has changes that aren't committed" }, [("Keep", "KeepOpen", ""), (if clean { "Remove Worktree" } else { "Discard Changes & Remove" }, "WorktreeRemove", "${t.0}\t${t.1}")])
+/// Closes tabs, and asks once about the worktrees nobody else is in then.
+fn Ui.close_tabs(mut u: Ui, mut l: Link, tabs: Vec<u64>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let left: Vec<(str, str)> = []
+    for tab in tabs {
+        if u.names.lookup(tab) is .Some(x) && tree_of(x.cwd) is .Some(t) && !left.contains(t) { left.push(t) }
+        let _ = l.call("tab.close", "{\"tab\":$tab}")?
+    }
+    if left.is_empty() { return }
+    // Any pane counts, not only the one in front of its tab, and in every workspace.
+    for x in list_in(l.call("pane.list", "{}")?, "panes") { if !tabs.contains(ttb59.server.num(x, "tab") ?? 0) && tree_of(ttb59.server.text(x, "cwd")) is .Some(t) { left.retain { y => y != t } } }
+    // Which of them are there, and which have something to lose.
+    let clean: Vec<str> = []
+    let all: Vec<str> = []
+    for t in left {
+        let st: ttb59.sys.Done = u.run(mut l, ["git", "status", "--porcelain"], "${t.0}$TREES${t.1}")
+        if st.code != 0 { continue }
+        all.push("${t.0}\t${t.1}")
+        if st.out.trim() == "" { clean.push("${t.0}\t${t.1}") }
+    }
+    if all.is_empty() { return }
+    if all.len() == 1 {
+        let name: str = all[0].split("\t")[1].clone()
+        let tidy: bool = !clean.is_empty()
+        u.menu(if tidy { "Remove the worktree $name too?" } else { "Remove the worktree $name too? It has changes that aren't committed" }, [("Keep", "KeepOpen", ""), (if tidy { "Remove Worktree" } else { "Discard Changes & Remove" }, "WorktreeRemove", all[0].clone())])
+        return
+    }
+    let names: Vec<str> = []
+    for x in all { names.push("${x.split("\t")[1]}${if clean.contains(x) { "" } else { "*" }}") }
+    let ways: Vec<(str, str, str)> = [("Keep", "KeepOpen", "")]
+    if !clean.is_empty() { ways.push((if clean.len() == all.len() { "Remove Worktrees" } else { "Remove Those Without Changes" }, "WorktreeRemove", std.text.join(clean, "\n"))) }
+    if clean.len() < all.len() { ways.push(("Discard Changes & Remove All", "WorktreeRemove", std.text.join(all, "\n"))) }
+    u.menu("Remove the worktrees too?${if clean.len() < all.len() { " Those with * have changes:" } else { "" }} ${std.text.join(names, ", ")}", ways)
 }
 
 /// Hibernating, stopping, forking and the like; false when `name` isn't one of them.

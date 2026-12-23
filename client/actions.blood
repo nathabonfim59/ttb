@@ -20,6 +20,7 @@ CloseTab|Close Tab|Tabs & Panes|
 ReopenClosedTab|Reopen Closed Tab|Tabs & Panes|alt-shift-t
 CloseOtherTabs|Close Other Tabs|Tabs & Panes|
 CloseTabsToTheRight|Close Tabs Below|Tabs & Panes|
+CopyPaneAddress|Copy Pane Address|Tabs & Panes|
 CopyWorkingDirectory|Copy Working Directory|Tabs & Panes|
 RenameTab|Rename Tab…|Tabs & Panes|
 NextTab|Next Tab|Tabs & Panes|ctrl-pagedown
@@ -285,6 +286,15 @@ fn Ui.tab_ids(u: Ui) -> Vec<u64> {
     ids
 }
 
+/// The tabs from top to bottom as the sidebar has them, those of folded groups too; along the strip
+/// they have the order of the workspace.
+fn Ui.tabs_seen(u: Ui) -> Vec<u64> {
+    if u.conf.tabs_top || !u.conf.sidebar { return u.tab_ids() }
+    let ids: Vec<u64> = []
+    for x in rows_folded(u.space, false, u.conf.auto_groups, []) { if x.tab != 0 { ids.push(x.tab) } }
+    ids
+}
+
 fn Ui.current(u: Ui) -> u64 { ttb59.server.num(u.space, "active_tab") ?? 0 }
 
 /// The pane next to the active one in a direction, 0 for none.
@@ -341,8 +351,8 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
     if name.starts_with("Scm") && u.scm(mut l, name, arg)? { return true }
     let q: str = std.json.encode(arg)
     let active: u64 = u.active
-    if arg == "yes" && (name == "ClosePane" || name.starts_with("CloseT") || name == "CloseOtherTabs" || name == "DeleteWorkspace") { u.throw_away(name) }
-    if arg == "" && (name == "ClosePane" || name.starts_with("CloseT") || name == "CloseOtherTabs" || name == "DeleteWorkspace") { if u.asks_first(mut l, name)? { return true } }
+    if arg == "yes" && (name == "ClosePane" || name.starts_with("CloseT") || name == "ClosePicked" || name == "CloseOtherTabs" || name == "DeleteWorkspace") { u.throw_away(name) }
+    if arg == "" && (name == "ClosePane" || name.starts_with("CloseT") || name == "ClosePicked" || name == "CloseOtherTabs" || name == "DeleteWorkspace") { if u.asks_first(mut l, name)? { return true } }
     // These show in the tabs.
     if u.inbox.open && (name == "NewTab" || name == "ReopenClosedTab" || name == "SplitRight" || name == "SplitDown" || name == "ZoomPane") { u.show_inbox(mut l, false, false)? }
     if name.starts_with("SelectWorkspace") {
@@ -362,7 +372,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             if to != 0 { u.go(mut l, to)? }
             return true
         }
-        let ids: Vec<u64> = u.tab_ids()
+        let ids: Vec<u64> = u.tabs_seen()
         if n >= 1 && n <= ids.len() { u.go(mut l, ids[n - 1])? }
         return true
     }
@@ -402,7 +412,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "LaunchAgent" => u.start_agent(mut l, arg)?,
         "LaunchShell" => {
             let argv: Vec<str> = if std.os.windows() { if arg.starts_with("wsl:") { wsl_line(in_wsl(arg), ttb59.server.far_shell("")) } else { ["cmd", "/c", arg.clone()] } } else { ["/bin/sh", "-c", "exec $arg"] }
-            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"argv\":${std.json.encode(argv)}}")?
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"shell\":true,\"argv\":${std.json.encode(argv)}}")?
         },
         "ResumeSession" => {
             let f: Vec<str> = arg.split("\t")
@@ -451,10 +461,12 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
         },
         "CloseOtherTabs" | "CloseTabsToTheRight" => {
-            let past: bool = false
-            for id in u.tab_ids() {
-                if id == u.current() { past = true } else if past || name == "CloseOtherTabs" { let _ = l.call("tab.close", "{\"tab\":$id}")? }
-            }
+            let gone: Vec<u64> = u.closing(name)
+            u.close_tabs(mut l, gone)?
+        },
+        "ClosePicked" => {
+            let gone: Vec<u64> = std.mem.replace(mut u.picked, [])
+            u.close_tabs(mut l, gone)?
         },
         "DeleteWorkspace" => {
             let gone: str = u.ws.clone()
@@ -465,6 +477,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             } } }
             let _ = l.call("ws.close", "{\"ws\":\"$gone\"}")?
         },
+        "CopyPaneAddress" => u.to_copy = "%$active",
         "CopyWorkingDirectory" => for x in u.side { if x.tab == u.current() { u.to_copy = x.cwd.clone() } },
         "ForkAgentSession" | "CopyAgentSessionId" => {
             let r: std.json.Value = l.call("agent.line", "{\"pane\":$active}")?
@@ -476,12 +489,12 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         },
         "ClosePane" if u.rects.len() == 1 && !u.zoom && !u.inbox.open => {
             let now: u64 = u.current()
-            u.close_tab(mut l, now)?
+            u.close_tabs(mut l, [now])?
         },
         "ClosePane" => { let _ = l.call("pane.close", "{\"pane\":$active}")? },
         "CloseTab" => {
             let now: u64 = u.current()
-            u.close_tab(mut l, now)?
+            u.close_tabs(mut l, [now])?
         },
         "GoTab" => {
             let f: Vec<str> = arg.split(" ")
@@ -509,7 +522,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
         },
         "NextTab" | "PrevTab" => {
-            let ids: Vec<u64> = u.tab_ids()
+            let ids: Vec<u64> = u.tabs_seen()
             for i in 0..ids.len() {
                 if ids[i] != u.current() { continue }
                 u.go(mut l, ids[(if name == "NextTab" { i + 1 } else { i + ids.len() - 1 }) % ids.len()])?
@@ -522,11 +535,15 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             u.go(mut l, to)?
         } else { let _ = u.act(mut l, "NextTab", "")? },
         "MoveTabLeft" | "MoveTabRight" => {
-            let ids: Vec<u64> = u.tab_ids()
+            // To the place of the one that is seen next to it.
+            let ids: Vec<u64> = u.tabs_seen()
+            let order: Vec<u64> = u.tab_ids()
+            let to: Option<u64> = .None
             for i in 0..ids.len() { if ids[i] == u.current() {
-                let to: u64 = if name == "MoveTabLeft" { i.saturating_sub(1) } else { i + 1 }
-                let _ = l.call("tab.move", "{\"tab\":${ids[i]},\"to\":$to}")?
+                let k: u64 = if name == "MoveTabLeft" { i.saturating_sub(1) } else { std.num.min(i + 1, ids.len() - 1) }
+                for j in 0..order.len() { if order[j] == ids[k] { to = .Some(j) } }
             } }
+            if to is .Some(j) { let _ = l.call("tab.move", "{\"tab\":${u.current()},\"to\":$j}")? }
         },
         "SplitRight" | "SplitDown" => {
             u.zoom = false
@@ -537,8 +554,14 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             let _ = l.call("pane.focus", "{\"pane\":$to}")?
         },
         "FocusPaneLeft" | "FocusPaneRight" | "FocusPaneUp" | "FocusPaneDown" => {
-            let to: u64 = neighbour(u.rects, active, name[9..name.len()])
-            if to != 0 { let _ = l.call("pane.focus", "{\"pane\":$to}")? }
+            let way: str = name[9..name.len()].clone()
+            let to: u64 = neighbour(u.rects, active, way)
+            // Back to where one came from, if that is still on that side.
+            if u.came.lookup(active) is .Some(c) && c.1 == way && u.rects.any({ r => r.pane == c.0 }) { to = c.0 }
+            if to != 0 {
+                u.came.insert(to, (active, match way { "Left" => "Right", "Right" => "Left", "Up" => "Down", _ => "Up" }))
+                let _ = l.call("pane.focus", "{\"pane\":$to}")?
+            }
         },
         "ZoomPane" if u.doc.open && u.doc.focus => u.fill = .Some(!u.fills()),
         "ZoomPane" => {
@@ -575,9 +598,11 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "InsertNewline" => if u.at_line() { u.insert_newline(mut l)? } else { send_keys(u, mut l, "\r")? },
         "ChangeTheme" if arg == "" => u.pick_theme(),
         "ChangeTheme" => {
-            u.conf.theme = arg.clone()
+            // While it follows the desktop, the choice is for how that is now.
+            let key: str = if !u.conf.follow_system || u.system_dark.is_none() { "theme_preset" } else if u.system_dark == Option.Some(true) { "theme_preset_dark" } else { "theme_preset_light" }
+            if key == "theme_preset" { u.conf.theme = arg.clone() } else if key == "theme_preset_dark" { u.conf.theme_dark = arg.clone() } else { u.conf.theme_light = arg.clone() }
             u.theme = theme_named(arg)
-            if !save_setting("theme_preset", std.json.Value.parse(q) ?? .Null) { u.note = "config.json isn't valid JSON, so the theme wasn't saved" }
+            if !save_setting(key, std.json.Value.parse(q) ?? .Null) { u.note = "config.json isn't valid JSON, so the theme wasn't saved" }
         },
         "ToggleTabSidebar" => {
             u.conf.sidebar = !u.conf.sidebar
@@ -710,12 +735,12 @@ fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb59.sys.Sy
     let lost: str = ""
     for t in u.closing(name) { if lost == "" { lost = u.unsaved_in(t) } }
     if lost != "" {
-        u.finder = Finder { open: true, mode: "pick", title: "$lost has unsaved changes", all: [Hit { label: "Close anyway", act: name.clone(), arg: "yes" }, Hit { label: "Keep it open", act: "KeepOpen" }] }
+        u.finder = Finder { open: true, mode: "pick", title: "$lost has unsaved changes", all: [Hit { label: "Keep it open", act: "KeepOpen" }, Hit { label: "Close anyway", act: name.clone(), arg: "yes" }] }
         u.filter_hits()
         return true
     }
     if u.conf.confirm == "never" && !u.conf.warn_ssh { return false }
-    let tabs: Vec<u64> = u.tab_ids()
+    let tabs: Vec<u64> = u.tabs_seen()
     let here: u64 = 0
     for i in 0..tabs.len() { if tabs[i] == u.current() { here = i } }
     let busy: u64 = 0
@@ -728,6 +753,7 @@ fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb59.sys.Sy
         let goes: bool = match name {
             "ClosePane" => id == u.active,
             "CloseTab" => tab == u.current(),
+            "ClosePicked" => u.picked.contains(tab),
             "CloseOtherTabs" => tabs.contains(tab) && tab != u.current(),
             "CloseTabsToTheRight" => tabs.slice(here + 1, tabs.len()).contains(tab),
             _ => "${ttb59.server.num(x, "workspace") ?? 0}" == u.ws,
@@ -745,7 +771,7 @@ fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb59.sys.Sy
     } }
     if busy == 0 && (u.conf.confirm == "never" || (u.conf.confirm != "always" && name != "DeleteWorkspace")) { return false }
     let title: str = if busy == 0 { "Close it?" } else if names.len() > 3 { "${std.text.join(names.slice(0, 3), ", ")} and more are still running there" } else if !names.is_empty() { "${std.text.join(names, ", ")} ${if names.len() == 1 { "is" } else { "are" }} still running there" } else { "Something is still running there" }
-    u.finder = Finder { open: true, mode: "pick", title, all: [Hit { label: "Close anyway", act: name.clone(), arg: "yes" }, Hit { label: "Keep it open", act: "KeepOpen" }] }
+    u.finder = Finder { open: true, mode: "pick", title, all: [Hit { label: "Keep it open", act: "KeepOpen" }, Hit { label: "Close anyway", act: name.clone(), arg: "yes" }] }
     u.filter_hits()
     true
 }
