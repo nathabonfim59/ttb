@@ -10,6 +10,11 @@
 - Pictures and Mermaid flowcharts open as such, also inside rendered Markdown.
 - Search Everywhere finds past Codex sessions too, and resumes them.
 - Tabs can be dragged in the sidebar, and one where something happened while you were elsewhere is marked.
+- Panes, and the lines between them, can be dragged; a tab dropped on the panes joins them, and a pane dropped on the
+  sidebar gets a tab.
+- Long lines can wrap in the editor (Alt-Z), and a click puts the cursor on the letter.
+- Ctrl-click can open files with the system's program or a command of your own.
+- Folders of another machine can be deleted with what is in them.
 - Pinned groups in the sidebar, by name or for a folder. Groups fold, and tabs and groups have a menu on right click.
 - The sidebar can list the running agents instead of the tabs, and puts `ssh` tabs under their machine.
 - A tray icon that turns amber when an agent waits for you. Its menu lists the agents, and a click leads to one.

@@ -31,6 +31,16 @@ In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts 
 
 *Keyboard Shortcuts…* in Search Everywhere lists all of them and changes those of the window.
 
+## Dragging
+
+- Drag the line between two panes to give one of them more room.
+- In the window, a pane shows a grip in the middle of its top row when the pointer is there: drag the pane by it.
+  With Alt held, drag from anywhere in the pane, which works in a terminal too.
+- The place it would land is tinted. Beside a pane it joins that row or column; in a pane's middle the two trade
+  places; at the outer edge it gets that whole side.
+- Drop a pane on the sidebar and it gets a tab of its own. Drag a tab from the sidebar over the panes and it becomes
+  part of the tab you see. Nothing restarts.
+
 ## The sidebar
 
 Tabs are listed under the repository they are in, and `ssh` tabs under their machine. Tabs outside any repository come
@@ -63,7 +73,7 @@ completions with descriptions and Ctrl-R searches the history. Each can be switc
 Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 
 - **Files:** `.` shows hidden files. A file opens in a small editor: Ctrl-S saves, Ctrl-Z and Ctrl-Y undo and
-  redo, Ctrl-F finds. Ctrl-O renders Markdown and Mermaid files, and goes back.
+  redo, Ctrl-F finds, Alt-Z wraps long lines. Ctrl-O renders Markdown and Mermaid files, and goes back.
   Mermaid flowcharts inside Markdown are drawn; other kinds of diagram stay code. Pictures (PNG, JPEG, GIF, WebP,
   BMP, SVG) open as pictures, in a terminal as colored blocks.
   Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or

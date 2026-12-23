@@ -40,6 +40,7 @@ at once.
 | `new_tab_position` | `"after-current"` | or `end` |
 | `diff_view` | `"split"` | or `unified` |
 | `document_layout`, `document_ratio` | `"dock"`, `0.5` | files beside the terminal, or `fill` |
+| `editor_soft_wrap` | `false` | wrap long lines in the editor; Alt-Z switches it |
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |
 | `copy_on_select` | `false` | |
@@ -47,6 +48,8 @@ at once.
 | `prompt_editor` | `true` | suggestions and colors at the prompt |
 | `tab_completion`, `history_search` | `true` | the menus on Tab and Ctrl-R |
 | `link_url` | `true` | Ctrl-click opens links |
+| `link_file_open` | `"internal"` | what Ctrl-click opens a file with: `internal`, `system` or `command` |
+| `link_file_command` | | for `command`, like `code --goto {path}:{line}:{column}`; what needs a line the link didn't have is left out |
 | `ssh_loopback_forward` | `true` | forward ports of remote workspaces |
 | `scrollback_limit` | `10000` | lines, for new panes |
 | `notify_on_command_finish` | `"unfocused"` | or `never`, `always` |

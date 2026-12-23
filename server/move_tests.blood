@@ -1,0 +1,49 @@
+namespace ttb59.server
+
+fn row_widths(n: Node) -> Vec<(u64, u64, u64)> {
+    let r: Vec<Rect> = []
+    layout(n, 0, 0, 40, 122, mut r)
+    let out: Vec<(u64, u64, u64)> = []
+    for x in r { out.push((x.pane, x.rows, x.cols)) }
+    out
+}
+
+test "a pane dropped beside another joins its row evenly" {
+    let two: Node = split(Node.Leaf(1), 1, 2, false, 0.5)
+    let .Some(three) = moved(two, Node.Leaf(3), 1, "right", false) else { fail NotFound {} }
+    let want: Vec<(u64, u64, u64)> = [(1, 40, 40), (3, 40, 40), (2, 40, 40)]
+    assert row_widths(three) == want
+    // Across the row it takes half of that pane.
+    let .Some(across) = moved(two, Node.Leaf(3), 2, "up", false) else { fail NotFound {} }
+    let half: Vec<(u64, u64, u64)> = [(1, 40, 61), (3, 20, 60), (2, 19, 60)]
+    assert row_widths(across) == half
+}
+
+test "an edge takes the share of one more column" {
+    let grid: Node = split(split(split(Node.Leaf(1), 1, 2, false, 0.5), 1, 3, true, 0.5), 2, 4, true, 0.5)
+    let .Some(n) = moved(grid, Node.Leaf(1), 0, "right", true) else { fail NotFound {} }
+    let w: Vec<(u64, u64, u64)> = row_widths(n)
+    assert w[w.len() - 1] == (1, 40, 40)
+    assert w[0].0 == 3 && w[0].1 == 40
+}
+
+test "the middle trades places and a pane can't go beside itself" {
+    let two: Node = split(Node.Leaf(1), 1, 2, false, 0.5)
+    let .Some(n) = moved(two, Node.Leaf(1), 2, "middle", false) else { fail NotFound {} }
+    assert row_widths(n)[0].0 == 2
+    assert moved(two, Node.Leaf(1), 1, "left", false).is_none()
+    assert moved(Node.Leaf(1), Node.Leaf(1), 0, "left", true).is_none()
+}
+
+test "a divider is found and moved" {
+    let n: Node = split(split(Node.Leaf(1), 1, 2, false, 0.5), 2, 3, true, 0.5)
+    let all: Rect = Rect { pane: 0, row: 0, col: 0, rows: 21, cols: 81 }
+    let .Some(x) = divider_at(n, all, 5, 40, "") else { fail NotFound {} }
+    assert x.path == "" && !x.down && x.cells == 81
+    let .Some(y) = divider_at(n, all, 10, 60, "") else { fail NotFound {} }
+    assert y.path == "b" && y.down
+    assert divider_at(n, all, 3, 60, "").is_none()
+    let r: Vec<Rect> = []
+    layout(with_ratio(n, "b", 0.25), 0, 0, 21, 81, mut r)
+    assert r[1].rows == 5 && r[0].cols == 40
+}

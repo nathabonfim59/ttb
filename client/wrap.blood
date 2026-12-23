@@ -1,0 +1,132 @@
+/// Long lines of the editor broken over several rows.
+namespace ttb59.client
+
+/// Where the rows of a line begin, as bytes. Breaks after a space where there is one.
+pub fn pieces(line: str, room: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let from: u64 = 0
+    let space: u64 = 0
+    let col: u64 = 0
+    let at: u64 = 0
+    for c in line.chars() {
+        let w: u64 = if c == 9 { 4 - col % 4 } else { ttb59.vt.char_width(c).to_u64() }
+        if col + w > room && at > from {
+            from = if space > from { space } else { at }
+            out.push(from)
+            col = columns(line[from..line.len()], at - from)
+            if c == 9 { w = 4 - col % 4 }
+        }
+        col += w
+        at += std.text.from_scalar(c).len()
+        if c == 32 || c == 9 { space = at }
+    }
+    out
+}
+
+/// The byte of a line that shows `want` columns after the byte `from`.
+fn byte_at(line: str, from: u64, want: u64) -> u64 {
+    let col: u64 = 0
+    let at: u64 = from
+    for c in line[from..line.len()].chars() {
+        col += if c == 9 { 4 - col % 4 } else { ttb59.vt.char_width(c).to_u64() }
+        if col > want { return at }
+        at += std.text.from_scalar(c).len()
+    }
+    at
+}
+
+fn piece_of(starts: Vec<u64>, col: u64) -> u64 {
+    let k: u64 = 0
+    for i in 0..starts.len() { if starts[i] <= col { k = i } }
+    k
+}
+
+/// One row up or down, staying in the same column.
+pub fn Doc.step(mut d: Doc, down: bool, room: u64) {
+    let line: str = d.lines[d.row].clone()
+    let ps: Vec<u64> = pieces(line, room)
+    let k: u64 = piece_of(ps, d.col)
+    let want: u64 = columns(line[ps[k]..line.len()], d.col - ps[k])
+    if down && k + 1 < ps.len() { k += 1 } else if !down && k > 0 { k -= 1 } else {
+        if (down && d.row + 1 >= d.lines.len()) || (!down && d.row == 0) { return }
+        d.row = if down { d.row + 1 } else { d.row - 1 }
+        line = d.lines[d.row].clone()
+        ps = pieces(line, room)
+        k = if down { 0 } else { ps.len() - 1 }
+    }
+    d.col = byte_at(line, ps[k], want)
+    // The end of a row is the start of the next.
+    if k + 1 < ps.len() && d.col >= ps[k + 1] { d.col = line.floor_char_boundary(ps[k + 1] - 1) }
+}
+
+/// Puts the cursor where a click was, `row` and `col` counted from the text's first cell.
+fn Doc.click(mut d: Doc, row: u64, col: u64) {
+    let line: u64 = d.top + row
+    let from: u64 = 0
+    let want: u64 = d.left + col
+    if !d.map.is_empty() {
+        let m: (u64, u64) = d.map[std.num.min(row, d.map.len() - 1)]
+        line = m.0
+        from = m.1
+        want = col
+    }
+    d.row = std.num.min(line, d.lines.len() - 1)
+    d.col = byte_at(d.lines[d.row], std.num.min(from, d.lines[d.row].len()), want)
+    d.typing = false
+}
+
+/// The rows of a file with its long lines wrapped, and where the cursor is.
+fn Ui.draw_wrapped(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, h: u64, gutter: u64, room: u64) -> (u64, u64) {
+    u.doc.left = 0
+    let k: u64 = piece_of(pieces(u.doc.lines[u.doc.row], room), u.doc.col)
+    // Scrolls until the cursor's row fits.
+    let above: u64 = 0
+    let first: u64 = u.doc.row
+    while first > u.doc.top {
+        let n: u64 = pieces(u.doc.lines[first - 1], room).len()
+        if above + n + k >= h { break }
+        above += n
+        first -= 1
+    }
+    u.doc.top = first
+    let skip: u64 = if first == u.doc.row && k >= h { k + 1 - h } else { 0 }
+    let tones: Vec<Vec<u32>> = u.doc.tones(first, h)
+    let at: (u64, u64) = (1, x + gutter)
+    let r: u64 = 0
+    let i: u64 = first
+    while r < h && i < u.doc.lines.len() {
+        let line: str = u.doc.lines[i].clone()
+        let ps: Vec<u64> = pieces(line, room)
+        let done: u64 = 0
+        for j in 0..ps.len() {
+            let end: u64 = if j + 1 < ps.len() { ps[j + 1] } else { line.len() }
+            let part: str = line[ps[j]..end].clone()
+            if r < h && !(i == first && j < skip) {
+                if j == 0 { put(mut rows, r + 1, x, gutter, "${i + 1}", 0, ttb59.vt.DIM) }
+                let col: u64 = 0
+                let n: u64 = done
+                for ch in part.chars() {
+                    let cw: u64 = if ch == 9 { 4 - col % 4 } else { ttb59.vt.char_width(ch).to_u64() }
+                    if ch >= 32 && !(ch >= 127 && ch < 160) && cw > 0 && col + cw <= room {
+                        rows[r + 1].cells[x + gutter + col] = ttb59.vt.Cell { ch, fg: if i - first < tones.len() && n < tones[i - first].len() { tones[i - first][n] } else { 0 }, width: cw.to_u8() }
+                        if cw == 2 { rows[r + 1].cells[x + gutter + col + 1] = ttb59.vt.Cell { ch: 0, width: 0 } }
+                    }
+                    col += cw
+                    n += 1
+                }
+                if i == u.doc.row && j == k { at = (r + 1, x + gutter + std.num.min(columns(part, u.doc.col - ps[j]), room)) }
+                u.doc.map.push((i, ps[j]))
+                r += 1
+            }
+            for _ in part.chars() { done += 1 }
+        }
+        i += 1
+    }
+    at
+}
+
+fn Ui.toggle_wrap(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    u.conf.wrap = !u.conf.wrap
+    let _ = save_setting("editor_soft_wrap", .Bool(u.conf.wrap))
+    u.note = if u.conf.wrap { "long lines wrap" } else { "long lines go on to the right" }
+}

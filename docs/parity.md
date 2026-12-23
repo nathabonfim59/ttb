@@ -17,7 +17,6 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 - [ ] Chinese, Japanese and Russian
 - [ ] Tabs in a strip on top
 - [ ] A switcher that shows while Ctrl-Tab is held
-- [ ] Dragging panes, and tabs into splits and back
 - [ ] Scrollbar, smooth scrolling
 - [ ] Ligatures, a size of its own for everything around the terminal
 - [ ] Theme gradients and background images, `.itermcolors` files, a color editor
@@ -40,9 +39,6 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 ## Files
 
 - [ ] Mermaid diagrams other than flowcharts
-- [ ] Opening links with a command of your own
-- [ ] Soft wrap in the editor
-- [ ] Deleting folders with what is in them over SFTP
 
 ## Other machines
 

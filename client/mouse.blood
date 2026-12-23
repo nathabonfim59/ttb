@@ -173,6 +173,10 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     u.panel.focus = false
     let over: bool = u.doc.open && col + u.doc_cols() + u.panel_width() >= u.cols
     u.doc.focus = over || u.doc_room() == 0
+    if over && row + 1 < u.rows && u.doc.kind == "file" {
+        if row > 0 { u.doc.click(row - 1, col.saturating_sub(u.cols - u.panel_width() - u.doc_cols() + u.doc.gutter)) }
+        return
+    }
     if over && row + 1 < u.rows {
         if row > 0 { u.doc.move_by(u.doc.top + row - 1 >= u.doc.row, if u.doc.top + row - 1 >= u.doc.row { u.doc.top + row - 1 - u.doc.row } else { u.doc.row - u.doc.top - row + 1 }) }
         return
@@ -181,7 +185,15 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         if tab_at(u, col) is .Some(tab) { let _ = l.call("tab.select", "{\"tab\":$tab}")? }
         return
     }
-    let .Some(at) = pane_at(u, row, col) else { return }
+    let .Some(at) = pane_at(u, row, col) else {
+        if button == 0 && !u.zoom && u.root_of(u.current()) is .Some(root) { u.divider = ttb59.server.divider_at(root, u.pane_area(), row, col, "") }
+        return
+    }
+    if button == 0 && u.rects.len() > 1 && (u.lifting || u.on_grip(row, col)) {
+        u.lifted = at.0
+        u.pointer = Spot { line: row, col }
+        return
+    }
     if at.0 != u.active {
         u.active = at.0
         let _ = l.call("pane.focus", "{\"pane\":${at.0}}")?
@@ -221,6 +233,7 @@ fn Ui.word_at(u: Ui, t: ttb59.vt.Term, at: Spot) -> (Spot, Spot) {
 
 /// The pointer is over a cell with no button down.
 pub fn Ui.hover(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.find_grip(row, col)
     if !u.conf.follow_mouse || u.finder.open || (u.doc.open && u.doc.focus) || u.panel.focus { return }
     let .Some(at) = pane_at(u, row, col) else { return }
     if at.0 == u.active { return }
@@ -242,6 +255,17 @@ fn Ui.pane_menu(mut u: Ui) {
 
 /// The pointer moved with a button down.
 pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.pointer = Spot { line: row, col }
+    if u.divider.is_some() {
+        u.pull_divider(mut l, row, col, false)?
+        return
+    }
+    if u.lifted != 0 || u.side_drag != 0 {
+        if u.lifted != 0 || col >= u.side_width() { u.over = true }
+        // The press put the dragged tab in front; what it goes into is the one from before.
+        if u.side_drag != 0 && u.over && u.current() == u.side_drag && u.side_was != 0 && u.side_was != u.side_drag { u.go(mut l, std.mem.replace(mut u.side_was, 0))? }
+        return
+    }
     for r in u.rects {
         if r.pane != u.active { continue }
         let y: u64 = std.num.min(row.saturating_sub(r.row), r.rows - 1)
@@ -261,6 +285,16 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
 
 pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.dragging = false
+    u.pointer = Spot { line: row, col }
+    if u.divider.is_some() {
+        u.pull_divider(mut l, row, col, true)?
+        u.divider = .None
+        return
+    }
+    if u.land(mut l)? {
+        u.side_drag = 0
+        return
+    }
     let tab: u64 = std.mem.replace(mut u.side_drag, 0)
     if tab != 0 {
         if col + 1 < u.side_width() && u.side_row(row) is .Some(to) { u.side_drop(mut l, tab, to)? }
@@ -369,7 +403,10 @@ fn Ui.mouse(mut u: Ui, mut l: Link, e: MouseEvent, mut clicks: (u64, u64, u64, u
         let again: bool = clicks.1 == e.row && clicks.2 == e.col && now - clicks.0 < 400 * MS
         clicks = (now, e.row, e.col, if again { clicks.3 % 3 + 1 } else { 1 })
         // 16 is Ctrl.
-        if e.button & 16 == 0 || kind != 0 || !u.conf.link_url || !u.follow(mut l, e.row, e.col)? { u.press(mut l, kind, e.row, e.col, clicks.3, false)? }
+        if e.button & 16 == 0 || kind != 0 || !u.conf.link_url || !u.follow(mut l, e.row, e.col)? {
+            u.lifting = e.button & 8 != 0
+            u.press(mut l, kind, e.row, e.col, clicks.3, false)?
+        }
     } else {
         u.release(mut l, e.row, e.col)?
         // The terminal outside has the clipboard.

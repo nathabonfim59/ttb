@@ -42,5 +42,8 @@ key --key escape; pre e; key N; key 'made here' --enter; check "makes a folder" 
 key u; key "$dir/up.txt" --enter; sleep 0.6; check "uploads" "$(cat "$far/up.txt")" up; check "and says when it is done" "$(screen)" "Done."
 key --enter; sleep 0.3; pre e; key --key down --key down --key down --key down; key d; sleep 0.6; check "downloads" "$(cat "$far/Downloads/notes.txt")" new-far-text
 key --enter; rm -rf "$far/Downloads"; pre e; key r; key --key up --key up --key up --key up --key up; key --key down --key down --key down; key x; key yes --enter; check "deletes when told" "$(ls "$far" | grep -c 'made here')" 0
-[ $bad = 0 ] || screen
+mkdir -p "$far/zz old/deep/er"; echo keep > "$dir/keep.txt"; ln -s "$dir" "$far/zz old/deep/out"; echo 1 > "$far/zz old/deep/er/a [1] file"; echo 2 > "$far/zz old/.hidden"
+key --enter; key --key escape; pre e; key r; for _ in $(seq 12); do screen | grep -q '▸ zz old' && break; sleep 0.2; done
+n=$(screen | grep '▸ ' | grep -n 'zz old' | cut -d: -f1); key --key up --key up --key up --key up --key up --key up --key up --key up; for _ in $(seq "$n"); do key --key down; done; key x; check "asks before a folder goes" "$(screen)" "everything in it"
+key 'yes' --enter; sleep 0.6; check "deletes it with what is in it, and not where its links lead" "$(ls "$far"; cat "$dir/keep.txt")" keep; check "all of it" "$(ls -d "$far/zz old" 2>&1)" "No such file"
 exit $bad

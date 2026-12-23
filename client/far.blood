@@ -238,6 +238,40 @@ fn Ui.far_save(u: Ui, mut l: Link, data: str) -> str needs { ttb59.sys.Sys, std.
     failed
 }
 
+/// Deletes a folder with everything in it; "" or what went wrong. Links are deleted, not followed.
+fn Ui.far_remove(u: Ui, mut l: Link, top: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let dirs: Vec<str> = [top.clone()]
+    let files: Vec<str> = []
+    let from: u64 = 0
+    while from < dirs.len() {
+        let to: u64 = std.num.min(from + 100, dirs.len())
+        let ask: str = ""
+        for i in from..to { ask.push("cd ${far_quote(dirs[i])}\npwd\nls -lan\n") }
+        let r: ttb59.sys.Done = u.sftp(mut l, ask)
+        if r.code != 0 { return why(r) }
+        // One answer for each, in order.
+        let parts: Vec<str> = r.out.split("Remote working directory: ")
+        if parts.len() != to - from + 1 { return "can't read ${last_part(top)}" }
+        for i in from..to {
+            let (_, inside) = far_listing("Remote working directory: ${parts[i - from + 1]}")
+            for f in inside { if f.kind == "d" { dirs.push(joined(dirs[i], f.name)) } else { files.push(joined(dirs[i], f.name)) } }
+        }
+        if dirs.len() + files.len() > 20000 { return "${last_part(top)} has too much in it to delete from here" }
+        from = to
+    }
+    let lines: Vec<str> = []
+    for f in files { lines.push("rm ${far_quote(f)}") }
+    for i in 0..dirs.len() { lines.push("rmdir ${far_quote(dirs[dirs.len() - 1 - i])}") }
+    let at: u64 = 0
+    while at < lines.len() {
+        let end: u64 = std.num.min(at + 500, lines.len())
+        let r: ttb59.sys.Done = u.sftp(mut l, std.text.join(lines.slice(at, end), "\n"))
+        if r.code != 0 { return why(r) }
+        at = end
+    }
+    ""
+}
+
 /// A copy runs in a tab of its own, where it shows how far it is and Ctrl-C ends it.
 fn Ui.far_copy(mut u: Ui, mut l: Link, up: bool, from: str, to: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let name: str = last_part(from)
@@ -280,7 +314,7 @@ fn Ui.far_letter(mut u: Ui, mut l: Link, s: str, act: str, path: str) needs { tt
             u.finder.extra = "\t$path"
         },
         "x" if there => {
-            u.ask("Delete $name on ${u.panel.far.host}? Type yes", "SftpRemove")
+            u.ask("Delete $name${if act == "far-dir" { " and everything in it" } else { "" }} on ${u.panel.far.host}? Type yes", "SftpRemove")
             u.finder.extra = "\t$act\t$path"
         },
         _ => {},
@@ -299,7 +333,11 @@ fn Ui.far_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys.Sys
         "SftpMkdir" => "mkdir ${far_quote(to)}",
         "SftpRename" if f.len() == 2 && !taken => "rename ${far_quote(f[1])} ${far_quote(to)}",
         "SftpChmod" if f.len() == 2 && octal_mode => "chmod ${f[0]} ${far_quote(f[1])}",
-        "SftpRemove" if f.len() == 3 && std.text.ascii_lower_str(f[0]) == "yes" => "${if f[1] == "far-dir" { "rmdir" } else { "rm" }} ${far_quote(f[2])}",
+        "SftpRemove" if f.len() == 3 && std.text.ascii_lower_str(f[0]) == "yes" => if f[1] == "far-dir" {
+            let failed: str = u.far_remove(mut l, f[2])
+            if failed != "" { u.note = failed }
+            ""
+        } else { "rm ${far_quote(f[2])}" },
         "SftpTouch" if !taken => {
             let temp: str = u.run(mut l, ["mktemp"], "/").out.trim()
             let r: ttb59.sys.Done = u.sftp(mut l, "put ${far_quote(temp)} ${far_quote(to)}\nchmod 644 ${far_quote(to)}")

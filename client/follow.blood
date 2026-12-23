@@ -51,16 +51,57 @@ pub fn link_text(c: Vec<u32>, at: u64) -> str {
     }
 }
 
-/// `src/a.rs:12:5` as its path and line.
-pub fn place_in(s: str) -> (str, u64) {
+/// `src/a.rs:12:5` as its path, line and column, 0 for what it doesn't say.
+pub fn place_in(s: str) -> (str, u64, u64) {
     let f: Vec<str> = s.split(":")
-    let line: u64 = 0
-    while f.len() > 1 {
-        let n: u64 = std.num.parse_u64(f[f.len() - 1]) catch { _ => break }
-        line = n
+    let n: Vec<u64> = []
+    while f.len() > 1 && n.len() < 2 {
+        n.push(std.num.parse_u64(f[f.len() - 1]) catch { _ => break })
         let _ = try f.pop()
     }
-    (std.text.join(f, ":"), std.num.max(line, 1))
+    (std.text.join(f, ":"), if n.is_empty() { 0 } else { n[n.len() - 1] }, if n.len() == 2 { n[0] } else { 0 })
+}
+
+/// The program and arguments of a command with its placeholders filled in. What needs a line or
+/// column the link didn't have is left out.
+pub fn link_command(command: str, path: str, line: u64, col: u64) -> Vec<str> {
+    let parts: Vec<str> = []
+    let word: str = ""
+    let quote: u32 = 0
+    let some: bool = false
+    for c in command.chars() {
+        let k: u32 = c
+        if quote != 0 && k == quote { quote = 0 } else if quote == 0 && (k == '"' || k == '\'') {
+            quote = k
+            some = true
+        } else if quote == 0 && k == 32 {
+            if word != "" || some { parts.push(word.clone()) }
+            word = ""
+            some = false
+        } else { word.push(std.text.from_scalar(k)) }
+    }
+    if word != "" || some { parts.push(word) }
+    let out: Vec<str> = []
+    for p in parts {
+        let s: str = p.clone()
+        if col == 0 { s = s.replace(":{column}", "") }
+        if line == 0 { s = s.replace(":{line}", "") }
+        if (line == 0 && s.contains("{line}")) || (col == 0 && s.contains("{column}")) {
+            if s.starts_with("{") && out.len() > 1 && out[out.len() - 1].starts_with("-") { let _ = try out.pop() }
+            continue
+        }
+        out.push(s.replace("{line}", "$line").replace("{column}", "$col").replace("{path}", path))
+    }
+    if !command.contains("{path}") { out.push(path.clone()) }
+    out
+}
+
+/// Opens a file this machine has the way the settings say; false when the editor should.
+fn Ui.open_outside(mut u: Ui, path: str, line: u64, col: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.conf.link_open == "internal" || (u.conf.link_open == "command" && u.conf.link_command.trim() == "") { return false }
+    let argv: Vec<str> = if u.conf.link_open == "system" { ["xdg-open", path.clone()] } else { link_command(u.conf.link_command, path, line, col) }
+    u.note = if launch(argv) { "opened $path" } else { "there is no program ${argv[0]}" }
+    true
 }
 
 /// Opens what is under the pointer; false when there is nothing.
@@ -83,7 +124,7 @@ pub fn Ui.follow(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb
         u.note = if open_url(near) { "opened $near" } else { near }
         return true
     }
-    let (path, line) = place_in(if s.starts_with("file://") { ttb59.vt.file_url_path(s) } else { s })
+    let (path, line, column) = place_in(if s.starts_with("file://") { ttb59.vt.file_url_path(s) } else { s })
     let cwd: str = ""
     let r: std.json.Value = l.call("pane.list", "{}")?
     if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(at.0) { cwd = ttb59.server.text(x, "cwd") } } }
@@ -99,7 +140,8 @@ pub fn Ui.follow(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb
         let st: std.json.Value = l.call("file.stat", "{\"path\":${std.json.encode(p)}}")?
         let kind: str = ttb59.server.text(st, "kind")
         if kind == "file" {
-            u.open_file(mut l, p, line)?
+            if !l.far && u.open_outside(p, line, column) { return true }
+            u.open_file(mut l, p, std.num.max(line, 1))?
             return true
         }
         if kind == "dir" {

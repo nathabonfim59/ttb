@@ -29,7 +29,7 @@ machine. Enter opens a folder, or a file up to 4 MB in the editor; Ctrl-S saves 
 | `~`, `.`, `r` | home folder, hidden files, read again |
 
 Tabs opened from Search Everywhere share their connection, so a password is asked once. For an `ssh` you
-typed yourself, Files needs a key or an agent. Only empty folders can be deleted.
+typed yourself, Files needs a key or an agent. Deleting a folder deletes everything in it, except what its links lead to.
 
 ## Ports
 

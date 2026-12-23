@@ -1,0 +1,178 @@
+/// Moving panes and whole tabs to another place in a tab's split tree.
+namespace ttb59.server
+
+fn Node.holds(n: Node, pane: u64) -> bool {
+    let ids: Vec<u64> = []
+    n.panes(mut ids)
+    ids.contains(pane)
+}
+
+/// The members of a row, or of a column when `down`, and the share of it each has.
+fn members(n: Node, down: bool, share: f64, mut out: Vec<(Node, f64)>) {
+    if n is .Split { down: d, ratio, a, b } && d == down {
+        members(a, down, share * ratio, mut out)
+        members(b, down, share * (1.0 - ratio), mut out)
+        return
+    }
+    out.push((n.clone(), share))
+}
+
+fn in_line(parts: Vec<(Node, f64)>, down: bool) -> Node {
+    let k: u64 = parts.len() - 1
+    let n: Node = parts[k].0.clone()
+    let total: f64 = parts[k].1
+    while k > 0 {
+        k -= 1
+        total += parts[k].1
+        n = Node.Split { down, ratio: parts[k].1 / total, a: parts[k].0.clone(), b: n }
+    }
+    n
+}
+
+/// Puts `what` before the member `at`; it takes `share` and the others make room evenly.
+fn joined_by(parts: Vec<(Node, f64)>, at: u64, what: Node, share: f64) -> Vec<(Node, f64)> {
+    let out: Vec<(Node, f64)> = []
+    for i in 0..parts.len() + 1 {
+        if i == at { out.push((what.clone(), share)) }
+        if i < parts.len() { out.push((parts[i].0.clone(), parts[i].1 * (1.0 - share))) }
+    }
+    out
+}
+
+/// The tree with `what` beside `target`: an equal member of the row or column it is in, or half
+/// of its place when that runs the other way.
+fn next_to(n: Node, target: u64, what: Node, down: bool, before: bool) -> Node {
+    if !n.holds(target) { return n.clone() }
+    let .Split { down: d, .. } = n else { return Node.Split { down, ratio: 0.5, a: if before { what.clone() } else { n.clone() }, b: if before { n.clone() } else { what.clone() } } }
+    let parts: Vec<(Node, f64)> = []
+    members(n, d, 1.0, mut parts)
+    for i in 0..parts.len() {
+        if !parts[i].0.holds(target) { continue }
+        if d == down && parts[i].0 is .Leaf(_) { return in_line(joined_by(parts, if before { i } else { i + 1 }, what, 1.0 / (parts.len() + 1).to_f64()), d) }
+        parts[i] = (next_to(parts[i].0, target, what, down, before), parts[i].1)
+        break
+    }
+    in_line(parts, d)
+}
+
+/// How many panes stand side by side at most.
+fn abreast(n: Node, down: bool) -> u64 {
+    match n {
+        .Leaf(_) => 1,
+        .Split { down: d, a, b, .. } => if d == down { abreast(a, down) + abreast(b, down) } else { std.num.max(abreast(a, down), abreast(b, down)) },
+    }
+}
+
+/// `root` once `what` is put on a side of the pane `to`: "left", "right", "up" or "down", or
+/// "middle" to trade places. With `edge` it goes along that whole side of the tab. `.None` when
+/// it can't go there.
+pub fn moved(root: Node, what: Node, to: u64, side: str, edge: bool) -> Option<Node> {
+    if side == "middle" { return if what is .Leaf(p) && p != to && root.holds(p) && root.holds(to) { .Some(swapped(root, p, to)) } else { .None } }
+    let ids: Vec<u64> = []
+    what.panes(mut ids)
+    let base: Node = root.clone()
+    for p in ids { if base.holds(p) {
+        let .Some(n) = without(base, p) else { return .None }
+        base = n
+    } }
+    let down: bool = side == "up" || side == "down"
+    let before: bool = side == "left" || side == "up"
+    if !down && side != "left" && side != "right" { return .None }
+    if !edge { return if base.holds(to) { .Some(next_to(base, to, what, down, before)) } else { .None } }
+    let parts: Vec<(Node, f64)> = []
+    members(base, down, 1.0, mut parts)
+    .Some(in_line(joined_by(parts, if before { 0 } else { parts.len() }, what, 1.0 / (abreast(base, down) + 1).to_f64()), down))
+}
+
+/// A line between two panes: which split it belongs to, as the turns that lead there, and the
+/// cells that split has along the way the line moves.
+pub struct Divider {
+    pub path: str
+    pub down: bool
+    pub from: u64
+    pub cells: u64
+}
+
+pub fn divider_at(n: Node, at: Rect, row: u64, col: u64, path: str) -> Option<Divider> {
+    let .Split { down, ratio, a, b } = n else { return .None }
+    let whole: u64 = if down { at.rows } else { at.cols }
+    if whole < 3 || row < at.row || col < at.col || row >= at.row + at.rows || col >= at.col + at.cols { return .None }
+    let first: u64 = std.num.clamp(((whole - 1).to_f64() * ratio).round().to_u64(), 1, whole - 2)
+    let here: u64 = if down { row - at.row } else { col - at.col }
+    if here == first { return .Some(Divider { path: path.clone(), down, from: if down { at.row } else { at.col }, cells: whole }) }
+    let next: Rect = at
+    if here < first { if down { next.rows = first } else { next.cols = first } } else if down {
+        next.row = at.row + first + 1
+        next.rows = whole - 1 - first
+    } else {
+        next.col = at.col + first + 1
+        next.cols = whole - 1 - first
+    }
+    if here < first { divider_at(a, next, row, col, "${path}a") } else { divider_at(b, next, row, col, "${path}b") }
+}
+
+pub fn with_ratio(n: Node, path: str, to: f64) -> Node {
+    let .Split { down, ratio, a, b } = n else { return n.clone() }
+    if path == "" { return Node.Split { down, ratio: std.f64.clamp(to, 0.05, 0.95), a: a.clone(), b: b.clone() } }
+    let rest: str = path[1..path.len()].clone()
+    if path.starts_with("a") { Node.Split { down, ratio, a: with_ratio(a, rest, to), b: b.clone() } } else { Node.Split { down, ratio, a: a.clone(), b: with_ratio(b, rest, to) } }
+}
+
+/// `pane.move`: a pane, or a tab with all of its panes, to a side of the pane `to`; without `to`
+/// a pane gets a tab of its own, at the place `at`.
+fn move_pane(mut d: Daemon, v: std.json.Value) -> str fails { Fail } {
+    let tab: u64 = num(v, "tab") ?? 0
+    let pane: u64 = num(v, "pane") ?? 0
+    let to: u64 = num(v, "to") ?? 0
+    let source: Option<(u64, u64)> = .None
+    let target: Option<(u64, u64)> = .None
+    for i in 0..d.spaces.len() { for j in 0..d.spaces[i].tabs.len() {
+        let t: Tab = d.spaces[i].tabs[j].clone()
+        if t.id == tab || (tab == 0 && t.root.holds(pane)) { source = .Some((i, j)) }
+        if t.root.holds(to) { target = .Some((i, j)) }
+    } }
+    let .Some(from) = source else { fail Fail { msg: if tab != 0 { "no tab @$tab" } else { "no pane %$pane in a tab" } } }
+    let old: Tab = d.spaces[from.0].tabs[from.1].clone()
+    let what: Node = if tab != 0 { old.root.clone() } else { Node.Leaf(pane) }
+    let rest: Option<Node> = if tab != 0 { .None } else { without(old.root, pane) }
+    if to == 0 {
+        let .Some(left) = rest else { fail Fail { msg: "%$pane already has a tab of its own" } }
+        d.spaces[from.0].tabs[from.1].root = left.clone()
+        if old.active == pane { d.spaces[from.0].tabs[from.1].active = first_pane(left) }
+        let fresh: u64 = add_tab(mut d, from.0, pane)
+        let last: Tab = d.spaces[from.0].tabs.pop() catch { _ => return "null" }
+        let at: u64 = std.num.min(num(v, "at") ?? (from.1 + 1), d.spaces[from.0].tabs.len())
+        let _ = try d.spaces[from.0].tabs.insert(at, last)
+        broadcast(mut d, "{\"event\":\"layout\"}")
+        return "{\"tab\":$fresh,\"pane\":$pane}"
+    }
+    let .Some(goal) = target else { fail Fail { msg: "no pane %$to in a tab" } }
+    let same: bool = goal == from
+    if same && tab != 0 { fail Fail { msg: "@$tab can't go into itself" } }
+    let .Some(root) = moved(d.spaces[goal.0].tabs[goal.1].root, what, to, text(v, "side"), flag(v, "edge")) else { fail Fail { msg: "it can't go there" } }
+    let here: u64 = d.spaces[goal.0].tabs[goal.1].id
+    d.spaces[goal.0].tabs[goal.1].root = root
+    d.spaces[goal.0].tabs[goal.1].active = if tab != 0 { old.active } else { pane }
+    d.spaces[goal.0].active = here
+    let ws: u64 = d.spaces[goal.0].id
+    let ids: Vec<u64> = []
+    what.panes(mut ids)
+    for p in mut d.panes { if ids.contains(p.id) { p.ws = ws } }
+    if !same {
+        if rest is .Some(left) {
+            d.spaces[from.0].tabs[from.1].root = left.clone()
+            if old.active == pane { d.spaces[from.0].tabs[from.1].active = first_pane(left) }
+        } else {
+            let _ = try d.spaces[from.0].tabs.remove(from.1)
+            if d.spaces[from.0].active == old.id && !d.spaces[from.0].tabs.is_empty() { d.spaces[from.0].active = d.spaces[from.0].tabs[std.num.min(from.1, d.spaces[from.0].tabs.len() - 1)].id }
+        }
+    }
+    broadcast(mut d, "{\"event\":\"layout\"}")
+    "{\"tab\":$here}"
+}
+
+fn first_pane(n: Node) -> u64 {
+    let ids: Vec<u64> = []
+    n.panes(mut ids)
+    ids[0]
+}
