@@ -3,6 +3,9 @@ namespace ttb59.gui
 
 /// The font at one size, with every glyph drawn so far.
 pub struct Face {
+    /// The height and baseline the font asks for, once `spread` changed them.
+    plain_h: u64 = 0
+    plain_base: u64 = 0
     fonts: Vec<Font>
     size: f64
     pub cell_w: u64
@@ -48,11 +51,24 @@ fn Face.prepare(mut f: Face, c: u32) {
     f.drawn.insert(c, g)
 }
 
-/// Opaque pixels, four bytes each: blue, green, red, unused.
+/// Lines `ratio` times the font size apart, or as the font asks for when it is 0.
+pub fn Face.spread(mut f: Face, ratio: f64) {
+    if f.plain_h == 0 {
+        f.plain_h = f.cell_h
+        f.plain_base = f.base
+    }
+    f.cell_h = if ratio == 0.0 { f.plain_h } else { std.num.max((f.size * ratio).to_u64(), 4) }
+    f.base = if f.cell_h >= f.plain_h { f.plain_base + (f.cell_h - f.plain_h) / 2 } else { f.plain_base.saturating_sub((f.plain_h - f.cell_h) / 2) }
+}
+
+/// Pixels, four bytes each: blue, green, red, and how much covers what is behind the window. The
+/// colors are already multiplied by that. Only the theme's background lets anything through.
 pub struct Picture {
     pub w: u64
     pub h: u64
     pub px: Vec<u8>
+    back: u32 = 0
+    pub alpha: u32 = 255
 }
 
 pub fn picture(w: u64, h: u64, back: u32) -> Picture {
@@ -61,16 +77,25 @@ pub fn picture(w: u64, h: u64, back: u32) -> Picture {
     p
 }
 
+/// The same, `alpha` of 255 opaque.
+pub fn sheer(w: u64, h: u64, back: u32, alpha: u32) -> Picture {
+    let p: Picture = Picture { w, h, px: std.Vec.filled(w * h * 4, 255), back, alpha }
+    p.fill(0, 0, w, h, back)
+    p
+}
+
 pub fn Picture.fill(mut p: Picture, x: u64, y: u64, w: u64, h: u64, color: u32) {
-    let b: u8 = (color & 255).to_u8()
-    let g: u8 = ((color >> 8) & 255).to_u8()
-    let r: u8 = ((color >> 16) & 255).to_u8()
+    let a: u32 = if color == p.back { p.alpha } else { 255 }
+    let b: u8 = ((color & 255) * a / 255).to_u8()
+    let g: u8 = (((color >> 8) & 255) * a / 255).to_u8()
+    let r: u8 = (((color >> 16) & 255) * a / 255).to_u8()
     for row in std.num.min(y, p.h)..std.num.min(y + h, p.h) {
         let i: u64 = (row * p.w + std.num.min(x, p.w)) * 4
         for _ in std.num.min(x, p.w)..std.num.min(x + w, p.w) {
             p.px[i] = b
             p.px[i + 1] = g
             p.px[i + 2] = r
+            p.px[i + 3] = a.to_u8()
             i += 4
         }
     }
@@ -91,6 +116,7 @@ fn Picture.glyph(mut p: Picture, g: Glyph, x: i64, y: i64, color: u32) {
             p.px[i] = blend(b, p.px[i], cover)
             p.px[i + 1] = blend(gr, p.px[i + 1], cover)
             p.px[i + 2] = blend(r, p.px[i + 2], cover)
+            p.px[i + 3] = blend(255, p.px[i + 3], cover)
         }
     }
 }
@@ -122,6 +148,7 @@ pub fn Picture.pieces(mut p: Picture, f: Face, mut u: ttb59.client.Ui, r: ttb59.
                 if x0 + i * f.cell_w + x >= p.w || at + 4 > p.px.len() { continue }
                 let c: u32 = px[y * f.cell_w + x]
                 p.px[at] = (c & 255).to_u8()
+                p.px[at + 3] = 255
                 p.px[at + 1] = ((c >> 8) & 255).to_u8()
                 p.px[at + 2] = ((c >> 16) & 255).to_u8()
             }

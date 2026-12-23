@@ -75,6 +75,6 @@ ok "terminal connects again by itself (after $((SECONDS-t0)) s)" "$(O capture $b
 n=$(O capture $b | grep -o 'tick-[0-9]*' | tail -1 | cut -d- -f2); ok "the far command never stopped: tick $n" "$([ "${n:-0}" -gt 55 ] && echo yes)" yes
 while [ $((SECONDS-t0)) -lt 18 ]; do sleep 1; done
 ok "and its ports" "$(web 8123)" 1
-wtype -s 150 -M ctrl c -m ctrl; sleep 0.3; wtype -s 150 'echo typed-in-window'; wtype -k Return; sleep 1; grim $pics/back.png
+wtype -s 150 -M ctrl c -m ctrl; sleep 0.3; wtype -s 150 'clear; echo typed-in-window'; wtype -s 150 -k Return; sleep 1; grim $pics/back.png
 ok "the window is back too: its keys reach the far shell" "$(O capture $b)" "typed-in-window"
 exit $bad

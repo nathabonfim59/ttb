@@ -8,6 +8,9 @@
   Info page forwards them on a key press. Ctrl-click on a `localhost` address of another machine works.
 - Files that aren't text can be edited byte by byte, and Ctrl-O shows any file that way.
 - Search Everywhere finds past Codex sessions too, and resumes them.
+- Tabs can be dragged in the sidebar, and one where something happened while you were elsewhere is marked.
+- New settings: line height, window opacity, blinking cursor and bell. Edits to `config.json` apply at once.
+- Go to Workspace 1 to 9, for keys of your own.
 - `hooks install all` says so when it finds no agents.
 
 ## 0.1.0 (2026-12-23)

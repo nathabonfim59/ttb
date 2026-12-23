@@ -6,7 +6,11 @@ const SETTINGS: str = """
 theme_preset|Theme|theme|dark|
 font_family|Font|text||
 font_size|Font size|number|15|
+line_height|Line height, times the font size|number||
+window_opacity|Window opacity, 0.2 to 1|number|1|
 cursor_style|Cursor|choice|block|block,bar,underline
+cursor_blink|Blinking cursor|switch|true|
+bell|Bell|choice|visual|none,visual,audible,both
 dim_inactive_panes|Dim inactive panes|switch|false|
 sidebar_collapsed|Hide the sidebar|switch|false|
 sidebar_columns|Sidebar width in columns|number|26|
@@ -133,4 +137,19 @@ fn Ui.change_shortcut(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host }
     if !save_setting("keybindings", with_key(u.conf.keys, given[1], std.json.Value.parse(list) ?? .Null)) { u.note = "couldn't write ${config_dir()}/config.json" }
     u.reload()
     u.shortcuts_page()
+}
+
+/// Takes over what someone wrote into `config.json`.
+fn Ui.watch_config(mut u: Ui) needs { std.sys.Host } {
+    let now: u64 = std.sys.Clock.now()
+    if now < u.conf_at + 1000 * MS { return }
+    u.conf_at = now
+    // -1 while there is no such file.
+    let st: Option<std.sys.Stat> = (try std.sys.Fs.stat("${config_dir()}/config.json")).ok()
+    let age: i64 = if st is .Some(x) { x.modified.ns } else { -1 }
+    let first: bool = u.conf_age == 0
+    if age == u.conf_age { return }
+    u.conf_age = age
+    // Half a file or a mistake in it changes nothing.
+    if !first && read_config().is_some() { u.reload() }
 }

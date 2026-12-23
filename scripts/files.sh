@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The Files page of a pane that is in ssh, against the real sftp server.
+# Usage: scripts/files.sh bin/ttb59
+set -uo pipefail
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home" "$dir/repo" "$dir/conf"
+export HOME="$dir/home" TTB59_CONFIG_DIR="$dir/conf" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
+outer() { SHELL=/bin/sh TTB59_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
+inner() { TTB59_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
+trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
+bad=0
+check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
+printf 'PS1="> "\n' > "$dir/home/.bashrc"; printf 'echo old-one\necho needle-two\n' > "$dir/home/.bash_history"
+mkdir "$dir/bin"; export PATH="$dir/bin:$PATH"
+cd "$dir/repo"; git init -q -b main .; printf 'one\ntwo\n' > a.txt; mkdir sub; echo deep-word > sub/b.txt; git add -A; git commit -qm first
+echo three >> a.txt; echo new > c.txt
+SHELL=/bin/bash inner new "$dir/repo" --name w >/dev/null
+outer new "$dir/repo" >/dev/null
+p=%$(outer pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+outer pane state $p >/dev/null
+python3 - "$dir/out/s.sock" "${p#%}" <<'P'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(b'{"id":1,"method":"pane.resize","params":{"pane":%s,"rows":30,"cols":130}}\n' % sys.argv[2].encode())
+s.settimeout(5); s.recv(4096)
+P
+outer send $p "env -u TTB59_PANE -u TTB59_WS SHELL=/bin/bash TTB59_SOCKET=$dir/in/s.sock $t attach w" --enter; sleep 1.5
+key() { outer send $p "$@"; sleep 0.45; }
+pre() { outer send $p --key C-b; key "$1"; }
+screen() { outer capture $p; }
+# Another machine: this one, through an ssh that starts the real sftp server or just waits.
+cat > "$dir/bin/ssh" <<'S'
+#!/bin/bash
+case "$*" in *" sftp") cd "$HOME" && exec /usr/lib/openssh/sftp-server ;; esac
+exec -a ssh python3 -c 'import time; time.sleep(60)' "${@: -1}"
+S
+chmod +x "$dir/bin/ssh"; far="$dir/home"; mkdir "$far/a dir"; echo far-text > "$far/notes.txt"; chmod 640 "$far/notes.txt"; echo up > "$dir/up.txt"
+key 'ssh me@box.test' --enter; sleep 0.3; pre e
+check "the files tab shows the far machine" "$(screen)" "me@box.test:$dir"; check "with sizes and permissions" "$(screen)" "640"
+key --key down --key down --key down; key --key enter; check "a far file opens" "$(screen)" "far-text"
+key 'new-'; key --key C-s; check "and saves back" "$(cat "$far/notes.txt") $(stat -c %a "$far/notes.txt")" "new-far-text 640"
+key --key escape; pre e; key N; key 'made here' --enter; check "makes a folder" "$(ls "$far")" "made here"
+key u; key "$dir/up.txt" --enter; sleep 0.6; check "uploads" "$(cat "$far/up.txt")" up; check "and says when it is done" "$(screen)" "Done."
+key --enter; sleep 0.3; pre e; key --key down --key down --key down --key down; key d; sleep 0.6; check "downloads" "$(cat "$far/Downloads/notes.txt")" new-far-text
+key --enter; rm -rf "$far/Downloads"; pre e; key r; key --key up --key up --key up --key up --key up; key --key down --key down --key down; key x; key yes --enter; check "deletes when told" "$(ls "$far" | grep -c 'made here')" 0
+[ $bad = 0 ] || screen
+exit $bad

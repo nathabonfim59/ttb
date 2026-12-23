@@ -1,13 +1,18 @@
 # Settings
 
 *Settings…* (Ctrl-, in the window, Ctrl-B `s` in a terminal) changes most of these. They are kept in
-`~/.config/ttb59/config.json`; every key is optional.
+`~/.config/ttb59/config.json`; every key is optional, and edits apply
+at once.
 
 | Key | Default | |
 |---|---|---|
 | `theme_preset` | `"dark"` | a built-in theme, or the name of your own |
 | `font_family`, `font_size` | automatic, `15` | the window's font |
 | `cursor_style` | `"block"` | or `bar`, `underline` |
+| `cursor_blink` | `true` | unless the program in the pane says otherwise |
+| `line_height` | the font's own | times the font size, 0.5 to 4 |
+| `window_opacity` | `1` | 0.2 to 1 |
+| `bell` | `"visual"` | or `none`, `audible`, `both` |
 | `dim_inactive_panes` | `false` | |
 | `sidebar_collapsed`, `sidebar_columns` | `false`, `26` | |
 | `new_tab_position` | `"after-current"` | or `end` |

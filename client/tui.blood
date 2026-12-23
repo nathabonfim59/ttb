@@ -64,6 +64,19 @@ struct Ui {
     forwards: Vec<Forward> = []
     /// The next file opens as bytes.
     as_bytes: bool = false
+    /// Tabs where something happened while another was in front.
+    unread: Vec<u64> = []
+    /// When `config.json` was last looked at, and how old it was then.
+    conf_at: u64 = 0
+    conf_age: i64 = 0
+    /// The tab being dragged in the sidebar.
+    side_drag: u64 = 0
+    /// The bell rang: the status line shows it until then, and it still has to sound.
+    flash_until: u64 = 0
+    pub flash: bool = false
+    pub ring: bool = false
+    /// The blinking cursor is in its visible half.
+    pub lit: bool = true
     ports_at: u64 = 0
     /// Panes whose command started, and when.
     began: Map<u64, u64> = Map.new()
@@ -146,6 +159,10 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
         if relayout && !refresh(mut u, mut l)? { return }
         u.tick(mut l) catch { e => u.survive(e)? }
         draw(mut u)
+        if u.ring {
+            u.ring = false
+            write_tty("\x07")
+        }
         let fds: Vec<ttb59.sys.PollFd> = [
             ttb59.sys.PollFd { fd: 0, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
@@ -269,6 +286,14 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
 /// what a program asked to be told.
 fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
     let pane: u64 = ttb59.server.num(v, "pane") ?? 0
+    if kind == "bell" {
+        if u.conf.bell == "visual" || u.conf.bell == "both" { u.flash_until = std.sys.Clock.now() + 150 * MS }
+        if u.conf.bell == "audible" || u.conf.bell == "both" { u.ring = true }
+    }
+    if kind == "bell" || kind == "command_end" || (kind == "agent" && (ttb59.server.text(v, "status") == "waiting" || ttb59.server.text(v, "status") == "done")) {
+        let tab: u64 = u.tab_with(pane)
+        if tab != 0 && tab != u.current() && !u.unread.contains(tab) { u.unread.push(tab) }
+    }
     if kind == "command_start" { u.began.insert(pane, std.sys.Clock.now()) }
     let took: u64 = 0
     if kind == "command_end" { if u.began.remove(pane) is .Some(t) { took = (std.sys.Clock.now() - t) / (1000 * MS) } }
@@ -280,6 +305,22 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
     let clean: str = ""
     for c in s.chars() { if c >= 32 && c != 127 { clean.push(std.text.from_scalar(c)) } }
     if clean != "" { u.notices.push(clean) }
+}
+
+/// The tab of this workspace a pane is in, or 0.
+fn Ui.tab_with(u: Ui, pane: u64) -> u64 {
+    if u.space.get_view("tabs") is .Some(tabs) { for i in 0..tabs.len() { if tabs.at_view(i) is .Some(t) && t.get_view("root") is .Some(root) {
+        let ids: Vec<u64> = []
+        node_of(root).panes(mut ids)
+        if ids.contains(pane) { return ttb59.server.num(t, "id") ?? 0 }
+    } } }
+    0
+}
+
+/// Whether the cursor blinks: as the program asked, or the setting.
+pub fn Ui.blinks(u: Ui) -> bool {
+    if !u.covered() { for v in u.views { if v.id == u.active && v.term.modes().shape != 0 { return v.term.modes().shape % 2 == 1 } } }
+    u.conf.blink
 }
 
 /// "block", "bar" or "underline": what the program asked for, or the setting.
@@ -464,6 +505,7 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
     if u.panel.focus && u.panel_width() > 0 { cursor = .None }
     if u.draw_panel(mut rows) is .Some(p) { cursor = .Some(p) }
     rows[u.rows - 1] = status_row(u)
+    if u.flash { for c in mut rows[u.rows - 1].cells { c.attr ^= ttb59.vt.INVERSE } }
     if u.finder.open { cursor = .Some(u.draw_finder(mut rows)) }
     (rows, cursor)
 }
@@ -472,8 +514,8 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
 fn draw(mut u: Ui) needs { ttb59.sys.Sys } {
     let (rows, at) = compose(mut u)
     u.blocks(mut rows)
-    let shape: str = match u.cursor_shape() { "bar" => "6", "underline" => "4", _ => "2" }
-    let cursor: str = if at is .Some(p) { "\x1b[${p.0 + 1};${p.1 + 1}H\x1b[$shape q\x1b[?25h" } else { "\x1b[?25l" }
+    let shape: (u8, u8) = match u.cursor_shape() { "bar" => (5, 6), "underline" => (3, 4), _ => (1, 2) }
+    let cursor: str = if at is .Some(p) { "\x1b[${p.0 + 1};${p.1 + 1}H\x1b[${if u.blinks() { shape.0 } else { shape.1 }} q\x1b[?25h" } else { "\x1b[?25l" }
     let out: str = "\x1b[?2026h\x1b[?25l"
     if u.stale || u.shown.len() != u.rows {
         u.shown.clear()

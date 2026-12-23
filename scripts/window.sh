@@ -38,6 +38,11 @@ keys "stty raw -echo; printf '\\033[>1u'; head -c 7 | od -An -c > $dir/keys; stt
 check "kitty's keyboard protocol" "$(tr -d ' \n' < "$dir/keys")" '033[97;5u'
 keys -M ctrl -M shift p -m shift -m ctrl; keys 'theme'; keys -k Return; keys 'nord'; keys -k Return; sleep 0.4
 check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
+rows() { "$t" pane ls --json | grep -o '"rows":[0-9]*' | head -1 | cut -d: -f2; }
+grim -t ppm "$dir/pic.ppm"; solid=$(count 2e3440); r1=$(rows); sed -i '1s/{/{"window_opacity": 0.5, "line_height": 2.4, /' "$dir/conf/config.json"; sleep 1.8; grim -t ppm "$dir/pic.ppm"
+check "the background lets through what is behind it" "$([ "$solid" -gt 50000 ] && [ "$(count 2e3440)" -lt 500 ] && echo "yes $solid $(count 2e3440)" || echo "$solid $(count 2e3440)")" yes
+check "lines stand further apart" "$([ "$(rows)" -lt $((r1 * 3 / 4)) ] && echo yes || echo "$r1 $(rows)")" yes
+sed -i 's/"window_opacity": 0.5, "line_height": 2.4, //' "$dir/conf/config.json"; sleep 1
 cd "$dir" && git init -q -b main shown && printf 'fn main() {\n    let x = "text" // note\n}\n' > shown/main.rs && "$t" new "$dir/shown" --name shown >/dev/null
 keys -M ctrl -M shift p -m shift -m ctrl; keys 'switch workspace'; keys -k Return; keys 'shown'; keys -k Return; sleep 0.4; keys -M ctrl -M shift e -m shift -m ctrl; sleep 0.3; keys -k Return; sleep 0.4
 grim "$dir/shot.png" && [ "$pic" != /dev/null ] && cp "$dir/shot.png" "$pic"

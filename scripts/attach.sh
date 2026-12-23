@@ -30,6 +30,11 @@ outer send $p --key C-b; outer send $p '/'; outer send $p 'NEEDLE'; sleep 0.4
 check "finds text" "$(outer capture $p)" "2/2"
 outer send $p --key escape; outer send $p --key C-b; outer send $p b; sleep 1.2
 check "the sidebar takes its share" "$(inner pane ls --json)" '"cols":54'
+first=%$(inner pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2); order() { inner tab ls | awk 'NR>1{printf "%s ", $1}'; }
+inner send $first "printf '\\a'" --enter; sleep 0.8; check "a tab in the back shows that something happened" "$(outer capture $p)" "•"
+was=$(order); outer send $p $'\e[<0;5;2M'; sleep 0.2; outer send $p $'\e[<0;5;1m'; sleep 0.8
+check "a tab is dragged to another place" "$(order)" "$(echo $was | awk '{print $2, $1}')"
+check "looking at it clears the mark" "$(outer send $p --key C-b; outer send $p n; sleep 1; outer capture $p | grep -c '•')" 0
 outer send $p --key C-b; outer send $p d; sleep 0.8
 check "ctrl-b d leaves" "$(outer wait $p --until free --timeout 3 --json)" free
 check "and the shells stay" "$(inner server status)" "3 panes"
