@@ -10,7 +10,6 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [ ] Windows: a restart of the server ends the programs in the panes
 - [ ] Editor: language servers, a split, GB18030
 - [ ] Files over 16 MB as bytes; copying and saving pictures that are shown
-- [ ] Changes: a filter, a tree, a diff that stays current, folding files in it
 - [ ] `ssh` panes: completing paths there
 - [ ] Addresses wrapped in tables
 - [ ] Machines: *Test* in the form, updating from the menu, choosing from one machine, how far away it is

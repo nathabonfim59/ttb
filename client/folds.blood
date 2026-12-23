@@ -1,0 +1,146 @@
+/// Diffs whose files fold and that keep up with the work, and the Changes page as a tree or filtered.
+namespace ttb59.client
+
+/// More lines than this in one diff, and the files after it are folded.
+const DIFF_ROOM: u64 = 20000
+
+/// Puts the diff on the screen as it is folded now.
+fn Ui.lay_patch(mut u: Ui) {
+    let lines: Vec<str> = text_doc("diff", "", "", gathered(u.doc.patch, u.doc.turned)).lines
+    if u.doc.kind == "split" {
+        let shown: Vec<str> = side_by_side(lines, u.doc.half)
+        u.doc.source = lines
+        u.doc.lines = shown
+    } else { u.doc.lines = lines }
+    let last: u64 = u.doc.lines.len() - 1
+    u.doc.row = std.num.min(u.doc.row, last)
+    u.doc.top = std.num.min(u.doc.top, u.doc.row)
+    u.doc.col = 0
+    u.doc.mark = .None
+}
+
+/// Folds or unfolds the file at the cursor, which goes to its first row; "" stands for all of them.
+fn Ui.fold_file(mut u: Ui, all: bool) {
+    if u.doc.patch == "" { return }
+    let paths: Vec<str> = patch_files(u.doc.patch)
+    let here: str = changed_at(u.doc.lines, u.doc.row).0
+    if all {
+        // Whatever is open is folded; when nothing is, all opens.
+        let open: Vec<str> = []
+        for i in 0..u.doc.lines.len() { if u.doc.lines[i].starts_with("@@") {
+            let p: str = changed_at(u.doc.lines, i).0
+            if !open.contains(p) { open.push(p) }
+        } }
+        for p in if open.is_empty() { paths.clone() } else { open } { if u.doc.turned.contains(p) { u.doc.turned.retain { x => x != p } } else { u.doc.turned.push(p.clone()) } }
+    } else {
+        if here == "" { return }
+        if u.doc.turned.contains(here) { u.doc.turned.retain { x => x != here } } else { u.doc.turned.push(here.clone()) }
+    }
+    u.lay_patch()
+    for i in 0..u.doc.lines.len() { if u.doc.lines[i].starts_with("diff --git ") && changed_at(u.doc.lines, i).0 == here {
+        u.doc.row = i
+        break
+    } }
+    u.doc.top = std.num.min(u.doc.top, u.doc.row)
+}
+
+/// The files a diff is about.
+fn patch_files(text: str) -> Vec<str> {
+    let lines: Vec<str> = text.lines()
+    let out: Vec<str> = []
+    for i in 0..lines.len() { if lines[i].starts_with("diff --git ") {
+        let p: str = changed_at(lines, i).0.clone()
+        out.push(p)
+    } }
+    out
+}
+
+/// Remembers what the diff that is open came from, so that it keeps up.
+fn Ui.keep_up(mut u: Ui, argv: Vec<str>, root: str) needs { std.sys.Clock } {
+    if u.doc.kind != "diff" && u.doc.kind != "split" { return }
+    u.doc.asked = argv.clone()
+    u.doc.root = root.clone()
+    u.doc.asked_at = std.sys.Clock.now() + 2000 * MS
+}
+
+/// Reads an open diff again; the more seldom the longer that takes.
+fn Ui.watch_diff(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    let now: u64 = std.sys.Clock.now()
+    if u.doc.asked.is_empty() || now < u.doc.asked_at || u.doc.mark.is_some() { return }
+    let argv: Vec<str> = u.doc.asked.clone()
+    let r: ttb59.sys.Done = u.run(mut l, argv, u.doc.root)
+    let end: u64 = std.sys.Clock.now()
+    u.doc.asked_at = end + std.num.max(2000 * MS, (end - now) * 20)
+    if r.out == u.doc.patch || (r.out == "" && r.err != "") { return }
+    let was: str = u.doc.lines[u.doc.row].clone()
+    let (row, top) = (u.doc.row, u.doc.top)
+    u.doc.patch = r.out.clone()
+    u.lay_patch()
+    if r.out == "" { u.doc.lines = [u.say("Nothing is changed any more")] }
+    // The cursor stays with its line where that is still there.
+    let best: u64 = std.num.min(row, u.doc.lines.len() - 1)
+    for far in 0..u.doc.lines.len() {
+        if row + far < u.doc.lines.len() && u.doc.lines[row + far] == was {
+            best = row + far
+            break
+        }
+        if far <= row && row - far < u.doc.lines.len() && u.doc.lines[row - far] == was {
+            best = row - far
+            break
+        }
+    }
+    u.doc.row = best
+    u.doc.top = std.num.min((top + best).saturating_sub(row), best)
+}
+
+/// Changed files under their folders; a folder with only one folder in it is written with that. What
+/// is folded names the group and the folder.
+fn under_folders(files: Vec<Change>, from: str, depth: u64, folded: Vec<str>, color: u32, mut rows: Vec<PanelRow>) {
+    let done: Vec<str> = []
+    for f in files {
+        let rest: str = f.path[from.len()..f.path.len()].clone()
+        let at: u64 = rest.find("/") catch { NotFound { .. } => continue }
+        let dir: str = "$from${rest[0..at + 1]}"
+        if done.contains(dir) { continue }
+        done.push(dir.clone())
+        let inside: Vec<Change> = []
+        for g in files { if g.path.starts_with(dir) { inside.push(g.clone()) } }
+        // Down to where it parts.
+        loop {
+            let first: str = inside[0].path[dir.len()..inside[0].path.len()].clone()
+            let cut: u64 = first.find("/") catch { NotFound { .. } => break }
+            let next: str = "$dir${first[0..cut + 1]}"
+            if inside.any({ g => !g.path.starts_with(next) }) { break }
+            dir = next
+        }
+        let key: str = "${f.group}\t$dir"
+        let shut: bool = folded.contains(key)
+        rows.push(PanelRow { label: "${if shut { "▸" } else { "▾" }} ${dir[from.len()..dir.len() - 1]}", detail: "${inside.len()}", depth, act: "change-folder", arg: key })
+        if !shut { under_folders(inside, dir, depth + 1, folded, color, mut rows) }
+    }
+    for f in files {
+        let rest: str = f.path[from.len()..f.path.len()].clone()
+        if !rest.contains("/") { rows.push(PanelRow { label: "${f.mark} $rest", color, depth, act: f.group.clone(), arg: f.path.clone() }) }
+    }
+}
+
+test "changes as a tree" {
+    let files: Vec<Change> = []
+    for p in ["src/a/b/one.rs", "src/a/b/two.rs", "src/main.rs", "top.txt", "docs/x/y.md"] { files.push(Change { group: "changed", mark: "M", path: p.clone() }) }
+    let rows: Vec<PanelRow> = []
+    under_folders(files, "", 1, [], 3, mut rows)
+    let said: Vec<str> = []
+    for r in rows { said.push("${r.depth}${r.label}") }
+    assert std.text.join(said, "|") == "1▾ src|2▾ a/b|3M one.rs|3M two.rs|2M main.rs|1▾ docs/x|2M y.md|1M top.txt"
+    rows.clear()
+    under_folders(files, "", 1, ["changed\tsrc/"], 3, mut rows)
+    assert rows.len() == 4 && rows[0].label == "▸ src" && rows[0].detail == "3" && rows[0].arg == "changed\tsrc/"
+}
+
+test "files of a diff fold" {
+    let text: str = "commit abc\n\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n"
+    assert gathered(text, []) == text.trim()
+    let l: Vec<str> = gathered(text, ["x"]).split("\n")
+    assert l.len() == 12 && l[5] == "▸ 6 lines: Enter shows them" && l[6].starts_with("diff --git a/y")
+    assert patch_files(text) == ["x", "y"]
+}

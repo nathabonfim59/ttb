@@ -6,21 +6,24 @@ const LONG_DIFF: u64 = 400
 
 /// Files git doesn't know yet are compared with nothing, up to 4 MB each.
 const EVERY: str = "if [ \"$$1\" = staged ]; then git diff --cached; exit; fi; git diff HEAD 2>/dev/null || git diff --cached; git ls-files -o --exclude-standard -z | xargs -0 -n 1 sh -c '[ -f \"$$0\" ] && [ \"$$(wc -c < \"$$0\")\" -le 4194304 ] && git diff --no-index -- /dev/null \"$$0\"' 2>/dev/null; exit 0"
-const ONE: str = "if [ \"$$1\" = staged ]; then git diff --cached -- \"$$2\"; exit; fi; git ls-files --error-unmatch -- \"$$2\" >/dev/null 2>&1 || { git diff --no-index -- /dev/null \"$$2\"; exit 0; }; git diff HEAD -- \"$$2\""
 
-/// A diff of many files with the long ones folded, and only so many files.
-pub fn gathered(text: str) -> str {
+/// A diff of many files with the long ones folded, and those that were `turned` the other way; only
+/// so many files, and what comes before the first one as it is.
+pub fn gathered(text: str, turned: Vec<str>) -> str {
     let out: Vec<str> = []
     let part: Vec<str> = []
     let files: u64 = 0
     let all: Vec<str> = text.lines()
+    let many: u64 = 0
+    for x in all { if x.starts_with("diff --git ") { many += 1 } }
     for i in 0..all.len() + 1 {
         if i == all.len() || all[i].starts_with("diff --git ") {
-            if !part.is_empty() {
+            if !part.is_empty() && !part[0].starts_with("diff --git ") { for x in part { out.push(x.clone()) } } else if !part.is_empty() {
                 files += 1
-                let long: bool = part.len() > LONG_DIFF
+                let shut: bool = many > 1 && (part.len() > LONG_DIFF || out.len() > DIFF_ROOM)
+                if !turned.is_empty() && turned.contains(changed_at(part, 0).0) { shut = !shut }
                 if files <= MOST_FILES { for x in part {
-                    if long && x.starts_with("@@") {
+                    if shut && x.starts_with("@@") {
                         out.push("▸ ${part.len()} lines: Enter shows them")
                         break
                     }
@@ -72,13 +75,14 @@ fn Ui.diff_all(mut u: Ui, mut l: Link, cwd: str, which: str) needs { ttb59.sys.S
         return
     }
     let root: str = top.out.trim()
-    let r: ttb59.sys.Done = u.run(mut l, ["sh", "-c", EVERY, "sh", which.clone()], root)
+    let argv: Vec<str> = ["sh", "-c", EVERY, "sh", which.clone()]
+    let r: ttb59.sys.Done = u.run(mut l, argv, root)
     if r.out.trim() == "" {
         u.note = "nothing changed"
         return
     }
-    u.open_diff(if which == "staged" { "Staged Changes" } else { "All Changes" }, gathered(r.out))
-    if u.doc.kind == "diff" || u.doc.kind == "split" { u.doc.root = root }
+    u.open_diff(if which == "staged" { "Staged Changes" } else { "All Changes" }, r.out)
+    u.keep_up(argv, root)
 }
 
 /// Enter in a diff: opens the file at that line, or shows what was folded.
@@ -91,9 +95,7 @@ fn Ui.open_changed(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host }
     }
     let root: str = u.doc.root.clone()
     if u.doc.lines[u.doc.row].starts_with("▸ ") {
-        let r: ttb59.sys.Done = u.run(mut l, ["sh", "-c", ONE, "sh", if u.doc.title == "Staged Changes" { "staged" } else { "" }, path.clone()], root)
-        u.open_diff(path, r.out)
-        u.doc.root = root
+        u.fold_file(false)
         return
     }
     if root != "" { u.open_file(mut l, "$root/$path", line)? }
