@@ -64,6 +64,7 @@ at once.
 | `link_url` | `true` | Ctrl-click opens links |
 | `link_file_open` | `"internal"` | what Ctrl-click opens a file with: `internal`, `system` or `command` |
 | `link_file_command` | | for `command`, like `code --goto {path}:{line}:{column}`; what needs a line the link didn't have is left out |
+| `verify_host_keys` | `true` | off: `ssh` accepts any key a machine shows |
 | `ssh_loopback_forward` | `true` | forward ports of remote workspaces |
 | `scrollback_limit` | `10000` | lines, for new panes |
 | `notify_on_command_finish` | `"unfocused"` | or `never`, `always` |

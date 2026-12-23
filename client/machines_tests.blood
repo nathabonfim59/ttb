@@ -1,0 +1,33 @@
+namespace ttb59.client
+
+test "a machine survives its form" {
+    let h: Host = Host { name: "dev", host: "me@10.0.0.5:2222", options: ["-J", "jump", "-L", "3000:localhost:80", "-A", "-o", "ServerAliveInterval=30", "-o", "Ciphers=aes", "-4", "-o", "ProxyCommand=nc %h %p"] }
+    let v: Vec<str> = []
+    for f in host_form(h, true) { v.push(f.value.clone()) }
+    let .Ok(n) = host_from(v, h, true) else {
+        assert false
+        return
+    }
+    assert n.name == "dev" && n.host == h.host
+    let s: Sorted = sort_options(n.options)
+    assert s.ports == [("-L", "3000:localhost:80")] && s.rest == ["-4"] && s.named.contains(("ProxyJump", "jump")) && s.named.contains(("ForwardAgent", "yes")) && s.named.contains(("Ciphers", "aes")) && s.named.contains(("ProxyCommand", "nc %h %p")) && s.named.len() == 5
+}
+
+test "a form needs a host and a port that is a number" {
+    let none: Host = Host { name: "", host: "", options: [] }
+    assert host_from(["a", "", "", ""], none, true).is_err() && host_from(["a", "h", "", "x"], none, true).is_err() && host_from(["a", "-oX", "", ""], none, true).is_err()
+    let .Ok(h) = host_from(["", "2001:db8::1", "me", "22"], none, true) else {
+        assert false
+        return
+    }
+    assert h.host == "me@[2001:db8::1]:22" && h.name == "2001:db8::1" && address(h.host) == ("me@2001:db8::1", "22")
+    assert proxy_command("socks5://p:1080") == "nc -X 5 -x p:1080 %h %p" && proxy_command("nc %h") == "nc %h"
+}
+
+test "what ssh says of a machine" {
+    let h: Host = imported("box", "host box\nuser me\nhostname 10.0.0.9\nport 2200\ncompression yes\nidentityfile ~/.shh/k\nlocalforward 3000 localhost:80\nx11 no", "host box\nuser root\nhostname box\nport 22\ncompression no\nx11 no")
+    assert h.host == "me@10.0.0.9:2200"
+    let s: Sorted = sort_options(h.options)
+    assert s.named.contains(("Compression", "yes")) && s.named.contains(("IdentityFile", "~/.shh/k")) && s.ports == [("-L", "3000:localhost:80")]
+    assert forward_words("-L", "3000:localhost:80") == "Port 3000 here reaches localhost:80 there"
+}

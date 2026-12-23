@@ -52,11 +52,11 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 - [x] Tabs: new worktree tab, offer to remove a worktree with its tab, hibernate, new agent tab, fork beside or below
 - [x] Workspaces: stop one, open one in another window, its tabs in the switcher
 - [x] Copy: `copy_join_wrapped`, copy the rows as shown, Ctrl-V at the prompt
-- [ ] Prompt: when a command last ran and whether it failed, ranking by folder, more command descriptions
+- [x] Prompt: when a command last ran and whether it failed, ranking by folder, more command descriptions
 - [x] Search Everywhere: what you use most comes first, other shells (`custom_shells`), a menu for a row
-- [ ] Sessions of more agents than Claude Code and Codex
+- [x] Sessions of more agents than Claude Code and Codex
 - [x] SSH: reconnect a pane
-- [ ] SSH: a page for saved hosts with defaults and forwards, import from `~/.ssh/config`
+- [x] SSH: a page for saved hosts with defaults and forwards, import from `~/.ssh/config`
 - [ ] GitHub: label filter, more than 50, stacked pull requests, changed files, choice of remote, without `gh`
 - [ ] Files dragged in from the desktop
 - [x] Settings: `restore_session`, `config.json.corrupt`, `--config-dir`

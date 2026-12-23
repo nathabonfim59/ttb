@@ -17,6 +17,7 @@ sleep 0.6
 key x; key --key C-u
 act 'new agent tab'; sleep 0.6; check "the last agent starts" "$(screen)" "agent"
 a=$(panes | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); echo '{"hook_event_name":"UserPromptSubmit","session_id":"abc-9"}' | TTB59_SOCKET="$dir/in/s.sock" TTB59_PANE=$a "$t" hook claude; sleep 0.8
+echo '{"hook_event_name":"BeforeAgent","session_id":"gem-1","prompt":"paint it blue"}' | TTB59_SOCKET="$dir/in/s.sock" TTB59_PANE=$(panes | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2) "$t" hook gemini; pre ' '; key 'paint it'; check "a session of any agent with hooks is found" "$(screen)" "gemini"; key --key escape
 act 'fork agent session to the left'; sleep 0.8; check "a fork beside it" "$(screen)" "--resume abc-9 --fork-session"; check "is a pane of the same tab" "$(inner tab ls w | tail -1 | grep -o '%' | wc -l)" 2
 # ssh.
 pre ' '; key 'me@far.example' --enter; sleep 0.8; check "a connection that failed says so" "$(screen)" "Enter connects again"; key --key enter; sleep 0.8; check "and is made again" "$(screen)" "connected"

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Ctrl-R shows when a command last ran and whether it failed, and puts first what you run often or in this folder. Enter now takes the command to the prompt; Alt-Enter runs it.
+- Completions for 107 more programs.
+- Search Everywhere finds the past sessions of every agent with hooks.
+- *SSH Machines…*: saved machines with a form, defaults, port forwards, and an import from `~/.ssh/config`. `verify_host_keys`.
 - *New Worktree Tab…* asks for name, branch and agent. Closing the last tab in a worktree offers to remove it.
 - Tabs can hibernate and workspaces stop: their programs end, the rest stays. `ttb59 tab sleep`, `ttb59 ws stop`.
 - *New Agent Tab*, and forks of an agent's session beside, above or below its pane.

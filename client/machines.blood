@@ -1,0 +1,324 @@
+/// Saved machines in the window: a list, a form for each, its port forwards, and those `ssh` already
+/// knows brought in. What a form says is kept as options for `ssh`.
+namespace ttb59.client
+
+/// label | ssh's own name | "" for text, or choices
+const HOST_FIELDS: str = """
+Key File|IdentityFile|
+Jump Host|ProxyJump|
+Sign In With|PreferredAuthentications|Anything,publickey,password,keyboard-interactive,gssapi-with-mic
+Proxy Command or Address|ProxyCommand|
+Forward the Agent|ForwardAgent|Default,yes,no
+Compression|Compression|Default,yes,no
+Forward X11|ForwardX11|Default,yes,no
+Seconds Between Signs of Life|ServerAliveInterval|
+Seconds to Wait for a Connection|ConnectTimeout|
+Check Its Key|StrictHostKeyChecking|Default,yes,accept-new,no
+"""
+
+/// Options for `ssh` taken apart: by name, port forwards, and the rest as it was.
+struct Sorted {
+    named: Vec<(str, str)> = []
+    ports: Vec<(str, str)> = []
+    rest: Vec<str> = []
+}
+
+fn sort_options(all: Vec<str>) -> Sorted {
+    let s: Sorted = Sorted {}
+    let i: u64 = 0
+    while i < all.len() {
+        let a: str = all[i].clone()
+        i += 1
+        let short: str = if a.len() >= 2 && a.starts_with("-") { a[0..a.floor_char_boundary(2)].clone() } else { "" }
+        match short {
+            "-A" if a.len() == 2 => s.named.push(("ForwardAgent", "yes")),
+            "-C" if a.len() == 2 => s.named.push(("Compression", "yes")),
+            "-X" if a.len() == 2 => s.named.push(("ForwardX11", "yes")),
+            "-i" | "-J" | "-L" | "-R" | "-D" | "-o" => {
+                let v: str = a[2..a.len()].clone()
+                if v == "" && i < all.len() {
+                    v = all[i].clone()
+                    i += 1
+                }
+                match short {
+                    "-i" => s.named.push(("IdentityFile", v)),
+                    "-J" => s.named.push(("ProxyJump", v)),
+                    "-o" => {
+                        let at: u64 = v.find("=") catch { NotFound { .. } => v.find(" ") catch { NotFound { .. } => v.len() } }
+                        s.named.push((v[0..at].trim(), if at < v.len() { v[at + 1..v.len()].trim() } else { "" }))
+                    },
+                    _ => s.ports.push((short, v)),
+                }
+            },
+            _ => s.rest.push(a),
+        }
+    }
+    s
+}
+
+fn Sorted.options(s: Sorted) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in s.named {
+        out.push("-o")
+        out.push("${x.0}=${x.1}")
+    }
+    for x in s.ports {
+        out.push(x.0.clone())
+        out.push(x.1.clone())
+    }
+    for x in s.rest { out.push(x.clone()) }
+    out
+}
+
+/// A proxy's address as a command that goes through it.
+pub fn proxy_command(s: str) -> str {
+    for x in [("socks5://", "5"), ("socks4://", "4"), ("http://", "connect")] { if s.starts_with(x.0) { return "nc -X ${x.1} -x ${s[x.0.len()..s.len()]} %h %p" } }
+    s.clone()
+}
+
+/// The form of a machine. `whole` is false for what holds for every machine.
+pub fn host_form(h: Host, whole: bool) -> Vec<Field> {
+    let s: Sorted = sort_options(h.options)
+    let (at, port) = address(h.host)
+    let cut_at: u64 = at.find("@") catch { NotFound { .. } => at.len() }
+    let out: Vec<Field> = []
+    if whole {
+        out.push(Field { label: "Name", value: h.name.clone() })
+        out.push(Field { label: "Host", value: if cut_at < at.len() { at[cut_at + 1..at.len()].clone() } else { at.clone() } })
+        out.push(Field { label: "User", value: if cut_at < at.len() { at[0..cut_at].clone() } else { "" } })
+        out.push(Field { label: "Port", value: port })
+    }
+    let used: Vec<str> = []
+    for l in HOST_FIELDS.trim().lines() {
+        let f: Vec<str> = l.split("|")
+        let choices: Vec<str> = if f[2] == "" { [] } else { f[2].split(",") }
+        let v: str = ""
+        for x in s.named { if v == "" && std.text.ascii_lower_str(x.0) == std.text.ascii_lower_str(f[1]) { v = x.1.clone() } }
+        if v == "" && !choices.is_empty() { v = choices[0].clone() }
+        if !choices.is_empty() && !choices.contains(v) { choices.push(v.clone()) }
+        used.push(std.text.ascii_lower_str(f[1]))
+        out.push(Field { label: f[0].clone(), value: v, choices })
+    }
+    // What has no field of its own; a second key file is one of these.
+    let more: Vec<str> = []
+    let seen: Vec<str> = []
+    for x in s.named {
+        let k: str = std.text.ascii_lower_str(x.0)
+        if !used.contains(k) || seen.contains(k) { more.push("-o ${x.0}=${x.1.replace(" ", "\\ ")}") }
+        seen.push(k)
+    }
+    for x in s.rest { more.push(x.replace(" ", "\\ ")) }
+    out.push(Field { label: "Other Options for ssh", value: std.text.join(more, " ") })
+    if whole { out.push(Field { label: "Its Programs May Copy Here", value: if h.clipboard { "yes" } else { "no" }, choices: ["no", "yes"] }) }
+    out
+}
+
+/// Words separated by spaces; a backslash keeps a space.
+fn spaced(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in s.replace("\\ ", "\u{1}").split(" ") { if w != "" { out.push(w.replace("\u{1}", " ")) } }
+    out
+}
+
+/// The machine a filled in form stands for, or what is wrong with it. `old` has its forwards.
+pub fn host_from(v: Vec<str>, old: Host, whole: bool) -> Result<Host, str> {
+    let h: Host = old.clone()
+    let at: u64 = 0
+    if whole {
+        if v.len() < 4 { return .Err("something is missing") }
+        if v[1] == "" { return .Err("a machine needs a host") }
+        for x in [v[0].clone(), v[1].clone(), v[2].clone()] { if x.starts_with("-") || x.contains(" ") { return .Err("$x can't be used there") } }
+        if v[3] != "" && ttb59.server.whole_number(v[3]).is_none() { return .Err("${v[3]} is not a port") }
+        let host: str = if v[1].contains(":") && !v[1].starts_with("[") { "[${v[1]}]" } else { v[1].clone() }
+        h.name = if v[0] == "" { v[1].clone() } else { v[0].clone() }
+        h.host = "${if v[2] == "" { "" } else { "${v[2]}@" }}$host${if v[3] == "" { "" } else { ":${v[3]}" }}"
+        at = 4
+    }
+    let s: Sorted = Sorted { ports: sort_options(old.options).ports }
+    for l in HOST_FIELDS.trim().lines() {
+        let f: Vec<str> = l.split("|")
+        let x: str = if at < v.len() { v[at].clone() } else { "" }
+        at += 1
+        if x == "" || (f[2] != "" && x == f[2].split(",")[0]) { continue }
+        s.named.push((f[1].clone(), if f[1] == "ProxyCommand" { proxy_command(x) } else { x }))
+    }
+    if at < v.len() {
+        let more: Sorted = sort_options(spaced(v[at]))
+        for x in more.named { s.named.push(x.clone()) }
+        for x in more.ports { s.ports.push(x.clone()) }
+        s.rest = more.rest
+    }
+    if whole && at + 1 < v.len() { h.clipboard = v[at + 1] == "yes" }
+    h.options = s.options()
+    .Ok(h)
+}
+
+/// What `ssh -G` says of a machine that it wouldn't say without a configuration.
+pub fn imported(name: str, with: str, without: str) -> Host {
+    let plain: Vec<str> = without.lines()
+    let (host, user, port) = (name.clone(), "", "")
+    let s: Sorted = Sorted {}
+    for l in with.lines() {
+        if plain.contains(l) { continue }
+        let at: u64 = l.find(" ") catch { NotFound { .. } => continue }
+        let k: str = l[0..at].clone()
+        let v: str = l[at + 1..l.len()].clone()
+        match k {
+            "hostname" => host = v,
+            "user" => user = v,
+            "port" => port = v,
+            "host" | "originalhost" => {},
+            "localforward" | "remoteforward" => s.ports.push((if k == "localforward" { "-L" } else { "-R" }, v.replace(" ", ":"))),
+            "dynamicforward" => s.ports.push(("-D", v)),
+            _ => {
+                let named: str = k.clone()
+                for x in HOST_FIELDS.trim().lines() { if std.text.ascii_lower_str(x.split("|")[1]) == k { named = x.split("|")[1].clone() } }
+                s.named.push((named, v))
+            },
+        }
+    }
+    if host.contains(":") { host = "[$host]" }
+    Host { name: name.clone(), host: "${if user == "" { "" } else { "$user@" }}$host${if port == "" { "" } else { ":$port" }}", options: s.options() }
+}
+
+/// A port forward in words.
+pub fn forward_words(kind: str, rule: str) -> str {
+    let f: Vec<str> = rule.split(":")
+    if kind == "-D" { return "SOCKS proxy on port $rule" }
+    if f.len() < 3 { return "$kind $rule" }
+    let to: str = "${f[f.len() - 2]}:${f[f.len() - 1]}"
+    let from: str = std.text.join(f.slice(0, f.len() - 2), ":")
+    if kind == "-L" { "Port $from here reaches $to there" } else { "Port $from there reaches $to here" }
+}
+
+fn Ui.host_page(mut u: Ui) needs { std.sys.Host } {
+    let all: Vec<Hit> = []
+    for h in saved_hosts() { all.push(Hit { label: h.name.clone(), detail: h.host.clone(), act: "HostMenu", arg: h.name.clone(), tab: 2 }) }
+    for x in [("Add a Machine…", "HostEdit", ""), ("Defaults for Every Machine…", "HostEdit", "*"), ("Import from ~/.ssh/config…", "HostImport", "")] { all.push(Hit { label: x.0.clone(), act: x.1.clone(), arg: x.2.clone() }) }
+    u.finder = Finder { open: true, mode: "pick", title: "SSH Machines", all }
+    u.filter_hits()
+}
+
+/// What to edit for the `ssh` in the active pane: the saved machine, or a new one like it.
+fn Ui.host_here(u: Ui, mut l: Link) -> Option<Host> needs { ttb59.sys.Sys, std.sys.Host } {
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => return .None }
+    let .Some(r) = st.get_view("remote") else { return .None }
+    let argv: Vec<str> = ttb59.server.texts(r, "argv")
+    let target: str = ttb59.server.text(r, "target")
+    if target == "" { return .None }
+    for h in saved_hosts() { if h.name == target || address(h.host).0 == target { return .Some(h.clone()) } }
+    let s: Sorted = Sorted {}
+    let port: str = ""
+    let i: u64 = 1
+    let options: Vec<str> = []
+    while i < argv.len() && argv[i] != target {
+        if argv[i] == "-p" && i + 1 < argv.len() {
+            port = argv[i + 1].clone()
+            i += 1
+        } else { options.push(argv[i].clone()) }
+        i += 1
+    }
+    s = sort_options(options)
+    // Those are ours, for one connection.
+    s.named.retain { x => !x.0.starts_with("Control") }
+    .Some(Host { name: "", host: if port == "" { target } else { "$target:$port" }, options: s.options() })
+}
+
+/// The actions of machines; false when `name` isn't one.
+fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = arg.split("\t")
+    let key: str = f[f.len() - 1].clone()
+    let all: Vec<Host> = saved_hosts()
+    let old: Host = Host { name: "", host: "", options: [] }
+    for h in all { if h.name == key && key != "" { old = h.clone() } }
+    match name {
+        "ManageHosts" => u.host_page(),
+        "HostMenu" => u.menu(arg, [("Connect", "Connect", arg.clone()), ("Edit…", "HostEdit", arg.clone()), ("Port Forwards…", "HostPorts", arg.clone()), ("Duplicate…", "HostCopy", arg.clone()), ("Forget Password", "HostForget", arg.clone()), ("Delete…", "HostDelete", arg.clone())]),
+        "HostEdit" | "HostCopy" => if arg == "*" { u.form("Defaults for Every Machine", "HostDefaults", "", host_form(Host { name: "", host: "", options: default_options() }, false)) } else {
+            let copy: bool = name == "HostCopy"
+            if copy { old.name = "" }
+            u.form(if arg == "" || copy { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t${if copy { "+$arg" } else { arg.clone() }}", host_form(old, true))
+        },
+        "EditThisHost" => if u.host_here(mut l) is .Some(h) {
+            u.form(if h.name == "" { "Add a Machine" } else { "Edit the Machine" }, "HostSave", "\t${h.name}", host_form(h, true))
+        } else { u.note = "no ssh runs in this pane" },
+        "HostDefaults" => match host_from(f, Host { name: "", host: "", options: [] }, false) {
+            .Ok(h) => if !write_hosts(all, h.options) { u.note = "couldn't write servers.json" } else { u.host_page() },
+            .Err(why) => u.note = why.clone(),
+        },
+        "HostSave" => {
+            // A copy keeps the forwards of the one it is of.
+            if key.starts_with("+") { for h in all { if "+${h.name}" == key { old.options = h.options.clone() } } }
+            match host_from(f, old, true) {
+                .Ok(h) => if h.name != key && all.any({ x => x.name == h.name }) { u.note = "there is already a machine ${h.name}" } else {
+                    let at: u64 = all.len()
+                    for i in 0..all.len() { if all[i].name == key { at = i } }
+                    if at < all.len() { all[at] = h.clone() } else { all.push(h.clone()) }
+                    if save_hosts(all) { u.note = "saved ${h.name}" } else { u.note = "couldn't write servers.json" }
+                },
+                .Err(why) => u.note = why.clone(),
+            }
+        },
+        "HostDelete" => if f.len() == 1 { u.menu("Delete the machine $arg here? Its passwords are forgotten too; nothing over there changes", [("Keep it", "KeepOpen", ""), ("Delete it", "HostDelete", "yes\t$arg")]) } else {
+            let r: ttb59.sys.Done = ttb59.sys.finish([own_program(), "machine", "rm", key.clone()], "/", [], 20000)
+            u.note = if r.code == 0 { "removed $key" } else { r.err.trim() }
+        },
+        "HostForget" => {
+            let r: ttb59.sys.Done = ttb59.sys.finish([own_program(), "machine", "forget", arg.clone()], "/", [], 20000)
+            u.note = if r.code == 0 { r.out.trim() } else { r.err.trim() }
+        },
+        "HostPorts" => {
+            let rows: Vec<(str, str, str)> = []
+            for x in sort_options(old.options).ports { rows.push((forward_words(x.0, x.1), "HostPortDrop", "${x.0} ${x.1}\t$key")) }
+            rows.push(("Add a Forward…", "HostPortAdd", key.clone()))
+            u.menu("Port forwards of $key; Enter removes one", rows)
+        },
+        "HostPortAdd" => if f.len() == 1 {
+            u.form("Port Forward", name, "\t$arg", [Field { label: "What", value: "a port there, used here", choices: ["a port there, used here", "a port here, used there", "a SOCKS proxy here"] }, Field { label: "On Port" }, Field { label: "To", value: "localhost:" }])
+        } else {
+            if ttb59.server.whole_number(f[1]).is_none() || (!f[0].contains("SOCKS") && !f[2].contains(":")) {
+                u.note = "a forward needs a port, and an address like localhost:3000"
+                return true
+            }
+            old.options.push(if f[0].contains("SOCKS") { "-D" } else if f[0].starts_with("a port there") { "-L" } else { "-R" })
+            old.options.push(if f[0].contains("SOCKS") { f[1].clone() } else { "${f[1]}:${f[2]}" })
+            for h in mut all { if h.name == key { h.options = old.options.clone() } }
+            if !save_hosts(all) { u.note = "couldn't write servers.json" }
+            return u.host_act(mut l, "HostPorts", key)?
+        },
+        "HostPortDrop" => {
+            let s: Sorted = sort_options(old.options)
+            s.ports.retain { x => "${x.0} ${x.1}" != f[0] }
+            for h in mut all { if h.name == key { h.options = s.options() } }
+            if !save_hosts(all) { u.note = "couldn't write servers.json" }
+            return u.host_act(mut l, "HostPorts", key)?
+        },
+        "HostImport" => {
+            let config: str = "${std.sys.Env.var("HOME") ?? ""}/.ssh/config"
+            let names: Vec<str> = []
+            for n in ssh_hosts(std.sys.Fs.read_text(config) catch { _ => "" }) { if !all.any({ h => h.name == n }) { names.push(n.clone()) } }
+            if arg == "" {
+                if names.is_empty() {
+                    u.note = "~/.ssh/config names no machine that isn't here"
+                    return true
+                }
+                let rows: Vec<(str, str, str)> = [("All of them (${names.len()})", "HostImport", "*")]
+                for n in names { rows.push((n.clone(), "HostImport", n.clone())) }
+                u.menu("Import from ~/.ssh/config", rows)
+                return true
+            }
+            let count: u64 = 0
+            for n in names {
+                if arg != "*" && n != arg { continue }
+                let with: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-F", config.clone(), "-G", n.clone()], "/", [], 5000)
+                let without: ttb59.sys.Done = ttb59.sys.finish(["ssh", "-F", "/dev/null", "-G", n.clone()], "/", [], 5000)
+                if with.code != 0 { continue }
+                all.push(imported(n, with.out, without.out))
+                count += 1
+            }
+            u.note = if save_hosts(all) { "imported $count" } else { "couldn't write servers.json" }
+        },
+        _ => return false,
+    }
+    true
+}

@@ -21,6 +21,8 @@ pub enum Event {
     Cwd(str)
     PromptStart
     CommandStart
+    /// The text of the command that just ended; its end follows.
+    Ran(str)
     /// A command ended, with its exit code when the shell gave one.
     CommandEnd(Option<i64>)
     Notify(str)
@@ -341,7 +343,13 @@ fn Term.told(mut t: Term, s: str) {
             if rest.starts_with("A") { t.events.push(.PromptStart) }
             if rest.starts_with("C") { t.events.push(.CommandStart) }
             if rest.starts_with("D") {
-                let code_text: str = if rest.len() > 2 { rest[2..rest.len()] } else { "" }
+                let code_text: str = if rest.len() > 2 { rest[2..rest.len()].clone() } else { "" }
+                let at: u64 = code_text.find(";cmd=") catch { NotFound { .. } => code_text.len() }
+                if at < code_text.len() {
+                    let ran: str = code_text[at + 5..code_text.len()].clone()
+                    t.events.push(.Ran(ran.replace("\u{2424}", "\n").clone()))
+                }
+                code_text = code_text[0..at].clone()
                 let parsed: Result<i64, str> = try { Result.Ok(std.num.parse_i64(code_text)?) } catch { _ => Result.Err("") }
                 t.events.push(.CommandEnd(parsed.ok()))
             }

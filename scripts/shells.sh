@@ -14,6 +14,14 @@ mkdir -p "$HOME/.config/nushell" "$HOME/.local/share/fish"; echo '$env.PROMPT_CO
 echo 'echo from-before' > "$HOME/.bash_history"; echo 'echo from-before' > "$HOME/.zsh_history"; printf -- '- cmd: echo from-before\n  when: 1700000000\n' > "$HOME/.local/share/fish/fish_history"
 first() { r pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2; }
 r() { timeout 30 "$t" "$@" 2>&1; }
+# What the server knows of the commands that ran.
+ran() { python3 -I - "$TTB59_SOCKET" <<'P'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(5)
+s.sendall(b'{"id":7,"method":"ran.list","params":{"cwd":""}}\n')
+print([(x["cmd"], x["code"]) for x in json.loads(s.makefile().readline())["result"]["ran"]])
+P
+}
 for sh in bash zsh fish nu pwsh; do
   where=$(command -v $sh) || { echo "     $sh isn't here"; continue; }
   export SHELL=$where TTB59_SOCKET="$dir/$sh/s.sock"; mkdir -m 700 "$dir/$sh"
@@ -24,7 +32,9 @@ for sh in bash zsh fish nu pwsh; do
   r send $p "sh -c 'exit 3'" --enter; sleep 0.8; r wait $p --until free --timeout 10 >/dev/null
   check "$sh says how a command ended" "$(r pane state $p)" '"last_exit":3'
   r send $p "$([ $sh = nu ] && echo ^)sleep 2" --enter; sleep 0.6; check "$sh says when it is busy" "$(r pane state $p)" '"free":false'; r wait $p --until free --timeout 10 >/dev/null
-  [[ $sh == nu || $sh == pwsh ]] && continue
+  [[ $sh == nu ]] && continue
+  check "$sh says what ran, and how it went" "$(ran)" "\"sh -c 'exit 3'\", 3)"
+  [[ $sh == pwsh ]] && continue
   case $sh in fish) own=$HOME/.local/share/fish/fish_history;; *) own=$HOME/.${sh}_history;; esac
   r send $p "echo only-here" --enter; sleep 0.5
   check "$sh has a history for the pane, begun with the real one" "$(cat "$(r pane state $p | grep -o '"history":"[^"]*"' | cut -d'"' -f4)" 2>&1)" "from-before"

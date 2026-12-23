@@ -44,6 +44,8 @@ struct Pane {
     clip: Option<(str, u64)> = .None
     /// Its `ssh` ended without a connection, and it waits for a key.
     lost: bool = false
+    /// The command that is about to be reported as ended.
+    ran: str = ""
 }
 
 struct Conn {
@@ -67,6 +69,9 @@ struct Closed {
 pub struct Daemon {
     closed: Vec<Closed> = []
     sleepers: Vec<Sleeper> = []
+    ran: Vec<Ran> = []
+    sessions: Vec<Had> = []
+    ran_new: bool = false
     /// Processes of panes that are gone, until they have ended.
     leaving: Vec<i32> = []
     listener: i32
@@ -129,6 +134,7 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
     d.log = std.sys.Fs.read_text("${d.state}/server.log") catch { _ => "" }
     note(mut d, "started ${ttb59.VERSION} on ${d.path}")
     merge_histories(d)
+    read_ran(mut d)
     restore(mut d)
     while !d.stopping {
         let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: d.listener, events: ttb59.sys.POLLIN, revents: 0 }]
@@ -226,7 +232,11 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.PtySys, std.sys.Clock }
                 d.panes[i].at_prompt = .Some(false)
                 broadcast(mut d, "{\"event\":\"command_start\",\"pane\":$id}")
             },
+            .Ran(cmd) => d.panes[i].ran = cmd.clone(),
             .CommandEnd(code) => {
+                let ran: str = std.mem.replace(mut d.panes[i].ran, "")
+                let cwd: str = d.panes[i].cwd.clone()
+                if ran != "" { d.ran_now(ran, cwd, code ?? 0, epoch()) }
                 d.panes[i].last_exit = code
                 broadcast(mut d, "{\"event\":\"command_end\",\"pane\":$id,\"exit\":${code ?? 0}}")
             },
@@ -879,11 +889,26 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                         } }
                     }
                     d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), session: text(v, "session"), since, argv, handled: same && (if d.panes[at].agent is .Some(a) { a.handled } else { false }) })
+                    let cwd: str = d.panes[at].cwd.clone()
+                    if d.panes[at].agent is .Some(a) {
+                        let one: Agent = a.clone()
+                        d.had(one, cwd, text(v, "title"), epoch())
+                    }
                     if !same { broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[at].id},\"agent\":${std.json.encode(name)},\"status\":\"${s.name()}\",\"message\":${std.json.encode(text(v, "message"))}}") }
                 },
                 .None => d.panes[at].agent = .None,
             }
             "true"
+        },
+        "ran.list" => {
+            let all: Vec<str> = []
+            for r in d.ran { all.push("{\"cmd\":${std.json.encode(r.cmd)},\"code\":${r.code},\"at\":${r.at},\"count\":${r.count},\"here\":${r.dirs.contains(text(v, "cwd"))}}") }
+            "{\"now\":${epoch()},\"ran\":[${std.text.join(all, ",")}]}"
+        },
+        "sessions" => {
+            let all: Vec<str> = []
+            for h in d.sessions { all.push(std.json.encode(h)) }
+            "{\"sessions\":[${std.text.join(all, ",")}]}"
         },
         "agent.handled" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?

@@ -1,0 +1,79 @@
+/// What was run and how it went, beside the shell's own history; and the sessions agents had.
+namespace ttb59.server
+
+const MOST_RAN: u64 = 3000
+const MOST_SESSIONS: u64 = 300
+
+@derive(std.Json)
+struct Ran {
+    cmd: str
+    /// The folders it ran in last.
+    dirs: Vec<str>
+    code: i64
+    /// Seconds since 1970.
+    at: u64
+    count: u64
+}
+
+@derive(std.Json)
+struct Had {
+    agent: str
+    id: str
+    cwd: str
+    title: str
+    at: u64
+    resume: str
+    fork: str
+}
+
+fn epoch() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+
+fn Daemon.ran_now(mut d: Daemon, cmd: str, cwd: str, code: i64, at: u64) {
+    if cmd.trim() == "" || cmd.len() > 4096 { return }
+    let one: Ran = Ran { cmd: cmd.clone(), dirs: [cwd.clone()], code, at, count: 1 }
+    for r in d.ran {
+        if r.cmd != cmd { continue }
+        one.count = r.count + 1
+        for x in r.dirs { if x != cwd && one.dirs.len() < 5 { one.dirs.push(x.clone()) } }
+    }
+    d.ran.retain { r => r.cmd != cmd }
+    d.ran.push(one)
+    if d.ran.len() > MOST_RAN { let _ = try d.ran.remove(0) }
+    d.ran_new = true
+}
+
+/// Remembers the session an agent reported; the first question is its title.
+fn Daemon.had(mut d: Daemon, a: Agent, cwd: str, title: str, at: u64) {
+    if resume_line(a, false) == "" { return }
+    let one: Had = Had { agent: a.name.clone(), id: a.session.clone(), cwd: cwd.clone(), title: title.clone(), at, resume: resume_line(a, false), fork: resume_line(a, true) }
+    for h in d.sessions { if h.id == a.session && h.agent == a.name {
+        one.cwd = h.cwd.clone()
+        if h.title != "" { one.title = h.title.clone() }
+        // Nothing to write down again right away.
+        if h.title == one.title && h.at + 60 > at { return }
+    } }
+    d.sessions.retain { h => h.id != one.id || h.agent != one.agent }
+    d.sessions.push(one)
+    if d.sessions.len() > MOST_SESSIONS { let _ = try d.sessions.remove(0) }
+    d.ran_new = true
+}
+
+fn save_ran(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
+    if !d.ran_new { return }
+    let out: str = ""
+    for r in d.ran { out.push("${std.json.encode(r)}\n") }
+    let more: str = ""
+    for h in d.sessions { more.push("${std.json.encode(h)}\n") }
+    if write_private("${d.state}/ran.jsonl", out) && write_private("${d.state}/sessions.jsonl", more) { d.ran_new = false }
+}
+
+fn read_ran(mut d: Daemon) needs { std.sys.Host } {
+    for l in (std.sys.Fs.read_text("${d.state}/ran.jsonl") catch { _ => "" }).lines() {
+        let r: Ran = std.json.decode<Ran>(l) catch { std.json.Bad { .. } => continue }
+        d.ran.push(r)
+    }
+    for l in (std.sys.Fs.read_text("${d.state}/sessions.jsonl") catch { _ => "" }).lines() {
+        let h: Had = std.json.decode<Had>(l) catch { std.json.Bad { .. } => continue }
+        d.sessions.push(h)
+    }
+}

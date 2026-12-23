@@ -127,6 +127,7 @@ pub fn Finder.filter(mut f: Finder) {
     if f.mode == "" && looks_like_host(f.query) { groups[4].insert(0, Hit { label: "Connect to ${f.query}", tab: 4, act: "Connect", arg: f.query.clone(), score: 1000 }) catch { _ => {} } }
     // Among rows that fit about as well, the one used more; with nothing typed, only actions and hosts
     // go by that, as tabs and sessions have an order of their own.
+    if f.mode == "past" && f.query == "" { groups[1].sort_by { a, b => thousandths(b.often).cmp(thousandths(a.often)) } }
     if f.mode == "" { for g in [1u64, 4] { if f.query == "" { groups[g].sort_by { a, b => thousandths(b.often).cmp(thousandths(a.often)) } } } }
     if f.query != "" { for g in mut groups { g.sort_by { a, b => (b.score * 1000 + thousandths(std.f64.clamp(b.often, 0.0, 20.0))).cmp(a.score * 1000 + thousandths(std.f64.clamp(a.often, 0.0, 20.0))) } } }
     // The tab with the best row comes first.
@@ -192,7 +193,22 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Ho
     for h in known_machines() { if !own.contains(h) { all.push(Hit { label: h.clone(), detail: "ssh", tab: 4, act: "Connect", arg: h.clone() }) } }
     let here: str = ""
     for x in u.side { if x.tab == u.current() { here = x.cwd.clone() } }
-    for h in agent_sessions(here) { all.push(h.clone()) }
+    let past: Vec<Hit> = agent_sessions(here)
+    // Agents whose files aren't read here are known by what they reported.
+    let told: std.json.Value = l.call("sessions", "{}") catch { Fail { .. } => std.json.Value.Null }
+    let more: Vec<std.json.Value> = list_in(told, "sessions")
+    let k: u64 = more.len()
+    while k > 0 {
+        k -= 1
+        let x: view std.json.Value = more[k]
+        let id: str = ttb59.server.text(x, "id")
+        if past.any({ h => h.arg.split("\t")[0] == id }) { continue }
+        let title: str = ttb59.server.text(x, "title")
+        let cwd: str = ttb59.server.text(x, "cwd")
+        let h: Hit = Hit { label: if title == "" { "Session $id" } else { title }, detail: "${ttb59.server.text(x, "agent")}  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd\t${ttb59.server.text(x, "agent")}\t${ttb59.server.text(x, "resume")}\t${ttb59.server.text(x, "fork")}" }
+        if here != "" && cwd == here { past.insert(0, h) catch { _ => {} } } else { past.push(h) }
+    }
+    for h in past { all.push(h.clone()) }
     for h in mut all {
         h.often = often.score("${h.act}:${if h.tab == 1 { "" } else { h.arg.clone() }}", now)
         if h.act == "ResumeSession" && u.conf.hidden_sessions.contains(h.arg.split("\t")[0]) { h.act = "" }
@@ -308,6 +324,12 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             u.row_menu()
             continue
         }
+        // Alt-Enter, or Ctrl-Enter in the window: runs the command instead of only taking it.
+        if u.finder.mode == "past" && b.len() - i == 2 && b[i] == 27 && b[i + 1] == 13 {
+            u.finder.open = false
+            if u.finder.at < u.finder.hits.len() { let _ = u.act(mut l, "RunPast", u.finder.hits[u.finder.at].arg.trim())? }
+            return true
+        }
         let k: Key = next_key(b, mut i)
         if u.finder.mode == "form" {
             if u.finder.form_key(k) is .Some(said) { if !u.act(mut l, u.finder.act.clone(), said)? { return false } }
@@ -329,7 +351,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             .Down => if count > 0 { u.finder.at = (u.finder.at + 1) % count },
             .Tab if u.finder.mode == "past" => {
                 u.finder.open = false
-                if count > 0 { let _ = u.act(mut l, "RunPast", "${u.finder.hits[u.finder.at].arg}\t")? }
+                if count > 0 { let _ = u.act(mut l, "RunPast", u.finder.hits[u.finder.at].arg.clone())? }
             },
             .Tab | .BackTab => if u.finder.mode == "" {
                 u.finder.only = ""

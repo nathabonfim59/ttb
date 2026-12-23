@@ -14,9 +14,14 @@ if [ -n "$$TTB59_HISTORY" ] && [ -n "$$HISTFILE" ]; then
     shopt -s histappend
 fi
 __ttb59_prompt() {
-    local code=$$?
+    local code=$$? ran= last number
     history -a
-    printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' "$$code" "$$HOSTNAME" "$$PWD"
+    last=$$(HISTTIMEFORMAT= history 1)
+    read -r number last <<< "$${last//$$'\\n'/$$'\\u2424'}"
+    # Only a new line in the history is a command that ran.
+    [ -n "$$__ttb59_number" ] && [ "$$number" != "$$__ttb59_number" ] && ran=";cmd=$${last//[[:cntrl:]]/ }"
+    __ttb59_number=$${number:-0}
+    printf '\\033]133;D;%s%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' "$$code" "$$ran" "$$HOSTNAME" "$$PWD"
     return $$code
 }
 __ttb59_mark() { [[ $$PS1 == *"133;B"* ]] || PS1="$$PS1"'\\[\\e]133;B\\a\\]'; }
@@ -37,9 +42,10 @@ if [ -n "$$TTB59_HISTORY" ] && [ -n "$$HISTFILE" ]; then
 fi
 __ttb59_precmd() {
     local code=$$?
-    printf '\\033]133;D;%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' $$code $$HOST $$PWD
+    printf '\\033]133;D;%s%s\\007\\033]7;file://%s%s\\007\\033]133;A\\007' $$code "$$__ttb59_ran" $$HOST $$PWD
+    __ttb59_ran=
 }
-__ttb59_preexec() { printf '\\033]133;C\\007' }
+__ttb59_preexec() { __ttb59_ran="$${1//$$'\\n'/$$'\\u2424'}"; __ttb59_ran=";cmd=$${__ttb59_ran//[[:cntrl:]]/ }"; printf '\\033]133;C\\007' }
 __ttb59_mark() { [[ $$PROMPT == *"133;B"* ]] || PROMPT+=$$'%{\\e]133;B\\a%}' }
 precmd_functions=(__ttb59_precmd $$precmd_functions __ttb59_mark)
 preexec_functions+=(__ttb59_preexec)
@@ -57,7 +63,8 @@ function __ttb59_before --on-event fish_preexec
     printf '\\033]133;C\\007'
 end
 function __ttb59_after --on-event fish_postexec
-    printf '\\033]133;D;%s\\007' $$status
+    set -l code $$status
+    printf '\\033]133;D;%s;cmd=%s\\007' $$code (string join -- \\u2424 (string split -- \\n $$argv[1]) | string replace -ra '[[:cntrl:]]' ' ')
 end
 if set -q TTB59_HISTORY
     set -l dir ~/.local/share/fish
@@ -85,7 +92,7 @@ function global:prompt {
     $$last = $$global:LASTEXITCODE
     $$e = [char]27; $$b = [char]7
     $$code = if ($$ok) { 0 } elseif ($$last) { $$last } else { 1 }
-    $$out = if ($$global:__ttb59_ran) { "$$e]133;D;$$code$$b" } else { "" }
+    $$out = if ($$global:__ttb59_ran) { "$$e]133;D;$$code;cmd=$$($$global:__ttb59_line -replace "\r?\n", [char]0x2424 -replace '[\x00-\x1f]', ' ')$$b" } else { "" }
     $$global:__ttb59_ran = $$false
     $$here = $$executionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
     $$out += "$$e]7;file://$$([Environment]::MachineName)$$here$$b$$e]0;$$(Split-Path -Leaf $$here)$$b$$e]133;A$$b"
@@ -97,6 +104,7 @@ if ($$global:__ttb59_read) {
     function global:PSConsoleHostReadLine {
         $$line = & $$global:__ttb59_read
         $$global:__ttb59_ran = $$true
+        $$global:__ttb59_line = $$line
         [Console]::Write("$$([char]27)]133;C$$([char]7)")
         $$line
     }

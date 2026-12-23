@@ -44,17 +44,32 @@ pub fn hosts_in(raw: str) -> Vec<Host> {
     out
 }
 
-pub fn hosts_text(all: Vec<Host>) -> str {
+/// Options for every machine, which its own come before.
+pub fn defaults_in(raw: str) -> Vec<str> { ttb59.server.texts(std.json.Value.parse(raw) ?? .Null, "defaults") }
+
+fn default_options() -> Vec<str> needs { std.sys.Host } { defaults_in(std.sys.Fs.read_text(hosts_path()) catch { _ => "" }) }
+
+pub fn hosts_text(all: Vec<Host>, defaults: Vec<str>) -> str {
     let out: Vec<str> = []
     for h in all { out.push("    {\"name\": ${std.json.encode(h.name)}, \"host\": ${std.json.encode(h.host)}, \"options\": ${std.json.encode(h.options)}${if h.clipboard { ", \"remote_clipboard_write\": true" } else { "" }}${if h.workspaces { ", \"workspaces\": true" } else { "" }}}") }
-    "{\n  \"hosts\": [\n${std.text.join(out, ",\n")}\n  ]\n}\n"
+    "{\n${if defaults.is_empty() { "" } else { "  \"defaults\": ${std.json.encode(defaults)},\n" }}  \"hosts\": [\n${std.text.join(out, ",\n")}\n  ]\n}\n"
 }
 
 fn hosts_path() -> str needs { std.sys.Host } { "${ttb59.server.config_dir()}/servers.json" }
 
 pub fn saved_hosts() -> Vec<Host> needs { std.sys.Host } { hosts_in(std.sys.Fs.read_text(hosts_path()) catch { _ => "" }) }
 
-pub fn save_hosts(all: Vec<Host>) -> bool needs { ttb59.sys.Sys, std.sys.Host } { ttb59.server.write_private(hosts_path(), hosts_text(all)) }
+pub fn save_hosts(all: Vec<Host>) -> bool needs { ttb59.sys.Sys, std.sys.Host } { write_hosts(all, default_options()) }
+
+fn write_hosts(all: Vec<Host>, defaults: Vec<str>) -> bool needs { ttb59.sys.Sys, std.sys.Host } { ttb59.server.write_private(hosts_path(), hosts_text(all, defaults)) }
+
+/// What comes after the options of a machine: the defaults, and no look at its key when that is off.
+/// `ssh` keeps the first it is told of anything.
+fn after_all(mine: bool) -> Vec<str> needs { std.sys.Host } {
+    let out: Vec<str> = if mine { default_options() } else { [] }
+    if !boolean(read_config() ?? .Null, "verify_host_keys", true) { for a in ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"] { out.push(a.clone()) } }
+    out
+}
 
 /// The arguments that make `ssh` reach a saved machine, or whatever `ssh` itself knows by that name.
 pub fn ssh_args(name: str) -> Vec<str> needs { std.sys.Host } {
@@ -62,6 +77,7 @@ pub fn ssh_args(name: str) -> Vec<str> needs { std.sys.Host } {
         if h.name != name { continue }
         let (at, port) = address(h.host)
         let out: Vec<str> = h.options.clone()
+        for a in after_all(true) { out.push(a.clone()) }
         if port != "" {
             out.push("-p")
             out.push(port)
@@ -69,5 +85,13 @@ pub fn ssh_args(name: str) -> Vec<str> needs { std.sys.Host } {
         out.push(at)
         return out
     }
-    [name.clone()]
+    // An address as typed has the defaults; a name from `~/.ssh/config` is left to that.
+    let (at, port) = address(name)
+    let out: Vec<str> = after_all(name.contains("@"))
+    if port != "" {
+        out.push("-p")
+        out.push(port)
+    }
+    out.push(at)
+    out
 }

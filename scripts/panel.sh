@@ -48,8 +48,8 @@ key --key escape; printf '# Head\n\n- item\n' > r.md; pre e; key r; key --key do
 key --key escape; printf 'a\000bc' > a.bin; pre e; key r; key --key up --key up --key up --key up --key up; key --key down; key --key enter; check "bytes are shown" "$(screen)" "61 00 62 63"
 key --key right --key right; key 'ff'; key --key C-s; check "and changed in place" "$(od -An -tx1 a.bin)" "61 ff 62 63"
 key --key escape; rm a.bin; pre f; key 'deep' --enter; check "finds in files" "$(screen)" "sub/b.txt"
-key --key escape; key --key C-r; check "ctrl-r shows the history" "$(screen)" "needle-two"
-key 'ndl' --enter; check "and runs a command from it" "$(inner capture %$(inner pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2))" "needle-two"
+key --key escape; key --key C-r; check "ctrl-r shows the history" "$(screen)" "needle-two"; key 'needle'; key --key enter; check "enter takes a command" "$(screen | grep -c '> echo needle-two')" 1; key --key C-c; key --key C-r
+key 'ndl'; key $'\e\r'; check "and runs a command from it" "$(inner capture %$(inner pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2))" "needle-two"
 key 'echo old'; check "the history finishes the line" "$(screen)" "echo old-one"
 key --key right; key --enter; check "and right takes it" "$(screen)" "old-one"
 key 'git sta'; key --key tab; check "tab offers what git knows" "$(screen)" "put changes aside"

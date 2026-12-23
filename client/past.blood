@@ -50,6 +50,11 @@ pub fn past_commands(shell: str, text: str) -> Vec<str> {
     out
 }
 
+/// How long ago, in the largest unit that fits.
+pub fn ago(secs: u64) -> str {
+    if secs < 60 { "now" } else if secs < 3600 { "${secs / 60} min" } else if secs < 86400 { "${secs / 3600} h" } else if secs < 86400 * 60 { "${secs / 86400} d" } else { "${secs / (86400 * 30)} mo" }
+}
+
 /// The shell in the pane waits at a prompt, and what its history file holds.
 fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => return (false, []) }
@@ -75,9 +80,28 @@ fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host }
     let (ready, lines) = u.past_of(mut l)?
     if !ready { return false }
     let all: Vec<Hit> = []
-    for c in lines { all.push(Hit { label: c.replace("\n", " "), act: "RunPast", arg: c.clone() }) }
+    let cwd: str = ""
+    for x in u.side { if x.tab == u.current() { cwd = x.cwd.clone() } }
+    let r: std.json.Value = l.call("ran.list", "{\"cwd\":${std.json.encode(cwd)}}") catch { Fail { .. } => std.json.Value.Null }
+    let now: u64 = ttb59.server.num(r, "now") ?? 0
+    let known: Map<str, u64> = Map.new()
+    let went: Vec<std.json.Value> = list_in(r, "ran")
+    for i in 0..went.len() { known.insert(ttb59.server.text(went[i], "cmd"), i) }
+    for i in 0..lines.len() {
+        let c: str = lines[i].clone()
+        let h: Hit = Hit { label: c.replace("\n", " "), act: "RunPast", arg: "$c\t", often: 1.0 / (1.0 + i.to_f64() / 20.0) }
+        if known.lookup(c) is .Some(k) {
+            let x: view std.json.Value = went[k]
+            let code: i64 = if x.get_view("code") is .Some(n) { n.as_i64() ?? 0 } else { 0 }
+            h.detail = "${if code == 0 { "" } else { "✗ $code  " }}${ago(now.saturating_sub(ttb59.server.num(x, "at") ?? now))}"
+            // What runs often counts, and more what runs here.
+            h.often += std.num.min(ttb59.server.num(x, "count") ?? 1, 20).to_f64() / 20.0
+            if ttb59.server.flag(x, "here") { h.often += 1.0 }
+        }
+        all.push(h)
+    }
     if all.is_empty() { return false }
-    u.finder = Finder { open: true, mode: "past", title: "History: Enter runs, Tab edits first", all }
+    u.finder = Finder { open: true, mode: "past", title: "History: Enter takes it, Alt-Enter runs it", all }
     u.filter_hits()
     true
 }

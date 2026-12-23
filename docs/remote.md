@@ -15,6 +15,15 @@ ttb59 machine rm devbox
 
 They are kept in `~/.config/ttb59/servers.json`.
 
+**SSH Machines…** in Search Everywhere or the settings lists saved machines, with a form for each: address, key, jump
+host, proxy, how to sign in and more. *Defaults for Every Machine* holds what isn't set there. It also adds and removes port
+forwards that open with the connection, and imports what `~/.ssh/config` has. **Edit or Save This SSH Machine…** in the menu
+of an `ssh` tab opens the form for where you are. Everything is kept as options for `ssh` in `servers.json`; passwords
+are never in it.
+
+`ssh` checks the keys of machines as it always does. `{"verify_host_keys": false}` turns that off, which lets anyone in
+between pretend to be the machine.
+
 When the connection of an `ssh` tab fails, the tab stays: Enter connects again and Ctrl-D closes it. Ctrl-Shift-R connects
 anew at any time.
 

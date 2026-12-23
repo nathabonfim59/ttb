@@ -104,6 +104,11 @@ puts paragraphs together that it broke at the edge of the pane, and Ctrl-Alt-C c
 
 In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab offers
 completions with descriptions and Ctrl-R searches the history. Each can be switched off in the settings.
+
+Ctrl-R shows when a command last ran and, with `✗`, how it failed. What you ran often, lately or in this folder comes
+first. Enter puts a command on the prompt; Alt-Enter, or Ctrl-Enter in the window, runs it. The history is your shell's own
+file; when and how a command ended is kept beside it by ttb59, which knows it only for commands run in ttb59.
+
 Shift-Enter or Alt-Enter starts another line instead of running the first (Alt-Enter in a terminal), and Enter runs them all.
 
 ## The panel
