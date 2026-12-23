@@ -31,7 +31,7 @@ key $'\x07'; key '1' --enter; key 'QQ'; sleep 0.3; check "what is typed shows in
 act 'next open file'; soon "one half gets another file" "from app import"; check "the other keeps its own" "$(screen)" "def hello"
 key $'\e[17~'; key $'\x07'; key '1' --enter; key 'ZZ'; sleep 0.3; check "f6 takes the keys to the other half" "$(screen)" "ZZdef hello"; key --key C-z
 key --key escape; gone "escape closes that half" "def hello"; check "the other stays" "$(screen)" "from app import"; check "and its file is open still" "$(screen | head -1)" "app.py"
-printf '\xc4\xe3\xba\xc3\xa3\xac\xca\xc0\xbd\xe7\n' > zh.txt; act 'go to file'; key 'zh.txt'; sleep 0.5; key --key enter; soon "a file in gb18030 is read" "你好，世界"; check "and named so" "$(screen | head -1)" "gb18030"
+printf '\xc4\xe3\xba\xc3\xa3\xac\xca\xc0\xbd\xe7\n' > zh.txt; act 'go to file'; key 'zh.txt'; sleep 0.5; key --key enter; soon "a file in gb18030 is read" "你好，世界"; check "and named so" "$(screen | tail -1)" "gb18030"
 key --key end; key '好'; key --key C-s; sleep 0.4; check "and written the same way" "$(od -An -tx1 zh.txt | tr -d ' \n')" "c4e3bac3a3accac0bde7bac30a"
 echo '{"editor_lsp": false}' > "$dir/conf/config.json"; sleep 2.6; check "a setting turns them off" "$(pgrep -fc "$fake/pyright-langserver")" 0
 echo '{}' > "$dir/conf/config.json"; sleep 2.6; outer send $p --key C-b; key d; sleep 0.8; check "none stays when the window goes" "$(pgrep -fc "$fake/pyright-langserver")" 0

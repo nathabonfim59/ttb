@@ -18,6 +18,12 @@ pre ' '; key "recently closed"; key --enter; soon "closed tabs are listed" "shut
 check "without the other" "$(inner tab ls w --json | grep -c '"label":"usr"')" 0
 pre " "; key "new workspace"; key --enter; sleep 0.4; key --enter; sleep 1; check "a workspace gets a name" "$(inner ls)" "-"
 check "scope" "$(inner scope "%$(inner pane ls w --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)")" "w @"
+# Open files come back with their tab.
+cd "$dir/repo"; seq 200 | sed 's/^/one /' > one.txt; printf 'two\n\tin\r\n' > two.txt; git init -q .; inner new "$dir/repo" --name files >/dev/null; sleep 0.5; pre w; key files; key --enter; sleep 1
+act() { pre ' '; key "$1"; sleep 0.3; key --enter; sleep 0.5; }
+act 'go to file'; key 'two.txt'; sleep 0.4; key --enter; soon "a file" "Tabs  utf-8"; act 'go to file'; key 'one.txt:120'; sleep 0.4; key --enter; soon "a file and its line" "one 120"; check "its place" "$(screen)" "120:1"; check "how it is written" "$(screen)" "Spaces: 4  utf-8  LF"
+sleep 1.6; pre d; sleep 0.6; inner server stop >/dev/null; sleep 0.8; inner ls >/dev/null; outer send $p "env -u TTB59_PANE -u TTB59_WS SHELL=/bin/bash TTB59_SOCKET=$dir/in/s.sock $t attach files" --enter; sleep 2.5
+soon "after a restart the file is open again" "one 120"; check "and the other one beside it" "$(screen)" "two.txt"; key 'echo still-the-shell'; key --enter; soon "the keys are the shell's" "still-the-shell"
 # An agent that reports by itself, and whose screen knows more.
 mkdir "$dir/bin"; cat > "$dir/bin/claude" <<PY
 #!/usr/bin/env python3

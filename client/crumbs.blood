@@ -1,0 +1,96 @@
+/// Where in a file the cursor is, by the names around it, and going to a name with its place shown
+/// already while one still chooses.
+namespace ttb59.client
+
+fn inset_of(line: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(line) { if b == ' ' { n += 1 } else if b == '\t' { n += 4 } else { break } }
+    n
+}
+
+/// `pub fn Doc.save(mut d: Doc) {` as `Doc.save`: what is named, without the rest.
+pub fn short_name(text: str) -> str {
+    let words: Vec<str> = []
+    for w in text.trim().split(" ") { if w != "" { words.push(w.clone()) } }
+    if words.is_empty() { return "" }
+    if words[0].starts_with("#") && words.len() > 1 { return std.text.join(words.slice(1, words.len()), " ") }
+    let at: u64 = words.len()
+    for i in 0..words.len() { if NAMERS.contains(words[i]) { at = i } else if at < i { break } }
+    let s: str = if at + 1 < words.len() { words[at + 1].clone() } else { words[0].clone() }
+    if words.contains("impl") && at < words.len() && words[at] == "impl" { return "impl ${std.text.join(words.slice(at + 1, words.len()), " ").replace("{", "").trim()}" }
+    for stop in ["(", "<", "{", ":", "="] {
+        let k: u64 = s.find(stop) catch { NotFound { .. } => s.len() }
+        if k > 0 && k < s.len() { s = s[0..k].clone() }
+    }
+    s
+}
+
+/// The names a line is inside of, the outermost first.
+pub fn names_around(names: Vec<(u64, u64, str)>, lines: Vec<str>, row: u64) -> Vec<str> {
+    let open: Vec<(u64, u64, str)> = []
+    for x in names {
+        if x.0 > row { break }
+        let deep: u64 = inset_of(lines[x.0])
+        // In a page of Markdown a heading ends those as deep as it.
+        if x.2.starts_with("#") { deep = x.1 }
+        open.retain { o => o.1 < deep }
+        open.push((x.0, deep, x.2.clone()))
+    }
+    if row < lines.len() && lines[row].trim() != "" {
+        let here: u64 = inset_of(lines[row])
+        let t: str = lines[row].trim()
+        let ends: bool = t.starts_with("}") || t.starts_with(")") || t.starts_with("]") || t == "end"
+        open.retain { o => o.0 == row || o.2.starts_with("#") || o.1 < here || (ends && o.1 == here) }
+    }
+    let out: Vec<str> = []
+    for o in open { out.push(short_name(o.2)) }
+    out
+}
+
+/// ` › Doc › save`, or "".
+fn Doc.crumbs(mut d: Doc) -> str {
+    if d.kind != "file" || d.lines.len() > 20000 { return "" }
+    if d.named != d.lines {
+        d.named = d.lines.clone()
+        d.names = names_in(d.path, d.lines)
+    }
+    let s: str = ""
+    for x in names_around(d.names, d.lines, d.row) { if x != "" { s.push(" › $x") } }
+    s
+}
+
+/// What the list of names shows: the place in this file of the one picked, before Enter.
+fn Ui.peek_name(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.finder.title != "Go to name" || !u.finder.open || !u.doc.open { return }
+    if u.finder.at < u.finder.hits.len() && u.finder.hits[u.finder.at].act == "DocumentToLine" {
+        u.doc.row = std.num.min((std.num.parse_u64(u.finder.hits[u.finder.at].arg) ?? 1).saturating_sub(1), u.doc.lines.len() - 1)
+        u.doc.col = 0
+        let tall: u64 = std.num.max(u.rows, 5) - 3
+        u.doc.top = u.doc.row.saturating_sub(tall / 3)
+    }
+    // Names of the whole project come after those of the file, from who knows it.
+    let q: str = u.finder.query.trim()
+    if q == u.asked_name { return }
+    u.asked_name = q.clone()
+    let was: u64 = u.finder.all.len()
+    u.finder.all.retain { h => h.act == "DocumentToLine" }
+    if u.finder.all.len() != was { u.filter_hits() }
+    if q.len() > 1 { let _ = u.ask_tongue("more names", "workspace/symbol", "{\"query\":${std.json.encode(q)}}") }
+}
+
+/// Leaves the list without going anywhere.
+fn Ui.unpeek(mut u: Ui) {
+    if u.finder.title != "Go to name" { return }
+    let (row, col, top) = (u.peeked[0], u.peeked[1], u.peeked[2])
+    u.doc.row = std.num.min(row, u.doc.lines.len() - 1)
+    u.doc.col = col
+    u.doc.top = top
+}
+
+test "the names around a line" {
+    let code: Vec<str> = ["impl Shape for Disc {", "    fn area(&self) -> f64 {", "        1.0", "    }", "}", "", "fn main() {", "    x();", "}", "let y = 2"]
+    let names: Vec<(u64, u64, str)> = names_in("a.rs", code)
+    assert std.text.join(names_around(names, code, 2), "/") == "impl Shape for Disc/area"
+    assert std.text.join(names_around(names, code, 3), "/") == "impl Shape for Disc/area" && std.text.join(names_around(names, code, 7), "/") == "main"
+    assert names_around(names, code, 9).is_empty() && short_name("pub fn Doc.save(mut d: Doc) {") == "Doc.save" && short_name("class A(B):") == "A" && short_name("## Two words") == "Two words"
+}
