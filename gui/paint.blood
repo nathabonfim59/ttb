@@ -344,6 +344,53 @@ pub fn Picture.pieces(mut p: Picture, f: Face, mut u: ttb59.client.Ui, r: ttb59.
     }
 }
 
+/// An underline below a cell: single, double, curly, dotted or dashed. It stays above `floor` where
+/// there is room, and goes on in the next cell without a seam.
+fn Picture.underline(mut p: Picture, style: u16, x: u64, y: i64, w: u64, line: u64, floor: i64, cell: u64, color: u32) {
+    match style {
+        1 => {
+            let low: i64 = std.num.max(std.num.min(y + (line * 2).to_i64(), floor - line.to_i64()), y + line.to_i64() + 1)
+            p.block(x, low - (line * 2).to_i64(), w, line, color)
+            p.block(x, low, w, line, color)
+        }
+        2 => {
+            let half: f64 = line.to_f64() * 0.6
+            let room: f64 = (floor - y + line.to_i64()).to_f64()
+            let swing: f64 = std.num.clamp(room / 2.0 - half, 1.0, std.num.max(cell.to_f64() / 6.0, 1.0))
+            let mid: f64 = floor.to_f64() - swing - half
+            if mid > y.to_f64() + swing { mid = y.to_f64() + swing }
+            for i in 0..w {
+                let turn: f64 = ((i % cell).to_f64() + 0.5) / cell.to_f64()
+                // Two arches of a parabola, close enough to a wave.
+                let part: f64 = if turn < 0.5 { turn * 2.0 } else { turn * 2.0 - 1.0 }
+                let arch: f64 = 4.0 * part * (1.0 - part) * swing
+                let at: f64 = if turn < 0.5 { mid - arch } else { mid + arch }
+                let from: i64 = (at - half).floor().to_i64()
+                for k in from..from + (half * 2.0).ceil().to_i64() + 1 {
+                    let cover: f64 = std.num.min(k.to_f64() + 1.0, at + half) - std.num.max(k.to_f64(), at - half)
+                    if cover > 0.0 && k >= p.clip_top.to_i64() && k < p.clip_end.to_i64() { p.dot((x + i).to_i64(), k, color, (std.num.min(cover, 1.0) * 255.0).to_u32()) }
+                }
+            }
+        }
+        3 => {
+            let i: u64 = 0
+            while i < w {
+                p.block(x + i, y, std.num.min(line, w - i), line, color)
+                i += line * 2
+            }
+        }
+        4 => {
+            // One dash in the middle of each cell.
+            let i: u64 = 0
+            while i < w {
+                p.block(x + i + cell / 5, y, std.num.max(cell * 3 / 5, 1), line, color)
+                i += cell
+            }
+        }
+        _ => p.block(x, y, w, line, color),
+    }
+}
+
 /// Draws one row of cells at pixel row `y`; `cursor` is the column it stands on.
 pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb59.vt.Row, x0: u64, y: i64, cursor: Option<u64>, shape: str, t: ttb59.client.Theme) {
     let block: Option<u64> = if shape == "block" { cursor } else { .None }
@@ -362,7 +409,7 @@ pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb59.vt.Row, x0: u64, y: i64
         let (front, _) = look(t, c, block == Option.Some(i))
         let x: u64 = x0 + i * f.cell_w
         let line: u64 = std.num.max(f.cell_h / 16, 1)
-        if c.attr & ttb59.vt.UNDERLINE != 0 { p.block(x, base + line.to_i64(), f.cell_w * c.width.to_u64(), line, front) }
+        if c.attr & ttb59.vt.UNDERLINE != 0 { p.underline(c.line_style(), x, base + line.to_i64(), f.cell_w * c.width.to_u64(), line, y + f.cell_h.to_i64(), f.cell_w, if c.under == 0 { front } else { rgb_of(t, c.under, front) }) }
         if c.attr & ttb59.vt.STRIKE != 0 { p.block(x, y + (f.base * 2 / 3).to_i64(), f.cell_w * c.width.to_u64(), line, front) }
         if cursor == Option.Some(i) && shape == "bar" { p.block(x, y, line * 2, f.cell_h, t.cursor) }
         if cursor == Option.Some(i) && shape == "underline" { p.block(x, y + (f.cell_h - line * 2).to_i64(), f.cell_w * c.width.to_u64(), line * 2, t.cursor) }

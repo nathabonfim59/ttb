@@ -1,0 +1,91 @@
+/// What a key does, said where it can be done, and done as well by a click there. Painted, these
+/// are buttons; in cells they are the key with its word.
+namespace ttb59.client
+
+@derive(Eq)
+pub struct Button {
+    row: u64
+    from: u64
+    to: u64
+    /// What a press types.
+    keys: str
+    /// In a box over everything else.
+    over: bool = false
+}
+
+/// What the name of a key sends, or nothing when it isn't one.
+pub fn key_named(s: str) -> str {
+    match s {
+        "Enter" => return "\r",
+        "Esc" => return "\x1b",
+        "Tab" => return "\t",
+        _ => {},
+    }
+    if s.len() == 2 && s.byte(0) == '^' && s.byte(1) >= 'A' && s.byte(1) <= 'Z' { return std.text.from_scalar(s.byte(1).to_u32() - 64) }
+    if s.len() == 1 && s.byte(0) > 32 && s.byte(0) < 127 { s.clone() } else { "" }
+}
+
+/// `m more  . hidden files` as pairs of what is typed and what it does; text that names no key has
+/// nothing to type.
+pub fn hints_in(s: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for part in s.split("  ") {
+        let p: str = part.trim()
+        if p == "" { continue }
+        let at: u64 = p.find(" ") catch { NotFound { .. } => p.len() }
+        let first: str = p[0..at].clone()
+        let keys: str = key_named(first)
+        if keys == "" || at == p.len() { out.push(("", p)) } else {
+            let what: str = p[at + 1..p.len()].clone()
+            out.push((keys, what))
+        }
+    }
+    out
+}
+
+/// Draws hints and remembers where they are. `rows` in a list are opened by a click, so Enter isn't
+/// offered there.
+fn Ui.hints(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, row: u64, x: u64, width: u64, text: str, fg: u32, attr: u16, over: bool) {
+    let painted: bool = u.windowed && u.conf.painted
+    if !painted { put(mut rows, row, x, width, text, fg, attr) }
+    let c: u64 = 0
+    for h in hints_in(text) {
+        if painted {
+            if h.0 == "\t" || (h.0 == "\r" && !over) || (h.0 == "" && h.1.contains("←")) { continue }
+            let word: str = h.1.clone()
+            if word.byte(0) >= 'a' && word.byte(0) <= 'z' {
+                let first: str = std.text.from_scalar(word.byte(0).to_u32() - 32)
+                let rest: str = h.1[1..h.1.len()].clone()
+                word = "$first$rest"
+            }
+            if h.0 == "" {
+                c += put(mut rows, row, x + c, width.saturating_sub(c), word, fg, attr) + 2
+                continue
+            }
+            let n: u64 = breadth(word) + 2
+            if c + n > width { break }
+            put(mut rows, row, x + c, n, " $word ", 0, ttb59.vt.INVERSE | ttb59.vt.DIM)
+            u.buttons.push(Button { row, from: x + c, to: x + c + n, keys: h.0.clone(), over })
+            c += n + 1
+            continue
+        }
+        // Where it stands in the text that was drawn.
+        if h.0 == "" { continue }
+        let at: u64 = text.find(" ${h.1}") catch { NotFound { .. } => continue }
+        let from: u64 = at
+        while from > 0 && text.byte(from - 1) != ' ' { from -= 1 }
+        let (a, b) = (breadth(text[0..from]), breadth(text[0..at + 1 + h.1.len()]))
+        if b <= width { u.buttons.push(Button { row, from: x + a, to: x + b, keys: h.0.clone(), over }) }
+    }
+}
+
+/// What a click at a place types; "" where there is no button.
+fn Ui.button_at(u: Ui, row: u64, col: u64) -> str {
+    for b in u.buttons { if b.row == row && col >= b.from && col < b.to && b.over == u.finder.open { return b.keys.clone() } }
+    ""
+}
+
+test "hints are read" {
+    let h: Vec<(str, str)> = hints_in("Open issues: i p  b web  ^S save  Esc close  . hidden files")
+    assert h.len() == 5 && h[0].0 == "" && h[1] == ("b", "web") && h[2].0 == "\x13" && h[3].0 == "\x1b" && h[4].1 == "hidden files"
+}

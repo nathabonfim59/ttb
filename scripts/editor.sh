@@ -35,13 +35,13 @@ pick() { outer send $p --key C-b; key ' '; key "$1"; key --key enter; }
 key "cd $dir/w; env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.2
 pre e; key --key enter; pre e; pre e; soon "a file beside the terminal, with line and column" "a.txt  1:1"
 # The document's text starts in column 82, its line is column 77.
-key $'\e[1;2C\e[1;2C\e[1;2C'; key --key C-x; check "shift and arrows select, ctrl-x cuts" "$(screen)" "1    two"
+key $'\e[1;2C\e[1;2C\e[1;2C'; key --key C-x; check "shift and arrows select, ctrl-x cuts" "$(screen)" "1  ▎ two"
 key 'ONE'; drag 86 2 89 2; key 'TWO'; key --key C-s; check "typing replaces what the mouse selected" "$(head -1 a.txt)" "ONE TWO"
 key $'\e[<0;84;3M\e[<0;84;3m\e[<0;84;3M\e[<0;84;3m'; key '3'; key --key C-s; check "a double click takes a word" "$(sed -n 2p a.txt)" 3
 key --key C-z --key C-z --key C-z; key --key C-a; key --key backspace; check "ctrl-a takes everything" "$(screen)" "1:1"; key --key C-z
 printf 'from outside\n' > a.txt; key --key C-s; check "saving doesn't write over another program's change" "$(cat a.txt; screen)" "again writes over"
 key --key escape; key --key escape; pre e; key --key enter; pre e; pre e; soon "it opens again" "from outside"
-printf 'once more\n' > a.txt; soon "a file that changed on disk is read again" "1   once more"
+printf 'once more\n' > a.txt; soon "a file that changed on disk is read again" "1  ▎once more"
 key 'x'; printf 'and more\n' > a.txt; soon "unless something was typed" "changed on disk too"
 pre x; check "closing its tab asks about what isn't saved" "$(screen)" "a.txt has unsaved changes"; key --key escape
 pre c; soon "another tab has no document" "[2]"; check "none at all" "[$(screen | grep -c 'a.txt  1:')]" "[0]"

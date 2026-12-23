@@ -92,7 +92,7 @@ A tab with an agent has the first letter of its name in front, always in the sam
 - A click on the `+5 −1` of a tab shows all its changes in one diff.
 - Drag a tab onto another to take its place. Middle click closes a tab.
 - Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread. Below the tabs
-  a right click offers a new tab or group. Menus open at the pointer. Rows of every menu can be clicked; a click beside a menu closes it.
+  a right click offers a new tab or group. Menus open at the pointer. Rows of every menu can be clicked; a click beside a menu closes it. Hints like `^S save` can be clicked too; the window shows them as buttons.
 - **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent
   shows its pane alone; zoom (Ctrl-B z) brings the others back.
 
@@ -108,6 +108,8 @@ same ones.
 - Drag headers to change the order of pinned groups. *Delete Group* in its menu keeps its tabs open.
 
 ## Addresses and paths
+
+Underlines are drawn as programs ask for them: double, curly, dotted or dashed, and in a color of their own.
 
 In the window, hold Ctrl over an address or a path to see it underlined, and click to open it. A path that a program
 broke over several lines opens too, if the joined path exists. `file:12:5` opens at that line and column.
@@ -160,6 +162,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   - *How it is written:* UTF-8 with or without BOM, UTF-16 and Windows-1252 are read and written back as they were, and
     so are line ends; *Encoding…* and *Line Ends* change them. An `.editorconfig` sets the indent, spaces at line ends
     and the last line end. *Save As…* (Alt-S) asks before it writes over a file.
+  - *What you changed:* a mark beside the number is green for new lines, blue for changed ones and red where lines are
+    gone, compared with what is staged in git. F7 and Shift-F7 go from one to the next. A click on a mark shows what was
+    there and can put it back.
   - A right click has the most used of these, *Show in Files*, and *Give to Agent*, which types `@file#L3-9` for the
     agent in the tab.
 

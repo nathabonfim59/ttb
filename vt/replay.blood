@@ -14,7 +14,19 @@ pub fn Cell.sgr(c: Cell) -> str {
     color(mut s, c.fg, 38)
     color(mut s, c.bg, 48)
     s.push("m")
+    // On their own, so that a terminal that doesn't know them still has the rest.
+    if c.attr & UNDERLINE != 0 && c.line_style() != 0 { s.push("\x1b[4:${c.line_style() + 1}m") }
+    if c.under >= RGB { s.push("\x1b[58:2::${(c.under >> 16) & 255}:${(c.under >> 8) & 255}:${c.under & 255}m") }
+    else if c.under >= PALETTE { s.push("\x1b[58:5:${c.under & 255}m") }
     s
+}
+
+/// For terminals that take these sequences for something else.
+pub fn Row.plain_lines(mut r: Row) {
+    for c in mut r.cells {
+        c.attr &= 255
+        c.under = 0
+    }
 }
 
 fn color(mut s: str, c: u32, base: u32) {
@@ -22,7 +34,7 @@ fn color(mut s: str, c: u32, base: u32) {
     else if c >= PALETTE { s.push(";$base;5;${c & 255}") }
 }
 
-fn same_look(a: Cell, b: Cell) -> bool { a.fg == b.fg && a.bg == b.bg && a.attr == b.attr }
+fn same_look(a: Cell, b: Cell) -> bool { a.fg == b.fg && a.bg == b.bg && a.attr == b.attr && a.under == b.under }
 
 fn plain_blank(c: Cell) -> bool {
     let blank: Cell = Cell {}
@@ -120,7 +132,7 @@ fn Term.replay_with(t: Term, rows: u64, pictures: bool) -> str {
     let c: Cursor = t.cur()
     s.push("\x1b[${if v.origin { c.row.saturating_sub(e.scroll_top) } else { c.row } + 1};${c.col + 1}H")
     let pen: vt.Style = e.style
-    s.push(Cell { fg: color_code(pen.fg()), bg: color_code(pen.bg()), attr: pen.attrs & 0xff | (if pen.underline() is .None { 0 } else { UNDERLINE }) }.sgr())
+    s.push(styled_cell(pen).sgr())
     if m.cursor_keys { s.push("\x1b[?1h") }
     if !m.autowrap { s.push("\x1b[?7l") }
     if !m.cursor_visible { s.push("\x1b[?25l") }
