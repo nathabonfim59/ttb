@@ -40,5 +40,5 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 ## Other machines
 
-- [ ] Workspaces of other machines in the switcher
-- [ ] Passwords in the system's keychain
+- [x] Workspaces of other machines in the switcher
+- [x] Passwords in the system's keychain

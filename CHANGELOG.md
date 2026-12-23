@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The switcher shows the workspaces of other machines and goes there in the same window.
+- Passwords for `ssh` can be kept in the keychain of the desktop; `ttb59 machine forget NAME` takes them out.
+- `machine install` and `-m` work with a password too.
 - Ligatures and other features of the font: `font_ligatures`, `font_features`.
 - Everything around the terminals can have its own font and size: `ui_font_family`, `ui_font_size`.
 - A touchpad scrolls by pixels, and a wheel glides.

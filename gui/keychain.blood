@@ -1,0 +1,157 @@
+/// Passwords in the desktop's keychain: the Secret Service that GNOME Keyring, KWallet and
+/// KeePassXC provide on the session bus.
+namespace ttb59.gui
+
+const SECRETS: str = "org.freedesktop.secrets"
+const SECRET: str = "org.freedesktop.Secret"
+const SECRETS_AT: str = "/org/freedesktop/secrets"
+
+/// A connection to it, closed when there is none.
+pub struct Keychain {
+    bus: Bus
+    session: str = ""
+    seen: Vec<BusMsg> = []
+}
+
+pub fn keychain() -> Keychain needs { ttb59.sys.Sys, std.sys.Host } {
+    let k: Keychain = Keychain { bus: session_bus() }
+    if k.bus.fd < 0 { return k }
+    let _ = k.ask("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.Hello", "", pack())
+    let p: Pack = pack()
+    p.text("type='signal',interface='$SECRET.Prompt',member='Completed'")
+    let _ = k.ask("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.AddMatch", "s", p)
+    let q: Pack = pack()
+    q.text("plain")
+    q.sig("s")
+    q.text("")
+    if k.ask(SECRETS, SECRETS_AT, "$SECRET.Service.OpenSession", "sv", q) is .Some(m) { k.session = m.arg(1).str() }
+    k
+}
+
+pub fn no_keychain() -> Keychain { Keychain { bus: no_bus() } }
+
+/// Whether passwords can be kept.
+pub fn Keychain.there(k: Keychain) -> bool { k.session != "" }
+
+pub fn Keychain.close(mut k: Keychain) needs { ttb59.sys.Sys } {
+    k.session = ""
+    k.bus.close()
+}
+
+/// The message `is` accepts, waiting at most `ms`.
+fn Keychain.until(mut k: Keychain, ms: u64, serial: u32, path: str) -> Option<BusMsg> needs { ttb59.sys.Sys, std.sys.Host } {
+    let end: u64 = std.sys.Clock.now() + ms * 1000000
+    loop {
+        for m in k.bus.pump() { k.seen.push(m.clone()) }
+        for i in 0..k.seen.len() {
+            let m: BusMsg = k.seen[i].clone()
+            let mine: bool = if serial != 0 { m.reply == serial && (m.kind == 2 || m.kind == 3) } else { m.kind == 4 && m.member == "Completed" && m.path == path }
+            if !mine { continue }
+            k.seen.clear()
+            return if m.kind == 3 { .None } else { .Some(m) }
+        }
+        if k.bus.fd < 0 || std.sys.Clock.now() > end { return .None }
+        let _ = ttb59.sys.wait_one(k.bus.fd, ttb59.sys.POLLIN, 100)
+    }
+}
+
+fn Keychain.ask(mut k: Keychain, dest: str, path: str, member: str, sig: str, body: Pack) -> Option<BusMsg> needs { ttb59.sys.Sys, std.sys.Host } {
+    if k.bus.fd < 0 { return .None }
+    k.seen.clear()
+    let n: u32 = k.bus.call(dest, path, member, sig, body)
+    k.until(10000, n, "")
+}
+
+/// Has the desktop ask for what a request still needs, like the keychain's own password.
+fn Keychain.prompt(mut k: Keychain, path: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    if path == "" || path == "/" { return true }
+    let p: Pack = pack()
+    p.text("")
+    if k.bus.fd < 0 { return false }
+    let n: u32 = k.bus.call(SECRETS, path, "$SECRET.Prompt.Prompt", "s", p)
+    let _ = n
+    let .Some(m) = k.until(120000, 0, path) else { return false }
+    m.arg(0).num() == 0
+}
+
+/// How an entry is found again. `prompt` "" is for all of a machine.
+fn traits(mut p: Pack, machine: str, prompt: str) {
+    let a: (u64, u64) = p.open(8)
+    let all: Vec<(str, str)> = [("application", "ttb59"), ("machine", machine.clone())]
+    if prompt != "" { all.push(("prompt", prompt.clone())) }
+    for x in all {
+        p.align(8)
+        p.text(x.0)
+        p.text(x.1)
+    }
+    p.shut(a)
+}
+
+/// The entries for a machine; the locked ones only with `unlock`, which may ask the user.
+fn Keychain.entries(mut k: Keychain, machine: str, prompt: str, unlock: bool) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+    let out: Vec<str> = []
+    if !k.there() { return out }
+    let p: Pack = pack()
+    traits(mut p, machine, prompt)
+    let .Some(m) = k.ask(SECRETS, SECRETS_AT, "$SECRET.Service.SearchItems", "a{ss}", p) else { return out }
+    if m.arg(0) is .List(xs) { for x in xs { out.push(x.str()) } }
+    let locked: Vec<str> = []
+    if m.arg(1) is .List(xs) { for x in xs { locked.push(x.str()) } }
+    if !unlock || locked.is_empty() || !k.unlock(locked) { return out }
+    for x in locked { out.push(x.clone()) }
+    out
+}
+
+fn Keychain.unlock(mut k: Keychain, paths: Vec<str>) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let p: Pack = pack()
+    let a: (u64, u64) = p.open(4)
+    for x in paths { p.text(x) }
+    p.shut(a)
+    let .Some(m) = k.ask(SECRETS, SECRETS_AT, "$SECRET.Service.Unlock", "ao", p) else { return false }
+    k.prompt(m.arg(1).str())
+}
+
+pub fn Keychain.find(mut k: Keychain, machine: str, prompt: str, unlock: bool) -> Option<str> needs { ttb59.sys.Sys, std.sys.Host } {
+    for x in k.entries(machine, prompt, unlock) {
+        let p: Pack = pack()
+        p.text(k.session)
+        let .Some(m) = k.ask(SECRETS, x, "$SECRET.Item.GetSecret", "o", p) else { continue }
+        if m.arg(0) is .List(parts) && parts.len() == 4 && parts[2] is .List(raw) {
+            let b: Vec<u8> = []
+            for c in raw { b.push(c.num().to_u8()) }
+            return .Some(std.text.from_utf8_lossy(b))
+        }
+    }
+    .None
+}
+
+pub fn Keychain.keep(mut k: Keychain, machine: str, prompt: str, value: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    if !k.there() { return false }
+    let home: str = "$SECRETS_AT/aliases/default"
+    let _ = k.unlock([home.clone()])
+    let p: Pack = pack()
+    let a: (u64, u64) = p.open(8)
+    p.pair_text("$SECRET.Item.Label", "ttb59: $machine")
+    p.key("$SECRET.Item.Attributes", "a{ss}")
+    traits(mut p, machine, prompt)
+    p.shut(a)
+    p.align(8)
+    p.text(k.session)
+    p.u32(0)
+    p.u32(value.len().to_u32())
+    p.b.push_str(value)
+    p.text("text/plain")
+    p.truth(true)
+    let .Some(m) = k.ask(SECRETS, home, "$SECRET.Collection.CreateItem", "a{sv}(oayays)b", p) else { return false }
+    k.prompt(m.arg(1).str())
+}
+
+/// Takes out what was kept for a machine; how many there were.
+pub fn Keychain.forget(mut k: Keychain, machine: str) -> u64 needs { ttb59.sys.Sys, std.sys.Host } {
+    let n: u64 = 0
+    for x in k.entries(machine, "", true) {
+        let .Some(m) = k.ask(SECRETS, x, "$SECRET.Item.Delete", "", pack()) else { continue }
+        if k.prompt(m.arg(0).str()) { n += 1 }
+    }
+    n
+}

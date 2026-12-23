@@ -307,7 +307,13 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             }
         },
         "Connect" => {
-            let argv: Vec<str> = ["ssh"]
+            let argv: Vec<str> = []
+            // Passwords come from the keychain when it has them.
+            if !l.far {
+                argv.push("env")
+                for x in asking(arg, "") { argv.push(x.clone()) }
+            }
+            argv.push("ssh")
             let words: Vec<str> = arg.split(" ")
             words.retain { w => w != "" }
             if !words.is_empty() && words[0] == "ssh" { let _ = words.remove(0) catch { _ => "" } }
@@ -360,6 +366,23 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
             }
         },
         "GoWorkspace" => u.move_to(mut l, arg)?,
+        "GoFar" => {
+            let w: Vec<str> = arg.split("\t")
+            if w.len() == 2 { u.go_far(mut l, w[0], w[1], "")? }
+        },
+        "NewFar" => {
+            u.ask("Name of the new workspace", "MakeFar")
+            u.finder.extra = "\t$arg"
+        },
+        "MakeFar" => {
+            let w: Vec<str> = arg.split("\t")
+            if w.len() == 2 { u.go_far(mut l, w[1], "", w[0])? }
+        },
+        "SshAnswer" => u.answer(arg),
+        "InstallFar" => if u.host != "" { u.note = "Run `ttb59 machine install $arg` on this computer" } else {
+            let argv: Vec<str> = ["/bin/sh", "-c", "\"$$0\" machine install \"$$1\"; echo; echo 'Enter closes this'; read x", own_program(), arg.clone()]
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
+        },
         "NextTab" | "PrevTab" => {
             let ids: Vec<u64> = u.tab_ids()
             for i in 0..ids.len() {
@@ -419,7 +442,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59
         "SearchEverywhere" => if u.finder.open { u.finder.open = false } else { u.search(mut l, 0)? },
         "SwitchWorkspace" => {
             u.search(mut l, 2)?
-            u.finder.only = "GoWorkspace"
+            u.finder.only = "GoWorkspace GoFar NewFar"
             u.filter_hits()
         },
         "EditTheme" => u.edit_theme(arg),

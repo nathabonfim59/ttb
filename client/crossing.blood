@@ -1,0 +1,333 @@
+/// Going over to another machine in the same window, and what the switcher knows of the others.
+namespace ttb59.client
+
+const OTHERS_FRESH: u64 = 10000
+
+/// A machine other than the one shown, and its answer to `ls`.
+struct Other {
+    name: str
+    child: ttb59.sys.Child
+    out: std.bytes.Bytes
+    err: std.bytes.Bytes
+    until: u64
+    done: bool = false
+    /// Why it can't be reached.
+    why: str = ""
+    /// Its workspaces, by id and name.
+    spaces: Vec<(str, str)> = []
+}
+
+/// Where the window is going.
+struct Crossing {
+    /// The connection being made; one or none.
+    link: Vec<Link> = []
+    ws: str = ""
+    /// The name of a workspace to make there.
+    make: str = ""
+    /// Where `ssh` puts its questions, and the one being answered.
+    ask_at: str = ""
+    listener: i32 = -1
+    conn: i32 = -1
+    io: ttb59.sys.Lines
+    asked: bool = false
+    keep: bool = false
+    /// The answer, while the user decides whether to keep it.
+    text: str = ""
+}
+
+fn crossing() -> Crossing { Crossing { io: ttb59.sys.lines(65536) } }
+
+/// This program's own file, also after an update put another in its place.
+pub fn own_program() -> str needs { std.sys.Host } {
+    let p: str = std.sys.Fs.read_link("/proc/self/exe") catch { _ => return "" }
+    if p.ends_with(" (deleted)") { p[0..p.len() - 10].clone() } else { p }
+}
+
+/// What makes `ssh` ask through this program. `at` is where: "" in the terminal, "quiet" for only
+/// what the keychain knows, or the socket of a client.
+pub fn asking(machine: str, at: str) -> Vec<str> needs { std.sys.Host } {
+    ["SSH_ASKPASS=${own_program()}", "SSH_ASKPASS_REQUIRE=force", "TTB59_ASKS=$machine", "TTB59_ASK_AT=$at"]
+}
+
+/// The workspaces in what `ls --json` prints.
+pub fn spaces_in(out: str) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    let v: std.json.Value = std.json.Value.parse(out) catch { std.json.Bad { .. } => return all }
+    for w in list_in(v, "workspaces") { if ttb59.server.num(w, "id") is .Some(id) { all.push(("$id", ttb59.server.text(w, "name"))) } }
+    all
+}
+
+/// Notes that a machine has workspaces, so the switcher asks it from now on.
+pub fn remember_machine(name: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let all: Vec<Host> = saved_hosts()
+    let known: bool = false
+    for h in mut all { if h.name == name {
+        if h.workspaces { return }
+        h.workspaces = true
+        known = true
+    } }
+    if !known { all.push(Host { name: name.clone(), host: name.clone(), options: [], workspaces: true }) }
+    let _ = save_hosts(all)
+}
+
+/// Every machine that can be reached by name.
+fn known_machines() -> Vec<str> needs { std.sys.Host } {
+    let all: Vec<str> = []
+    for h in saved_hosts() { all.push(h.name.clone()) }
+    for h in ssh_hosts(std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.ssh/config") catch { _ => "" }) { if !all.contains(h) { all.push(h.clone()) } }
+    all
+}
+
+/// Adds the workspaces of other machines to what the switcher finds. Machines that had some are
+/// asked in the background, and `settle_others` adds what they say.
+fn Ui.find_others(mut u: Ui, mut all: Vec<Hit>) needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.host != "" {
+        // The server of this computer, when one runs.
+        try {
+            let n: Link = near_link(false)?
+            let r: Result<std.json.Value, str> = try { Result.Ok(n.call("ws.list", "{}")?) } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
+            n.drop()
+            if r.ok() is .Some(v) { for s in spaces_in(v.encode()) { all.push(Hit { label: s.1.clone(), detail: u.say("on this computer"), tab: 2, act: "GoFar", arg: "\t${s.0}" }) } }
+        } catch { Fail { .. } => {} }
+        all.push(Hit { label: "New Workspace on This Computer", detail: "", tab: 2, act: "NewFar", arg: "" })
+    }
+    let now: u64 = std.sys.Clock.now() / MS
+    for h in saved_hosts() {
+        if !h.workspaces || h.name == u.host { continue }
+        if u.others.any({ o => o.name == h.name && (!o.done || now < o.until) }) { continue }
+        u.forget_other(h.name)
+        let env: Vec<str> = asking(h.name, "quiet")
+        for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") { env.push("$k=$v") } }
+        let argv: Vec<str> = ["ssh", "-T", "-o", "ConnectTimeout=5", "-o", "NumberOfPasswordPrompts=1", "-o", "ClearAllForwardings=yes"]
+        for a in ssh_args(h.name) { argv.push(a.clone()) }
+        argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 ls --json")
+        let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { ttb59.sys.SysError { .. } => continue }
+        u.others.push(Other { name: h.name.clone(), child: c, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until: now + 20000 })
+    }
+    for o in u.others { if o.name != u.host { for s in o.spaces { all.push(far_hit(o.name, s)) } } }
+    for name in known_machines() { if name != u.host {
+        let detail: str = ""
+        for o in u.others { if o.name == name { detail = if o.done { o.why.clone() } else { "…" } } }
+        all.push(Hit { label: "New Workspace on $name", detail, tab: 2, act: "NewFar", arg: name.clone() })
+    } }
+}
+
+fn far_hit(name: str, s: (str, str)) -> Hit { Hit { label: s.1.clone(), detail: "· $name", tab: 2, act: "GoFar", arg: "$name\t${s.0}" } }
+
+fn Ui.forget_other(mut u: Ui, name: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    for o in mut u.others { if o.name == name && !o.done { o.stop() } }
+    u.others.retain { o => o.name != name }
+}
+
+fn Other.stop(mut o: Other) needs { ttb59.sys.Sys } {
+    let _ = o.child.kill_group()
+    o.child.close_pipes()
+    ttb59.sys.end_child(o.child.pid)
+    o.done = true
+}
+
+/// Reads what came; true once it is all there or it took too long.
+fn Other.settle(mut o: Other, now: u64) -> bool needs { ttb59.sys.Sys } {
+    let ended: bool = ttb59.sys.read_some(o.child.stdout, mut o.out, 1048576) is .Closed
+    let _ = ttb59.sys.read_some(o.child.stderr, mut o.err, 65536)
+    if !ended && now < o.until { return false }
+    let text: str = std.text.from_utf8_lossy(o.out.view_of())
+    o.spaces = spaces_in(text)
+    if !text.trim().starts_with("{") {
+        let said: Vec<str> = std.text.from_utf8_lossy(o.err.view_of()).trim().lines()
+        o.why = if !ended { "no answer" } else if said.is_empty() { "can't be reached" } else { said[said.len() - 1].trim() }
+    }
+    o.stop()
+    o.until = now + OTHERS_FRESH
+    true
+}
+
+/// Takes in what the other machines answered.
+fn Ui.settle_others(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    let now: u64 = std.sys.Clock.now() / MS
+    let fresh: Vec<u64> = []
+    for i in 0..u.others.len() { if !u.others[i].done && u.others[i].settle(now) { fresh.push(i) } }
+    if fresh.is_empty() || !u.finder.open || u.finder.mode != "" { return }
+    // The picked row stays picked.
+    let was: Option<(str, str)> = if u.finder.at > 0 && u.finder.at < u.finder.hits.len() { .Some((u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone())) } else { .None }
+    for i in fresh {
+        let name: str = u.others[i].name.clone()
+        let at: u64 = u.finder.all.len()
+        for k in 0..u.finder.all.len() { if u.finder.all[k].act == "NewFar" {
+            if at > k { at = k }
+            if u.finder.all[k].arg == name { u.finder.all[k].detail = u.others[i].why.clone() }
+        } }
+        for s in u.others[i].spaces.clone() {
+            let _ = try u.finder.all.insert(at, far_hit(name, s))
+            at += 1
+        }
+    }
+    u.filter_hits()
+    if was is .Some(w) { for i in 0..u.finder.hits.len() { if u.finder.hits[i].act == w.0 && u.finder.hits[i].arg == w.1 { u.finder.at = i } } }
+}
+
+/// Starts going to a machine, "" for this computer. The window stays usable until it answers.
+fn Ui.go_far(mut u: Ui, mut l: Link, host: str, ws: str, make: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.stay()
+    if host == u.host {
+        if make != "" { let _ = u.act(mut l, "NewWorkspace", make)? } else if ws != "" { u.move_to(mut l, ws)? }
+        return
+    }
+    if host == "" {
+        let n: Link = near_link(true) catch { Fail { msg, code, .. } => fail Fail { msg, code } }
+        u.cross(mut l, move n, ws, make)?
+        return
+    }
+    u.going.ws = ws.clone()
+    u.going.make = make.clone()
+    let dir: str = control_dir()
+    let at: str = if dir == "" { "quiet" } else { "$dir/ask-${std.sys.Clock.now() / 1000000}" }
+    if dir != "" { u.going.listener = ttb59.sys.unix_listen(at) catch { ttb59.sys.SysError { .. } => -1 } }
+    u.going.ask_at = if u.going.listener >= 0 { at } else { "quiet" }
+    u.going.link.push(Link { fd: -1, far: true, host: host.clone(), ask: u.going.ask_at.clone(), io: ttb59.sys.lines(MAX_LINE) })
+}
+
+/// Gives up going elsewhere.
+fn Ui.stay(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    u.hang_up_question()
+    if u.going.listener >= 0 {
+        ttb59.sys.close(u.going.listener)
+        std.sys.Fs.remove(u.going.ask_at) catch { _ => {} }
+    }
+    for n in mut u.going.link { n.drop() }
+    u.going = crossing()
+}
+
+fn Ui.hang_up_question(mut u: Ui) needs { ttb59.sys.Sys } {
+    if u.going.conn >= 0 { ttb59.sys.close(u.going.conn) }
+    u.going.conn = -1
+    u.going.asked = false
+    u.going.text = ""
+    u.going.io = ttb59.sys.lines(65536)
+}
+
+/// One step on the way to another machine.
+fn Ui.going_on(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.going.link.is_empty() { return }
+    let host: str = u.going.link[0].host.clone()
+    if u.note == "" {
+        u.note = "Connecting to $host…"
+        u.stale = true
+    }
+    u.question(host)
+    if u.going.link.is_empty() { return }
+    if u.going.link[0].again() {
+        let n: Link = u.going.link.pop() catch { _ => return }
+        n.ask = "quiet"
+        let (ws, make) = (u.going.ws.clone(), u.going.make.clone())
+        u.stay()
+        remember_machine(host)
+        u.cross(mut l, move n, ws, make)?
+        return
+    }
+    if u.going.link[0].tries == 0 { return }
+    let why: str = u.going.link[0].why.clone()
+    u.stay()
+    u.finder.open = false
+    if why.contains("not found") {
+        u.menu("$host has no ttb59 yet", [("Install it in ~/.local/bin there", "InstallFar", host.clone()), ("Cancel", "KeepOpen", "")])
+        u.note = "Only that one file is written, and no sudo is used"
+    } else { u.note = "$host: $why" }
+}
+
+/// Shows what `ssh` wants to know.
+fn Ui.question(mut u: Ui, host: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.going.conn >= 0 {
+        let fd: i32 = u.going.conn
+        u.going.io.fill(fd)
+        if u.going.asked {
+            // Closing the question without an answer is giving up.
+            if u.going.io.ended { u.hang_up_question() } else if !u.finder.open {
+                u.stay()
+                u.note = ""
+            }
+            return
+        }
+        if u.finder.open { return }
+        let .Some(line) = u.going.io.next() else {
+            if u.going.io.ended { u.hang_up_question() }
+            return
+        }
+        let v: std.json.Value = std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => std.json.Value.Null }
+        let prompt: str = ttb59.server.text(v, "prompt")
+        u.going.keep = ttb59.server.flag(v, "keep")
+        u.going.asked = true
+        if ttb59.server.flag(v, "secret") {
+            u.ask(prompt.trim(), "SshAnswer")
+            u.finder.secret = true
+            return
+        }
+        // A machine seen for the first time: its key, to compare.
+        let lines: Vec<str> = prompt.trim().lines()
+        let all: Vec<Hit> = []
+        for x in lines { if x.contains("fingerprint is") { all.push(Hit { label: "Trust it", detail: x.clone(), act: "SshAnswer", arg: "yes" }) } }
+        if all.is_empty() { all.push(Hit { label: "Yes", detail: if lines.is_empty() { "" } else { lines[lines.len() - 1].clone() }, act: "SshAnswer", arg: "yes" }) }
+        all.push(Hit { label: "Cancel", act: "SshAnswer", arg: "no" })
+        u.finder = Finder { open: true, mode: "pick", title: "$host is new here. Is this its key?", all }
+        u.filter_hits()
+        u.finder.at = u.finder.hits.len() - 1
+        return
+    }
+    if u.going.listener < 0 { return }
+    if ttb59.sys.accept(u.going.listener) is .Some(fd) {
+        if ttb59.sys.peer_uid(fd) == Option.Some(ttb59.sys.my_uid()) { u.going.conn = fd } else { ttb59.sys.close(fd) }
+    }
+}
+
+/// Hands an answer to `ssh`, first asking whether to keep it when that is possible.
+fn Ui.answer(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.going.conn < 0 { return }
+    if u.going.keep && u.going.text == "" {
+        u.going.text = arg.clone()
+        u.menu("Keep it in the keychain?", [("Only this time", "SshAnswer", "once"), ("Keep it", "SshAnswer", "keep")])
+        return
+    }
+    let text: str = if u.going.text != "" { u.going.text.clone() } else { arg.clone() }
+    let fd: i32 = u.going.conn
+    u.going.io.put("{\"text\":${std.json.encode(text)},\"keep\":${u.going.text != "" && arg == "keep"}}")
+    let _ = u.going.io.flush(fd)
+    u.hang_up_question()
+}
+
+/// Shows a workspace of the machine at the other end of `n`, in place of what is here.
+fn Ui.cross(mut u: Ui, mut l: Link, move n: Link, ws: str, make: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let got: Result<std.json.Value, str> = try {
+        let id: str = ws.clone()
+        if make != "" { id = "${ttb59.server.num(n.call("ws.new", "{\"name\":${std.json.encode(make)}}")?, "id") ?? 0}" } else if id == "" {
+            if spaces_in(n.call("ws.list", "{}")?.encode()).is_empty() { let _ = n.call("ws.new", "{\"name\":\"main\"}")? }
+        }
+        Result.Ok(n.call("attach", "{\"ws\":${std.json.encode(id)}}")?)
+    } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
+    let space: std.json.Value = match got {
+        .Ok(v) => v,
+        .Err(e) => {
+            n.drop()
+            u.note = e.clone()
+            return
+        },
+    }
+    // What was brought here from the machine we leave goes with it.
+    for f in u.forwards { if f.far && f.on { let _ = forward_ask(f, "cancel") } }
+    let old: Link = std.mem.replace(mut l, move n)
+    old.drop()
+    let next: Ui = ui(space, u.rows, u.cols)
+    next.host = l.host.clone()
+    next.windowed = u.windowed
+    next.prefixed = u.prefixed
+    next.focused = u.focused
+    next.sizes = u.sizes
+    next.cell_px = u.cell_px
+    next.system_dark = u.system_dark
+    next.conf_seen = u.conf_seen + 1
+    next.asked = u.asked.clone()
+    for f in u.forwards { if !f.far { next.forwards.push(f.clone()) } }
+    next.others = std.mem.replace(mut u.others, [])
+    let _ = std.mem.replace(mut u, move next)
+    u.theme = theme_named(u.theme_now())
+    arrange(mut u, mut l)?
+}

@@ -19,6 +19,10 @@ pub struct Link {
     /// The server is on another machine.
     pub far: bool = false
     host: str = ""
+    /// Where questions of `ssh` go when connecting again.
+    ask: str = "quiet"
+    /// Why the last attempt failed.
+    why: str = ""
     /// Its control socket, and whether we made it.
     control: str = ""
     control_ours: bool = false
@@ -36,7 +40,12 @@ pub struct Link {
 
 /// Connects, starting the daemon first when none is running.
 pub fn open(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if std.sys.Env.var_non_empty("TTB59_MACHINE") is .Some(host) { return far_link(host)? }
+    if std.sys.Env.var_non_empty("TTB59_MACHINE") is .Some(host) { return far_link(host, "")? }
+    near_link(start)?
+}
+
+/// The server of this computer.
+fn near_link(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let path: str = ttb59.server.socket_path()
     let fd: i32 = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => -1 }
     if fd < 0 && start {
@@ -54,12 +63,11 @@ pub fn open(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { F
     Link { fd, io: ttb59.sys.lines(MAX_LINE) }
 }
 
-/// A link to the server of another machine, through `ssh`. It can't ask for a password, because
-/// nothing here could show the question.
-fn far_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let env: Vec<str> = []
-    for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" { env.push("$k=$v") } }
-    let argv: Vec<str> = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
+/// A link to the server of another machine, through `ssh`, which asks at `ask` (see `asking`).
+fn far_link(host: str, ask: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let env: Vec<str> = asking(host, ask)
+    for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB59_ASK") { env.push("$k=$v") } }
+    let argv: Vec<str> = ["ssh", "-T", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
     let to: Vec<str> = ssh_args(host)
     let (control, ours) = control_for(to)
     if ours {
@@ -70,7 +78,7 @@ fn far_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fai
     argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 server bridge")
     let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
     ttb59.sys.ignore_sigpipe()
-    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), pid: c.pid, control, control_ours: ours, io: ttb59.sys.lines(MAX_LINE) }
+    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), ask: "quiet", pid: c.pid, control, control_ours: ours, io: ttb59.sys.lines(MAX_LINE) }
 }
 
 /// Why the link ended, in the words of `ssh` when it had any.
@@ -83,6 +91,8 @@ fn Link.lost(l: Link) -> Fail needs { ttb59.sys.Sys } {
     // Warnings come first, the reason last.
     let said: Vec<str> = why.lines()
     if !said.is_empty() { why = said[said.len() - 1].trim() }
+    // "Disconnected" after that says less.
+    for x in said { if x.contains("ermission denied") { why = x.trim() } }
     if why.contains("not found") { why = "$why (`ttb59 machine install` puts it there)" }
     Fail { msg: if why == "" { "the connection ended" } else { why }, lost: true }
 }
@@ -107,8 +117,11 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
     if !l.trying {
         if now < l.until { return false }
         l.drop()
-        let made: Result<Link, str> = try { Result.Ok(far_link(l.host)?) } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
-        if made.ok() is .Some(n) {
+        let made: Result<Link, str> = try { Result.Ok(far_link(l.host, l.ask)?) } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
+        if made is .Err(e) {
+            l.why = e.clone()
+            l.later(now)
+        } else if made.ok() is .Some(n) {
             l.fd = n.fd
             l.out = n.out
             l.err = n.err
@@ -117,13 +130,15 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
             l.control_ours = n.control_ours
             l.io = ttb59.sys.lines(MAX_LINE)
             l.trying = true
-            l.until = now + 30000 * MS
+            // Someone may have to find a password first.
+            l.until = now + (if l.ask == "quiet" { 30000 } else { 180000 }) * MS
             l.seq += 1
             l.io.put("{\"id\":${l.seq},\"method\":\"status\",\"params\":{}}")
-        } else { l.later(now) }
+        }
         return false
     }
-    let got: Option<std.json.Value> = l.next(0) catch { Fail { .. } => {
+    let got: Option<std.json.Value> = l.next(0) catch { Fail { msg, .. } => {
+        l.why = msg.clone()
         l.later(now)
         return false
     } }
@@ -133,7 +148,10 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
         l.until = 0
         return true
     }
-    if now > l.until { l.later(now) }
+    if now > l.until {
+        l.why = "no answer"
+        l.later(now)
+    }
     false
 }
 

@@ -22,7 +22,7 @@ In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts 
 | Next, previous pane | `o`, `;` | Ctrl-Shift-], Ctrl-Shift-[ |
 | Zoom a pane | `z` | Ctrl-Shift-Enter |
 | Resize a pane | `H` `J` `K` `L`, or Ctrl and an arrow | |
-| Switch workspace | `w` | Ctrl-Shift-O |
+| Switch workspace, also to [another machine](remote.md#workspaces-over-there) | `w` | Ctrl-Shift-O |
 | Find in the scrollback | `/` | Ctrl-Shift-F |
 | Panel: files, changes | `e`, `g` | Ctrl-Shift-E, Ctrl-Shift-G |
 | Panel: info, search, GitHub | `i`, `f`, `G` | |

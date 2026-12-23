@@ -40,7 +40,8 @@ P
 N new $d --name home >/dev/null; O send $a "env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$d/n/s.sock $t attach home" --enter; sleep 1.5
 O send $a --key C-b; O send $a ' '; sleep 0.6; O send $a pwbox; sleep 0.6; O send $a --key enter; for _ in $(seq 40); do sleep 0.2; O capture $a | grep -q "assword:" && break; done
 ok "asks for the password in the tab" "$(O capture $a)" "assword:"
-O send $a "$pw" --enter; sleep 2; O send $a --key C-b; O send $a e; sleep 2
+O send $a "$pw" --enter; kept() { for _ in $(seq 30); do sleep 0.1; O capture $a | grep -q 'Keep it in the' && { O send $a --key enter; break; }; done; }; kept
+sleep 2; O send $a --key C-b; O send $a e; sleep 2
 ok "the Files tab opens without asking again" "$(O capture $a)" "notes.txt"
 O send $a --key down --key down; O send $a --key enter; sleep 1.5; ok "a far file opens" "$(O capture $a)" far-text
 O send $a 'edited-'; O send $a --key C-s; sleep 1.5; ok "and is saved over there" "$(sudo cat /home/far/notes.txt)" edited-far-text
@@ -55,8 +56,14 @@ ok "and is" "$(web 8123)" 1; ok "another number when it is taken here" "$(curl -
 O send $a --key escape; O send $a --key C-b; O send $a i; sleep 1.5; ok "an ssh tab lists what listens there" "$(O capture $a)" 8123
 O send $a +; sleep 0.4; O send $a 8200:8123; O send $a --key enter; sleep 1; ok "and forwards a port" "$(O capture $a)" "8123 → localhost:8200"; ok "that works" "$(web 8200)" 1
 [ "$1" = files ] && { F pkill -f 'http.server 8123'; sleep 4; ok "a port that closed is let go of" "$(web 8123)" 0; }
+# going there in the same window, with the password asked in a sheet
+O send $a --key escape; O send $a --key C-b; O send $a ' '; sleep 0.5; O send $a 'New Workspace on pwbox'; sleep 0.5; O send $a --key enter; sleep 0.4; O send $a over --enter
+for _ in $(seq 40); do sleep 0.2; O capture $a | grep -q "╭.*assword:" && break; done; ok "a sheet asks for the password" "$(O capture $a | grep ╭)" "assword:"
+O send $a "$pw" --enter; kept; for _ in $(seq 40); do sleep 0.2; O capture $a | grep -q "pwbox:8124 is at\|over · pwbox" && break; done; O send $a --key enter; sleep 0.5; ok "and the workspace there shows" "$(O capture $a)" "over · pwbox"
+O send $a 'whoami' --enter; sleep 1; ok "with a shell of that user" "$(O capture $a | grep -A1 whoami)" far
+ok "a command without a terminal gives up" "$(N -m pwbox ls </dev/null)" "ermission denied"
 kill $here
-[ "$1" = files ] && { ok "one password login only" "$(sudo grep -cE 'Accepted (password|keyboard)' $d/sshd.log)" 1; exit $bad; }
+[ "$1" = files ] && { ok "one password login for each connection" "$(sudo grep -cE 'Accepted (password|keyboard)' $d/sshd.log)" 2; exit $bad; }
 # two clients of the other machine: a terminal on link 1, a window on link 2
 export XDG_RUNTIME_DIR=$d/run WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 echo 'output HEADLESS-1 resolution 1000x640' > $d/cfg; sway -c $d/cfg >$d/sway.log 2>&1 & sway=$!

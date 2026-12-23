@@ -1,0 +1,88 @@
+/// What `ssh` runs to ask for a password: the keychain answers first, then the user, in the terminal
+/// or in the client that is connecting.
+namespace ttb59.cli
+
+/// Whether the answer to a question can be kept, unlike a code that works once.
+pub fn lasting(prompt: str) -> bool {
+    let p: str = std.text.lower(prompt)
+    p.contains("password:") || p.contains("passphrase for")
+}
+
+pub fn yes_or_no(prompt: str) -> bool { prompt.contains("(yes/no") }
+
+/// True from the second time one `ssh` asks the same: the first answer was wrong.
+fn asked_before(prompt: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let dir: str = ttb59.client.control_dir()
+    if dir == "" { return false }
+    let pid: i32 = ttb59.sys.parent()
+    let sum: u64 = 7
+    for b in std.bytes.of_str(prompt) { sum = (sum * 131 + b.to_u64()) % 1000000007 }
+    for e in std.sys.Fs.list(dir) catch { _ => [] } {
+        let w: Vec<str> = e.name.split("-")
+        if w.len() == 3 && w[0] == "asked" && !(std.sys.Fs.exists("/proc/${w[1]}") ?? true) { std.sys.Fs.remove("$dir/${e.name}") catch { _ => {} } }
+    }
+    let mark: str = "$dir/asked-$pid-$sum"
+    if std.sys.Fs.exists(mark) ?? false { return true }
+    let _ = ttb59.server.write_private(mark, "")
+    false
+}
+
+/// Asks the client that is connecting.
+fn ask_client(at: str, machine: str, prompt: str, keep: bool) -> Option<(str, bool)> needs { ttb59.sys.Sys, std.sys.Host } {
+    let fd: i32 = ttb59.sys.unix_connect(at) catch { ttb59.sys.SysError { .. } => return .None }
+    defer ttb59.sys.close(fd)
+    let io: ttb59.sys.Lines = ttb59.sys.lines(65536)
+    io.put("{\"machine\":${q(machine)},\"prompt\":${q(prompt)},\"secret\":${!yes_or_no(prompt)},\"keep\":$keep}")
+    let _ = io.flush(fd)
+    while !io.ended {
+        let _ = ttb59.sys.wait_one(fd, ttb59.sys.POLLIN, 1000)
+        io.fill(fd)
+        if io.next() is .Some(line) {
+            let v: std.json.Value = std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => return .None }
+            return .Some((ttb59.server.text(v, "text"), ttb59.server.flag(v, "keep")))
+        }
+    }
+    .None
+}
+
+fn ask_terminal(prompt: str, keep: bool) -> Option<(str, bool)> needs { ttb59.sys.Sys, ttb59.sys.TtySys } {
+    if !ttb59.sys.has_tty() { return .None }
+    let .Some(a) = ttb59.sys.tty_ask(prompt, !yes_or_no(prompt)) else {
+        // As Ctrl-C does at the prompt of `ssh` itself.
+        ttb59.sys.interrupt(ttb59.sys.parent())
+        return .None
+    }
+    if !keep || a == "" { return .Some((a, false)) }
+    let k: str = ttb59.sys.tty_ask("Keep it in the keychain? [y/N] ", false) ?? ""
+    .Some((a, k == "y" || k == "Y" || k == "yes"))
+}
+
+/// Answers one question of `ssh` on stdout.
+fn askpass(machine: str, prompt: str) -> u8 needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } {
+    let at: str = std.sys.Env.var("TTB59_ASK_AT") ?? ""
+    let kind: str = std.sys.Env.var("SSH_ASKPASS_PROMPT") ?? ""
+    if kind == "none" {
+        // Only something to say, like touching a security key.
+        if at == "" { ttb59.sys.tty_say(prompt) }
+        return 0
+    }
+    if kind == "confirm" {
+        if at != "" { return 1 }
+        let a: str = ttb59.sys.tty_ask("$prompt (yes/no) ", false) ?? ""
+        return if a == "y" || a == "yes" { 0 } else { 1 }
+    }
+    let lasts: bool = lasting(prompt)
+    let again: bool = asked_before(prompt)
+    let k: ttb59.gui.Keychain = if lasts { ttb59.gui.keychain() } else { ttb59.gui.no_keychain() }
+    defer k.close()
+    if lasts && !again && k.find(machine, prompt, at != "quiet" && (std.sys.Env.var_non_empty("WAYLAND_DISPLAY").is_some() || std.sys.Env.var_non_empty("DISPLAY").is_some())) is .Some(s) {
+        say(s)
+        return 0
+    }
+    if at == "quiet" { return 1 }
+    let got: Option<(str, bool)> = if at == "" { ask_terminal(prompt, k.there()) } else { ask_client(at, machine, prompt, k.there()) }
+    let .Some(a) = got else { return 1 }
+    if a.1 { let _ = k.keep(machine, prompt, a.0) }
+    say(a.0)
+    0
+}

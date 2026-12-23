@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Going to the workspaces of another machine and back in one window, and passwords in a keychain.
+# The other machine is a stand-in ssh that asks as the real one does. Usage: scripts/crossing.sh bin/ttb59
+set -uo pipefail
+[ "${IN_BUS:-}" = 1 ] || { IN_BUS=1 exec dbus-run-session -- "$0" "$@"; }
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir -m 700 "$dir/far" "$dir/near" "$dir/bin" "$dir/run"
+unset TTB59_PANE TTB59_WS; export SHELL=/bin/sh HOME="$dir" XDG_RUNTIME_DIR="$dir/run" TTB59_CONFIG_DIR="$dir/conf" PATH="$dir/bin:$PATH"
+near() { TTB59_SOCKET="$dir/near/s.sock" timeout 20 "$t" "$@" 2>&1; }
+far() { TTB59_SOCKET="$dir/far/s.sock" timeout 20 "$t" "$@" 2>&1; }
+ring=; trap 'near server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; [ -n "$ring" ] && kill $ring 2>/dev/null; sleep 0.3; rm -rf "$dir"' EXIT
+bad=0
+check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
+lacks() { if [[ "$2" != *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: '$3' is in:"; echo "$2"; bad=1; fi; }
+see() { for _ in $(seq 50); do out=$(near capture $p); [[ "$out" == *"$2"* ]] && break; sleep 0.1; done; check "$1" "$out" "$2"; }
+printf secret-ring | gnome-keyring-daemon --unlock --foreground --components=secrets >/dev/null 2>&1 & ring=$!
+cat > "$dir/bin/ssh" <<S
+#!/bin/bash
+[ "\$1" = -G ] && exit 0
+[ "\$1" = -S ] && exit 1
+if [ -e "$dir/new" ]; then
+  a=\$("\$SSH_ASKPASS" "The authenticity of host 'box (10.0.0.1)' can't be established.
+ED25519 key fingerprint is SHA256:abcdef.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? ")
+  [ "\$a" = yes ] || { echo "Host key verification failed." >&2; exit 255; }
+  rm "$dir/new"
+fi
+if [ -e "$dir/locked" ]; then
+  for i in 1 2 3; do a=\$("\$SSH_ASKPASS" "me@box's password: "); [ "\$a" = "\$(cat "$dir/locked")" ] && break; [ \$i = 3 ] && { echo "me@box: Permission denied (password)." >&2; exit 255; }; done
+fi
+echo in >> "$dir/logins"
+case "\${@: -1}" in
+  *bridge) [ -e "$dir/empty" ] && { echo "sh: exec: ttb59: not found" >&2; exit 127; }; TTB59_SOCKET="$dir/far/s.sock" exec "$t" server bridge;;
+  *"ls --json") TTB59_SOCKET="$dir/far/s.sock" exec "$t" ls --json;;
+  *) echo "a shell on box"; exec sleep 30;;
+esac
+S
+chmod +x "$dir/bin/ssh"
+near machine add box me@box >/dev/null
+far new "$dir" --name over-there >/dev/null; q=%$(far pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+near new "$dir" --name here >/dev/null; p=%$(near pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+near new "$dir" --name home >/dev/null
+near send $p "env -u TTB59_PANE -u TTB59_WS $t attach home" --enter; see "it starts here" " home "
+sw() { near send $p --key C-b; near send $p ' '; sleep 0.4; near send $p "$1"; sleep 0.4; }
+
+echo wrong-first > "$dir/locked"; touch "$dir/new"
+sw 'New Workspace on box'; see "a machine is offered" "New Workspace on box"
+near send $p --key enter; see "asks for a name" "Name of the new workspace"
+near send $p made-there --enter; see "shows the key of a new machine" "SHA256:abcdef"
+near send $p --key up; near send $p --key enter; see "asks for the password" "me@box's password:"
+near send $p 'bad one'; sleep 0.4; out=$(near capture $p); check "which doesn't show" "$out" "•••••••"; lacks "in any way" "$out" "bad one"
+near send $p --key enter; see "offers to keep it" "Keep it in the keychain?"; near send $p --key enter
+sleep 0.6; see "a wrong one is asked for again" "me@box's password:"
+near send $p wrong-first --enter; see "offers again" "Only this time"; near send $p --key down; near send $p --key enter
+see "a workspace made on the other machine" "made-there · box"
+check "it is there" "$(far ls)" made-there; check "and remembered as a machine with workspaces" "$(cat "$dir/conf/servers.json")" '"workspaces": true'
+near send $p 'echo typed-ov''er' --enter; sleep 0.5; check "keys go there" "$(far capture "$(far pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | sed 's/.*:/%/')")" typed-over
+sw 'home computer'; see "this computer is in the list" "on this computer"; near send $p --key enter; see "and back" " home [1]"; lacks "without the other name" "$(near capture $p | tail -1)" "· box"
+sw 'over-th'; see "its workspaces are in the switcher" "· box"; near send $p --key enter; see "one step to it, from the keychain" "over-there · box"
+sw 'New Workspace on This'; near send $p --key enter; sleep 0.4; near send $p third --enter; see "a new one here again" " third "
+
+check "commands use the keychain too" "$(near -m box ls)" over-there
+near new "$dir" --name plain >/dev/null; r=%$(near pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
+seer() { for _ in $(seq 50); do out=$(near capture $r); [[ "$out" == *"$2"* ]] && break; sleep 0.1; done; check "$1" "$out" "$2"; }
+check "forgetting" "$(near machine forget box)" "forgot 1 for box"
+near send $r "$t -m box ls" --enter; seer "then it asks in the terminal" "me@box's password:"
+near send $r wrong-first --enter; seer "and offers to keep it" "Keep it in the keychain? [y/N]"; lacks "nothing shows there either" "$out" "wrong-first"
+near send $r y --enter; seer "and goes on" over-there
+near send $r clear --enter; near send $r "$t -m box ls" --enter; seer "the next one doesn't ask" over-there; lacks "at all" "$out" "password"
+near machine forget box >/dev/null; near send $r clear --enter; near send $r "$t -m box ls; echo le''ft" --enter; seer "asks again" "password:"
+near send $r --key C-c; seer "ctrl-c gives up" left
+
+sw 'over-th'; near send $p --key enter; see "a password is needed again" "me@box's password:"; near send $p --key escape; sleep 0.6
+check "escape stays here" "$(near capture $p | tail -1)" third
+rm "$dir/locked"; touch "$dir/empty"; sw 'New Workspace on box'; near send $p --key enter; sleep 0.3; near send $p x --enter
+see "a machine without ttb59" "box has no ttb59 yet"; near send $p --key escape
+near machine rm box >/dev/null; lacks "gone from the file" "$(cat "$dir/conf/servers.json")" '"box"'
+exit $bad

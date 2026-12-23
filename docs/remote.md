@@ -13,7 +13,20 @@ ttb59 machine ls
 ttb59 machine rm devbox
 ```
 
-They are kept in `~/.config/ttb59/servers.json`. Passwords are never stored.
+They are kept in `~/.config/ttb59/servers.json`.
+
+## Passwords
+
+When `ssh` needs a password or the passphrase of a key, ttb59 asks for it and offers to keep it in the
+keychain of your desktop (GNOME Keyring, KWallet, KeePassXC: whatever provides the Secret Service). From then
+on it is used without asking, also by `ttb59 -m devbox …`. If it turns out wrong, you are asked again. Codes that
+work only once are never kept, and nothing is written to a file.
+
+```sh
+ttb59 machine forget devbox      # takes out what was kept for it; `machine rm` does that too
+```
+
+An `ssh` you type yourself in a shell is left alone. This needs OpenSSH 8.4 or newer.
 
 ## Files
 
@@ -68,14 +81,23 @@ of these listen on this machine only (`127.0.0.1`).
 
 ## ttb59 on the other machine
 
-Shells that outlive the connection need ttb59 there too. It takes a key, because these commands can't ask
-for a password:
+Shells that outlive the connection need ttb59 there too:
 
 ```sh
 ttb59 machine install devbox     # copies this binary; both must be the same kind of machine
 ttb59 -m devbox attach           # any command works with -m
 ttb59 machine forward devbox 3000 8080:80
 ```
+
+### Workspaces over there
+
+The switcher (Ctrl-Shift-O, or Ctrl-B `w`) lists the workspaces of this computer and of every machine where you
+used ttb59, each with the name of its machine. Enter shows it in the same window; the status line says where you
+are. *New Workspace on devbox* makes one there. On a machine seen for the first time you compare its key first, and
+where ttb59 is missing you are asked whether to install it: that writes `~/.local/bin/ttb59` and nothing else.
+
+The machines are asked when you open the switcher, for at most 20 seconds and without questions. One that can't be
+reached says why.
 
 When the connection is lost, `attach` and `window` keep showing what was there and try again until the
 machine answers. The shells on it were never interrupted.

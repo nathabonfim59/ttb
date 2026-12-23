@@ -1,6 +1,7 @@
 /// The terminal a client runs in.
 namespace ttb59.sys
 
+const SIGTTOU: i32 = 22
 const TIOCGWINSZ: u64 = 0x5413
 
 /// `struct termios` on 64-bit Linux is 60 bytes.
@@ -21,6 +22,9 @@ pub extern service TtySys {
     fn getattr(fd: i32, mut t: Termios) -> i32 fails { std.os.Errno } = "tcgetattr";
     fn setattr(fd: i32, how: i32, t: Termios) -> i32 fails { std.os.Errno } = "tcsetattr";
     fn get_size(fd: i32, request: u64, ...@ptr mut size: [u16]) -> i32 fails { std.os.Errno } = "ioctl";
+    fn front(fd: i32) -> i32 fails { std.os.Errno } = "tcgetpgrp";
+    fn set_front(fd: i32, group: i32) -> i32 fails { std.os.Errno } = "tcsetpgrp";
+    fn group() -> i32 = "getpgrp";
 }
 
 /// Rows and columns of a terminal, 24 by 80 when it won't say.
@@ -48,3 +52,58 @@ pub fn raw_mode(fd: i32) -> Option<Termios> needs { TtySys } {
 }
 
 pub fn restore(fd: i32, old: Termios) needs { TtySys } { let _ = TtySys.setattr(fd, 2, old) catch { std.os.Errno { .. } => -1 } }
+
+/// Says something in the terminal, whatever stdout is.
+pub fn tty_say(s: str) needs { Sys } {
+    let fd: i32 = Sys.open(cstr("/dev/tty"), O_RDWR | O_CLOEXEC, 0) catch { std.os.Errno { .. } => return }
+    let _ = write_some(fd, std.bytes.of_str("$s\r\n"))
+    close(fd)
+}
+
+/// Whether there is a terminal to ask in.
+pub fn has_tty() -> bool needs { Sys } {
+    let fd: i32 = Sys.open(cstr("/dev/tty"), O_RDWR | O_CLOEXEC, 0) catch { std.os.Errno { .. } => return false }
+    close(fd)
+    true
+}
+
+/// Asks in the terminal, whatever stdin and stdout are. Nothing when there is no terminal or the
+/// user gave up.
+pub fn tty_ask(prompt: str, secret: bool) -> Option<str> needs { Sys, TtySys } {
+    let fd: i32 = Sys.open(cstr("/dev/tty"), O_RDWR | O_CLOEXEC, 0) catch { std.os.Errno { .. } => return .None }
+    defer close(fd)
+    // A program in the background may not read; this one takes the front for the question.
+    let _ = Sys.signal(SIGTTOU, 1)
+    let was: i32 = TtySys.front(fd) catch { std.os.Errno { .. } => return .None }
+    let _ = TtySys.set_front(fd, TtySys.group()) catch { std.os.Errno { .. } => -1 }
+    defer { let _ = TtySys.set_front(fd, was) catch { std.os.Errno { .. } => -1 } }
+    let .Some(old) = raw_mode(fd) else { return .None }
+    defer restore(fd, old)
+    let _ = write_some(fd, std.bytes.of_str(prompt.replace("\n", "\r\n")))
+    let got: str = ""
+    loop {
+        let b: std.bytes.Bytes = std.bytes.Bytes.new()
+        if read_some(fd, mut b, 256) is .Closed { return .None }
+        for c in std.text.from_utf8_lossy(b.view_of()).chars() {
+            let u: u32 = c
+            if u == 13 || u == 10 {
+                let _ = write_some(fd, std.bytes.of_str("\r\n"))
+                return .Some(got)
+            }
+            if u == 3 || (u == 4 && got == "") {
+                let _ = write_some(fd, std.bytes.of_str("\r\n"))
+                return .None
+            }
+            if u == 21 { got = "" } else if u == 127 || u == 8 {
+                if got != "" {
+                    got = got[0..got.floor_char_boundary(got.len() - 1)].clone()
+                    if !secret { let _ = write_some(fd, std.bytes.of_str("\x08 \x08")) }
+                }
+            } else if u >= 32 {
+                let one: str = std.text.from_scalar(u)
+                got.push(one)
+                if !secret { let _ = write_some(fd, std.bytes.of_str(one)) }
+            }
+        }
+    }
+}
