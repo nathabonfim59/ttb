@@ -167,6 +167,8 @@
   the window at startup, line height, window opacity, blinking cursor and bell. Edits to `config.json` apply at once.
 - Go to Workspace 1 to 9, for keys of your own.
 - `hooks install all` says so when it finds no agents.
+- The editor speaks with language servers that are installed (rust-analyzer, TypeScript, pyright, gopls, clangd and others): errors and warnings, completion, definitions, uses, renaming in the whole project, remedies, formatting and what something is. `editor_lsp` turns it off.
+- Ctrl-\ shows the editor in two halves, with one file or two; files in GB18030, GBK and GB2312 are read and written.
 
 ## 0.1.0 (2026-12-23)
 

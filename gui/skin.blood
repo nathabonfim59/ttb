@@ -15,7 +15,8 @@ struct Skin {
 
 /// A box over everything else, in cells.
 @derive(Copy, Eq)
-pub struct Card { row: u64, col: u64, rows: u64, cols: u64 }
+/// `slim`: its first row is only its edge too, and half as high.
+pub struct Card { row: u64, col: u64, rows: u64, cols: u64, slim: bool = false }
 
 /// The colors of the interface, made from the theme's.
 struct Tint { side: u32, line: u32, held: u32, muted: u32, card: u32 }
@@ -32,8 +33,9 @@ pub fn mixed(a: u32, b: u32, part: u32) -> u32 {
 
 fn tint(t: ttb59.client.Theme) -> Tint { Tint { side: mixed(t.back, t.front, 5), line: mixed(t.back, t.front, 15), held: mixed(t.back, t.front, 16), muted: mixed(t.back, t.front, 64), card: mixed(t.back, t.front, 8) } }
 
-/// The boxes that are drawn with rounded corners, outside of a document's text.
-pub fn cards_in(rows: Vec<ttb59.vt.Row>, doc: Option<(u64, u64)>) -> Vec<Card> {
+/// The boxes that are drawn with rounded corners, outside of a document's text; `float` is one that is
+/// over it.
+pub fn cards_in(rows: Vec<ttb59.vt.Row>, doc: Option<(u64, u64)>, float: Option<(u64, u64)> = .None) -> Vec<Card> {
     let out: Vec<Card> = []
     for r in 0..rows.len() { for c in 0..rows[r].cells.len() {
         if rows[r].cells[c].ch != 0x256d { continue }
@@ -49,7 +51,8 @@ pub fn cards_in(rows: Vec<ttb59.vt.Row>, doc: Option<(u64, u64)>) -> Vec<Card> {
         }
         // A box inside a document belongs to it.
         let inside: bool = if doc is .Some(d) { r > 0 && c > d.0 && c + w < d.1 && rows[r - 1].cells[c].ch != 32 } else { false }
-        if w > 8 && h > 2 && !inside { out.push(Card { row: r, col: c, rows: h, cols: w }) }
+        let over: bool = float == Option.Some((r, c))
+        if (w > 8 && h > 2 && !inside) || over { out.push(Card { row: r, col: c, rows: h, cols: w, slim: over }) }
     } }
     out
 }
@@ -344,7 +347,9 @@ fn Picture.around(mut p: Picture, mut ui: Face, mut g: Face, mut u: ttb59.client
 }
 
 /// Its last row is only its edge, and half as high.
-fn card_high(k: Card, ch: u64) -> u64 { k.rows * ch - ch / 2 }
+fn card_high(k: Card, ch: u64) -> u64 { k.rows * ch - (if k.slim { ch } else { ch / 2 }) }
+
+fn card_top(k: Card, ch: u64) -> u64 { PAD + k.row * ch + (if k.slim { ch / 2 } else { 0 }) }
 
 /// Paints a card with its edge; its shadow is there already.
 fn Picture.card(mut p: Picture, mut ui: Face, g: Face, rows: Vec<ttb59.vt.Row>, k: Card, cursor: Option<(u64, u64)>, t: ttb59.client.Theme) {
@@ -353,7 +358,7 @@ fn Picture.card(mut p: Picture, mut ui: Face, g: Face, rows: Vec<ttb59.vt.Row>, 
     let unit: u64 = std.num.max(ch / 22, 1)
     let corner: f64 = ch.to_f64() * 0.5
     let x: i64 = (PAD + k.col * cw).to_i64()
-    let y: i64 = (PAD + k.row * ch).to_i64()
+    let y: i64 = card_top(k, ch).to_i64()
     let high: u64 = card_high(k, ch)
     p.round(x - unit.to_i64(), y - unit.to_i64(), k.cols * cw + unit * 2, high + unit * 2, corner + unit.to_f64(), mixed(t.back, t.front, 24), 255)
     p.round(x, y, k.cols * cw, high, corner, look.card, 255)
@@ -370,7 +375,7 @@ fn Picture.card(mut p: Picture, mut ui: Face, g: Face, rows: Vec<ttb59.vt.Row>, 
 fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Face, mut g: Face, move under: ttb59.client.Under, move rows: Vec<ttb59.vt.Row>, cursor: Option<(u64, u64)>) -> (u64, u64) {
     let o: ttb59.client.Outline = u.outline()
     let room: ttb59.server.Rect = u.pane_room()
-    let cards: Vec<Card> = cards_in(rows, o.doc)
+    let cards: Vec<Card> = cards_in(rows, o.doc, u.float)
     let ttb59.client.Under { rows: below, cursor: at } = move under
     let first: bool = s.shown.len() != rows.len() || cv.low.shown.is_empty()
     let moved: bool = first || cards != s.cards
@@ -429,8 +434,8 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Fa
     if !cards.is_empty() {
         // On a light theme less of it is enough, and a menu at the pointer leaves the rest as it is.
         let bright: bool = (u.theme.back & 255) + ((u.theme.back >> 8) & 255) + ((u.theme.back >> 16) & 255) > 384
-        if !u.menu_there() { cv.p.dim(if bright { 225 } else { 185 }) }
-        for k in cards { cv.p.shadow((PAD + k.col * cw).to_i64(), (PAD + k.row * ch).to_i64(), k.cols * cw, card_high(k, ch), ch.to_f64() * 0.5, ch * 3 / 2, if bright { 60.0 } else { 110.0 }) }
+        if !u.menu_there() && u.float.is_none() { cv.p.dim(if bright { 225 } else { 185 }) }
+        for k in cards { cv.p.shadow((PAD + k.col * cw).to_i64(), card_top(k, ch).to_i64(), k.cols * cw, card_high(k, ch), ch.to_f64() * 0.5, ch * 3 / 2, if bright { 60.0 } else { 110.0 }) }
         s.behind = cv.p.px.clone()
         for k in cards { cv.p.card(mut s.ui, g, rows, k, cursor, u.theme) }
     }

@@ -160,7 +160,28 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   - *Changing:* Ctrl-R replaces the next, all, or what is in the selection. Ctrl-/ comments lines, Alt-Up and Alt-Down
     move them, Alt-Shift-Down doubles them, Ctrl-K deletes them, Tab and Shift-Tab indent them. Joining, sorting, upper
     and lower case and removing spaces at line ends are in Search Everywhere.
-  - *How it is written:* UTF-8 with or without BOM, UTF-16 and Windows-1252 are read and written back as they were, and
+  - *With a language server:* when the one for a language is installed, it starts with the first file of that language
+    and ends a minute after the last is closed. What is wrong is underlined, counted in the title and said in the last
+    row on its line; *Problems* (F8 in the editor) lists it for all open files. Names are offered while you type and
+    with Ctrl-Space: Up and Down choose, Tab or Enter takes one, Escape puts them away. A call shows its arguments. F12 or a Ctrl-click goes to where something is defined, Shift-F12
+    lists where it is used, F1 says what it is, F2 renames it in the whole project, Ctrl-. (or Alt-.) offers remedies,
+    Shift-Alt-F lays out the file. Alt-Left goes back to where you were and Alt-Right forward again. *Go to Name in the
+    Project…* is in Search Everywhere. This is for files of this computer; `editor_lsp` turns it off. ttb59 installs no
+    servers. It looks for these:
+
+    | Files | Server |
+    |---|---|
+    | Rust | `rust-analyzer` |
+    | TypeScript, JavaScript | `typescript-language-server`, or `tsc` from TypeScript 7 on |
+    | Python | `pyright-langserver`, or `pylsp` |
+    | Go | `gopls` |
+    | C, C++ | `clangd` |
+    | Blood | `blood` |
+
+  - *Two halves:* Ctrl-\ shows the same file twice, side by side; open another file and each half has its own. F6 or a
+    click goes to the other half, the wheel scrolls the one below the pointer, Escape closes the half you are in and
+    leaves its file open.
+  - *How it is written:* UTF-8 with or without BOM, UTF-16, GB18030 (with it GBK and GB2312) and Windows-1252 are read and written back as they were, and
     so are line ends; *Encoding…* and *Line Ends* change them. An `.editorconfig` sets the indent, spaces at line ends
     and the last line end. *Save As…* (Alt-S) asks before it writes over a file.
   - *What you changed:* a mark beside the number is green for new lines, blue for changed ones and red where lines are

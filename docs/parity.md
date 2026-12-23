@@ -8,7 +8,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) does. T
 The lists below come from tty59's documentation. Its changelog names more; this is what is missing of that:
 
 - [ ] Windows: a restart of the server ends the programs in the panes
-- [ ] Editor: language servers, a split, GB18030
+- [x] Editor: language servers, a split, GB18030
 - [ ] Files over 16 MB as bytes; copying and saving pictures that are shown
 - [ ] macOS: a click on a notification, being the default terminal
 - [ ] A companion on the phone; screen readers

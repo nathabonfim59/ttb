@@ -19,6 +19,21 @@ struct Ui {
     /// The machine it is on, "" for this computer.
     pub host: str = ""
     others: Vec<Other> = []
+    /// Language servers, which one each file has, languages without one, and how often each ended.
+    tongues: Vec<Tongue> = []
+    spoken: Map<str, str> = Map.new()
+    unspoken: Vec<str> = []
+    stumbles: Map<str, u64> = Map.new()
+    faults: Map<str, Vec<Fault>> = Map.new()
+    offers: Offers = Offers {}
+    /// Where the list of names or the card is.
+    pub float: Option<(u64, u64)> = .None
+    /// What was said about the thing at the cursor.
+    card: Vec<str> = []
+    /// Actions a server offered, and the places come from and gone back from.
+    deeds: Vec<str> = []
+    trail: Vec<(str, u64, u64)> = []
+    trail_on: Vec<(str, u64, u64)> = []
     /// The machine of a form that is being tried, and since when.
     trial: Vec<Other> = []
     trial_at: u64 = 0
@@ -181,6 +196,8 @@ struct Ui {
     doc_seen: u64 = 0
     /// The tab the document is of, those of other tabs, and whether documents fill this one.
     doc_tab: u64 = 0
+    /// The other half of the editor, for each tab that has two.
+    sides: Map<u64, Side> = Map.new()
     stash: Vec<Stash> = []
     /// Where a right click was, until something else is done.
     right_at: Option<(u64, u64)> = .None
@@ -727,7 +744,7 @@ fn Ui.status_tabs(u: Ui) -> Vec<(u64, str)> {
 fn status_row(u: Ui) -> ttb59.vt.Row {
     let s: str = " ${ttb59.server.text(u.space, "name")} ${if u.host == "" { "" } else { "· ${u.host} " }}"
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
-    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.strip() == 0 { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
+    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.fault_text() != "" { s = " ${u.fault_text()}" } else if u.strip() == 0 { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(1, u.cols)
     for c in mut rows[0].cells { c.attr = ttb59.vt.INVERSE }
     put(mut rows, 0, 0, u.cols, s, 0, ttb59.vt.INVERSE)
@@ -853,8 +870,10 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, at: Option<(u64, u64)>
         u.draw_inbox(mut rows)
         if !u.inbox.reading { cursor = .None }
     } else { u.draw_side(mut rows) }
+    u.float = .None
     if u.doc.open {
         let p: (u64, u64) = u.draw_doc(mut rows)
+        u.draw_offers(mut rows, p)
         if u.doc.focus || u.doc_room() == 0 { cursor = .Some(p) }
     }
     if u.panel.focus && u.panel_width() > 0 { cursor = .None }

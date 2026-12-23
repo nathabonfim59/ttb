@@ -59,6 +59,7 @@ suit a terminal; *Another Name…* takes any other.
 | `custom_shells` | `[]` | more shells for Search Everywhere: `[{"name": "Nix", "command": "nix develop"}]`; those in `/etc/shells` are there already |
 | `hidden_agent_sessions` | `[]` | ids of sessions taken out of the list |
 | `restore_session` | `true` | bring tabs back when the server starts |
+| `editor_lsp` | `true` | start installed language servers for files in the editor |
 | `editor_soft_wrap` | `false` | wrap long lines in the editor; Alt-Z switches it |
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |

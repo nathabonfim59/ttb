@@ -384,6 +384,19 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     let (wide, high) = u.look_room()
     if !u.doc.full.is_empty() && u.doc.kind == "picture" && u.doc.laid_for != wide * 1000 + high { u.lay_look() }
     if h == 0 { return (0, x) }
+    for r in 0..h + 1 { for c in x..u.cols - u.panel_width() { rows[r].cells[c] = ttb59.vt.Cell {} } }
+    let strip: u64 = u.draw_files(mut rows, x + 1, w - 2)
+    let head: u64 = put(mut rows, 0, x + 1 + strip, (w - 2).saturating_sub(strip), "${if u.doc.kind == "picture" { u.look_title() } else if strip > 0 { "" } else { u.doc.title.clone() }}${if u.doc.dirty && strip == 0 { " ●" } else { "" }}${if edit { "  ${u.doc.row + 1}:${std.text.char_count(u.doc.lines[u.doc.row][0..u.doc.col]) + 1}${u.doc.manner_text()}${u.fault_count()}" } else { "" }}${if u.doc.kind == "picture" && !u.doc.full.is_empty() { " Fit  100 % " } else { "   " }}", ACCENT, ttb59.vt.BOLD)
+    let said: str = if edit { "^S save  ^F find  ^R replace  ^G line  ^T names  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  Space fold  ^O other view  Esc close" } else if u.doc.kind == "page" || u.doc.kind == "picture" { "^O other view  Esc close" } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }
+    u.hints(mut rows, 0, x + 1 + strip + head, (w - 2).saturating_sub(strip + head), said, ACCENT, ttb59.vt.BOLD, false)
+    if u.side() is .Some(there) { u.draw_half(mut rows, h, there) }
+    let (at, wide_here) = u.half()
+    u.draw_text(mut rows, at, wide_here, h)
+}
+
+/// Draws the text of the document in front into a part of the screen; answers where the cursor is.
+fn Ui.draw_text(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64, h: u64) -> (u64, u64) {
+    let edit: bool = u.doc.kind == "file"
     if u.doc.row < u.doc.top { u.doc.top = u.doc.row }
     if u.doc.row >= u.doc.top + h { u.doc.top = u.doc.row - h + 1 }
     let gutter: u64 = if edit { std.num.max("${u.doc.lines.len()}".len(), 3) + 1 } else { 1 }
@@ -391,17 +404,13 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     let room: u64 = std.num.max(w.saturating_sub(gutter + 1), 1)
     if at < u.doc.left { u.doc.left = at }
     if at >= u.doc.left + room { u.doc.left = at - room + 1 }
-    for r in 0..h + 1 { for c in x..u.cols - u.panel_width() { rows[r].cells[c] = ttb59.vt.Cell {} } }
-    let strip: u64 = u.draw_files(mut rows, x + 1, w - 2)
-    let head: u64 = put(mut rows, 0, x + 1 + strip, (w - 2).saturating_sub(strip), "${if u.doc.kind == "picture" { u.look_title() } else if strip > 0 { "" } else { u.doc.title.clone() }}${if u.doc.dirty && strip == 0 { " ●" } else { "" }}${if edit { "  ${u.doc.row + 1}:${std.text.char_count(u.doc.lines[u.doc.row][0..u.doc.col]) + 1}${u.doc.manner_text()}" } else { "" }}${if u.doc.kind == "picture" && !u.doc.full.is_empty() { " Fit  100 % " } else { "   " }}", ACCENT, ttb59.vt.BOLD)
-    let said: str = if edit { "^S save  ^F find  ^R replace  ^G line  ^T names  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  Space fold  ^O other view  Esc close" } else if u.doc.kind == "page" || u.doc.kind == "picture" { "^O other view  Esc close" } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }
-    u.hints(mut rows, 0, x + 1 + strip + head, (w - 2).saturating_sub(strip + head), said, ACCENT, ttb59.vt.BOLD, false)
     u.doc.gutter = gutter
     u.doc.room = room
     u.doc.map.clear()
     if edit && u.conf.wrap {
         let there: (u64, u64) = u.draw_wrapped(mut rows, x, h, gutter, room)
         u.draw_changed(mut rows, x, h, gutter)
+        u.draw_faults(mut rows, x, h, gutter, room)
         u.draw_carets(mut rows, x, h, gutter, room)
         return there
     }
@@ -443,6 +452,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         } } else if !edit && u.doc.kind != "picture" && i == u.doc.row && u.doc.focus && marked.is_empty() { for c in x..x + w { rows[r + 1].cells[c].attr |= ttb59.vt.INVERSE } }
     }
     u.draw_changed(mut rows, x, h, gutter)
+    u.draw_faults(mut rows, x, h, gutter, room)
     u.draw_carets(mut rows, x, h, gutter, room)
     (u.doc.row - u.doc.top + 1, x + gutter + at - u.doc.left)
 }
@@ -479,7 +489,7 @@ fn Ui.open_file(mut u: Ui, mut l: Link, path: str, line: u64) needs { ttb59.sys.
     if u.doc.path != path { u.put_by_doc() }
     let known: Option<(str, str)> = if u.as_bytes || (!is_picture(path) && pictured(bytes)) { .None } else { read_text_of(bytes) }
     // Nearly any bytes could be old text; what is named or begins as something else isn't.
-    if known is .Some(t) { if t.1 == "windows-1252" && not_old_text(path) { known = .None } }
+    if known is .Some(t) { if (t.1 == "windows-1252" || t.1 == "gb18030") && not_old_text(path) { known = .None } }
     if known is .Some(t) {
         u.doc = text_doc("file", u.shown_name(path), path, t.0)
         u.doc.manner.code = t.1.clone()
@@ -527,6 +537,11 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             continue
         }
         let edit: bool = u.doc.kind == "file"
+        if !u.card.is_empty() {
+            u.card.clear()
+            if b[i] == 27 && b.len() == i + 1 { return }
+        }
+        if edit { if u.offers_key(b, mut i) { continue } }
         if edit && !u.doc.more.is_empty() { if u.many_keys(b, mut i) { continue } }
         if edit { if u.line_keys(mut l, b, mut i)? { if u.finder.open { return } else { continue } } }
         if u.doc.kind != "hex" && u.doc.kind != "picture" {
@@ -651,7 +666,11 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
         let was: bool = u.doc.warned
         u.doc.warned = false
         match k {
-            .Escape => if u.doc.dirty && !was {
+            // The half in front goes first; its file stays open.
+            .Escape => if u.side().is_some() {
+                u.other_half()
+                let _ = u.sides.remove(u.doc_tab)
+            } else if u.doc.dirty && !was {
                 u.doc.warned = true
                 u.note = "unsaved changes: Ctrl-S saves, Esc again throws them away"
             } else { u.close_doc() },
@@ -670,10 +689,12 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             .Backspace => if edit {
                 u.doc.keep(false)
                 u.doc.back()
+                u.typed_in("")
             },
             .Text(s) => if edit {
                 u.doc.keep(true)
                 u.doc.insert(s)
+                u.typed_in(s)
             } else if s == "q" { u.close_doc() } else if u.doc.patch != "" && (s == " " || s == "z") { u.fold_file(s == "z") } else if u.doc.kind == "log" { u.history_key(mut l, s)? },
             _ => {},
         }
