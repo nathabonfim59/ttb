@@ -30,7 +30,7 @@ key --key C-b; key c; sleep 0.8
 key "clear; echo 'go https://x.test/a?b=1&c=2, (one two)'" --enter; sleep 0.5
 click() { key $'\e[<'"$1;$2"';1M'; key $'\e[<'"$1;$2"';1m'; }
 key $'\e[<2;5;1M'; sleep 0.3
-check "a right click opens the menu of the pane" "$(screen)" "Fork Agent Session"
+check "a right click opens the menu of the pane" "$(screen)" "Copy Working Directory"
 key 'split right'; key --key enter; sleep 0.8
 check "which works" "$(inner pane ls --json | grep -o '"cols":[0-9]*' | sort | uniq -c | sort -rn | head -5)" '"cols":40'
 sed -i 's/"program": "bash", "args": \["--norc", "--noprofile"\]/"program": "no-such-shell"/' "$dir/conf/config.json"; key --key C-b; key c; sleep 1
