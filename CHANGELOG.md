@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The window has a graphical interface: the sidebar, tabs, panels, menus, forms and Search Everywhere are painted with your system's interface font, on surfaces of their own, with rounded selections, input fields and shadows. `"ui_style": "cells"` brings the old look back.
+- Right-click menus open at the pointer and are as big as they need to be.
+- Fixed: `ui_font_family` and `ui_font_size` did nothing until a setting was changed.
+- Fixed: the window could end when tabs moved to the top while the terminals had a font size of their own.
 - Fixed: a click on a row of a menu only closed the menu, so *Move to Group…* and the rest worked with the keyboard alone. Rows, tabs and fields of every menu and form can be clicked now, and the wheel scrolls them.
 - A right click below the tabs makes a new tab or group.
 - The editor keeps several files open in a tab, has several cursors, replaces, goes to lines, names and brackets, comments, moves, doubles, joins and sorts lines, saves under another name and has a menu.

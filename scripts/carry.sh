@@ -11,7 +11,7 @@ export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CON
 x= wm= win= other= sway=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $other $wm $x $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
-mkdir -p "$dir/conf" "$dir/w/sub" "$dir/from"; echo inside > "$dir/w/sub/in.txt"; echo here > "$dir/w/b c.txt"; echo new > "$dir/from/it's.txt"; chmod 750 "$dir/from/it's.txt"
+mkdir -p "$dir/conf" "$dir/w/sub" "$dir/from"; echo '{"ui_style": "cells"}' > "$dir/conf/config.json"; echo inside > "$dir/w/sub/in.txt"; echo here > "$dir/w/b c.txt"; echo new > "$dir/from/it's.txt"; chmod 750 "$dir/from/it's.txt"
 start() { python3 -I "$here/carry.py" "$dir/from/it's.txt" "$dir/got" >"$dir/other.log" 2>&1 & other=$!; for _ in $(seq 200); do grep -q ready "$dir/other.log" && break; sleep 0.1; done; sleep 0.4; }
 pane() { echo %$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); }
 # Runs the same things on both; the other program is at the left, 300 wide, and ours next to it.

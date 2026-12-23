@@ -92,7 +92,7 @@ A tab with an agent has the first letter of its name in front, always in the sam
 - A click on the `+5 −1` of a tab shows all its changes in one diff.
 - Drag a tab onto another to take its place. Middle click closes a tab.
 - Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread. Below the tabs
-  a right click offers a new tab or group. Rows of every menu can be clicked; a click beside a menu closes it.
+  a right click offers a new tab or group. Menus open at the pointer. Rows of every menu can be clicked; a click beside a menu closes it.
 - **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent
   shows its pane alone; zoom (Ctrl-B z) brings the others back.
 

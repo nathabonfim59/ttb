@@ -282,6 +282,7 @@ fn Window.spot(w: Window, u: ttb59.client.Ui, f: Face, cv: Canvas) -> (u64, u64)
         let row: u64 = py / ch
         let col: u64 = px / cw
         let seen: bool = row < cv.top.shown.len() && col < cv.top.shown[row].cells.len() && cv.top.shown[row].cells[col].ch == ttb59.client.SEE
+        for s in cv.skin { seen = row < s.shown.len() && col < s.shown[row].cells.len() && s.shown[row].cells[col].ch == ttb59.client.SEE }
         if !seen && !u.pulls() { return (row, col) }
         let r: ttb59.server.Rect = u.pane_room()
         let down: u64 = std.num.clamp(py, r.row * ch, (r.row + r.rows) * ch - 1) - r.row * ch
@@ -610,6 +611,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys,
     let f: Face = face(move fonts, conf.font_size)
     f.complete(conf)
     let cv: Canvas = Canvas { p: picture(1, 1, u.theme.back), painted: u.theme.id.clone(), family: conf.faces(), clicks: (0, 0, 0, 0) }
+    cv.dress(conf)
     let fresh: bool = true
     while w.open {
         let why: ttb59.client.Fail = try {
@@ -685,15 +687,36 @@ struct Canvas {
     /// What is around them, in a font of its own.
     top: Layer = Layer {}
     around: Vec<Face> = []
+    /// How that is painted, unless it is set in cells.
+    skin: Vec<Skin> = []
     /// Something of that was drawn over the terminals.
     over: bool = false
     clicks: (u64, u64, u64, u32)
+}
+
+/// Gets the fonts for what is around the terminals.
+fn Canvas.dress(mut cv: Canvas, given: ttb59.client.Settings) needs { ttb59.sys.Sys, std.sys.Host } {
+    cv.around.clear()
+    cv.skin = if given.painted { skin(given) } else { [] }
+    if given.ui_font_family == "" && given.ui_font_size <= 0.0 && cv.skin.is_empty() { return }
+    let conf: ttb59.client.Settings = given.clone()
+    // Documents keep letters of one width.
+    if conf.ui_font_family != "" && cv.skin.is_empty() { conf.font_family = conf.ui_font_family.clone() }
+    let fonts: Vec<Font> = load(conf.font_family)
+    if fonts.is_empty() {
+        cv.skin = []
+        return
+    }
+    let g: Face = face(move fonts, conf.font_size)
+    g.complete(conf)
+    cv.around.push(move g)
 }
 
 /// Has everything painted again.
 fn Canvas.again(mut cv: Canvas) {
     cv.low = Layer {}
     cv.top = Layer {}
+    for s in mut cv.skin { s.shown = [] }
 }
 
 /// Paints the terminals and over them what is around, each in its own font.
@@ -750,7 +773,12 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
                 if w.on_mac() { w.caret_mac((PAD + r.col * g[0].cell_w + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) } else if w.on_win() { ttb59.sys.place_input(w.win[0].hwnd, PAD + r.col * g[0].cell_w + c.1 * f.cell_w, PAD + r.row * g[0].cell_h + c.0 * f.cell_h) } else { w.ime.place(mut w.conn, (PAD + r.col * g[0].cell_w + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) }
             }
             if !u.lit { below.cursor = .None }
-            changed = cv.both(mut u, mut f, mut g[0], move below, move rows, cursor)
+            let skins: Vec<Skin> = std.mem.replace(mut cv.skin, [])
+            if skins.is_empty() { changed = cv.both(mut u, mut f, mut g[0], move below, move rows, cursor) } else { changed = cv.skinned(mut skins[0], mut u, mut f, mut g[0], move below, move rows, cursor) }
+            let gaps: bool = !skins.is_empty() && !skins[0].ui.missing.is_empty()
+            if gaps { skins[0].ui.fill_gaps() }
+            cv.skin = skins
+            if gaps { cv.again() }
             if !g[0].missing.is_empty() {
                 g[0].fill_gaps()
                 cv.again()
@@ -782,17 +810,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
                     f = face(move again, u.text_size())
                     f.complete(u.conf)
                 }
-                cv.around.clear()
-                if u.conf.ui_font_family != "" || u.conf.ui_font_size > 0.0 {
-                    let conf: ttb59.client.Settings = u.conf.clone()
-                    if conf.ui_font_family != "" { conf.font_family = conf.ui_font_family.clone() }
-                    let fonts: Vec<Font> = load(conf.font_family)
-                    if !fonts.is_empty() {
-                        let g: Face = face(move fonts, conf.font_size)
-                        g.complete(conf)
-                        cv.around.push(move g)
-                    }
-                }
+                cv.dress(u.conf)
             }
             u.prefixed = u.conf.preset == "tmux"
             w.bound = ttb59.client.bindings(u.conf.keys, u.conf.group_keys)
@@ -821,8 +839,13 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             let (cw, ch) = (f.cell_w, f.cell_h)
             u.sizes = .None
             for g in mut cv.around {
-                g.resize((if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else { u.text_size() }) * cv.scale.to_f64() * w.density())
-                g.spread(u.conf.line_height)
+                let size: f64 = (if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else if cv.skin.is_empty() { u.text_size() } else { u.text_size() * 0.88 }) * cv.scale.to_f64() * w.density()
+                g.resize(size)
+                g.spread(if cv.skin.is_empty() { u.conf.line_height } else { u.conf.line_height.max(1.72) })
+                for s in mut cv.skin {
+                    s.ui.resize(size)
+                    s.shown = []
+                }
                 cw = g.cell_w
                 ch = g.cell_h
                 u.sizes = .Some((cw, ch, f.cell_w, f.cell_h))

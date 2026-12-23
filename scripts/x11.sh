@@ -27,11 +27,11 @@ check "and has an icon" "$(xprop -id "$id" -notype 32c _NET_WM_ICON | head -c 60
 check "typed keys arrive" "$(screen)" 'Shift: AbC ~ {} 42'
 xdotool type --delay 30 'echo caf'; xdotool type --delay 60 'é ñ'; xdotool key Return; sleep 0.4; check "also those of another layout" "$(screen)" 'café ñ'
 xdotool key --delay 20 a b c BackSpace BackSpace BackSpace; xdotool type 'echo held'; xdotool keydown x; sleep 0.8; xdotool keyup x; xdotool key Return; sleep 0.3; check "a held key repeats" "$(screen)" heldxxx
-# Cells are 9 by 18, from 6: a right click on the tab, then two rows of menus and a name.
+# Rows are 22 high, from 6: a right click on the tab, a row of its menu, one of the next and a name.
 tap() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.15; xdotool click "$3"; sleep 0.5; }
-tap 60 14 3; import -window "$id" "$pics/menu.png"; tap 200 141 1; tap 200 123 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
+tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 105 1; tap 120 83 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
 check "a group is made with the pointer alone" "$("$t" tab ls --json)" '"name":"Pointed"'
-tap 60 400 3; tap 200 141 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
+tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 479 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
 check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
@@ -56,6 +56,7 @@ xdotool key ctrl+comma; sleep 0.4; xdotool type 'zoompane'; sleep 0.2; xdotool k
 xdotool key Escape; sleep 0.2; xdotool key ctrl+comma; sleep 0.4; xdotool type 'closepane'; sleep 0.2; xdotool key Return; sleep 0.3; xdotool key ctrl+alt+j; sleep 1.7; xdotool key Return; sleep 0.4; check "taken from another action when told" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ZoomPane":[],"ClosePane":["ctrl-alt-j"]'
 xdotool key Return; sleep 0.3; xdotool key BackSpace; sleep 0.4; check "and taken away" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ClosePane":[]'; xdotool key Escape; sleep 0.2
 xdotool key F11; sleep 0.6; check "full screen" "$(xprop -id "$id" _NET_WM_STATE)" FULLSCREEN; xdotool key F11; sleep 0.5; check "and back" "$(xprop -id "$id" _NET_WM_STATE | grep -c FULLSCREEN)" 0
+echo '{"tab_bar_position": "top"}' > "$dir/conf/config.json"; sleep 2.2; check "tabs move to the top" "$(kill -0 $win && echo up; "$t" pane ls --json; cat "$dir/win.log")" up
 echo '{"program_clipboard": true}' > "$dir/conf/config.json"; sleep 2.4
 "$t" send $p "clear; awk 'BEGIN { for (i = 0; i < 300000; i++) printf \"k\" }' | base64 -w0 | (printf '\\033]52;c;'; cat; printf '\\007')" --enter; sleep 1.2
 check "copying in many pieces" "$(timeout 5 xclip -o -selection clipboard | wc -c)" 300000

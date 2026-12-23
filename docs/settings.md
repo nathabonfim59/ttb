@@ -36,7 +36,8 @@ suit a terminal; *Another Name…* takes any other.
 | `font_ligatures` | `false` | draw `->` or `!=` as one sign, with a font that has them |
 | `font_thicken` | `false` | heavier strokes, for light text most of all |
 | `font_features` | | OpenType features by their four letters, like `{"zero": 1, "ss01": true}`; naming any turns ligatures on, unless `calt`, `liga` and `clig` are named as `0` |
-| `ui_font_family`, `ui_font_size` | as the terminals | the font of everything around the terminals; the size from 12 to 24 |
+| `ui_style` | `"graphical"` | how the window shows what is around the terminals: `graphical` paints it with letters of the interface font, or `cells`, as in a terminal |
+| `ui_font_family`, `ui_font_size` | your system's interface font, a little smaller than the terminals | the font of everything around the terminals; the size from 12 to 24. Open files keep `font_family` |
 | `font_family_bold`, `font_family_italic` | the family's own | |
 | `font_fallbacks` | `[]` | fonts to try, in order, for characters the first one lacks; after them any installed font that has the character. Emoji are in color with the font your system uses for them, like Noto Color Emoji, or one named here |
 | `line_height` | the font's own | times the font size, 0.5 to 4 |

@@ -7,7 +7,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) does. T
 
 The lists below come from tty59's documentation. Its changelog names more; this is what is missing of that:
 
-- [ ] The window draws its sidebar, panels, menus and dialogs on the character grid, as the terminal client does; tty59 has a graphical interface with proportional text, icons and buttons
+- [ ] The window's interface: icons, and buttons for what the panels and dialogs do with keys
 - [ ] Windows: a restart of the server ends the programs in the panes
 - [ ] Editor: language servers, a split, marks for changed lines, GB18030
 - [ ] Files over 16 MB as bytes; copying and saving pictures that are shown
@@ -87,6 +87,7 @@ Done:
 - [x] Mouse editing and undo at the prompt, prompt features in fish, typing on its own row behind a long prompt
 - [x] Links underlined under the pointer, paths broken over lines, columns
 - [x] Scrollback over 10,000 lines, OSC 99, folders without shell integration
+- [x] A graphical interface in the window: interface font, surfaces, rounded selections, cards with shadows, menus at the pointer
 - [x] Editor: selecting, changes on disk, line and column, several open files in each tab, several cursors, replacing, lines and names to go to, encodings, `.editorconfig`, *Save As*, a menu
 - [x] Dragging the edges of the sidebar, the panel and the document; looking closely at pictures
 - [x] All changes in one diff; Search in the repositories of every pane; more in Info

@@ -6,7 +6,7 @@ t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); dir=$(mktemp -d); chmod 
 export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 win= sway=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
-mkdir "$dir/conf"; conf() { echo "{\"cursor_blink\": false, \"smooth_scroll\": true, \"font_family\": \"Fira Code\"$1}" > "$dir/conf/config.json"; }; conf ""
+mkdir "$dir/conf"; conf() { echo "{\"ui_style\": \"cells\", \"cursor_blink\": false, \"smooth_scroll\": true, \"font_family\": \"Fira Code\"$1}" > "$dir/conf/config.json"; }; conf ""
 printf 'output HEADLESS-1 resolution 1100x600\ndefault_border none\n' > "$dir/cfg"
 sway -c "$dir/cfg" >"$dir/sway.log" 2>&1 & sway=$!
 for _ in $(seq 50); do s=$(ls "$dir" | grep -m1 -E '^wayland-[0-9]+$') && break; sleep 0.1; done
