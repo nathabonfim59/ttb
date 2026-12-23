@@ -1,5 +1,7 @@
 # Install
 
+For a Mac, see [On macOS](macos.md).
+
 ttb59 0.1.0 runs on 64-bit Linux: glibc 2.34 or newer and an x86-64-v3 processor (AVX2, most since 2013).
 
 ```sh
@@ -18,6 +20,8 @@ That is version 0.1.0, a tarball. Later releases also come as packages, with an 
 sudo apt install ./ttb59_*_amd64.deb              # Debian, Ubuntu
 sudo pacman -U ttb59-*-x86_64.pkg.tar.zst         # Arch
 ```
+
+From the version after 0.1.0 there are builds for arm64 as well: `linux-arm64`, `_arm64.deb` and `-aarch64.pkg.tar.zst`.
 
 To build it yourself, see the [README](https://github.com/nathabonfim59/ttb59#build).
 

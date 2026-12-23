@@ -185,11 +185,19 @@ pub struct Done {
 }
 
 /// Runs a helper to its end with `more` added to our environment. It is killed after `limit_ms`.
-pub fn finish(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64) -> Done needs { Sys, std.sys.Env, std.sys.Clock } {
+pub fn finish(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64) -> Done needs { Sys, std.sys.Env, std.sys.Clock } { finish_with(argv, cwd, more, limit_ms, "") }
+
+/// The same with a few words on its input.
+pub fn finish_with(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, input: str) -> Done needs { Sys, std.sys.Env, std.sys.Clock } {
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { if !more.any({ m => m.starts_with("$k=") }) { env.push("$k=$v") } }
     for m in more { env.push(m.clone()) }
-    let c: Child = spawn(Spawn { argv: argv.clone(), env, cwd: cwd.clone() }) catch { e => return Done { code: 127, out: "", err: "${argv[0]}: ${e.text()}" } }
+    let c: Child = spawn(Spawn { argv: argv.clone(), env, cwd: cwd.clone(), stdin: input != "" }) catch { e => return Done { code: 127, out: "", err: "${argv[0]}: ${e.text()}" } }
+    if input != "" {
+        let _ = write_some(c.stdin, std.bytes.of_str(input))
+        close(c.stdin)
+        c.stdin = -1
+    }
     let out: std.bytes.Bytes = std.bytes.Bytes.new()
     let err: std.bytes.Bytes = std.bytes.Bytes.new()
     let end: u64 = std.sys.Clock.now() + limit_ms * 1000000

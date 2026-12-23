@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# The window on macOS: it opens, takes keys, shortcuts, pastes and shows them. The terminal it runs in
+# must be allowed to control the computer and record the screen.
+# Usage: scripts/mac.sh bin/ttb59 [folder for pictures] [folder with the packages]
+set -uo pipefail
+t=$(realpath "$1"); pics=${2:-}; dist=${3:+$(realpath "$3")}; dir=$(cd "$(mktemp -d)" && pwd -P); chmod 700 "$dir"
+[ -n "$pics" ] && mkdir -p "$pics"
+export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" TTB59_UPDATE_URL=file:///nowhere
+win= app=
+trap '"$t" server stop >/dev/null 2>&1; kill $win $app 2>/dev/null; rm -rf "$dir"' EXIT
+bad=0
+check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
+events() { timeout 20 osascript -e "tell application \"System Events\" to $1" 2>&1; }
+text() { events "keystroke \"$1\""; }
+line() { text "$1"; events 'key code 36'; sleep "${2:-0.6}"; }
+shot() { [ -n "$pics" ] && timeout 20 screencapture -x "$pics/$1.png"; }
+# Mouse events, in points from the window's top left: kind (1 down, 2 up, 5 move, 6 drag), x, y.
+mouse() { timeout 20 osascript -l JavaScript - "$@" <<'J' 2>&1
+ObjC.import('CoreGraphics'); ObjC.import('unistd')
+function run(a) {
+  const p = Application('System Events').processes['ttb59'].windows[0].position()
+  for (let i = 0; i + 2 < a.length; i += 3) {
+    const e = $.CGEventCreateMouseEvent($(), +a[i], { x: p[0] + +a[i + 1], y: p[1] + +a[i + 2] }, 0)
+    $.CGEventPost(0, e); $.usleep(60000)
+  }
+}
+J
+}
+panes() { "$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2; }
+all() { for q in $(panes); do "$t" capture "%$q"; done; }
+"$t" window >"$dir/win.log" 2>&1 & win=$!
+sleep 4
+check "the window stays open" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
+shot first
+line 'echo typed-$((40+2)) é'
+check "typed keys reach the shell" "$(all)" typed-42
+line 'printf \"\\033[1;32mgreen\\033[0m \\033[44m blue \\033[0m 漢字 ⌘ \\n\"'
+printf '\360\237\230\200 \360\237\221\251\342\200\215\360\237\222\273 \360\237\207\247\360\237\207\267 \342\234\205 end\n' > "$dir/emoji"
+line "cat $dir/emoji"
+shot text
+printf 'echo pasted-%s' x | pbcopy
+events 'keystroke "v" using command down'; sleep 0.6
+check "cmd-v pastes" "$(all)" 'echo pasted-x'
+events 'key code 36'; sleep 0.4
+events 'keystroke "d" using command down'; sleep 1
+check "cmd-d splits" "$("$t" ls --json)" '"Split"'
+events 'keystroke "t" using command down'; sleep 1
+check "cmd-t makes a tab" "$(panes | wc -l | tr -d ' ')" 3
+events 'keystroke "1" using command down'; sleep 0.6
+events 'key code 14 using option down'; text e; sleep 0.5
+check "an accent key and a letter make one" "$(all)" é
+events 'keystroke "u" using control down'; sleep 0.3
+line 'cat -v'; events 'key code 123'; events 'key code 122'; events 'key code 36'; sleep 0.4
+check "arrows and function keys" "$(all)" '^[[D^[OP'
+events 'keystroke "c" using control down'; sleep 0.3
+events 'keystroke "p" using command down'; sleep 0.5; text theme; sleep 0.4; shot search; events 'key code 36'; sleep 0.4; text nord; sleep 0.4; events 'key code 36'; sleep 0.8
+check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
+events 'keystroke "," using command down'; sleep 0.8; shot settings; events 'key code 53'; sleep 0.3
+line 'echo copy-me'; events 'keystroke "a" using command down'; events 'keystroke "c" using command down'; sleep 0.5
+check "cmd-c copies" "$(pbpaste)" copy-me
+line 'clear; echo word-one two'; "$t" capture "%$(panes | sed -n 2p)" >/dev/null
+printf none | pbcopy
+# The first row of the pane that has the keyboard, from its second word on.
+mouse 5 684 45 1 684 45 6 720 45 6 800 45 2 800 45; sleep 0.4; shot selected; events 'keystroke "c" using command down'; sleep 0.5
+check "the mouse selects" "$(pbpaste)" two
+mouse 5 120 80 1 120 80 2 120 80; sleep 0.8
+check "a click goes to the other tab" "$("$t" ls --json | grep -o '"active_tab":[0-9]*' | head -1)" ':1'
+events 'keystroke "1" using command down'; sleep 0.4
+check "there is a menu bar" "$(events 'get name of menu bar items of menu bar 1 of process "ttb59"')" Terminal
+size() { "$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1; }
+was=$(size); events 'tell process "ttb59" to set size of window 1 to {1200, 700}'; sleep 1.2
+check "a new size reaches the shell" "$([ "$(size)" != "$was" ] && echo "yes" || echo "$was $(size)")" yes
+shot end
+events 'keystroke "q" using command down'; sleep 1.5
+check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
+cat "$dir/win.log"
+if [ -n "$dist" ]; then
+    (cd "$dir" && unzip -q "$dist"/ttb59-*-macos-arm64.app.zip)
+    "$t" server stop >/dev/null 2>&1
+    # As the Finder opens it, with only the variables of this check.
+    open -n --stderr "$dir/app.log" --env "TTB59_SOCKET=$TTB59_SOCKET" --env "TTB59_CONFIG_DIR=$TTB59_CONFIG_DIR" --env "TTB59_UPDATE_URL=$TTB59_UPDATE_URL" --env SHELL=/bin/zsh "$dir/ttb59.app"
+    for _ in $(seq 20); do app=$(pgrep -f "$dir/ttb59.app/Contents/MacOS/ttb59 window" | head -1); [ -n "$app" ] && break; sleep 0.5; done
+    sleep 3; line 'echo app-$((40+2)) $LANG $PWD; shopt 2>/dev/null; [[ -o login ]] && echo logged-in' 1
+    check "ttb59.app opens a window at home" "$(all)" "app-42 en_US.UTF-8 $HOME"
+    check "with a login shell" "$(all)" $'\nlogged-in'
+    shot app
+    cat "$dir/app.log"; ps -axo pid,ppid,stat,command | grep '[t]tb59' | cut -c1-200
+    [ -n "$app" ] || { timeout 8 "$dir/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
+fi
+exit $bad

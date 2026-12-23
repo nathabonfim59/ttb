@@ -61,10 +61,39 @@ fn Font.table(f: Font, tag: str) -> u64 {
     0
 }
 
+/// What a font calls itself, like `Menlo-Bold`.
+fn Font.own_name(f: Font) -> str {
+    let at: u64 = f.table("name")
+    if at == 0 { return "" }
+    for i in 0..f.u16(at + 2) {
+        let r: u64 = at + 6 + i * 12
+        if f.u16(r + 6) != 6 { continue }
+        let from: u64 = at + f.u16(at + 4) + f.u16(r + 10)
+        let end: u64 = from + f.u16(r + 8)
+        if end > f.raw.len() { return "" }
+        // Only plain letters are allowed, so the other half of UTF-16 is zeros.
+        let out: Vec<u8> = []
+        for b in f.raw.view_range(from, end) { if b != 0 { out.push(b) } }
+        return std.text.from_utf8_lossy(out)
+    }
+    ""
+}
+
 /// `.None` when these bytes are not a font with outlines ttb59 can read.
-pub fn parse(move raw: std.bytes.Bytes) -> Option<Font> {
+pub fn parse(move raw: std.bytes.Bytes) -> Option<Font> { parse_as(move raw, "") }
+
+/// The font of that name in a collection, or its first.
+fn parse_as(move raw: std.bytes.Bytes, name: str) -> Option<Font> {
     let f: Font = Font { raw, units: 0.0, long_loca: false, loca: 0, glyf: 0, hmtx: 0, metrics: 0, glyphs: 0, cmap: 0, format: 0, ascent: 0.0, descent: 0.0 }
-    if f.u32(0) == 0x74746366 { f.base = f.u32(12) }
+    if f.u32(0) == 0x74746366 {
+        f.base = f.u32(12)
+        if name != "" { for i in 0..std.num.min(f.u32(8), 64u64) {
+            let was: u64 = f.base
+            f.base = f.u32(12 + i * 4)
+            if f.own_name() == name { break }
+            f.base = was
+        } }
+    }
     let head: u64 = f.table("head")
     let hhea: u64 = f.table("hhea")
     f.loca = f.table("loca")
@@ -381,6 +410,11 @@ fn add(mut acc: Vec<f64>, at: u64, v: f64) { if at < acc.len() { acc[at] = acc[a
 
 /// The user's monospace font, as fontconfig knows it, then ones that fill its gaps.
 pub fn load(family: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Host } {
+    if std.os.macos() {
+        let own: Vec<Font> = []
+        for x in [family.clone(), "Menlo", "Monaco", "Courier New"] { for one in named(x, "") { if one.outlined() { own.push(one.clone()) } } }
+        return own
+    }
     let paths: Vec<str> = [std.sys.Env.var("TTB59_FONT") ?? "", if family == "" { "" } else { ttb59.sys.output(["fc-match", "-f", "%{file}", "$family:fontformat=TrueType"]).trim() }, ttb59.sys.output(["fc-match", "-f", "%{file}", "monospace:fontformat=TrueType"]).trim()]
     for p in ["truetype/dejavu/DejaVuSansMono.ttf", "TTF/DejaVuSansMono.ttf", "dejavu-sans-mono-fonts/DejaVuSansMono.ttf", "truetype/noto/NotoSansMono-Regular.ttf", "noto/NotoSansMono-Regular.ttf", "liberation/LiberationMono-Regular.ttf"] { paths.push("/usr/share/fonts/$p") }
     let seen: Vec<str> = []
@@ -397,6 +431,10 @@ pub fn load(family: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Host } {
 /// Loads a font for the characters no other had, one fontconfig question each.
 pub fn Face.fill_gaps(mut f: Face) needs { ttb59.sys.Sys, std.sys.Host } {
     for c in std.mem.replace(mut f.missing, []) {
+        if std.os.macos() {
+            f.ask_system(c)
+            continue
+        }
         if c == 0 {
             if !f.emoji_asked { f.find_emoji() }
             continue
@@ -422,12 +460,49 @@ pub fn Face.fill_gaps(mut f: Face) needs { ttb59.sys.Sys, std.sys.Host } {
     }
 }
 
+/// Has macOS draw what no font here has: a character, or with 0 the emoji that wait.
+fn Face.ask_system(mut f: Face, c: u32) needs { ttb59.sys.Sys } {
+    if c == 0 {
+        for x in std.mem.replace(mut f.unmade, []) {
+            let w: u64 = x.2 * f.cell_w
+            f.pictures.insert(x.0.clone(), glyph_from(ttb59.sys.drawn_text(x.1, w, f.cell_h, f.base, f.size, true), w, f.cell_h, f.base))
+        }
+        return
+    }
+    let w: u64 = std.num.max(ttb59.vt.char_width(c).to_u64(), 1) * f.cell_w
+    let g: Glyph = glyph_from(ttb59.sys.drawn_text(std.text.from_scalar(c), w, f.cell_h, f.base, f.size, false), w, f.cell_h, f.base)
+    for style in 0..4u32 { f.drawn.insert(styled(c, style), g.clone()) }
+}
+
+/// A glyph of pixels, blue first: only its shape when all of it is white.
+pub fn glyph_from(px: Vec<u8>, w: u64, h: u64, base: u64) -> Glyph {
+    let g: Glyph = Glyph { w: 0, h: 0, left: 0, top: -(base.to_i64()), cover: [] }
+    if px.len() != w * h * 4 { return g }
+    g.w = w
+    g.h = h
+    let white: bool = true
+    for i in 0..w * h {
+        let a: u8 = px[i * 4 + 3]
+        g.cover.push(a)
+        for k in 0..3u64 { if std.num.max(px[i * 4 + k], a) - std.num.min(px[i * 4 + k], a) > 3 { white = false } }
+    }
+    if white { return g }
+    for i in 0..w * h { g.color.push(std.bytes.load_u32_le(px, i * 4)) }
+    g
+}
+
 /// Draws a character anew in every style.
 fn Face.forget(mut f: Face, c: u32) { for style in 0..4u32 { let _ = f.drawn.remove(styled(c, style)) } }
 
 /// The font of a family in a style, when fontconfig has that family and not just something like it.
 fn named(family: str, style: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Host } {
     if family == "" || family.contains(":") { return [] }
+    if std.os.macos() {
+        let (path, name) = ttb59.sys.font_file(family, (if style.contains("italic") { 1 } else { 0 }) | (if style.contains("bold") { 2 } else { 0 }))
+        if path == "" { return [] }
+        let all: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, FONT_MAX) catch { _ => return [] }
+        return if parse_as(move all, name) is .Some(f) { [f.clone()] } else { [] }
+    }
     let got: Vec<str> = ttb59.sys.output(["fc-match", "-f", "%{family}|%{style}|%{file}", "$family$style:fontformat=TrueType"]).trim().split("|")
     if got.len() != 3 || !lower(got[0]).contains(lower(family)) { return [] }
     let kind: str = lower(got[1])
@@ -448,7 +523,7 @@ fn lower(s: str) -> str {
 
 /// Adds the bold and italic faces and the fallbacks the settings name.
 fn Face.complete(mut f: Face, conf: ttb59.client.Settings) needs { ttb59.sys.Sys, std.sys.Host } {
-    let plain: str = if conf.font_family != "" && !named(conf.font_family, "").is_empty() { conf.font_family.clone() } else { "DejaVu Sans Mono" }
+    let plain: str = if conf.font_family != "" && !named(conf.font_family, "").is_empty() { conf.font_family.clone() } else if std.os.macos() { "Menlo" } else { "DejaVu Sans Mono" }
     let own: (str, str) = (conf.font_bold.clone(), conf.font_italic.clone())
     let bold: Vec<Font> = if own.0 != "" { named(own.0, "") } else { named(plain, ":bold") }
     let italic: Vec<Font> = if own.1 != "" { named(own.1, "") } else { named(plain, ":italic") }

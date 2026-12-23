@@ -1,0 +1,432 @@
+/// The same window on macOS, through AppKit.
+namespace ttb59.gui
+
+struct Mac {
+    app: u64
+    win: u64
+    view: u64
+    layer: u64
+    /// Ends a wait when the server says something, and for which descriptor.
+    watch: u64 = 0
+    watched: i32 = -1
+    /// What the system made since the last wait goes with this.
+    pool: u64 = 0
+    /// Option works as Alt instead of typing signs.
+    meta: bool = false
+    /// Something of this program's own has the keyboard: Cmd does there what Ctrl does elsewhere.
+    inner: bool = false
+    /// The last press of the pointer, for dragging files out.
+    press: u64 = 0
+    /// The entry in the menu bar, 0 for none, and what it last showed.
+    item: u64 = 0
+    item_now: str = ""
+    /// How often it still asks to be in front, at the start.
+    pushes: u64 = 6
+}
+
+const LEAST_W: f64 = 320.0
+
+/// Virtual key codes of the keys that aren't letters.
+const MAC_KEYS: [(u32, str); 41] = [
+    (36, "Return"), (48, "Tab"), (49, "space"), (51, "BackSpace"), (53, "Escape"), (76, "KP_Enter"), (117, "Delete"), (115, "Home"), (119, "End"),
+    (116, "Prior"), (121, "Next"), (123, "Left"), (124, "Right"), (125, "Down"), (126, "Up"), (114, "Insert"), (122, "F1"), (120, "F2"), (99, "F3"),
+    (118, "F4"), (96, "F5"), (97, "F6"), (98, "F7"), (100, "F8"), (101, "F9"), (109, "F10"), (103, "F11"), (111, "F12"), (56, "Shift_L"), (60, "Shift_R"),
+    (59, "Control_L"), (62, "Control_R"), (58, "Alt_L"), (61, "Alt_R"), (55, "Super_L"), (54, "Super_R"), (57, "Caps_Lock"), (105, "F13"), (107, "F14"), (113, "F15"), (63, "Hyper_L"),
+]
+
+fn mac_key_name(code: u32) -> str {
+    for k in MAC_KEYS { if k.0 == code { return k.1.clone() } }
+    ""
+}
+
+/// The name a character has on a key, as in a keymap.
+pub fn name_for(s: str) -> str {
+    for c in s.chars() {
+        let n: u32 = c
+        if n < 32 || (n >= 0xf700 && n <= 0xf8ff) || n == 127 { return "" }
+        if n < 127 { return std.text.from_scalar(n) }
+        let hex: str = ""
+        for i in 0..6u32 {
+            let d: u64 = ((n >> (20 - i * 4)) & 15).to_u64()
+            hex.push("0123456789abcdef"[d..d + 1])
+        }
+        return "U$hex"
+    }
+    ""
+}
+
+/// The modifiers in an event's flags.
+pub fn mac_mods(flags: u64, option: u32) -> u32 {
+    (if flags & 0x20000 != 0 { SHIFT } else { 0 }) | (if flags & 0x10000 != 0 { LOCK } else { 0 }) | (if flags & 0x40000 != 0 { CONTROL } else { 0 }) | (if flags & 0x80000 != 0 { option } else { 0 }) | (if flags & 0x100000 != 0 { SUPER } else { 0 })
+}
+
+fn Window.on_mac(w: Window) -> bool { !w.mac.is_empty() }
+
+fn Window.open_mac(mut w: Window, startup: str, see_through: bool, tray: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let pool: u64 = ttb59.sys.pool()
+    let app: u64 = ttb59.sys.msg(ttb59.sys.klass("NSApplication"), "sharedApplication")
+    if app == 0 { fail ttb59.client.Fail { msg: "this session can't show windows" } }
+    // A program with an icon in the Dock and a menu of its own.
+    let _ = ttb59.sys.msg1(app, "setActivationPolicy:", 0)
+    let defaults: u64 = ttb59.sys.msg(ttb59.sys.klass("NSUserDefaults"), "standardUserDefaults")
+    // Holding a key repeats it.
+    let _ = ttb59.sys.msg2(defaults, "setBool:forKey:", 0, ttb59.sys.words("ApplePressAndHoldEnabled"))
+    let _ = ttb59.sys.msg1(ttb59.sys.klass("NSWindow"), "setAllowsAutomaticWindowTabbing:", 0)
+    let size: ttb59.sys.Area = ttb59.sys.Area { x: 0.0, y: 0.0, w: w.w.to_f64(), h: w.h.to_f64() }
+    // Title, close, minimize and resize; drawn at once.
+    let win: u64 = ttb59.sys.give_area(ttb59.sys.msg(ttb59.sys.klass("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", size, 15, 2, 0)
+    if win == 0 { fail ttb59.client.Fail { msg: "macOS didn't open a window" } }
+    let _ = ttb59.sys.msg1(win, "setReleasedWhenClosed:", 0)
+    let _ = ttb59.sys.msg1(win, "setTitle:", ttb59.sys.words("ttb59"))
+    let _ = ttb59.sys.msg1(win, "setAcceptsMouseMovedEvents:", 1)
+    let _ = ttb59.sys.give_two(win, "setContentMinSize:", LEAST_W, 200.0)
+    // It may fill the screen in a space of its own.
+    let _ = ttb59.sys.msg1(win, "setCollectionBehavior:", 128)
+    let view: u64 = ttb59.sys.give_area(ttb59.sys.msg(ttb59.sys.view_class(), "alloc"), "initWithFrame:", size, 0, 0, 0)
+    let layer: u64 = ttb59.sys.msg(ttb59.sys.klass("CALayer"), "layer")
+    let _ = ttb59.sys.msg1(layer, "setContentsGravity:", ttb59.sys.words("topLeft"))
+    let _ = ttb59.sys.msg1(view, "setLayer:", layer)
+    let _ = ttb59.sys.msg1(view, "setWantsLayer:", 1)
+    let _ = ttb59.sys.msg1(win, "setContentView:", view)
+    let _ = ttb59.sys.msg1(win, "makeFirstResponder:", view)
+    let kinds: u64 = ttb59.sys.msg1(ttb59.sys.klass("NSMutableArray"), "arrayWithObject:", ttb59.sys.words("public.file-url"))
+    let _ = ttb59.sys.msg1(kinds, "addObject:", ttb59.sys.words("public.utf8-plain-text"))
+    let _ = ttb59.sys.msg1(view, "registerForDraggedTypes:", kinds)
+    if see_through {
+        let _ = ttb59.sys.msg1(win, "setOpaque:", 0)
+        let _ = ttb59.sys.msg1(win, "setBackgroundColor:", ttb59.sys.msg(ttb59.sys.klass("NSColor"), "clearColor"))
+    }
+    let _ = ttb59.sys.msg(win, "center")
+    let _ = ttb59.sys.msg(app, "finishLaunching")
+    let _ = ttb59.sys.msg1(win, "makeKeyAndOrderFront:", 0)
+    let _ = ttb59.sys.msg1(app, "activateIgnoringOtherApps:", 1)
+    if startup == "maximized" { let _ = ttb59.sys.msg1(win, "zoom:", 0) }
+    if startup == "fullscreen" { let _ = ttb59.sys.msg1(win, "toggleFullScreen:", 0) }
+    let m: Mac = Mac { app, win, view, layer }
+    if !bundled() {
+        let px: Vec<u8> = icon(256, false)
+        for i in 0..px.len() / 4 {
+            // Blue first here.
+            let (a, r, g) = (px[i * 4], px[i * 4 + 1], px[i * 4 + 2])
+            px[i * 4] = px[i * 4 + 3]
+            px[i * 4 + 1] = g
+            px[i * 4 + 2] = r
+            px[i * 4 + 3] = a
+        }
+        ttb59.sys.show_icon(app, px, 256)
+    }
+    m.menus()
+    if tray {
+        let bar: u64 = ttb59.sys.msg(ttb59.sys.klass("NSStatusBar"), "systemStatusBar")
+        m.item = ttb59.sys.give_number(bar, "statusItemWithLength:", -1.0)
+        let _ = ttb59.sys.msg(m.item, "retain")
+        m.item_now = "new"
+        w.desk.mine = true
+    }
+    w.mac.push(m)
+    let _ = ttb59.sys.msg(pool, "drain")
+    w.look_mac()
+}
+
+/// Whether it runs from `ttb59.app`, which has an icon.
+fn bundled() -> bool needs { ttb59.sys.Sys, std.sys.Host } { ttb59.sys.own_program().contains(".app/Contents/MacOS/") }
+
+/// One entry of a menu; `tag` says what it does, 0 for a heading.
+fn Mac.entry(m: Mac, menu: u64, label: str, key: str, mods: u64, tag: u64) -> u64 needs { ttb59.sys.Sys } {
+    let act: u64 = ttb59.sys.picker("chosen:")
+    let i: u64 = ttb59.sys.msg3(ttb59.sys.msg(ttb59.sys.klass("NSMenuItem"), "alloc"), "initWithTitle:action:keyEquivalent:", ttb59.sys.words(label), if tag == 0 { 0 } else { act }, ttb59.sys.words(key))
+    if tag != 0 {
+        let _ = ttb59.sys.msg1(i, "setTarget:", m.view)
+        let _ = ttb59.sys.msg1(i, "setTag:", tag)
+    }
+    if key != "" { let _ = ttb59.sys.msg1(i, "setKeyEquivalentModifierMask:", mods) }
+    let _ = ttb59.sys.msg1(menu, "addItem:", i)
+    let _ = ttb59.sys.msg(i, "release")
+    i
+}
+
+fn new_menu(title: str) -> u64 needs { ttb59.sys.Sys } { ttb59.sys.msg1(ttb59.sys.msg(ttb59.sys.klass("NSMenu"), "alloc"), "initWithTitle:", ttb59.sys.words(title)) }
+
+/// The key and the modifiers of `cmd-shift-t` as a menu shows them; "" for keys that have no letter.
+pub fn menu_key(chord: str) -> (str, u64) {
+    let rest: str = chord.clone()
+    let mods: u64 = 0
+    for x in [("cmd-", 0x100000u64), ("ctrl-", 0x40000), ("alt-", 0x80000), ("shift-", 0x20000)] { if rest.starts_with(x.0) && rest.len() > x.0.len() {
+        rest = rest[x.0.len()..rest.len()].clone()
+        mods = mods | x.1
+    } }
+    if rest == "enter" { rest = "\r" }
+    if std.text.char_count(rest) != 1 { return ("", 0) }
+    (rest, mods)
+}
+
+/// The menu bar: every action that has a key, in its group.
+fn Mac.menus(m: Mac) needs { ttb59.sys.Sys } {
+    let bar: u64 = new_menu("")
+    let groups: Vec<str> = ["Application"]
+    let all: Vec<ttb59.client.Action> = ttb59.client.actions()
+    for a in all { if !groups.contains(a.group) { groups.push(a.group.clone()) } }
+    for g in groups {
+        let menu: u64 = new_menu(if g == "Application" { "ttb59" } else { g.clone() })
+        for i in 0..all.len() {
+            if all[i].group != g || all[i].label == "" { continue }
+            let (key, mods) = menu_key(all[i].keys)
+            if key == "" && g != "Application" && !all[i].keys.contains("-") { continue }
+            let _ = m.entry(menu, all[i].label.replace("…", "…"), key, mods, i + 1)
+        }
+        let top: u64 = m.entry(bar, g, "", 0, 0)
+        let _ = ttb59.sys.msg1(top, "setSubmenu:", menu)
+        let _ = ttb59.sys.msg(menu, "release")
+    }
+    let _ = ttb59.sys.msg1(m.app, "setMainMenu:", bar)
+    let _ = ttb59.sys.msg(bar, "release")
+}
+
+/// The entry in the menu bar that says when an agent waits, with the agents below it.
+fn Mac.show_item(mut m: Mac, d: Desk) needs { ttb59.sys.Sys } {
+    if m.item == 0 { return }
+    let now: str = "${d.needs} ${d.notify}"
+    for a in d.agents { now.push("\n${a.text}") }
+    if now == m.item_now { return }
+    m.item_now = now
+    let _ = ttb59.sys.msg1(ttb59.sys.msg(m.item, "button"), "setTitle:", ttb59.sys.words(if d.needs { "❯_ ●" } else { "❯_" }))
+    let menu: u64 = new_menu("ttb59")
+    for id in d.under(0) { m.desk_entry(d, menu, id) }
+    let _ = ttb59.sys.msg1(m.item, "setMenu:", menu)
+    let _ = ttb59.sys.msg(menu, "release")
+    let tile: u64 = ttb59.sys.msg(m.app, "dockTile")
+    let _ = ttb59.sys.msg1(tile, "setBadgeLabel:", if d.needs { ttb59.sys.words("!") } else { 0 })
+}
+
+fn Mac.desk_entry(m: Mac, d: Desk, menu: u64, id: i64) needs { ttb59.sys.Sys } {
+    if id == 5 || id == 6 {
+        let _ = ttb59.sys.msg1(menu, "addItem:", ttb59.sys.msg(ttb59.sys.klass("NSMenuItem"), "separatorItem"))
+        return
+    }
+    let below: Vec<i64> = d.under(id)
+    let one: u64 = m.entry(menu, d.label(id), "", 0, if below.is_empty() { DESK_TAG + id.to_u64() } else { 0 })
+    if id >= 31 && id <= 33 && d.notify == policy(id) { let _ = ttb59.sys.msg1(one, "setState:", 1) }
+    if below.is_empty() { return }
+    let sub: u64 = new_menu("")
+    for k in below { m.desk_entry(d, sub, k) }
+    let _ = ttb59.sys.msg1(one, "setSubmenu:", sub)
+    let _ = ttb59.sys.msg(sub, "release")
+}
+
+/// Tags from here on are entries of the menu bar's own item.
+const DESK_TAG: u64 = 100000
+
+/// Waits up to `ms` for something to do, then takes in all there is.
+fn Window.wait_mac(mut w: Window, fd: i32, ms: u64, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    if w.mac[0].pool != 0 { let _ = ttb59.sys.msg(w.mac[0].pool, "drain") }
+    w.mac[0].pool = ttb59.sys.pool()
+    if fd != w.mac[0].watched {
+        ttb59.sys.unwatch(w.mac[0].watch)
+        w.mac[0].watch = if fd >= 0 { ttb59.sys.watch(fd) } else { 0 }
+        w.mac[0].watched = fd
+    }
+    if w.mac[0].watch != 0 && ms > 0 { ttb59.sys.watch_on(w.mac[0].watch) }
+    let e: u64 = ttb59.sys.next_event(w.mac[0].app, ms)
+    while e != 0 {
+        w.mac_event(e, now)
+        e = ttb59.sys.next_event(w.mac[0].app, 0)
+    }
+    w.look_mac()
+}
+
+/// Sees what became of the window: its size, whether it is closed or has the keyboard.
+fn Window.look_mac(mut w: Window) needs { ttb59.sys.Sys } {
+    let (app, win, view) = (w.mac[0].app, w.mac[0].win, w.mac[0].view)
+    let r: ttb59.sys.Area = ttb59.sys.area(view, "frame")
+    let scale: u64 = std.num.clamp((ttb59.sys.number(win, "backingScaleFactor") + 0.5).to_u64(), 1, 4)
+    let (pw, ph) = (std.num.clamp(r.w.max(40.0).to_u64(), 40, 8000), std.num.clamp(r.h.max(40.0).to_u64(), 40, 8000))
+    if pw != w.w || ph != w.h || scale != w.mac_scale {
+        w.w = pw
+        w.h = ph
+        w.mac_scale = scale
+        let _ = ttb59.sys.give_number(w.mac[0].layer, "setContentsScale:", scale.to_f64())
+        w.resized = true
+    }
+    w.focused = ttb59.sys.is_so(win, "isKeyWindow")
+    // The first time comes too early while the system still starts the program.
+    if w.focused { w.mac[0].pushes = 0 } else if w.mac[0].pushes > 0 {
+        w.mac[0].pushes -= 1
+        let _ = ttb59.sys.msg1(app, "activateIgnoringOtherApps:", 1)
+        let _ = ttb59.sys.msg1(win, "makeKeyAndOrderFront:", 0)
+    }
+    if !w.focused {
+        w.held = .None
+        w.keys.modifiers(0, 0)
+    }
+    if !ttb59.sys.is_so(win, "isVisible") && !ttb59.sys.is_so(win, "isMiniaturized") && !ttb59.sys.is_so(app, "isHidden") { w.open = false }
+    w.full = ttb59.sys.msg(win, "styleMask") & 0x4000 != 0
+    w.ime.text = ttb59.sys.said(ttb59.sys.kept(view, ttb59.sys.COMPOSED))
+    let tag: u64 = std.num.parse_u64(ttb59.sys.taken(view, ttb59.sys.CHOSEN)) ?? 0
+    if tag >= DESK_TAG { w.desk.picked = .Some((tag - DESK_TAG).to_i64()) } else if tag > 0 {
+        let all: Vec<ttb59.client.Action> = ttb59.client.actions()
+        if tag <= all.len() { w.todo.push(all[tag - 1].name.clone()) }
+    }
+    let look: str = ttb59.sys.said(ttb59.sys.msg(ttb59.sys.msg(app, "effectiveAppearance"), "name"))
+    if look != "" { w.desk.scheme = .Some(look.contains("Dark")) }
+}
+
+fn Window.mac_event(mut w: Window, e: u64, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } {
+    let kind: u64 = ttb59.sys.msg(e, "type")
+    let ours: bool = ttb59.sys.msg(e, "window") == w.mac[0].win
+    if (kind == 10 || kind == 11 || kind == 12) && ours {
+        w.mac_key(e, kind, now)
+        return
+    }
+    if ours && (kind <= 7 || kind == 22 || kind == 25 || kind == 26 || kind == 27) && kind > 0 {
+        let p: ttb59.sys.Spot2 = ttb59.sys.spot(e, "locationInWindow")
+        let y: f64 = w.h.to_f64() - p.y
+        let inside: bool = p.x >= 0.0 && y >= 0.0 && p.x < w.w.to_f64() && y < w.h.to_f64()
+        let flags: u64 = ttb59.sys.msg(e, "modifierFlags")
+        w.keys.modifiers(mac_mods(flags, ALT), 0)
+        if inside || w.left {
+            w.x = p.x
+            w.y = y
+            match kind {
+                1 | 3 | 25 => {
+                    if w.mac[0].press != 0 { let _ = ttb59.sys.msg(w.mac[0].press, "release") }
+                    w.mac[0].press = ttb59.sys.msg(e, "retain")
+                    w.button(if kind == 1 { 0 } else if kind == 3 { 2 } else { 1 }, true)
+                },
+                2 | 4 | 26 => w.button(0, false),
+                5 | 6 | 7 | 27 => w.acts.push(if w.left { .Move } else { .Hover }),
+                22 => {
+                    let by: f64 = -ttb59.sys.number(e, "scrollingDeltaY")
+                    // A turn of a wheel is at least one step.
+                    let least: f64 = if by < 0.0 { std.f64.min(by, -1.0) } else { std.f64.max(by, 1.0) }
+                    let step: f64 = 15.0 * least
+                    if by != 0.0 { w.acts.push(if ttb59.sys.is_so(e, "hasPreciseScrollingDeltas") { .Slide(by) } else { .Wheel(step) }) }
+                },
+                _ => {},
+            }
+            if kind == 5 { let _ = ttb59.sys.msg(ttb59.sys.msg(ttb59.sys.klass("NSCursor"), "IBeamCursor"), "set") }
+        }
+        // A click brings the window to the front; the title bar is the system's.
+        if kind == 5 && inside { return }
+    }
+    let _ = ttb59.sys.msg1(w.mac[0].app, "sendEvent:", e)
+}
+
+/// A key went down (10) or up (11), or a modifier changed (12).
+fn Window.mac_key(mut w: Window, e: u64, kind: u64, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } {
+    let code: u32 = (ttb59.sys.msg(e, "keyCode") & 0xffff).to_u32()
+    let flags: u64 = ttb59.sys.msg(e, "modifierFlags")
+    let name: str = mac_key_name(code)
+    let chief: bool = flags & 0x140000 != 0
+    let meta: bool = name != "" && name != "space" || chief || w.mac[0].meta
+    let names: Vec<str> = []
+    if name != "" { names.push(name.clone()) } else if kind != 12 {
+        // Shortcuts are named in Latin letters, whatever the keyboard types.
+        let plain: str = name_for(w.applied(e, 0))
+        let latin: bool = plain.len() == 1 || !chief
+        for m in [0u64, 0x20000, 0x80000, 0xa0000] { names.push(if m == 0 && latin { plain.clone() } else { name_for(w.applied(e, m | (if latin { 0 } else { 0x100000 }))) }) }
+    }
+    w.keys.keys.insert(code, [names])
+    w.keys.modifiers(mac_mods(flags, if meta { ALT } else { THIRD }), 0)
+    if kind == 12 {
+        let bit: u64 = if name.starts_with("Shift") { 0x20000 } else if name.starts_with("Control") { 0x40000 } else if name.starts_with("Alt") { 0x80000 } else if name.starts_with("Super") { 0x100000 } else { 0x10000 }
+        w.pressed(code, flags & bit != 0, now)
+        return
+    }
+    if kind == 11 {
+        w.pressed(code, false, now)
+        return
+    }
+    let again: bool = ttb59.sys.is_so(e, "isARepeat")
+    let view: u64 = w.mac[0].view
+    let composing: bool = ttb59.sys.kept(view, ttb59.sys.COMPOSED) != 0
+    let typing: bool = (name == "" || name == "space") && !chief && !w.mac[0].meta
+    if !w.recording && (composing || typing) {
+        let chord: str = w.keys.chord(code)
+        let bound: bool = !composing && (w.begun != "" || w.bound.contains(chord) || w.begins(chord))
+        let asked: bool = w.fancy && !composing && ttb59.sys.said(ttb59.sys.msg(e, "characters")) != ""
+        if !bound && !asked {
+            w.key_at = now
+            w.held = .None
+            ttb59.sys.keep(view, ttb59.sys.NO_TEXT, 0)
+            let _ = ttb59.sys.msg1(view, "interpretKeyEvents:", ttb59.sys.msg1(ttb59.sys.klass("NSArray"), "arrayWithObject:", e))
+            let text: str = ttb59.sys.taken(view, ttb59.sys.TYPED)
+            w.typed.push(text)
+            if text == "" && !composing && ttb59.sys.taken(view, ttb59.sys.NO_TEXT) != "" { w.pressed(code, true, now) }
+            return
+        }
+    }
+    // The window repeats these keys itself.
+    if !again { w.pressed(code, true, now) }
+}
+
+/// The characters a key gives with these modifiers.
+fn Window.applied(w: Window, e: u64, flags: u64) -> str needs { ttb59.sys.Sys } { ttb59.sys.said(ttb59.sys.msg1(e, "charactersByApplyingModifiers:", flags)) }
+
+fn Window.give_mac(w: Window, what: [u8], kinds: Vec<str>) needs { ttb59.sys.Sys } {
+    let board: u64 = ttb59.sys.msg(ttb59.sys.klass("NSPasteboard"), "generalPasteboard")
+    let _ = ttb59.sys.msg(board, "clearContents")
+    let kind: str = match kinds[0] {
+        "image/png" => "public.png",
+        "image/jpeg" => "public.jpeg",
+        "image/gif" => "com.compuserve.gif",
+        "image/webp" => "org.webmproject.webp",
+        _ => "public.utf8-plain-text",
+    }
+    let _ = ttb59.sys.msg2(board, "setData:forType:", ttb59.sys.data_of(what), ttb59.sys.words(kind))
+}
+
+/// The text on the clipboard, or the paths of the files on it.
+fn take_mac() -> str needs { ttb59.sys.Sys } {
+    let board: u64 = ttb59.sys.msg(ttb59.sys.klass("NSPasteboard"), "generalPasteboard")
+    let files: str = ttb59.sys.files_on(board)
+    if files != "" {
+        let out: Vec<str> = []
+        for l in files.lines() { if l.trim() != "" { out.push(ttb59.server.quoted(ttb59.vt.file_url_path(l.trim()))) } }
+        return std.text.join(out, " ")
+    }
+    ttb59.sys.said(ttb59.sys.msg1(board, "stringForType:", ttb59.sys.words("public.utf8-plain-text")))
+}
+
+/// Tells input methods where the cursor is, in points from the top left.
+fn Window.caret_mac(w: Window, x: u64, y: u64, cw: u64, ch: u64) needs { ttb59.sys.Sys } {
+    let up: i64 = w.h.to_i64() - y.to_i64() - ch.to_i64()
+    ttb59.sys.keep(w.mac[0].view, ttb59.sys.CARET, ttb59.sys.words("{{$x, $up}, {$cw, $ch}}"))
+}
+
+fn point_in(s: str) -> (f64, f64) {
+    let f: Vec<str> = s.split(" ")
+    if f.len() < 2 { return (0.0, 0.0) }
+    ((std.num.parse_i64(f[0]) ?? 0).to_f64(), (std.num.parse_i64(f[1]) ?? 0).to_f64())
+}
+
+fn Window.held_mac(w: Window) -> Option<(f64, f64)> needs { ttb59.sys.Sys } {
+    let s: str = ttb59.sys.said(ttb59.sys.kept(w.mac[0].view, ttb59.sys.HELD))
+    if s == "" { .None } else { .Some(point_in(s)) }
+}
+
+fn Window.landed_mac(w: Window) -> Vec<(str, bool, f64, f64)> needs { ttb59.sys.Sys } {
+    let s: str = ttb59.sys.taken(w.mac[0].view, ttb59.sys.DROPPED)
+    let at: u64 = s.find("\n") catch { NotFound { .. } => return [] }
+    let p: (f64, f64) = point_in(s[0..at])
+    [(s[at + 1..s.len()].clone(), s[0..at].ends_with("files"), p.0, p.1)]
+}
+
+/// Drags files out of the window, from the press that began it.
+fn Window.lift_mac(mut w: Window, what: str) needs { ttb59.sys.Sys } {
+    if w.mac[0].press == 0 { return }
+    let items: u64 = ttb59.sys.msg(ttb59.sys.klass("NSMutableArray"), "array")
+    let p: ttb59.sys.Spot2 = ttb59.sys.spot(w.mac[0].press, "locationInWindow")
+    for l in what.lines() {
+        if l.trim() == "" { continue }
+        let url: u64 = ttb59.sys.msg1(ttb59.sys.klass("NSURL"), "URLWithString:", ttb59.sys.words(l.trim()))
+        if url == 0 { continue }
+        let one: u64 = ttb59.sys.msg1(ttb59.sys.msg(ttb59.sys.klass("NSDraggingItem"), "alloc"), "initWithPasteboardWriter:", url)
+        let icon: u64 = ttb59.sys.msg1(ttb59.sys.msg(ttb59.sys.klass("NSWorkspace"), "sharedWorkspace"), "iconForFile:", ttb59.sys.msg(url, "path"))
+        let _ = ttb59.sys.give_area(one, "setDraggingFrame:contents:", ttb59.sys.Area { x: p.x - 16.0, y: p.y - 16.0, w: 32.0, h: 32.0 }, icon, 0, 0)
+        let _ = ttb59.sys.msg1(items, "addObject:", one)
+        let _ = ttb59.sys.msg(one, "release")
+    }
+    w.left = false
+    if ttb59.sys.msg(items, "count") == 0 { return }
+    let _ = ttb59.sys.msg3(w.mac[0].view, "beginDraggingSessionWithItems:event:source:", items, w.mac[0].press, w.mac[0].view)
+}

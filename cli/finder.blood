@@ -1,0 +1,26 @@
+/// Being started from the Finder or the Dock on macOS.
+namespace ttb59.cli
+
+/// The locale for shells when nothing says one, from what macOS is set to, like `en_US`.
+pub fn locale_for(apple: str) -> str {
+    let one: str = apple.trim().split("@")[0].replace("-", "_")
+    let f: Vec<str> = one.split("_")
+    if f.len() >= 2 && f[0].len() == 2 && f[f.len() - 1].len() == 2 { "${f[0]}_${f[f.len() - 1]}" } else { "en_US" }
+}
+
+/// Whether `ttb59.app` was opened, which should show a window. Programs get next to no environment
+/// there, so it first starts anew through the user's shell, where `PATH` is put together.
+fn from_finder() -> bool needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } {
+    let me: str = ttb59.sys.own_program()
+    if !std.os.macos() || !me.contains(".app/Contents/MacOS/") || ttb59.sys.is_tty(0) { return false }
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    if std.sys.Env.var_non_empty("LANG").is_none() && std.sys.Env.var_non_empty("LC_ALL").is_none() {
+        let own: str = locale_for(ttb59.sys.output(["defaults", "read", "-g", "AppleLocale"]))
+        env.push("LANG=${if std.sys.Fs.exists("/usr/share/locale/$own.UTF-8") ?? false { own } else { "en_US" }}.UTF-8")
+    }
+    let shell: str = std.sys.Env.var_non_empty("SHELL") ?? "/bin/zsh"
+    if !shell.ends_with("/zsh") && !shell.ends_with("/bash") && !shell.ends_with("/fish") { shell = "/bin/zsh" }
+    ttb59.sys.replace(shell, [shell.clone(), "-l", "-c", "cd ~; exec ${shell_quote(me)} window"], env)
+    true
+}

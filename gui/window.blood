@@ -10,6 +10,9 @@ struct Window {
     shown: str = ""
     /// What an X server needs to know, when this is one of its windows.
     x11: Vec<X11> = []
+    /// Or what macOS does.
+    mac: Vec<Mac> = []
+    mac_scale: u64 = 1
     registry: u32 = 0
     compositor: u32 = 0
     shm: u32 = 0
@@ -87,6 +90,7 @@ fn Window.bind(mut w: Window, name: u32, iface: str, version: u32) -> u32 {
 
 fn Window.scale(w: Window) -> u64 {
     if !w.x11.is_empty() { return w.x11[0].scale }
+    if w.on_mac() { return w.mac_scale }
     let s: i32 = 1
     for o in w.outputs.keys_view() { s = std.num.max(s, w.outputs.lookup(o) ?? 1) }
     std.num.clamp(s, 1, 4).to_u64()
@@ -186,6 +190,7 @@ fn Window.button(mut w: Window, button: u32, down: bool) {
 
 /// Shows the pointer; 9 is the text cursor.
 fn Window.unhide(mut w: Window) {
+    if w.on_mac() { return }
     if !w.x11.is_empty() {
         if w.hidden { w.x11[0].show_pointer(mut w.conn, true) }
         w.hidden = false
@@ -196,7 +201,12 @@ fn Window.unhide(mut w: Window) {
 }
 
 /// Without a way to show it again it stays.
-fn Window.hide(mut w: Window) {
+fn Window.hide(mut w: Window) needs { ttb59.sys.Sys } {
+    if w.on_mac() {
+        // It comes back by itself.
+        let _ = ttb59.sys.msg1(ttb59.sys.klass("NSCursor"), "setHiddenUntilMouseMoves:", 1)
+        return
+    }
     if !w.x11.is_empty() {
         if !w.hidden { w.x11[0].show_pointer(mut w.conn, false) }
         w.hidden = true
@@ -281,13 +291,13 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, a
                 let now: u64 = std.sys.Clock.now()
                 let again: bool = clicks.1 == row && clicks.2 == col && now - clicks.0 < 400000000
                 clicks = (now, row, col, if again { clicks.3 % 3 + 1 } else { 1 })
-                if b != 0 || !w.keys.controlled() || !u.conf.link_url || !u.follow(mut l, row, col)? {
+                if b != 0 || !w.keys.chief() || !u.conf.link_url || !u.follow(mut l, row, col)? {
                     u.lifting = w.keys.alted()
                     u.press(mut l, b, row, col, clicks.3, w.keys.shifted())?
                 }
             },
             .Move => u.drag(mut l, row, col)?,
-            .Hover => u.hover(mut l, row, col, w.keys.controlled())?,
+            .Hover => u.hover(mut l, row, col, w.keys.chief())?,
             .Release => {
                 u.release(mut l, row, col)?
                 if u.conf.copy_on_select { w.give(u.copied())? }
@@ -303,7 +313,7 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, a
             .Wheel(by) | .Slide(by) => {
                 w.wheel += by
                 let rows: u64 = (w.wheel.abs() * u.conf.scroll / 5.0).to_u64()
-                if rows > 0 && w.keys.controlled() && u.over_picture(row, col) {
+                if rows > 0 && w.keys.chief() && u.over_picture(row, col) {
                     u.wheel_look(w.wheel < 0.0, row, col)
                     w.wheel = 0.0
                 } else if rows > 0 && w.zooms(u) {
@@ -318,7 +328,7 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, a
     }
 }
 
-fn Window.zooms(w: Window, u: ttb59.client.Ui) -> bool { match u.conf.zoom_key { "none" => false, "alt" => w.keys.alted(), _ => w.keys.controlled() } }
+fn Window.zooms(w: Window, u: ttb59.client.Ui) -> bool { match u.conf.zoom_key { "none" => false, "alt" => w.keys.alted(), _ => w.keys.chief() } }
 
 /// Runs an action, the window's own ones here; false when it means closing.
 fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
@@ -337,7 +347,7 @@ fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, na
         },
         "ZoomWindow" => {
             w.large = !w.large
-            if !w.x11.is_empty() {
+            if w.on_mac() { let _ = ttb59.sys.msg1(w.mac[0].win, "zoom:", 0) } else if !w.x11.is_empty() {
                 let tall: u32 = w.x11[0].atom(mut w.conn, "_NET_WM_STATE_MAXIMIZED_VERT")?
                 let wide: u32 = w.x11[0].atom(mut w.conn, "_NET_WM_STATE_MAXIMIZED_HORZ")?
                 w.x11[0].tell(mut w.conn, "_NET_WM_STATE", [if w.large { 1 } else { 0 }, tall, wide, 1])?
@@ -345,11 +355,14 @@ fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, na
         },
         "ToggleFullscreen" => {
             w.full = !w.full
-            if !w.x11.is_empty() {
+            if w.on_mac() { let _ = ttb59.sys.msg1(w.mac[0].win, "toggleFullScreen:", 0) } else if !w.x11.is_empty() {
                 let state: u32 = w.x11[0].atom(mut w.conn, "_NET_WM_STATE_FULLSCREEN")?
                 w.x11[0].tell(mut w.conn, "_NET_WM_STATE", [if w.full { 1 } else { 0 }, state, 0, 1])?
             } else if w.full { w.conn.send(w.top, 11, args().u32(0)) } else { w.conn.send(w.top, 12, args()) }
         },
+        "HideWindow" => { let _ = ttb59.sys.msg1(if w.on_mac() { w.mac[0].app } else { 0 }, "hide:", 0) },
+        "HideOthers" => { let _ = ttb59.sys.msg1(if w.on_mac() { w.mac[0].app } else { 0 }, "hideOtherApplications:", 0) },
+        "MinimizeWindow" => { let _ = ttb59.sys.msg1(if w.on_mac() { w.mac[0].win } else { 0 }, "miniaturize:", 0) },
         _ => return u.act(mut l, name, "")?,
     }
     true
@@ -407,6 +420,12 @@ fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
     if what != "" {
         w.held = .None
         w.todo.push(what)
+    } else if down && w.on_mac() && w.mac[0].inner && w.keys.mods & SUPER != 0 {
+        // Cmd-S, Cmd-Z and the like, in what this program shows.
+        let was: u32 = w.keys.mods
+        w.keys.mods = (was & ~SUPER) | CONTROL
+        w.typed.push(w.keys.bytes(code, w.cursor_keys))
+        w.keys.mods = was
     } else if w.fancy {
         w.presses.push((code, if down { .Press } else { .Release }))
         if down {
@@ -469,13 +488,14 @@ fn Window.show(mut w: Window) {
 /// Puts text on the clipboard.
 fn Window.give(mut w: Window, text: str) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { w.give_as(std.bytes.of_str(text), [TEXT, "UTF8_STRING", "text/plain"])? }
 
-fn Window.give_as(mut w: Window, what: [u8], kinds: Vec<str>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { if w.x11.is_empty() { w.clip.offer(mut w.conn, what, kinds, w.serial) } else { w.x11[0].offer(mut w.conn, what, kinds)? } }
+fn Window.give_as(mut w: Window, what: [u8], kinds: Vec<str>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { if w.on_mac() { w.give_mac(what, kinds) } else if w.x11.is_empty() { w.clip.offer(mut w.conn, what, kinds, w.serial) } else { w.x11[0].offer(mut w.conn, what, kinds)? } }
 
 /// The text on the clipboard.
-fn Window.take(mut w: Window) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { if w.x11.is_empty() { w.clip.read(mut w.conn)? } else { w.x11[0].read(mut w.conn)? } }
+fn Window.take(mut w: Window) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { if w.on_mac() { take_mac() } else if w.x11.is_empty() { w.clip.read(mut w.conn)? } else { w.x11[0].read(mut w.conn)? } }
 
 /// Takes in everything that came.
 fn Window.pump(mut w: Window, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    if w.on_mac() { return }
     let _ = w.conn.fill(0)
     if w.x11.is_empty() {
         while w.conn.next() is .Some(m) {
@@ -493,6 +513,10 @@ fn Window.pump(mut w: Window, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } f
 }
 
 fn Window.present(mut w: Window, p: Picture, scale: u64, from: u64, to: u64) needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+    if w.on_mac() {
+        ttb59.sys.show_pixels(w.mac[0].layer, p.px.view_of(), p.w, p.h)
+        return
+    }
     if !w.x11.is_empty() {
         w.x11[0].present(mut w.conn, p, from, to)?
         return
@@ -545,10 +569,11 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys,
     }
     w.full = conf.startup == "fullscreen"
     w.large = conf.startup == "maximized"
-    if wayland { w.open_wayland(conf.startup)? } else {
+    let clear: bool = (if conf.opacity > 0.0 { conf.opacity } else { ttb59.client.theme_named(conf.theme).opacity ?? 1.0 }) < 1.0
+    if std.os.macos() { w.open_mac(conf.startup, clear, conf.tray)? } else if wayland { w.open_wayland(conf.startup)? } else {
         let (c, x) = dial_x()?
         w.conn = move c
-        x.open(mut w.conn, mut w.keys, w.w, w.h, (if conf.opacity > 0.0 { conf.opacity } else { ttb59.client.theme_named(conf.theme).opacity ?? 1.0 }) < 1.0, conf.startup)?
+        x.open(mut w.conn, mut w.keys, w.w, w.h, clear, conf.startup)?
         w.x11.push(move x)
         let end: u64 = std.sys.Clock.now() + 2000000000
         // The first sight of it, at the size the window manager gave.
@@ -580,7 +605,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys,
             w.paint(mut u, mut f, mut cv)?
             w.conn.flush()?
             let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: w.conn.fd, events: ttb59.sys.POLLIN, revents: 0 }]
-            let _ = ttb59.sys.wait(mut fds, 200)
+            if w.on_mac() { w.wait_mac(-1, 200, std.sys.Clock.now())? } else { let _ = ttb59.sys.wait(mut fds, 200) }
             w.pump(std.sys.Clock.now())?
             // Nothing takes keys now; only leaving works.
             for name in std.mem.replace(mut w.todo, []) { if name == "Leave" { w.open = false } }
@@ -596,6 +621,11 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys,
 
 /// Brings the window to the front with the token the desktop gave for it.
 fn Window.raise(mut w: Window) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    if w.on_mac() {
+        let _ = ttb59.sys.msg1(w.mac[0].win, "makeKeyAndOrderFront:", 0)
+        let _ = ttb59.sys.msg1(w.mac[0].app, "activateIgnoringOtherApps:", 1)
+        return
+    }
     if !w.x11.is_empty() {
         let time: u32 = w.x11[0].time
         w.x11[0].tell(mut w.conn, "_NET_ACTIVE_WINDOW", [2, time, 0])?
@@ -687,7 +717,7 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
             if below.cursor is .Some(c) && c.0 < below.rows.len() {
                 if w.ime.text != "" { below.cursor = .Some((c.0, draw_composed(w.ime.text, mut below.rows[c.0], c.1))) }
                 let r: ttb59.server.Rect = u.pane_room()
-                w.ime.place(mut w.conn, (PAD + r.col * g[0].cell_w + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale)
+                if w.on_mac() { w.caret_mac((PAD + r.col * g[0].cell_w + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) } else { w.ime.place(mut w.conn, (PAD + r.col * g[0].cell_w + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) }
             }
             if !u.lit { below.cursor = .None }
             changed = cv.both(mut u, mut f, mut g[0], move below, move rows, cursor)
@@ -782,9 +812,9 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         let blinks: bool = w.focused && u.blinks()
         let phase: u64 = (std.sys.Clock.now() - w.key_at) / 1000000
         u.lit = !blinks || phase / 530 % 2 == 0
-        if u.ring {
-            u.ring = false
-            let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v canberra-gtk-play >/dev/null && exec canberra-gtk-play -i bell >/dev/null 2>&1 &"], "/", [], 1000)
+        if std.mem.replace(mut u.ring, false) {
+            if w.on_mac() { ttb59.sys.beep() } else {
+            let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v canberra-gtk-play >/dev/null && exec canberra-gtk-play -i bell >/dev/null 2>&1 &"], "/", [], 1000) }
         }
         let glides: bool = u.glides()
         w.paint(mut u, mut f, mut cv)?
@@ -801,7 +831,9 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             // A negative one is passed over.
             ttb59.sys.PollFd { fd: w.desk.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
         ]
-        if l.events.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let _ = ttb59.sys.wait(mut fds, u.nap(if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })) }
+        if l.events.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let ms: i32 = u.nap(if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })
+            if w.on_mac() { w.wait_mac(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now())? } else { let _ = ttb59.sys.wait(mut fds, ms) }
+        }
         let now: u64 = std.sys.Clock.now()
         for v in u.views { if v.id == u.active {
             w.cursor_keys = v.term.modes().cursor_keys
@@ -809,6 +841,10 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             w.fancy = !v.term.e.kitty_flags().is_empty() && !u.covered()
         } }
         w.recording = u.recording()
+        if w.on_mac() {
+            w.mac[0].meta = u.conf.option_alt
+            w.mac[0].inner = u.finder.open || u.find.open || (u.doc.open && u.doc.focus) || u.panel.focus
+        }
         w.pump(now)?
         for k in std.mem.replace(mut w.recorded, []) { if u.recording() { u.record(k) } }
         if w.held is .Some(code) && now >= w.again {
@@ -842,18 +878,19 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         } } } }
         if !stay { break }
         if !w.keys.held_down() { u.pick_recent(mut l) catch { e => u.survive(e)? } }
-        u.badges = if !u.conf.group_keys || !w.keys.alted() || w.keys.controlled() { 0 } else if w.keys.shifted() { 2 } else { 1 }
+        u.badges = if !u.conf.group_keys || !w.keys.numbers() { 0 } else if w.keys.shifted() { 2 } else { 1 }
         if u.to_copy != "" { w.give(std.mem.replace(mut u.to_copy, ""))? }
         if std.mem.replace(mut u.image_to_copy, .None) is .Some(im) { w.give_as(im.1.view_of(), [im.0.clone()])? }
         for n in std.mem.replace(mut u.asked, []) { w.todo.push(n.clone()) }
         for v in std.mem.replace(mut u.notice_panes, []) {
             let n: str = u.notices.remove(0) catch { _ => break }
-            if !w.desk.notify(n, v) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
+            if w.on_mac() { let _ = ttb59.sys.finish(["osascript", "-e", "on run a", "-e", "display notification (item 1 of a) with title \"ttb59\"", "-e", "end run", n.clone()], "/", [], 3000) } else if !w.desk.notify(n, v) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
         }
         if std.mem.replace(mut u.to_front, false) { w.raise()? }
         if w.desk.wants_agents(now) {
             let r: std.json.Value = l.call("agent.list", "{}") catch { ttb59.client.Fail { .. } => .Null }
             w.desk.agents_are(r, u.conf.notify)
+            if w.on_mac() { w.mac[0].show_item(w.desk) }
         }
         if w.desk.scheme is .Some(dark) && u.system_dark != Option.Some(dark) { u.set_dark(dark) }
         for d in w.desk.pump() {
@@ -871,7 +908,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             if u.conf.hide_mouse { w.hide() }
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
             // Ctrl-Enter in a list; no program ever sees it as that.
-            if u.finder.open && bytes.len() == 1 && bytes[0] == 13 && w.keys.controlled() { bytes = [27, 13] }
+            if u.finder.open && bytes.len() == 1 && bytes[0] == 13 && w.keys.chief() { bytes = [27, 13] }
             stay = ttb59.client.on_keys(mut u, mut l, bytes) catch { e => {
                 u.survive(e)?
                 true

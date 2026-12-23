@@ -42,6 +42,8 @@ PS0='\\[\\033]133;C\\007\\]'"$$PS0"
 """
 
 const ZSH: str = """
+# Some systems put the history where they think the configuration is.
+[[ -n $$HISTFILE && $$HISTFILE == $$ZDOTDIR/* ]] && HISTFILE=$${TTB59_ZDOTDIR:-$$HOME}/$${HISTFILE##*/}
 ZDOTDIR=$${TTB59_ZDOTDIR:-$$HOME}
 [[ -r $$ZDOTDIR/.zshrc ]] && . $$ZDOTDIR/.zshrc
 # A history of its own: a copy to begin with, and ttb59 adds what is new to the real one at the end.
@@ -73,6 +75,11 @@ __ttb59_mark() {
 }
 precmd_functions=(__ttb59_precmd $$precmd_functions __ttb59_mark)
 preexec_functions+=(__ttb59_preexec)
+"""
+
+/// A login shell reads one more.
+const ZPROFILE: str = """
+[[ -r $${TTB59_ZDOTDIR:-$$HOME}/.zprofile ]] && . $${TTB59_ZDOTDIR:-$$HOME}/.zprofile
 """
 
 const ZSHENV: str = """
@@ -145,12 +152,15 @@ if ($$global:__ttb59_read) {
 }
 """
 
+/// The same for a shell that logs in.
+fn bash_login() -> str { BASH.replace("[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc\n[ -r ~/.bashrc ] && . ~/.bashrc\n", "[ -r /etc/profile ] && . /etc/profile\nfor __ttb59_f in ~/.bash_profile ~/.bash_login ~/.profile; do [ -r $$__ttb59_f ] && { . $$__ttb59_f; break; }; done\n") }
+
 /// What `ssh` runs over there instead of the plain shell: the user's shell with the same scripts, from
 /// a folder that is gone again once they are read. `login` is typed for the user first.
 pub fn far_shell(login: str) -> str {
     let clean: str = "\ncommand rm -f \"$$TTB59_FAR\"/rc \"$$TTB59_FAR\"/.zshrc \"$$TTB59_FAR\"/.zshenv \"$$TTB59_FAR\"/.zprofile; command rmdir \"$$TTB59_FAR\" 2>/dev/null\n"
     let after: str = if login == "" { "" } else { "$login\n" }
-    let bash: str = BASH.replace("[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc\n[ -r ~/.bashrc ] && . ~/.bashrc\n", "[ -r /etc/profile ] && . /etc/profile\nfor __ttb59_f in ~/.bash_profile ~/.bash_login ~/.profile; do [ -r $$__ttb59_f ] && { . $$__ttb59_f; break; }; done\n")
+    let bash: str = bash_login()
     let head: str = """
 s=$${SHELL:-/bin/sh}
 d=$$(umask 077; mktemp -d 2>/dev/null) || exec "$$s" -l
@@ -201,15 +211,17 @@ pub fn write_private(path: str, text: str) -> bool needs { ttb59.sys.Sys, std.sy
 }
 
 /// The command and extra environment that start `shell` with the hooks. A shell it doesn't know
-/// starts as it is.
+/// starts as it is. On macOS they are login shells, as in its other terminals: that is where `PATH`
+/// is put together.
 pub fn hooked(shell: str, dir: str, mut env: Vec<str>) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
-    let plain: Vec<str> = [shell.clone()]
+    let mac: bool = std.os.macos()
+    let plain: Vec<str> = if mac { [shell.clone(), "-l"] } else { [shell.clone()] }
     if shell.ends_with("/bash") {
         let rc: str = "$dir/shell/bash.sh"
-        return if write_private(rc, BASH) { [shell.clone(), "--rcfile", rc] } else { plain }
+        return if write_private(rc, if mac { bash_login() } else { BASH }) { [shell.clone(), "--rcfile", rc] } else { plain }
     }
     if shell.ends_with("/zsh") {
-        if !write_private("$dir/shell/.zshrc", ZSH) || !write_private("$dir/shell/.zshenv", ZSHENV) { return plain }
+        if !write_private("$dir/shell/.zshrc", ZSH) || !write_private("$dir/shell/.zshenv", ZSHENV) || !write_private("$dir/shell/.zprofile", ZPROFILE) { return plain }
         if std.sys.Env.var_non_empty("ZDOTDIR") is .Some(own) { env.push("TTB59_ZDOTDIR=$own") }
         env.retain { e => !e.starts_with("ZDOTDIR=") }
         env.push("ZDOTDIR=$dir/shell")
@@ -217,7 +229,7 @@ pub fn hooked(shell: str, dir: str, mut env: Vec<str>) -> Vec<str> needs { ttb59
     }
     if shell.ends_with("/fish") {
         let rc: str = "$dir/shell/hooks.fish"
-        return if write_private(rc, FISH) { [shell.clone(), "-C", "source '$rc'"] } else { plain }
+        return if write_private(rc, FISH) { if mac { [shell.clone(), "-l", "-C", "source '$rc'"] } else { [shell.clone(), "-C", "source '$rc'"] } } else { plain }
     }
     if shell.ends_with("/nu") {
         let home: str = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.config"

@@ -8,9 +8,9 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 ## Platforms
 
 - [x] X11, except for input methods
-- [ ] macOS
+- [x] macOS on Apple silicon, Linux on arm64
 - [ ] Windows
-- [x] Packages (tarball, Debian, Arch) and updates; no AppImage
+- [x] Packages (tarball, Debian, Arch, `ttb59.app`) and updates; no AppImage
 
 ## Window
 

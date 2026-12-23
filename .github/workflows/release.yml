@@ -7,21 +7,31 @@ on:
   workflow_dispatch:
 permissions: { contents: write }
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
+  build:
+    strategy:
+      matrix:
+        include:
+          - { on: ubuntu-24.04, build: linux-x86_64, pack: scripts/package.sh }
+          - { on: ubuntu-24.04-arm, build: linux-arm64, pack: scripts/package.sh }
+          - { on: macos-15, build: macos-arm64, pack: scripts/package-mac.sh }
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 30
-    env: { BLOOD_CC: clang-19, GH_TOKEN: "${{ github.token }}" }
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4
       - name: Install Blood
+        env: { BUILD: "${{ matrix.build }}" }
         run: |
           set -eu
-          v=0.0.19; a=blood-$v-linux-x86_64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
+          v=0.0.19; a=blood-$v-$BUILD.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
           mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
           curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
-          grep "  $a\$" SHA256SUMS.txt | sha256sum -c -
+          grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
           tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
-          sudo apt-get update -q; sudo apt-get install -qy clang-19 lld-19 zstd
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q; sudo apt-get install -qy clang-19 lld-19 zstd
+            echo BLOOD_CC=clang-19 >> "$GITHUB_ENV"
+          fi
       - name: Version
         run: |
           set -eu
@@ -31,12 +41,30 @@ jobs:
           else
             # On the way to the version after the last one.
             v="${v%.*}.$((${v##*.} + 1))-nightly.$(date -u +%Y%m%d)"
-            sed -i "s/^pub const VERSION: str = .*/pub const VERSION: str = \"$v\"/" main.blood
+            sed -i.old "s/^pub const VERSION: str = .*/pub const VERSION: str = \"$v\"/" main.blood
           fi
           echo "V=$v" >> "$GITHUB_ENV"
       - run: blood pkg fetch
       - run: blood build -o bin/ttb59
-      - run: scripts/package.sh bin/ttb59 dist
+      - run: ${{ matrix.pack }} bin/ttb59 dist
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.build }}", path: dist }
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: built }
+      - name: Put together
+        run: |
+          set -eu
+          mkdir dist; cat built/*/SHA256SUMS > dist/SHA256SUMS
+          find built -type f ! -name SHA256SUMS -exec mv -t dist {} +
+          (cd dist && sha256sum -c SHA256SUMS)
+          f=$(basename dist/*-linux-x86_64.tar.gz -linux-x86_64.tar.gz); echo "V=${f#ttb59-}" >> "$GITHUB_ENV"
       - name: Draft release
         if: github.ref_type == 'tag'
         run: |

@@ -32,6 +32,8 @@ struct Desk {
     needs: bool = false
     notify: str = "unfocused"
     revision: u32 = 1
+    /// An entry of the menu that was chosen, where the menu isn't on the bus.
+    pub picked: Option<i64> = .None
 }
 
 fn no_args() -> Pack { pack() }
@@ -99,7 +101,7 @@ pub fn Desk.notify(mut d: Desk, text: str, pane: u64) -> bool {
 
 /// Whether the icon needs a fresh list: something changed, or the waiting times have.
 pub fn Desk.wants_agents(mut d: Desk, now: u64) -> bool {
-    if !d.mine || d.bus.fd < 0 || (!d.stale && now < d.looked + 30000000000) { return false }
+    if !d.mine || (d.bus.fd < 0 && !std.os.macos()) || (!d.stale && now < d.looked + 30000000000) { return false }
     d.stale = false
     d.looked = now
     true
@@ -233,15 +235,7 @@ fn Desk.under(d: Desk, parent: i64) -> Vec<i64> {
 fn Desk.put_props(d: Desk, id: i64, mut p: Pack) {
     let all: (u64, u64) = p.open(8)
     if id == 5 || id == 6 { p.pair_text("type", "separator") } else if id == 0 || id == 3 { p.pair_text("children-display", "submenu") }
-    let label: str = match id {
-        1 => "Show ttb59",
-        3 => "Notifications",
-        31 => "Never",
-        32 => "When unfocused",
-        33 => "Always",
-        4 => "Quit and Stop Server…",
-        _ => if id >= 100 && (id - 100).to_u64() < d.agents.len() { d.agents[(id - 100).to_u64()].text.clone() } else { "" },
-    }
+    let label: str = d.label(id)
     // An underscore marks a key; two are one.
     if label != "" { p.pair_text("label", label.replace("_", "__")) }
     if id >= 31 && id <= 33 {
@@ -250,6 +244,18 @@ fn Desk.put_props(d: Desk, id: i64, mut p: Pack) {
         p.i32(if d.notify == policy(id) { 1 } else { 0 })
     }
     p.shut(all)
+}
+
+fn Desk.label(d: Desk, id: i64) -> str {
+    match id {
+        1 => "Show ttb59",
+        3 => "Notifications",
+        31 => "Never",
+        32 => "When unfocused",
+        33 => "Always",
+        4 => "Quit and Stop Server…",
+        _ => if id >= 100 && (id - 100).to_u64() < d.agents.len() { d.agents[(id - 100).to_u64()].text.clone() } else { "" },
+    }
 }
 
 fn policy(id: i64) -> str { if id == 31 { "never" } else if id == 33 { "always" } else { "unfocused" } }
@@ -277,6 +283,10 @@ fn Desk.clicked(d: Desk, id: i64) -> (str, str) {
 /// Answers the desktop, and gives what it asks the window for.
 pub fn Desk.pump(mut d: Desk) -> Vec<(str, str)> needs { ttb59.sys.Sys } {
     let wants: Vec<(str, str)> = []
+    if d.picked is .Some(id) {
+        d.picked = .None
+        wants.push(d.clicked(id))
+    }
     for m in d.bus.pump() {
         match m.kind {
             1 => d.called(m, mut wants),

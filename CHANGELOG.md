@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A window on macOS 15 and newer (Apple silicon), with its menu bar, Cmd shortcuts, input methods, the login keychain and `ttb59.app`. [What is different there](https://nathabonfim59.github.io/ttb59/macos.html).
+- Builds and packages for Linux on arm64.
+- Fixed: the settings opened at their last line.
 - *Keyboard Shortcuts…* records a shortcut by pressing it, asks before taking it from another action, and gives back one default or all.
 - *Settings…* marks what you changed, can show only that, finds settings by their key and shortcuts too, resets one with Ctrl-E, and lists the fonts.
 - *Agent Hooks…* in the settings installs, updates and removes the hooks, also on another machine. `ttb59 hooks ls` shows which are outdated.

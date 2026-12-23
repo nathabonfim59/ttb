@@ -1,0 +1,456 @@
+/// Objective-C messages and the few C calls a window on macOS needs. Objects are plain numbers, 0 for
+/// none; everywhere else these do nothing.
+namespace ttb59.sys
+
+@derive(Copy)
+@repr(C)
+pub struct Area {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Spot2 {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn klass(name: str) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.objc_class(cstr(name)) }
+    0
+}
+
+/// Sends a message without arguments.
+pub fn msg(o: u64, name: str) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send0(o, Sys.selector(cstr(name))) }
+    0
+}
+
+pub fn msg1(o: u64, name: str, a: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send1(o, Sys.selector(cstr(name)), a) }
+    0
+}
+
+pub fn msg2(o: u64, name: str, a: u64, b: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send2(o, Sys.selector(cstr(name)), a, b) }
+    0
+}
+
+pub fn msg3(o: u64, name: str, a: u64, b: u64, c: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send3(o, Sys.selector(cstr(name)), a, b, c) }
+    0
+}
+
+pub fn msg4(o: u64, name: str, a: u64, b: u64, c: u64, d: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send4(o, Sys.selector(cstr(name)), a, b, c, d) }
+    0
+}
+
+/// Answers of one byte have rubbish above it.
+pub fn is_so(o: u64, name: str) -> bool needs { Sys } { msg(o, name) & 255 != 0 }
+
+pub fn number(o: u64, name: str) -> f64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send_number(o, Sys.selector(cstr(name))) }
+    0.0
+}
+
+pub fn give_number(o: u64, name: str, v: f64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send_with_number(o, Sys.selector(cstr(name)), v) }
+    0
+}
+
+pub fn give_two(o: u64, name: str, a: f64, b: f64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send_with_two(o, Sys.selector(cstr(name)), a, b) }
+    0
+}
+
+pub fn give_area(o: u64, name: str, r: Area, a: u64, b: u64, c: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send_with_area(o, Sys.selector(cstr(name)), r.x, r.y, r.w, r.h, a, b, c) }
+    0
+}
+
+pub fn area(o: u64, name: str) -> Area needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send_area(o, Sys.selector(cstr(name))) }
+    Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+pub fn spot(o: u64, name: str) -> Spot2 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send_spot(o, Sys.selector(cstr(name))) }
+    Spot2 { x: 0.0, y: 0.0 }
+}
+
+pub fn area_to_screen(window: u64, r: Area) -> Area needs { Sys } {
+    // A struct of four numbers goes in the registers four numbers go in; Blood would pass its address.
+    if std.os.target() is .MacOs { return Sys.area_area(window, Sys.selector(cstr("convertRectToScreen:")), r.x, r.y, r.w, r.h) }
+    r
+}
+
+/// A string object, let go of with the pool.
+pub fn words(s: str) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send_text(Sys.objc_class(cstr("NSString")), Sys.selector(cstr("stringWithUTF8String:")), cstr(s.replace("\0", ""))) }
+    0
+}
+
+/// What a string object says.
+pub fn said(o: u64) -> str needs { Sys } {
+    if o == 0 { return "" }
+    // 4 is UTF-8.
+    std.text.from_utf8_lossy(copied(msg(o, "UTF8String"), msg1(o, "lengthOfBytesUsingEncoding:", 4)))
+}
+
+/// Bytes at an address of the system's.
+pub fn copied(from: u64, n: u64) -> Vec<u8> needs { Sys } {
+    let out: Vec<u8> = std.Vec.filled(n, 0u8)
+    if from == 0 || n == 0 { return [] }
+    if std.os.target() is .MacOs { let _ = Sys.copy(mut out, from, n) }
+    out
+}
+
+pub fn data_of(b: [u8]) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.send_bytes(Sys.objc_class(cstr("NSData")), Sys.selector(cstr("dataWithBytes:length:")), b, b.len()) }
+    0
+}
+
+/// Starts a pool for what the calls make; `drain` empties it.
+pub fn pool() -> u64 needs { Sys } { msg(msg(klass("NSAutoreleasePool"), "alloc"), "init") }
+
+/// Something kept with an object under a number.
+pub fn keep(o: u64, key: u64, what: u64) needs { Sys } { if std.os.target() is .MacOs { Sys.set_kept(o, key, what, 0x301) } }
+
+pub fn kept(o: u64, key: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.get_kept(o, key) }
+    0
+}
+
+pub fn let_go(o: u64) needs { Sys } { if o != 0 { if std.os.target() is .MacOs { Sys.cf_release(o) } } }
+
+/// The next event, or 0 after `ms`.
+pub fn next_event(app: u64, ms: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs {
+        let until: u64 = if ms == 0 { msg(klass("NSDate"), "distantPast") } else { give_number(klass("NSDate"), "dateWithTimeIntervalSinceNow:", ms.to_f64() / 1000.0) }
+        return Sys.send4(app, Sys.selector(cstr("nextEventMatchingMask:untilDate:inMode:dequeue:")), std.u64.MAX, until, words("kCFRunLoopDefaultMode"), 1)
+    }
+    0
+}
+
+/// An event that means nothing, to end a wait.
+fn wake() needs { Sys } {
+    if std.os.target() is .MacOs {
+        let p: u64 = pool()
+        let e: u64 = Sys.send_event(klass("NSEvent"), Sys.selector(cstr("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")), 15, 0.0, 0.0, 0, 0.0, 0, 0, 0, 0, 0)
+        let _ = msg2(msg(klass("NSApplication"), "sharedApplication"), "postEvent:atStart:", e, 1)
+        let _ = msg(p, "drain")
+    }
+}
+
+@c_fn("ttb_ready")
+pub fn descriptor_ready(f: u64, kinds: u64, info: u64) { provide { Sys } { wake() } }
+
+/// Ends the wait for events when a descriptor can be read; answers what `watch_on` takes.
+pub fn watch(fd: i32) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs {
+        let f: u64 = Sys.cf_descriptor(0, fd, false, Sys.ready_cb().raw(), 0)
+        let source: u64 = Sys.cf_source(0, f, 0)
+        Sys.cf_add_source(Sys.cf_loop(), source, words("kCFRunLoopDefaultMode"))
+        Sys.cf_release(source)
+        return f
+    }
+    0
+}
+
+/// It tells once each time.
+pub fn watch_on(f: u64) needs { Sys } { if std.os.target() is .MacOs { Sys.cf_enable(f, 1) } }
+
+pub fn unwatch(f: u64) needs { Sys } { if f != 0 { if std.os.target() is .MacOs {
+    Sys.cf_invalidate(f)
+    Sys.cf_release(f)
+} } }
+
+/// Shows pixels, blue first and premultiplied, in a layer.
+pub fn show_pixels(layer: u64, px: [u8], w: u64, h: u64) needs { Sys } {
+    if std.os.target() is .MacOs {
+        let im: u64 = image_of(px, w, h)
+        let t: u64 = klass("CATransaction")
+        let _ = msg(t, "begin")
+        let _ = msg1(t, "setDisableActions:", 1)
+        let _ = msg1(layer, "setContents:", im)
+        let _ = msg(t, "commit")
+        let_go(im)
+    }
+}
+
+fn image_of(px: [u8], w: u64, h: u64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs {
+        let space: u64 = Sys.cg_space(words("kCGColorSpaceSRGB"))
+        let from: u64 = Sys.cg_provider(data_of(px))
+        let im: u64 = Sys.cg_image(w, h, 8, 32, w * 4, space, 0x2002, from, 0, false, 0)
+        let_go(from)
+        let_go(space)
+        return im
+    }
+    0
+}
+
+/// The program's picture in the Dock.
+pub fn show_icon(app: u64, px: [u8], side: u64) needs { Sys } {
+    if std.os.target() is .MacOs {
+        let im: u64 = image_of(px, side, side)
+        let one: u64 = Sys.send_image(msg(klass("NSImage"), "alloc"), Sys.selector(cstr("initWithCGImage:size:")), im, 128.0, 128.0)
+        let _ = msg1(app, "setApplicationIconImage:", one)
+        let _ = msg(one, "release")
+        let_go(im)
+    }
+}
+
+/// Text drawn by the system, which knows every font: `w` by `h` pixels, blue first and premultiplied.
+/// It gets smaller when it is wider than that, and bigger too with `fill`.
+pub fn drawn_text(text: str, w: u64, h: u64, base: u64, size: f64, fill: bool) -> Vec<u8> needs { Sys } {
+    if std.os.target() is .MacOs {
+        let p: u64 = pool()
+        let space: u64 = Sys.cg_space(words("kCGColorSpaceSRGB"))
+        let to: u64 = Sys.cg_canvas(0, w, h, 8, w * 4, space, 0x2002)
+        let at: f64 = size
+        let line: u64 = line_of(text, at)
+        let wide: f64 = Sys.ct_width(line, 0, 0, 0)
+        if wide > w.to_f64() || (fill && wide > 1.0) {
+            at = size * w.to_f64() / wide
+            let_go(line)
+            line = line_of(text, at)
+            wide = Sys.ct_width(line, 0, 0, 0)
+        }
+        Sys.cg_white(to, 1.0, 1.0, 1.0, 1.0)
+        // Emoji stand in the middle; letters on the line of the others.
+        let up: f64 = if fill { std.f64.max((h.to_f64() - at * 0.95) / 2.0 + at * 0.12, 0.0) } else { (h - base).to_f64() }
+        Sys.cg_text_at(to, std.f64.max((w.to_f64() - wide) / 2.0, 0.0), up)
+        Sys.ct_draw(line, to)
+        let out: Vec<u8> = copied(Sys.cg_pixels(to), w * h * 4)
+        let_go(line)
+        let_go(to)
+        let_go(space)
+        let _ = msg(p, "drain")
+        return out
+    }
+    []
+}
+
+fn line_of(text: str, size: f64) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs {
+        let d: u64 = msg(klass("NSMutableDictionary"), "dictionary")
+        let _ = msg2(d, "setObject:forKey:", give_number(klass("NSFont"), "userFixedPitchFontOfSize:", size), words("NSFont"))
+        let _ = msg2(d, "setObject:forKey:", msg1(klass("NSNumber"), "numberWithBool:", 1), words("CTForegroundColorFromContext"))
+        let s: u64 = msg2(msg(klass("NSAttributedString"), "alloc"), "initWithString:attributes:", words(text), d)
+        let _ = msg(s, "autorelease")
+        return Sys.ct_line(s)
+    }
+    0
+}
+
+/// The file of a family in a style (1 italic, 2 bold) and the font's own name; "" without it.
+pub fn font_file(family: str, traits: u64) -> (str, str) needs { Sys } {
+    if std.os.target() is .MacOs {
+        let p: u64 = pool()
+        let f: u64 = Sys.send_font(msg(klass("NSFontManager"), "sharedFontManager"), Sys.selector(cstr("fontWithFamily:traits:weight:size:")), words(family), traits, if traits & 2 != 0 { 9 } else { 5 }, 12.0)
+        let out: (str, str) = ("", "")
+        // The nearest style isn't the one asked for.
+        if f != 0 && msg1(msg(klass("NSFontManager"), "sharedFontManager"), "traitsOfFont:", f) & traits == traits {
+            let url: u64 = Sys.ct_about(f, words("NSCTFontFileURLAttribute"))
+            out = (said(msg(url, "path")), said(msg(f, "fontName")))
+            let_go(url)
+        }
+        let _ = msg(p, "drain")
+        return out
+    }
+    ("", "")
+}
+
+/// The font families there are, or only those whose letters are all as wide.
+pub fn font_families(even: bool) -> Vec<str> needs { Sys } {
+    let out: Vec<str> = []
+    if std.os.target() is .MacOs {
+        let p: u64 = pool()
+        let m: u64 = msg(klass("NSFontManager"), "sharedFontManager")
+        let all: u64 = msg(m, "availableFontFamilies")
+        for i in 0..msg(all, "count") {
+            let one: u64 = msg1(all, "objectAtIndex:", i)
+            let f: u64 = Sys.send_font(m, Sys.selector(cstr("fontWithFamily:traits:weight:size:")), one, 0, 5, 12.0)
+            if !even || (f != 0 && is_so(f, "isFixedPitch")) { out.push(said(one)) }
+        }
+        let _ = msg(p, "drain")
+    }
+    out
+}
+
+pub fn beep() needs { Sys } { if std.os.target() is .MacOs { Sys.beep() } }
+
+@derive(Copy)
+@repr(C)
+pub struct Pair {
+    pub at: u64
+    pub len: u64
+}
+
+/// What the view keeps for the window to take: text that was typed, text being composed, where the
+/// cursor is, whether a key was no text, what was dropped, what is held over it, and what was chosen
+/// in a menu.
+pub const TYPED: u64 = 1
+pub const COMPOSED: u64 = 2
+pub const CARET: u64 = 3
+pub const NO_TEXT: u64 = 4
+pub const DROPPED: u64 = 5
+pub const HELD: u64 = 6
+pub const CHOSEN: u64 = 7
+
+/// Takes what the view kept.
+pub fn taken(view: u64, key: u64) -> str needs { Sys } {
+    let s: str = said(kept(view, key))
+    if s != "" { keep(view, key, 0) }
+    s
+}
+
+fn plain(s: u64) -> u64 needs { Sys } { if msg1(s, "isKindOfClass:", klass("NSAttributedString")) & 255 != 0 { msg(s, "string") } else { s } }
+
+fn typed_more(view: u64, s: u64) needs { Sys } {
+    let was: u64 = kept(view, TYPED)
+    keep(view, TYPED, if was == 0 { msg(s, "copy") } else { msg1(was, "stringByAppendingString:", s) })
+}
+
+@c_fn("ttb_insert")
+pub fn view_insert(view: u64, cmd: u64, s: u64, at: u64, len: u64) { provide { Sys } {
+    typed_more(view, plain(s))
+    keep(view, COMPOSED, 0)
+} }
+
+@c_fn("ttb_mark")
+pub fn view_mark(view: u64, cmd: u64, s: u64, at: u64, len: u64, old: u64, old_len: u64) { provide { Sys } { keep(view, COMPOSED, msg(plain(s), "copy")) } }
+
+@c_fn("ttb_unmark")
+pub fn view_unmark(view: u64, cmd: u64) { provide { Sys } {
+    let s: u64 = kept(view, COMPOSED)
+    if s != 0 { typed_more(view, s) }
+    keep(view, COMPOSED, 0)
+} }
+
+fn composing(view: u64) -> u64 needs { Sys } { if kept(view, COMPOSED) == 0 { 0 } else { msg(kept(view, COMPOSED), "length") } }
+
+@c_fn("ttb_marked")
+pub fn view_marked(view: u64, cmd: u64) -> u64 { provide { Sys } { if composing(view) > 0 { 1 } else { 0 } } }
+
+@c_fn("ttb_range")
+pub fn view_range(view: u64, cmd: u64) -> Pair { provide { Sys } { Pair { at: if composing(view) > 0 { 0 } else { 0x7fffffffffffffff }, len: composing(view) } } }
+
+@c_fn("ttb_none_range")
+pub fn view_none_range(view: u64, cmd: u64) -> Pair { Pair { at: 0, len: 0 } }
+
+@c_fn("ttb_kinds")
+pub fn view_kinds(view: u64, cmd: u64) -> u64 { provide { Sys } { msg(klass("NSArray"), "array") } }
+
+@c_fn("ttb_nothing")
+pub fn view_nothing(view: u64, cmd: u64, a: u64, b: u64, c: u64) -> u64 { 0 }
+
+@c_fn("ttb_where")
+pub fn view_where(view: u64, cmd: u64, at: u64, len: u64, actual: u64) -> Area { provide { Sys } { caret_area(view) } }
+
+fn caret_area(view: u64) -> Area needs { Sys } {
+    if std.os.target() is .MacOs { return area_to_screen(msg(view, "window"), Sys.area_of(kept(view, CARET))) }
+    Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+@c_fn("ttb_command")
+pub fn view_command(view: u64, cmd: u64, what: u64) { provide { Sys } { keep(view, NO_TEXT, words("1")) } }
+
+@c_fn("ttb_yes")
+pub fn view_yes(view: u64, cmd: u64) -> u64 { 1 }
+
+fn drag_place(view: u64, info: u64) -> str needs { Sys } {
+    let p: Spot2 = spot(info, "draggingLocation")
+    "${p.x.to_i64()} ${(area(view, "frame").h - p.y).to_i64()}"
+}
+
+/// 1 lets it be copied here.
+@c_fn("ttb_over")
+pub fn view_over(view: u64, cmd: u64, info: u64) -> u64 { provide { Sys } {
+    keep(view, HELD, words(drag_place(view, info)))
+    1
+} }
+
+@c_fn("ttb_out")
+pub fn view_out(view: u64, cmd: u64, info: u64) { provide { Sys } { keep(view, HELD, 0) } }
+
+@c_fn("ttb_drop")
+pub fn view_drop(view: u64, cmd: u64, info: u64) -> u64 { provide { Sys } {
+    let board: u64 = msg(info, "draggingPasteboard")
+    let s: str = files_on(board)
+    let kind: str = "files"
+    if s == "" {
+        s = said(msg1(board, "stringForType:", words("public.utf8-plain-text")))
+        kind = "text"
+    }
+    keep(view, DROPPED, words("${drag_place(view, info)} $kind\n$s"))
+    keep(view, HELD, 0)
+    1
+} }
+
+/// The addresses of the files on a pasteboard, one on each line.
+pub fn files_on(board: u64) -> str needs { Sys } {
+    let out: str = ""
+    let urls: u64 = msg2(board, "readObjectsForClasses:options:", msg1(klass("NSArray"), "arrayWithObject:", klass("NSURL")), 0)
+    if urls == 0 { return "" }
+    for i in 0..msg(urls, "count") {
+        let u: u64 = msg1(urls, "objectAtIndex:", i)
+        if is_so(u, "isFileURL") { out.push("${said(msg(msg(u, "filePathURL"), "absoluteString"))}\r\n") }
+    }
+    out
+}
+
+@c_fn("ttb_chose")
+pub fn view_chose(view: u64, cmd: u64, item: u64) { provide { Sys } {
+    keep(view, CHOSEN, words("${msg(item, "tag")}"))
+    wake()
+} }
+
+@c_fn("ttb_source")
+pub fn view_source(view: u64, cmd: u64, session: u64, context: u64) -> u64 { 1 }
+
+/// The class of the window's view, which takes text from input methods, files and menu choices.
+pub fn view_class() -> u64 needs { Sys } {
+    if std.os.target() is .MacOs {
+        let c: u64 = Sys.new_class(klass("NSView"), cstr("TTB59View"), 0)
+        if c == 0 { return klass("TTB59View") }
+        let on: [(str, u64, str); 20] = [
+            ("insertText:replacementRange:", Sys.insert_cb().raw(), "v@:@{_NSRange=QQ}"),
+            ("setMarkedText:selectedRange:replacementRange:", Sys.mark_cb().raw(), "v@:@{_NSRange=QQ}{_NSRange=QQ}"),
+            ("unmarkText", Sys.unmark_cb().raw(), "v@:"),
+            ("hasMarkedText", Sys.marked_cb().raw(), "B@:"),
+            ("markedRange", Sys.range_cb().raw(), "{_NSRange=QQ}@:"),
+            ("selectedRange", Sys.none_range_cb().raw(), "{_NSRange=QQ}@:"),
+            ("validAttributesForMarkedText", Sys.kinds_cb().raw(), "@@:"),
+            ("attributedSubstringForProposedRange:actualRange:", Sys.nothing_cb().raw(), "@@:{_NSRange=QQ}^v"),
+            ("characterIndexForPoint:", Sys.nothing_cb().raw(), "Q@:{CGPoint=dd}"),
+            ("firstRectForCharacterRange:actualRange:", Sys.where_cb().raw(), "{CGRect={CGPoint=dd}{CGSize=dd}}@:{_NSRange=QQ}^v"),
+            ("doCommandBySelector:", Sys.command_cb().raw(), "v@::"),
+            ("acceptsFirstResponder", Sys.yes_cb().raw(), "B@:"),
+            ("draggingEntered:", Sys.over_cb().raw(), "Q@:@"),
+            ("draggingUpdated:", Sys.over_cb().raw(), "Q@:@"),
+            ("draggingExited:", Sys.out_cb().raw(), "v@:@"),
+            ("performDragOperation:", Sys.drop_cb().raw(), "B@:@"),
+            ("chosen:", Sys.chose_cb().raw(), "v@:@"),
+            ("draggingSession:sourceOperationMaskForDraggingContext:", Sys.source_cb().raw(), "Q@:@q"),
+            ("prepareForDragOperation:", Sys.over_cb().raw(), "B@:@"),
+            ("wantsPeriodicDraggingUpdates", Sys.marked_cb().raw(), "B@:"),
+        ]
+        for m in on { let _ = Sys.add_method(c, Sys.selector(cstr(m.0)), m.1, cstr(m.2)) }
+        for p in ["NSTextInputClient", "NSDraggingSource"] { let _ = Sys.add_protocol(c, Sys.protocol(cstr(p))) }
+        Sys.end_class(c)
+        return c
+    }
+    0
+}
+
+/// A message as a value, for what a menu entry sends.
+pub fn picker(name: str) -> u64 needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.selector(cstr(name)) }
+    0
+}
