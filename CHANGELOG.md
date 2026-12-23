@@ -12,6 +12,9 @@
 - The editor keeps several files open in a tab, has several cursors, replaces, goes to lines, names and brackets, comments, moves, doubles, joins and sorts lines, saves under another name and has a menu.
 - Fixed: the edges of the sidebar, panel and document jumped while they were dragged in the window. The programs in the panes hear of the new size once, when the edge is let go.
 - Fixed: a bright strip in the shadow below menus, and a stray corner beside them.
+- Pasting a picture gives an agent the path of a file with it, over `ssh` too; files dropped on a pane in `ssh` are copied there.
+- Fixed: a quick press and drag missed a thin edge, as the place counted where the pointer was a moment later.
+- A box to write agents longer messages in, with files by `@` and commands by `/`: Ctrl-Shift-I.
 - GitHub: checks, reviews and conflicts of pull requests in the list and on their page, the one of this branch on top, and several accounts of the GitHub CLI.
 - What an agent waits for is shown with it: the command, the file or the question; `prompt` in `ttb59 agents --json`.
 - Double, curly, dotted and dashed underlines, in their own colors.

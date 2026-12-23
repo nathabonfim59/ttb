@@ -162,7 +162,8 @@ struct Ui {
     pub lifting: bool = false
     /// The line between panes being dragged.
     divider: Option<ttb59.server.Divider> = .None
-    divided_at: u64 = 0
+    /// The share its first side has while it is held.
+    divided: Option<f64> = .None
     /// A shortcut being recorded, and whether the settings page lists only what was changed.
     rec: Recording = Recording {}
     only_changed: bool = false
@@ -180,6 +181,10 @@ struct Ui {
     right_at: Option<(u64, u64)> = .None
     /// Where a click does what a key does.
     buttons: Vec<Button> = []
+    /// Messages to agents that aren't sent yet, by pane, and the Enter that follows one.
+    drafts: Vec<(u64, str)> = []
+    enter_pane: u64 = 0
+    enter_at: u64 = 0
     /// A click asked to leave.
     pub leaving: bool = false
     /// The other files that are open in this tab, the place of the one in front among them, and
@@ -401,6 +406,7 @@ fn lay_out(mut u: Ui) -> Vec<ttb59.server.Rect> needs { ttb59.sys.Sys, std.sys.H
             active = ttb59.server.num(t, "active") ?? 0
             let .Some(root) = t.get_view("root") else { continue }
             let node: ttb59.server.Node = if u.zoom { .Leaf(active) } else { node_of(root) }
+            if u.divider is .Some(x) { if u.divided is .Some(to) { node = ttb59.server.with_ratio(node, x.path, to) } }
             ttb59.server.layout(node, u.laid.row, u.laid.col, u.laid.rows, u.laid.cols, mut rects)
         }
     }
@@ -468,6 +474,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
         }
         for x in told { u.take(id, x) }
     }
+    if kind == "agent" && ttb59.server.text(v, "status") == "waiting" { u.step_aside(ttb59.server.num(v, "pane") ?? 0) }
     u.notice(kind, v)
     if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" || kind == "handled" { u.side_stale = true }
     if kind == "command_end" { u.past_stale = true }
@@ -677,6 +684,7 @@ fn prefixed_action(b: [u8], mut i: u64) -> str {
         ',' => "RenameTab",
         '$' => "RenameWorkspace",
         'A' => "ToggleAgentVision",
+        'M' => "ComposeMessage",
         'B' => "ToggleAgentBoard",
         'i' => "ShowRightPanelInfo",
         'e' => "ShowRightPanelFiles",

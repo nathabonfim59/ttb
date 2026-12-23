@@ -31,6 +31,9 @@ keys 'ls --color /'; keys -k Return; sleep 0.5
 printf 'echo pasted-%s' "$(printf 'x\nid')" | wl-copy; sleep 0.3
 keys -M ctrl -M shift v -m shift -m ctrl; sleep 0.6
 check "ctrl-shift-v pastes" "$(for q in $("$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2); do "$t" capture %$q; done)" pasted-x
+q=$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); keys -k Return; TTB59_PANE=$q "$t" hook claude <<<'{"hook_event_name":"UserPromptSubmit","session_id":"m1"}'
+printf 'P6 2 1 255\n\377\0\0\0\0\377' | convert ppm:- "$dir/two.png"; wl-copy -t image/png < "$dir/two.png"; keys "cat > $dir/said"; keys -k Return; sleep 0.3; keys -M ctrl -M shift v -m shift -m ctrl; sleep 0.6; keys -k Return; keys -M ctrl d -m ctrl; sleep 0.3
+f=$(tr -d ' \n' < "$dir/said"); check "a picture is pasted to an agent as a file" "$(cmp "$f" "$dir/two.png" 2>&1 && echo same)" same; [ -n "$f" ] && rm -rf "$(dirname "$f")"; TTB59_PANE=$q "$t" hook claude <<<'{"hook_event_name":"SessionEnd","session_id":"m1"}'
 printf 'top\n\033_Ga=T,f=24,s=1,v=1,c=10,r=3;/wCA\033\\\n\n\n\n\033P0;1q#1;2;0;100;0#1!60~-!60~-!60~\033\\end\n' > "$dir/pic"
 keys "clear; cat $dir/pic"; keys -k Return; sleep 0.6; grim -t ppm "$dir/pic.ppm"; cp "$dir/pic.ppm" /tmp/pic.ppm 2>/dev/null
 count() { python3 -I -c 'import sys; d=open(sys.argv[1],"rb").read(); h=len(d)%3; print(sum(1 for i in range(h,len(d),3) if d[i:i+3]==bytes.fromhex(sys.argv[2])))' "$dir/pic.ppm" "$1"; }

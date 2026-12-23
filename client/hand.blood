@@ -1,0 +1,142 @@
+/// Pictures and files on their way to an agent: it gets the path of a file it can read, on the machine
+/// it runs on.
+namespace ttb59.client
+
+/// More than this goes with the Files tab, which copies on the side.
+const OVER_MAX: u64 = 20000000
+
+/// What a picture file is, by how it begins; "" when agents don't read it.
+pub fn picture_kind(b: [u8]) -> str {
+    if b.len() > 4 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' { return "png" }
+    if b.len() > 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff { return "jpg" }
+    if ttb59.server.starts(b, "GIF8") { return "gif" }
+    if b.len() > 12 && ttb59.server.starts(b, "RIFF") && ttb59.server.starts(b[8..b.len()], "WEBP") { "webp" } else { "" }
+}
+
+/// The picture as a file agents read: what isn't one becomes a PNG. Empty when it can't be read.
+pub fn readable_picture(b: [u8]) -> Vec<u8> {
+    if picture_kind(b) != "" { return b.to_vec() }
+    let im: image.Image = image.decode(b, image.Caps.default()) catch { _ => return [] }
+    // A picture of the screen comes with an opacity of nothing everywhere on some systems.
+    let clear: bool = true
+    for i in 0..im.pixels.len() / 4 { if im.pixels[i * 4 + 3] != 0 {
+        clear = false
+        break
+    } }
+    if clear { for i in 0..im.pixels.len() / 4 { im.pixels[i * 4 + 3] = 255 } }
+    image.png_encode(im) catch { _ => [] }
+}
+
+/// A bitmap as programs on Windows hand it over, made into a file by the head it lacks there.
+pub fn bitmap_file(b: [u8]) -> Vec<u8> {
+    if b.len() < 40 { return [] }
+    let head: u32 = std.bytes.load_u32_le(b, 0)
+    let deep: u16 = std.bytes.load_u16_le(b, 14)
+    let packed: u32 = std.bytes.load_u32_le(b, 16)
+    let colors: u32 = std.bytes.load_u32_le(b, 32)
+    if head > 200 || colors > 256 { return [] }
+    if colors == 0 && deep <= 8 { colors = 1u32 << deep.to_u32() }
+    // The masks of the oldest head follow it; later ones have them inside.
+    let from: u32 = 14 + head + colors * 4 + (if head == 40 && packed == 3 { 12 } else { 0 })
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("BM")
+    out.push_u32_le(b.len().to_u32() + 14)
+    out.push_u32_le(0)
+    out.push_u32_le(from)
+    out.push_bytes(b)
+    out.into_vec()
+}
+
+/// Puts a picture from the clipboard into the message or the program in front, as the path of a file.
+pub fn Ui.paste_picture(mut u: Ui, mut l: Link, raw: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+    let agent: bool = if st.get_view("agent") is .Some(a) { !a.is_null() } else { false }
+    let there: bool = u.find_far(mut l)?
+    if !u.writes() && !agent && !there {
+        u.note = "There is a picture on the clipboard: it can be pasted to an agent"
+        return
+    }
+    let file: Vec<u8> = readable_picture(raw)
+    if file.is_empty() {
+        u.note = "the picture on the clipboard can't be read"
+        return
+    }
+    let temp: str = u.scratch(mut l)
+    if temp == "" {
+        u.note = "can't make a temporary folder"
+        return
+    }
+    let path: str = "$temp/picture.${picture_kind(file)}"
+    let _ = l.call("file.write", "{\"path\":${std.json.encode(path)},\"data\":\"${std.enc.base64_str(file, .Standard)}\"}")?
+    if there {
+        let sent: Vec<str> = u.send_over(mut l, "/tmp/ttb59-${last_part(temp)}", [path])
+        let _ = u.run(mut l, ["rm", "-rf", "--", temp], "/")
+        if sent.is_empty() { return }
+        path = sent[0].clone()
+    }
+    u.hand_paths(mut l, [path])?
+}
+
+/// Writes paths into the message, or into the program in front.
+fn Ui.hand_paths(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let words: Vec<str> = []
+    for p in paths { words.push(if !u.writes() { ttb59.server.typed(p) } else if p.contains(" ") { "\"$p\"" } else { p.clone() }) }
+    let said: str = "${std.text.join(words, " ")} "
+    if u.writes() { u.write_in(said) } else { u.paste(mut l, said)? }
+}
+
+/// Copies files to the machine ssh is connected to, into a new folder only its user can read; their
+/// paths there, or none and a note why.
+fn Ui.send_over(mut u: Ui, mut l: Link, name: str, paths: Vec<str>) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+    // Making the folder fails if somebody else has one of that name.
+    let c: str = "mkdir $name\nchmod 700 $name"
+    let out: Vec<str> = []
+    for p in paths {
+        if p.contains("\n") { continue }
+        c.push("\nput ${far_quote(p)} ${far_quote("$name/${last_part(p)}")}")
+        out.push("$name/${last_part(p)}")
+    }
+    let r: ttb59.sys.Done = u.sftp(mut l, c)
+    if r.code == 0 { return out }
+    u.note = why(r)
+    []
+}
+
+/// Files dropped on a program that runs on another machine: copied there first.
+fn Ui.drop_over(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let all: u64 = 0
+    for p in paths {
+        // What is larger, or no ordinary file, fails here.
+        let b: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(p, OVER_MAX) catch { std.sys.IoError { .. } => {
+            all = OVER_MAX + 1
+            break
+        } }
+        all += b.len()
+    }
+    if all > OVER_MAX {
+        u.note = "Folders and more than ${OVER_MAX / 1000000} MB: drop them on the Files tab to copy them"
+        return
+    }
+    let temp: str = u.scratch(mut l)
+    if temp == "" {
+        u.note = "can't make a temporary folder"
+        return
+    }
+    let sent: Vec<str> = u.send_over(mut l, "/tmp/ttb59-${last_part(temp)}", paths)
+    let _ = u.run(mut l, ["rm", "-rf", "--", temp], "/")
+    if !sent.is_empty() { u.hand_paths(mut l, sent)? }
+}
+
+test "pictures from the clipboard become files agents read" {
+    let two: image.Image = image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 0, 255, 255] }
+    let png: Vec<u8> = image.png_encode(two)?
+    assert picture_kind(png) == "png" && readable_picture(png) == png
+    // As a copied screen comes: 32 bits, rows upwards, and no opacity.
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for x in [40u32, 2, 1, 0x200001, 0, 8, 0, 0, 0, 0] { b.push_u32_le(x) }
+    b.push_bytes([0, 0, 255, 0, 255, 0, 0, 0])
+    let made: Vec<u8> = readable_picture(bitmap_file(b.view_of()))
+    assert picture_kind(made) == "png"
+    assert image.decode(made, image.Caps.default())?.pixels == [255u8, 0, 0, 255, 0, 0, 255, 255]
+    assert readable_picture([1u8, 2, 3]).is_empty() && bitmap_file([1u8, 2]).is_empty()
+}

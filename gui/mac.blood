@@ -296,13 +296,13 @@ fn Window.mac_event(mut w: Window, e: u64, now: u64) needs { ttb59.sys.Sys, std.
                     w.button(if kind == 1 { 0 } else if kind == 3 { 2 } else { 1 }, true)
                 },
                 2 | 4 | 26 => w.button(0, false),
-                5 | 6 | 7 | 27 => w.acts.push(if w.left { .Move } else { .Hover }),
+                5 | 6 | 7 | 27 => w.acted(if w.left { .Move } else { .Hover }),
                 22 => {
                     let by: f64 = -ttb59.sys.number(e, "scrollingDeltaY")
                     // A turn of a wheel is at least one step.
                     let least: f64 = if by < 0.0 { std.f64.min(by, -1.0) } else { std.f64.max(by, 1.0) }
                     let step: f64 = 15.0 * least
-                    if by != 0.0 { w.acts.push(if ttb59.sys.is_so(e, "hasPreciseScrollingDeltas") { .Slide(by) } else { .Wheel(step) }) }
+                    if by != 0.0 { w.acted(if ttb59.sys.is_so(e, "hasPreciseScrollingDeltas") { .Slide(by) } else { .Wheel(step) }) }
                 },
                 _ => {},
             }
@@ -388,6 +388,22 @@ fn take_mac() -> str needs { ttb59.sys.Sys } {
         return std.text.join(out, " ")
     }
     ttb59.sys.said(ttb59.sys.msg1(board, "stringForType:", ttb59.sys.words("public.utf8-plain-text")))
+}
+
+/// The picture on the clipboard as a PNG; screenshots are there as TIFF only.
+fn picture_mac() -> Vec<u8> needs { ttb59.sys.Sys } {
+    let board: u64 = ttb59.sys.msg(ttb59.sys.klass("NSPasteboard"), "generalPasteboard")
+    let d: u64 = ttb59.sys.msg1(board, "dataForType:", ttb59.sys.words("public.png"))
+    if d == 0 {
+        let tiff: u64 = ttb59.sys.msg1(board, "dataForType:", ttb59.sys.words("public.tiff"))
+        if tiff == 0 { return [] }
+        let rep: u64 = ttb59.sys.msg1(ttb59.sys.klass("NSBitmapImageRep"), "imageRepWithData:", tiff)
+        if rep == 0 { return [] }
+        d = ttb59.sys.msg2(rep, "representationUsingType:properties:", 4, ttb59.sys.msg(ttb59.sys.klass("NSDictionary"), "dictionary"))
+        if d == 0 { return [] }
+    }
+    let text: str = ttb59.sys.said(ttb59.sys.msg1(d, "base64EncodedStringWithOptions:", 0))
+    std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { std.Malformed { .. } => [] }
 }
 
 /// Tells input methods where the cursor is, in points from the top left.

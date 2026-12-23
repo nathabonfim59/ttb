@@ -28,7 +28,9 @@ key "cd $dir/w; env -u TTB59_PANE -u TTB59_WS PATH=$dir/bin:\$PATH TTB59_SOCKET=
 key --key C-b; key '%'; sleep 0.4
 check "two panes side by side" "$(sizes)" "29x50 29x49"
 # The panes go from column 27 to 126. 8 is Alt.
-drag 0 77 10 52 10; check "a line between panes is dragged" "$(sizes)" "29x25 29x74"
+key "trap 'echo sized' WINCH" --enter; m 0 77 10 M; for to in 70 64 58 52; do m 32 $to 10 M; done; check "a line that is held moves" "$(screen | sed -n 5p | grep -c '│.*│')" 1; check "and nothing is told yet" "$(sizes)" "29x50 29x49"
+m 0 52 10 m; sleep 0.4; key "" --enter; check "a line between panes is dragged" "$(sizes)" "29x25 29x74"
+check "its program heard once" "$(inner capture %$(inner pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2) | grep -c '^sized')" 1
 drag 0 52 10 77 10; check "and back" "$(sizes)" "29x50 29x49"
 drag 8 110 10 50 27; check "a pane dropped below another splits it" "$(sizes)" "14x100 14x100"
 drag 8 60 25 126 15; check "at the edge it gets that whole side" "$(sizes)" "29x50 29x49"

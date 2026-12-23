@@ -15,6 +15,8 @@ struct Clipboard {
     offer: u32 = 0
     fresh: u32 = 0
     fresh_text: str = ""
+    fresh_pic: str = ""
+    pic: str = ""
     kind: str = ""
     /// What is held over the window: the offer, its type and where; `own` when it is ours.
     held: u32 = 0
@@ -76,6 +78,7 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { tt
         if m.op == 0 {
             b.fresh = m.u32()
             b.fresh_text = ""
+            b.fresh_pic = ""
             b.fresh_files = false
         }
         if m.op == 1 {
@@ -100,6 +103,7 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { tt
             if b.offer != 0 { c.send(b.offer, 2, args()) }
             b.offer = m.u32()
             b.kind = if b.offer != 0 && b.offer == b.fresh { b.fresh_text.clone() } else { "" }
+            b.pic = if b.offer != 0 && b.offer == b.fresh { b.fresh_pic.clone() } else { "" }
             b.fresh = 0
         }
         return true
@@ -109,6 +113,7 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { tt
             let kind: str = m.text()
             if kind == TEXT || (b.fresh_text == "" && (kind == "UTF8_STRING" || kind == "text/plain")) { b.fresh_text = kind.clone() }
             if kind == FILES { b.fresh_files = true }
+            if kind == "image/png" || (b.fresh_pic == "" && (kind == "image/jpeg" || kind == "image/webp" || kind == "image/bmp")) { b.fresh_pic = kind.clone() }
         }
         return true
     }
@@ -156,8 +161,17 @@ fn Clipboard.read(b: Clipboard, mut c: Conn) -> str needs { ttb59.sys.Sys } fail
     given(mut c, b.offer, b.kind)?
 }
 
+/// The picture on the clipboard, empty when there is none.
+fn Clipboard.read_picture(b: Clipboard, mut c: Conn) -> Vec<u8> needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+    if b.source != 0 { return if b.ours_text { [] } else { b.ours.clone() } }
+    if b.offer == 0 || b.pic == "" { return [] }
+    given_bytes(mut c, b.offer, b.pic)?
+}
+
 /// What an offer has, as one of its types.
-fn given(mut c: Conn, offer: u32, kind: str) -> str needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+fn given(mut c: Conn, offer: u32, kind: str) -> str needs { ttb59.sys.Sys } fails { ttb59.client.Fail } { std.text.from_utf8_lossy(given_bytes(mut c, offer, kind)?) }
+
+fn given_bytes(mut c: Conn, offer: u32, kind: str) -> Vec<u8> needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
     let (ours, theirs) = ttb59.sys.pipe_ends() catch { e => fail ttb59.client.Fail { msg: e.text() } }
     defer ttb59.sys.close(ours)
     c.send_fd(offer, 1, args().text(kind), theirs) catch {
@@ -172,5 +186,5 @@ fn given(mut c: Conn, offer: u32, kind: str) -> str needs { ttb59.sys.Sys } fail
     while got.len() < MAX_PASTE && ttb59.sys.wait_one(ours, ttb59.sys.POLLIN, 2000) {
         if ttb59.sys.read_some(ours, mut got, 65536) is .Closed { break }
     }
-    std.text.from_utf8_lossy(got.view_of())
+    got.into_vec()
 }
