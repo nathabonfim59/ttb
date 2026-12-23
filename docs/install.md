@@ -68,6 +68,13 @@ hurry; pick a quiet moment.
 Looking asks GitHub for the latest release, and sends nothing else. It needs `curl`. A ttb59 from a system package is
 never replaced: it tells you about the new version, and your package manager brings it.
 
+## When something goes wrong
+
+`ttb59 doctor` checks the setup. `ttb59 server logs` prints the end of the server's log and where it is, with a crash if
+there was one; three older logs lie beside it. `TTB59_LOG=debug` before the server starts writes down every request by
+name, `TTB59_LOG=off` nothing. What you type and what programs print is never in it, but folders are: read it
+before you pass it on.
+
 ## Remove
 
 `ttb59 hooks remove all`, `ttb59 server stop`, then delete the binary, `~/.config/ttb59` (settings) and

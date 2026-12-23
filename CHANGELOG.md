@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- *Keyboard Shortcuts…* records a shortcut by pressing it, asks before taking it from another action, and gives back one default or all.
+- *Settings…* marks what you changed, can show only that, finds settings by their key and shortcuts too, resets one with Ctrl-E, and lists the fonts.
+- *Agent Hooks…* in the settings installs, updates and removes the hooks, also on another machine. `ttb59 hooks ls` shows which are outdated.
+- `LaunchAgent:claude` and the like can have a shortcut. *New Agent Tab* knows every agent. A progress bar (OSC 9;4) counts as work.
+- `ttb59 PATH` opens a tab there in the window, or starts one. `ttb59 new --open`.
+- `--group` for `tab new` and `worktree new`; `tab ls` shows the group. Every command that changes something answers with `--json`.
+- `ttb59 ls` says who shows a workspace, `ttb59 agents` when an agent's hooks are missing, and `pane close` goes on after one that fails.
+- `hooks`, `skill` and `server logs` work with `-m`. The skill has two more files, `ttb59 skill show commands` and `tasks`.
+- The log has times, levels (`TTB59_LOG`) and three older files.
+- Fixed: an agent started after another one in the same pane showed the status of the first.
 - The editor selects, copies and cuts, shows line and column, and notices when another program changes the file. Each tab has its own open file.
 - The edges of the sidebar, the panel and an open file can be dragged. Widths, and whether the panel is open, are kept.
 - Pictures can be looked at closely and moved around, and are known by their content.

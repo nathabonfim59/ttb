@@ -47,9 +47,17 @@ r send $p '(exec -a ssh sleep 20)' --enter; sleep 0.3
 check "exec refuses a blind ssh pane" "$(r exec $p -- true)" "no shell integration"
 check "wait says it can't tell" "$(r wait $p --until free --timeout 5 --json)" free_unknown
 r send $p --key C-c
+w=$(r ws new three --json | id id); check "JSON from ws rename" "$(r ws rename three drei --json)" "{\"id\":$w,\"name\":\"drei\"}"; check "and from ws rm" "$(r ws rm drei --json)" "{\"removed\":$w}"
+n=$(r tab new two --cwd "$dir" --json); u=$(id tab <<<"$n"); v=$(id pane <<<"$n"); check "JSON from tab rename" "$(r tab rename @$u bob --json)" "{\"tab\":$u,\"name\":\"bob\"}"
+check "capture counts bytes" "$(r exec %$v --timeout 9 -- true; r send %$v clear --enter; sleep 0.4; r capture %$v --json)" '"bytes":'
+check "closing goes on after one that fails" "$(r pane close %99999 %$v --json; echo "code $?")" "{\"closed\":[$v],\"failed\":[99999]}"$'\n'"code 1"
+u=$(r tab new two --json | id tab); check "JSON from tab close" "$(r tab close @$u --json)" "{\"closed\":$u}"
+check "a group that isn't there" "$(r tab new two --group 77)" "has no group 77"
+check "a place without a display" "$(env -u DISPLAY -u WAYLAND_DISPLAY "$t" "$dir" --json 2>&1)" '"delivered":false,"launched":false'
 check "quiet" "x$(r -q ls)x" xx
 r skill install >/dev/null; check "skill install" "$(cat "$dir/claude/skills/ttb59/SKILL.md")" "name: ttb59"
 mkdir -p "$dir/k/ttb59"; check "skill respects a stranger" "$(r skill install --dir "$dir/k")" "--force"
+check "the skill has more files" "$(r skill show commands; ls "$dir/claude/skills/ttb59/references")" tasks.md
 check "logs" "$(r server logs)" "server.log"
 check "restart keeps the layout" "$(r server restart; r ls)" $'one\t3\t3'
 cat > "$dir/ssh" <<S

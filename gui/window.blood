@@ -36,6 +36,9 @@ struct Window {
     typed: str = ""
     /// The pane in front waits for a line at a prompt.
     at_line: bool = false
+    /// Keys are to become a shortcut, and those pressed since.
+    recording: bool = false
+    recorded: Vec<str> = []
     cursor_keys: bool = false
     /// When a key last went down.
     key_at: u64 = 0
@@ -377,6 +380,12 @@ fn Window.key(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
 /// A key went down or up.
 fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
     if down { w.key_at = now }
+    if w.recording {
+        let name: str = if down && !w.keys.only_modifier(code) { w.keys.chord(code) } else { "" }
+        if name != "" { w.recorded.push(name) }
+        w.held = .None
+        return
+    }
     let what: str = ""
     if down && !w.keys.only_modifier(code) {
         let keys: str = "${if w.begun == "" { "" } else { "${w.begun} " }}${w.keys.chord(code)}"
@@ -548,7 +557,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys,
             w.pump(std.sys.Clock.now())?
         }
     }
-    let first: std.json.Value = l.call("attach", "{\"ws\":${std.json.encode(ws)}}")?
+    let first: std.json.Value = l.call("attach", l.showing(ws, true))?
     let u: ttb59.client.Ui = ttb59.client.ui(first, 24, 80)
     u.prefixed = conf.preset == "tmux"
     u.windowed = true
@@ -799,7 +808,9 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             w.at_line = u.at_line()
             w.fancy = !v.term.e.kitty_flags().is_empty() && !u.covered()
         } }
+        w.recording = u.recording()
         w.pump(now)?
+        for k in std.mem.replace(mut w.recorded, []) { if u.recording() { u.record(k) } }
         if w.held is .Some(code) && now >= w.again {
             w.again = now + 33000000
             if w.fancy { w.presses.push((code, .Repeat)) } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
@@ -839,6 +850,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             let n: str = u.notices.remove(0) catch { _ => break }
             if !w.desk.notify(n, v) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
         }
+        if std.mem.replace(mut u.to_front, false) { w.raise()? }
         if w.desk.wants_agents(now) {
             let r: std.json.Value = l.call("agent.list", "{}") catch { ttb59.client.Fail { .. } => .Null }
             w.desk.agents_are(r, u.conf.notify)

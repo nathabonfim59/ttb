@@ -45,6 +45,10 @@ check "two clicks pick a word, and it can be copied" "$c" pick
 c1=$("$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1); xdotool windowsize --sync "$id" 700 500; sleep 0.6
 check "the terminal follows the size" "$("$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1 | sed "s/^$c1\$/same/")" cols
 echo '{"keybindings": {"ZoomWindow": "ctrl-alt-m"}}' > "$dir/conf/config.json"; sleep 2; xdotool key ctrl+alt+m; sleep 0.6; check "maximized" "$(xprop -id "$id" _NET_WM_STATE)" MAXIMIZED_VERT; xdotool key ctrl+alt+m; sleep 0.5; check "and restored" "$(xprop -id "$id" _NET_WM_STATE | grep -c MAXIMIZED)" 0
+mkdir -p "$dir/place"; check "a place opens in the window" "$("$t" "$dir/place" --json)" '"delivered":true,"launched":false'; check "as a tab" "$("$t" tab ls --json)" '"label":"place"'; check "ls names the window" "$("$t" ls)" "window"; "$t" pane close %$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); sleep 0.5
+xdotool key ctrl+comma; sleep 0.4; xdotool type 'zoompane'; sleep 0.2; xdotool key Return; sleep 0.3; xdotool key ctrl+alt+j; sleep 1.7; check "a shortcut is recorded by pressing it" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ZoomPane":["ctrl-alt-j"]'
+xdotool key Escape; sleep 0.2; xdotool key ctrl+comma; sleep 0.4; xdotool type 'closepane'; sleep 0.2; xdotool key Return; sleep 0.3; xdotool key ctrl+alt+j; sleep 1.7; xdotool key Return; sleep 0.4; check "taken from another action when told" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ZoomPane":[],"ClosePane":["ctrl-alt-j"]'
+xdotool key Return; sleep 0.3; xdotool key BackSpace; sleep 0.4; check "and taken away" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ClosePane":[]'; xdotool key Escape; sleep 0.2
 xdotool key F11; sleep 0.6; check "full screen" "$(xprop -id "$id" _NET_WM_STATE)" FULLSCREEN; xdotool key F11; sleep 0.5; check "and back" "$(xprop -id "$id" _NET_WM_STATE | grep -c FULLSCREEN)" 0
 echo '{"program_clipboard": true}' > "$dir/conf/config.json"; sleep 2.4
 "$t" send $p "clear; awk 'BEGIN { for (i = 0; i < 300000; i++) printf \"k\" }' | base64 -w0 | (printf '\\033]52;c;'; cat; printf '\\007')" --enter; sleep 1.2

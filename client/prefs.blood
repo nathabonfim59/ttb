@@ -8,10 +8,10 @@ gui_language|Language|choice|en|en,zh-CN,ja-JP,ru-RU
 theme_follow_system|Follow the system's light and dark setting|switch|false|
 theme_preset_light|Theme when it is light|text|light|
 theme_preset_dark|Theme when it is dark|text|dark|
-font_family|Font|text||
+font_family|Font|font||
 font_size|Font size|number|15|
 font_ligatures|Font ligatures|switch|false|
-ui_font_family|Font around the terminals|text||
+ui_font_family|Font around the terminals|font||
 ui_font_size|Font size around the terminals|number||
 line_height|Line height, times the font size|number||
 theme_legible_palette|Keep bright colors readable|switch|true|
@@ -91,11 +91,19 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { std.sys.Host } {
     for l in SETTINGS.trim().lines() {
         let f: Vec<str> = l.split("|")
         let v: str = shown_value(now, f[0], f[3])
-        all.push(Hit { label: f[1].clone(), detail: if f[2] == "switch" { if v == "true" { "on" } else { "off" } } else if v == "" { "automatic" } else { v }, act: "Setting", arg: f[0].clone() })
+        let own: bool = v != f[3]
+        if u.only_changed && !own { continue }
+        let said: str = if f[2] == "switch" { if v == "true" { "on" } else { "off" } } else if v == "" { "automatic" } else { v }
+        all.push(Hit { label: f[1].clone(), detail: if own { "$said  ●" } else { said }, act: "Setting", arg: f[0].clone(), keys: f[0].clone() })
     }
+    all.push(Hit { label: if u.only_changed { "Show Every Setting" } else { "Show Only What Was Changed" }, act: "SettingsChanged" })
+    all.push(Hit { label: "Agent Hooks…", act: "AgentHooks" })
     all.push(Hit { label: "SSH Machines…", act: "ManageHosts" })
     all.push(Hit { label: "Keyboard shortcuts…", act: "ShowShortcuts" })
     u.version_rows(mut all)
+    // Found by what they do or are called, after the settings.
+    let bound: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
+    if !u.only_changed { for a in actions() { all.push(u.shortcut_row(a, bound)) } }
     u.finder = Finder { open: true, mode: "pick", title: "Settings", all }
     u.filter_hits()
     for i in 0..u.finder.hits.len() { if u.finder.hits[i].arg == at { u.finder.at = i } }
@@ -111,6 +119,7 @@ fn Ui.change_setting(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host } 
         let f: Vec<str> = l.split("|")
         if f[0] != key { continue }
         let v: str = shown_value(now, key, f[3])
+        if f[2] == "font" && given.len() < 2 && u.pick_font(key, v) { return }
         let next: std.json.Value = .Null
         match f[2] {
             "theme" => {
@@ -154,23 +163,29 @@ fn Ui.reload(mut u: Ui) needs { std.sys.Host } {
     u.conf_seen += 1
 }
 
-fn Ui.shortcuts_page(mut u: Ui) {
+fn Ui.shortcut_row(u: Ui, a: Action, now: Map<str, str>) -> Hit {
+    let keys: Vec<str> = []
+    for k in now.keys_view() { if (now.lookup(k) ?? "") == a.name { keys.push(k.clone()) } }
+    let own: bool = u.conf.keys.get_view(a.name).is_some()
+    Hit { label: a.label.clone(), detail: "${if keys.is_empty() { "—" } else { std.text.join(keys, "  ") }}${if own { "  ●" } else { "" }}", act: "Shortcut", arg: a.name.clone(), keys: a.name.clone() }
+}
+
+fn Ui.shortcuts_page(mut u: Ui, at: str) {
     let all: Vec<Hit> = []
     let now: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
-    for a in actions() {
-        let keys: Vec<str> = []
-        for k in now.keys_view() { if (now.lookup(k) ?? "") == a.name { keys.push(k.clone()) } }
-        all.push(Hit { label: a.label.clone(), detail: std.text.join(keys, "  "), act: "Shortcut", arg: a.name.clone() })
-    }
+    for a in actions() { all.push(u.shortcut_row(a, now)) }
+    for a in ttb59.server.agent_starts() { all.push(u.shortcut_row(Action { name: "LaunchAgent:${a.0}", label: "Agent: ${a.0}", group: "Agents", keys: "" }, now)) }
+    all.push(Hit { label: "Restore All Defaults…", act: "ShortcutsReset" })
     u.finder = Finder { open: true, mode: "pick", title: "Keyboard Shortcuts (in the window)", all }
     u.filter_hits()
+    for i in 0..u.finder.hits.len() { if at != "" && u.finder.hits[i].arg == at { u.finder.at = i } }
 }
 
 fn Ui.change_shortcut(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host } {
     let given: Vec<str> = arg.split("\t")
     if given.len() < 2 {
-        u.ask("New keys, like ctrl-shift-y or ctrl-b y, or none", "Shortcut")
-        u.finder.extra = "\t$arg"
+        // A terminal doesn't tell all keys apart, so there they are written down.
+        if u.windowed { u.start_recording(arg) } else { let _ = u.settings_act("ShortcutType", arg) }
         return
     }
     let c: str = chords(given[0])
@@ -179,10 +194,7 @@ fn Ui.change_shortcut(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host }
         u.note = "${given[0]} is not a key like ctrl-shift-y"
         return
     }
-    let list: str = if off { "[]" } else { "[${std.json.encode(c)}]" }
-    if !save_setting("keybindings", with_key(u.conf.keys, given[1], std.json.Value.parse(list) ?? .Null)) { u.note = "couldn't write ${config_dir()}/config.json" }
-    u.reload()
-    u.shortcuts_page()
+    if off { u.set_keys(given[1], []) } else { u.claim_keys(given[1], c) }
 }
 
 /// Takes over what someone wrote into `config.json`.

@@ -95,17 +95,22 @@ fn tab_ls(mut l: ttb59.client.Link, ws: str, json: bool) needs { ttb59.sys.Sys, 
     let panes: Vec<std.json.Value> = items(l.call("pane.list", "{}")?, "panes")
     let agents: Vec<std.json.Value> = items(l.call("agent.list", "{}")?, "agents")
     let out: Vec<str> = []
-    if !json { say("TAB\tLABEL\tAGENT\tPANES") }
+    if !json { say("TAB\tLABEL\tAGENT\tGROUP\tPANES") }
     for t in items(x, "tabs") {
         let ids: Vec<u64> = leaves(t)
         let agent: str = ""
         for a in agents { if ids.contains(ttb59.server.num(a, "pane") ?? 0) { agent = ttb59.server.text(a, "agent") } }
         let id: u64 = ttb59.server.num(t, "id") ?? 0
-        out.push("{\"id\":$id,\"name\":${q(ttb59.server.text(t, "name"))},\"label\":${q(label(t, panes))},\"agent\":${if agent == "" { "null" } else { q(agent) }},\"panes\":${std.json.encode(ids)},\"hibernated\":${ttb59.server.flag(t, "asleep")}}")
+        let (held, group) = ("-", "null")
+        for g in items(x, "groups") { if ttb59.server.num(g, "id") == ttb59.server.num(t, "group") {
+            held = ttb59.server.text(g, "name")
+            group = g.encode()
+        } }
+        out.push("{\"id\":$id,\"name\":${q(ttb59.server.text(t, "name"))},\"label\":${q(label(t, panes))},\"agent\":${if agent == "" { "null" } else { q(agent) }},\"group\":$group,\"panes\":${std.json.encode(ids)},\"hibernated\":${ttb59.server.flag(t, "asleep")}}")
         if json { continue }
         let shown: Vec<str> = []
         for i in ids { shown.push("%$i") }
-        say("@$id\t${label(t, panes)}\t${if agent == "" { "-" } else { agent }}\t${std.text.join(shown, " ")}${if ttb59.server.flag(t, "asleep") { " (asleep)" } else { "" }}")
+        say("@$id\t${label(t, panes)}\t${if agent == "" { "-" } else { agent }}\t$held\t${std.text.join(shown, " ")}${if ttb59.server.flag(t, "asleep") { " (asleep)" } else { "" }}")
     }
     if json { say("{\"workspace\":${ttb59.server.num(x, "id") ?? 0},\"tabs\":[${std.text.join(out, ",")}]}") }
 }
@@ -256,13 +261,23 @@ fn doctor(json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client
     let same: bool = ttb59.server.text(r, "version") == ttb59.VERSION
     let on: Vec<str> = []
     let off: Vec<str> = []
-    for h in hooks_state() { if h.1 { on.push(h.0.clone()) } else { off.push(h.0.clone()) } }
+    let old: Vec<str> = []
+    let far: bool = std.sys.Env.var_non_empty("TTB59_MACHINE").is_some()
+    if !far { for h in hooks_state() { match h.1 { "installed" => on.push(h.0.clone()), "outdated" => old.push(h.0.clone()), _ => off.push(h.0.clone()) } } }
+    let machines: u64 = ttb59.client.saved_hosts().len()
     if json {
-        say("{\"context\":{\"workspace\":$ws,\"pane\":$pane},\"server\":{\"reachable\":$up,\"dialect_ok\":$same,\"status\":${r.encode()}},\"hooks\":{\"installed\":${std.json.encode(on)},\"not_installed\":${std.json.encode(off)}}}")
+        say("{\"context\":{\"config_dir\":${std.sys.Env.var("TTB59_CONFIG_DIR").is_some()},\"workspace\":$ws,\"pane\":$pane},\"server\":{\"reachable\":$up,\"dialect_ok\":$same,\"status\":${r.encode()}},\"machines\":$machines,\"hooks\":{\"installed\":${std.json.encode(on)},\"outdated\":${std.json.encode(old)},\"not_installed\":${std.json.encode(off)}}}")
         return
     }
     say("inside a pane   ${if pane { "yes" } else { "no" }}")
     say("server          ${if up { "running, pid ${ttb59.server.num(r, "pid") ?? 0}, ${ttb59.server.num(r, "panes") ?? 0} panes, up ${ttb59.server.num(r, "uptime_secs") ?? 0}s" } else { "not running" }}")
     if up { say("version         ${if same { ttb59.VERSION } else { "server ${ttb59.server.text(r, "version")}, this program ${ttb59.VERSION}: restart the server when you can" }}") }
+    say("settings        ${ttb59.client.config_dir()}")
+    if machines > 0 { say("saved machines  $machines") }
+    if far {
+        say("agent hooks     unknown: `ttb59 -m MACHINE hooks ls` asks there")
+        return
+    }
+    if !old.is_empty() { say("outdated hooks  ${std.text.join(old, ", ")}; `ttb59 hooks install AGENT` updates them") }
     say("agent hooks     ${if on.is_empty() { "none installed" } else { std.text.join(on, ", ") }}${if off.is_empty() { "" } else { " (without: ${std.text.join(off, ", ")}; `ttb59 hooks install AGENT` lets them report their status)" }}")
 }

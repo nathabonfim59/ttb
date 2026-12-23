@@ -1,0 +1,160 @@
+/// Shortcuts by pressing them, and settings back to what they were.
+namespace ttb59.client
+
+struct Recording {
+    name: str = ""
+    keys: Vec<str> = []
+    at: u64 = 0
+}
+
+/// The keys of an action as they are now.
+fn Ui.keys_of(u: Ui, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
+    for k in now.keys_view() { if (now.lookup(k) ?? "") == name { out.push(k.clone()) } }
+    out
+}
+
+fn label_of(name: str) -> str {
+    for a in actions() { if a.name == name { return a.label.clone() } }
+    if name.starts_with("LaunchAgent:") { return "Agent: ${name[12..name.len()]}" }
+    name.clone()
+}
+
+fn Ui.start_recording(mut u: Ui, name: str) {
+    u.rec = Recording { name: name.clone() }
+    u.finder = Finder { open: true, mode: "record", title: u.say(label_of(name)) }
+}
+
+/// Whether the next keys are to be a shortcut.
+pub fn Ui.recording(u: Ui) -> bool { u.finder.open && u.finder.mode == "record" }
+
+/// Takes a key by name. Escape leaves; Backspace takes the last one back, or as the first key
+/// leaves the action without any.
+pub fn Ui.record(mut u: Ui, key: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if key == "escape" {
+        u.finder.open = false
+        u.shortcuts_page(u.rec.name.clone())
+        return
+    }
+    if key == "backspace" {
+        if u.rec.keys.is_empty() {
+            let name: str = u.rec.name.clone()
+            u.finder.open = false
+            u.set_keys(name, [])
+            return
+        }
+        let _ = u.rec.keys.pop() ?? ""
+    } else if u.rec.keys.len() < 4 { u.rec.keys.push(key.clone()) }
+    u.rec.at = std.sys.Clock.now()
+    u.finder.query = std.text.join(u.rec.keys, " ")
+}
+
+/// Keeps what was pressed after a moment without another key.
+fn Ui.settle_recording(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+    if !u.recording() || u.rec.keys.is_empty() || std.sys.Clock.now() < u.rec.at + 1000 * MS { return }
+    let (name, keys) = (u.rec.name.clone(), std.text.join(u.rec.keys, " "))
+    u.finder.open = false
+    u.claim_keys(name, keys)
+}
+
+/// Gives keys to an action, after a question when another one has them.
+fn Ui.claim_keys(mut u: Ui, name: str, keys: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    let has: str = bindings(u.conf.keys, u.conf.group_keys).lookup(keys) ?? ""
+    if has == "" || has == name {
+        u.set_keys(name, [keys.clone()])
+        return
+    }
+    u.menu("$keys: ${u.say(label_of(has))}", [("Take It from There", "ShortcutTake", "$name\t$keys"), ("Leave Both as They Are", "ShowShortcuts", "")])
+}
+
+fn Ui.set_keys(mut u: Ui, name: str, keys: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } {
+    if !save_setting("keybindings", with_key(u.conf.keys, name, std.json.Value.parse(std.json.encode(keys)) ?? .Null)) { u.note = "couldn't write ${config_dir()}/config.json" }
+    u.reload()
+    u.shortcuts_page(name)
+}
+
+/// An object without one of its keys.
+pub fn without_key(old: std.json.Value, key: str) -> std.json.Value {
+    let out: std.json.ObjectBuilder = std.json.object()
+    if old is .Object { keys, values } { for i in 0..keys.len() { if keys.get(i) != key { out.push(keys.get(i), values.get(i).clone()) } } }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// Takes a setting out of `config.json`, so it is what it is by itself.
+fn drop_setting(key: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let .Some(old) = read_config() else { return false }
+    let text: str = std.json.format_pretty(without_key(old, key).encode()) catch { std.json.Bad { .. } => return false }
+    ttb59.server.write_private("${config_dir()}/config.json", "$text\n")
+}
+
+/// The actions of the settings page; false when `name` isn't one.
+fn Ui.settings_act(mut u: Ui, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    match name {
+        "ShortcutTake" => {
+            let f: Vec<str> = arg.split("\t")
+            if f.len() != 2 { return true }
+            let has: str = bindings(u.conf.keys, u.conf.group_keys).lookup(f[1]) ?? ""
+            let left: Vec<str> = u.keys_of(has)
+            left.retain { k => k != f[1] }
+            if has != "" { u.set_keys(has, left) }
+            u.set_keys(f[0], [f[1].clone()])
+        },
+        "ShortcutType" => {
+            u.ask("New keys, like ctrl-shift-y or ctrl-b y, or none", "Shortcut")
+            u.finder.extra = "\t$arg"
+        },
+        "ShortcutNone" => u.set_keys(arg, []),
+        "ShortcutReset" => {
+            if !save_setting("keybindings", without_key(u.conf.keys, arg)) { u.note = "couldn't write ${config_dir()}/config.json" }
+            u.reload()
+            u.shortcuts_page(arg)
+        },
+        "ShortcutsReset" => if arg == "" { u.menu("Restore every shortcut? This can't be undone", [("Keep them", "ShowShortcuts", ""), ("Restore All Defaults", "ShortcutsReset", "yes")]) } else {
+            if !drop_setting("keybindings") { u.note = "couldn't write ${config_dir()}/config.json" }
+            u.reload()
+            u.shortcuts_page("")
+        },
+        "SettingReset" => {
+            if !drop_setting(arg) { u.note = "couldn't write ${config_dir()}/config.json" }
+            u.reload()
+            u.settings_page(arg)
+        },
+        "SettingsChanged" => {
+            u.only_changed = !u.only_changed
+            u.settings_page("")
+        },
+        "SettingType" => {
+            u.ask("Name of the font", "Setting")
+            u.finder.extra = "\t$arg"
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// The families in what `fc-list` prints, in order and once each.
+pub fn families(out: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for l in out.lines() {
+        let one: str = l.split(",")[0].trim().replace("\\-", "-")
+        if one != "" && !one.starts_with(".") && !all.contains(one) { all.push(one) }
+    }
+    all.sort()
+    all
+}
+
+/// Lists the fonts here for a setting; false when they can't be told.
+fn Ui.pick_font(mut u: Ui, key: str, now: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = ["fc-list"]
+    if key == "font_family" { argv.push(":spacing=100") }
+    argv.push("family")
+    let all: Vec<str> = families(ttb59.sys.finish(argv, "/", [], 5000).out)
+    if all.is_empty() { return false }
+    let hits: Vec<Hit> = [Hit { label: "Automatic", act: "SettingReset", arg: key.clone() }]
+    for f in all { hits.push(Hit { label: f.clone(), detail: if f == now { "in use" } else { "" }, act: "Setting", arg: "$f\t$key" }) }
+    hits.push(Hit { label: "Another Name…", act: "SettingType", arg: key.clone() })
+    u.finder = Finder { open: true, mode: "pick", title: "Font", all: hits }
+    u.filter_hits()
+    true
+}

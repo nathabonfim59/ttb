@@ -1,0 +1,56 @@
+/// `ttb59 PATH`: the window on this machine comes forward with a tab there, or one is started.
+namespace ttb59.cli
+
+/// Whether the first word is a place and not a command.
+pub fn placed(s: str) -> bool { s == "." || s == ".." || s == "~" || s.starts_with("~/") || s.contains("/") }
+
+fn open_here(given: str, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let path: str = std.path.resolve(given) catch { _ => fail ttb59.client.Fail { msg: "there is no folder $given" } }
+    // A file stands for its folder.
+    if (std.sys.Fs.list(path) catch { std.sys.IoError { .. } => [] }).is_empty() && !((try std.sys.Fs.list(path)).is_ok()) { path = std.path.parent(path) ?? "/" }
+    let l: ttb59.client.Link = ttb59.client.open(true)?
+    defer ttb59.sys.close(l.fd)
+    let there: bool = ttb59.server.flag(l.call("open", "{\"cwd\":${q(path)}}")?, "delivered")
+    let started: bool = false
+    if !there && has_display() {
+        let all: Vec<std.json.Value> = items(l.call("ws.list", "{}")?, "workspaces")
+        let ws: u64 = 0
+        if all.is_empty() { ws = ttb59.server.num(l.call("ws.new", "{\"name\":\"main\",\"cwd\":${q(path)}}")?, "id") ?? 0 } else {
+            ws = ttb59.server.num(all[0], "id") ?? 0
+            let _ = l.call("tab.new", "{\"ws\":\"$ws\",\"cwd\":${q(path)}}")?
+        }
+        started = window_on("$ws")
+    }
+    if json { say("{\"path\":${q(path)},\"delivered\":$there,\"launched\":$started}") }
+    if !there && !started { fail ttb59.client.Fail { msg: "there is no display for a window here; `ttb59 attach` shows it in this terminal" } }
+}
+
+fn has_display() -> bool needs { std.sys.Env } { std.sys.Env.var_non_empty("WAYLAND_DISPLAY").is_some() || std.sys.Env.var_non_empty("DISPLAY").is_some() }
+
+/// Starts a window for a workspace, if there is a display.
+fn window_on(ws: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    has_display() && ttb59.client.launch([ttb59.client.own_program(), "window", ws.clone()])
+}
+
+/// How long, short: `45s`, `3m`, `2h`.
+pub fn spell(secs: u64) -> str { if secs < 60 { "${secs}s" } else if secs < 3600 { "${secs / 60}m" } else if secs < 172800 { "${secs / 3600}h" } else { "${secs / 86400}d" } }
+
+/// The pinned group a new tab is to go in, or 0.
+fn group_asked(w: Words) -> u64 fails { ttb59.client.Fail } {
+    if w.value("--group") == "" { return 0 }
+    let .Some(n) = number(w.value("--group")) else { fail usage("--group takes the id of a group, as `ttb59 tab ls --json` shows it") }
+    n
+}
+
+/// Runs the same command with the ttb59 of another machine, for what only works there.
+fn over_there(host: str, args: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let line: str = "PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59"
+    for a in args { line.push(" ${shell_quote(a)}") }
+    let argv: Vec<str> = ["ssh", "-o", "ClearAllForwardings=yes"]
+    for a in ttb59.client.ssh_args(host) { argv.push(a.clone()) }
+    argv.push(line)
+    let env: Vec<str> = ttb59.client.asking(host, "")
+    for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB59_ASK") { env.push("$k=$v") } }
+    ttb59.sys.replace("ssh", argv, env)
+    fail ttb59.client.Fail { msg: "there is no ssh program" }
+}

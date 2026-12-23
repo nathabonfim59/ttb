@@ -46,6 +46,8 @@ ttb59 worktree new --agent claude --task "fix the flaky login test" --json
 
 The task gets its own checkout, branch and tab. Tell the agent to commit, wait for it, and read the result from git, not from its screen. `ttb59 worktree rm NAME` saves a copy under `refs/ttb59/trash/NAME` before it removes anything.
 
+`ttb59 skill show commands` has every command with its options and JSON, `ttb59 skill show tasks` more on handing over work.
+
 ## Leave the user's work alone
 
 - Type only into panes you opened, and close only those.
@@ -53,11 +55,72 @@ The task gets its own checkout, branch and tab. Tell the agent to commit, wait f
 - Close your own panes when you are done.
 """
 
+const COMMANDS: str = """
+# Every command
+
+`--json` prints one object. What it holds:
+
+| Command | JSON |
+| --- | --- |
+| `ttb59 PATH` | `path`, `delivered` (a window took it), `launched` (one was started) |
+| `ls` | `workspaces`: `id`, `name`, `active_tab`, `attached`, `clients`, `tabs`, `groups` |
+| `new` | `id`, `tab`, `pane`, `opened` |
+| `run` | last line: `pane`, `exit`, `exit_code_known`, `kept` |
+| `exec` | `pane`, `exit`, `output` |
+| `split` | `pane` |
+| `send` | `pane`, `sent` (null for a file or a pipe), `enter`, `keys` |
+| `capture` | `pane`, `bytes`, `text` |
+| `wait` | `pane`, `status`, `matched`, `stale`, `message`, `session_id`, perhaps `timed_out` or `free_unknown` |
+| `agents` | `agents`: `pane`, `agent`, `status`, `message`, `session_id`, `since_ms`; `diagnostics` when hooks are missing or outdated |
+| `procs` | `procs`, `ports` |
+| `ws new`, `ws rename` | `id`, `name` |
+| `ws rm`, `ws detach` | `removed`, `detached` |
+| `tab ls` | `workspace`, `tabs`: `id`, `name`, `label`, `agent`, `group`, `panes`, `hibernated` |
+| `tab new` | `tab`, `pane` |
+| `tab close`, `tab rename`, `tab move` | `closed`; `tab`, `name`; `tab`, `to` |
+| `pane ls` | `panes`; with `--all` also `orphans` |
+| `pane close` | `closed`, and `failed` with exit code 1 when some stayed |
+| `worktree new` | `path`, `branch`, `base`, `tab`, `pane`, `setup`, `port`, `copied`, `command` |
+| `worktree rm` | `path`, `branch`, `snapshot`, `branch_kept`, `closed_panes` |
+| `hooks ls` | `agents`: `agent`, `state` (installed, outdated, missing) |
+| `doctor` | `context`, `server`, `machines`, `hooks` |
+
+Exit codes: 0 done, 1 failed, 2 a command line that makes no sense, 124 time ran out. `run` and `exec` pass on the code of what they ran.
+
+"""
+
+const TASKS: str = """
+# Handing over a task
+
+1. Write the task so that it stands alone: the goal, the files that matter, how to check it, and "commit when you are done".
+2. Start it: `ttb59 worktree new NAME --agent claude --task "..." --json`. Keep `path`, `branch` and `pane` from the answer. `--group ID` puts the tab in a group of the sidebar.
+3. Wait: `ttb59 wait %PANE --until waiting,done --timeout 1800`.
+   - `waiting`: read the question with `ttb59 capture %PANE --tail 30`. Answer only what the user already decided; pass on the rest.
+   - `done`: look at `git log` and `git diff` of the branch. The agent's own summary is a claim, not a result.
+   - 124: look at the pane before you wait again.
+4. Follow up in the same pane: `ttb59 send %PANE 'also cover the empty case' --enter`, then `wait --changed`, which ignores the state left from the turn before.
+5. Clean up: `ttb59 worktree rm NAME --close-panes`. The branch stays unless it was merged.
+
+Several tasks at once each need their own worktree. When they touch the same files, do them one after the other.
+
+If `ttb59 agents` names an agent under `diagnostics`, its status is read from the screen and can be late: `ttb59 hooks install AGENT` fixes that. Ask first, it changes the agent's settings.
+"""
+
+fn skill_files() -> Vec<(str, str)> { [("references/commands.md", "${COMMANDS.trim()}\n\n```text\n${USAGE.trim()}\n```"), ("references/tasks.md", TASKS.clone())] }
+
 fn skill(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let body: str = SKILL.trim()
     if w.word(1) == "show" {
-        say(body)
-        return
+        let one: str = w.word(2)
+        if one == "" || one == "SKILL.md" {
+            say(body)
+            return
+        }
+        for f in skill_files() { if f.0 == one || f.0 == "references/$one" || f.0 == "references/$one.md" {
+            say(f.1.trim())
+            return
+        } }
+        fail ttb59.client.Fail { msg: "the skill has SKILL.md, references/commands.md and references/tasks.md" }
     }
     if w.word(1) != "install" { fail usage("skill takes install or show") }
     let home: str = std.sys.Env.var("HOME") ?? ""
@@ -77,6 +140,8 @@ fn skill(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb
     try {
         std.sys.Fs.make_dir_all(to)?
         std.sys.Fs.write_atomic("$to/SKILL.md", std.bytes.of_str("$body\n"))?
+        std.sys.Fs.make_dir_all("$to/references")?
+        for f in skill_files() { std.sys.Fs.write_atomic("$to/${f.0}", std.bytes.of_str("${f.1.trim()}\n"))? }
         std.sys.Fs.write_atomic("$to/$MARKER", std.bytes.of_str("${ttb59.VERSION}\n"))?
     } catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't write $to" } }
     say(if json { "{\"path\":${q(to)},\"moved\":${if moved == "" { "null" } else { q(moved) }}}" } else { to })

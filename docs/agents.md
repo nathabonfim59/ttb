@@ -18,14 +18,18 @@ The window also has a tray icon that turns amber when an agent waits. Its menu l
 On GNOME the tray needs the AppIndicator extension.
 
 Without any setup, the status comes from what an agent shows: its spinner, its "esc to interrupt" line, and the
-menus it asks with. That is a good guess, not more. For exact status, let them report it:
+menus it asks with. A progress bar that it reports (OSC 9;4) counts as work. That is a good guess, not more. For exact status, let them report it:
 
 ```sh
 ttb59 hooks install          # Claude Code
 ttb59 hooks install codex    # another one
 ttb59 hooks install all      # every one it finds
 ttb59 hooks remove all
+ttb59 hooks ls               # installed, outdated or missing
 ```
+
+*Agent Hooks…* in the settings does the same. In a window onto another machine, and with `ttb59 -m HOST hooks`, it is
+about the agents there. *Outdated* means that this version of ttb59 writes other hooks than those in the file.
 
 | Agents | |
 | --- | --- |
@@ -66,7 +70,8 @@ settings starts with it.
 
 ## The skill
 
-`ttb59 skill install` teaches agents these commands. `ttb59 skill show` prints what they read.
+`ttb59 skill install` teaches agents these commands. `ttb59 skill show` prints what they read; `ttb59 skill show commands`
+lists every command with its JSON, `ttb59 skill show tasks` is about handing over work.
 
 ## A checkout per task
 

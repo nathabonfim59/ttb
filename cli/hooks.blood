@@ -214,18 +214,21 @@ fn hooked_names() -> Vec<str> {
 }
 
 /// For one agent, or "all" of those that have a folder here.
-pub fn hooks(add: bool, which: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+pub fn hooks(add: bool, which: str, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let any: bool = false
+    let names: Vec<str> = []
     for a in hooked_agents() {
         if a.name != which && !(which == "all" && present(a.dir())) { continue }
         any = true
-        change_hooks(a, add)?
+        change_hooks(a, add, json)?
+        names.push(a.name.clone())
     }
     if !any && which == "all" { fail ttb59.client.Fail { msg: "found none of the agents that take hooks (${std.text.join(hooked_names(), ", ")})" } }
     if !any { fail ttb59.client.Fail { msg: "no hooks for `$which`; there are for ${std.text.join(hooked_names(), ", ")}" } }
+    if json { say("{\"${if add { "installed" } else { "removed" }}\":${std.json.encode(names)}}") }
 }
 
-fn change_hooks(a: Hooked, add: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn change_hooks(a: Hooked, add: bool, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let path: str = std.path.normalize("${a.dir()}/${a.file}")
     let there: bool = std.sys.Fs.exists(path) ?? false
     if !there && !add { return }
@@ -236,45 +239,79 @@ fn change_hooks(a: Hooked, add: bool) needs { ttb59.sys.Sys, std.sys.Host } fail
     if !add && !a.module && a.file.contains("ttb59") {
         std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't remove $path" } }
         if a.name == "goose" { std.sys.Fs.remove(std.path.normalize("${a.dir()}/$GOOSE_PLUGIN")) catch { std.sys.IoError { .. } => {} } }
-        say("removed $path")
+        if !json { say("removed $path") }
         return
     }
     if add && a.name == "goose" && !ttb59.server.write_private(std.path.normalize("${a.dir()}/$GOOSE_PLUGIN"), "{\"name\": \"ttb59\", \"version\": \"1.0.0\", \"description\": \"Tells ttb59 what goose is doing\"}\n") { fail ttb59.client.Fail { msg: "can't write its plugin.json" } }
     if a.module {
         if there && !raw.contains(a.mark()) { fail ttb59.client.Fail { msg: "$path is not from ttb59, so I left it alone" } }
-        if add { write_hooks(a, add, path, false, "", a.source())? } else {
+        if add { write_hooks(a, add, json, path, false, "", a.source())? } else {
             std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't remove $path" } }
-            say("removed $path")
+            if !json { say("removed $path") }
         }
         return
     }
     if a.toml {
         for l in raw.lines() { if l.replace(" ", "").starts_with("hooks=") { fail ttb59.client.Fail { msg: "$path already has a `hooks =` line, so I left it alone" } } }
-        write_hooks(a, add, path, there, raw, a.toml_with(raw, add))?
+        write_hooks(a, add, json, path, there, raw, a.toml_with(raw, add))?
         return
     }
     let old: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "$path is not plain JSON, so I left it alone" } }
     if !old.is_object() { fail ttb59.client.Fail { msg: "$path is not a JSON object, so I left it alone" } }
     let next: str = std.json.format_pretty(a.settings(old, add).encode()) catch { std.json.Bad { .. } => fail ttb59.client.Fail { msg: "can't write the new settings" } }
-    write_hooks(a, add, path, there, raw, "$next\n")?
+    write_hooks(a, add, json, path, there, raw, "$next\n")?
 }
 
-fn write_hooks(a: Hooked, add: bool, path: str, there: bool, raw: str, next: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn write_hooks(a: Hooked, add: bool, json: bool, path: str, there: bool, raw: str, next: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     if there && !ttb59.server.write_private("$path.before-ttb59", raw) { fail ttb59.client.Fail { msg: "can't save a copy of $path" } }
     if !ttb59.server.write_private(path, next) { fail ttb59.client.Fail { msg: "can't write $path" } }
+    if json { return }
     say("${if add { "added to" } else { "removed from" }} $path${if there { " (the old one is $path.before-ttb59)" } else { "" }}")
     if add && a.name == "codex" { say("codex runs new hooks once you accept them with its /hooks command") }
 }
 
 fn present(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
-/// The agents that have a folder here, and whether their settings hold our hooks.
-fn hooks_state() -> Vec<(str, bool)> needs { std.sys.Host } {
-    let out: Vec<(str, bool)> = []
+/// How our hooks stand in an agent's file: "installed", "outdated" (not what this version writes) or
+/// "missing".
+pub fn Hooked.standing(a: Hooked, raw: str) -> str {
+    if !raw.contains(a.mark()) { return "missing" }
+    if a.module { return if raw == a.source() { "installed" } else { "outdated" } }
+    if a.toml { return if raw.contains(a.toml_with("", true)) { "installed" } else { "outdated" } }
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return "outdated" }
+    let want: str = (std.json.Value.parse(a.entry()) ?? .Null).encode()
+    let left: Vec<str> = a.events.split(" ")
+    if v.get_view(a.key()) is .Some(h) && h is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let list: view std.json.Value = values.get(i)
+            if !list.is_array() { continue }
+            for j in 0..list.len() { if list.at_view(j) is .Some(e) && e.encode().contains(a.mark()) {
+                let name: str = keys.get(i).clone()
+                if !left.contains(name) || e.encode() != want { return "outdated" }
+                left.retain { x => x != name }
+            } }
+        }
+    }
+    if left.is_empty() { "installed" } else { "outdated" }
+}
+
+/// The agents that have a folder here, and how our hooks stand with each.
+fn hooks_state() -> Vec<(str, str)> needs { std.sys.Host } {
+    let out: Vec<(str, str)> = []
     for a in hooked_agents() {
         if !present(a.dir()) { continue }
-        let raw: str = std.sys.Fs.read_text("${a.dir()}/${a.file}") catch { _ => "" }
-        out.push((a.name.clone(), raw.contains(a.mark())))
+        let raw: str = std.sys.Fs.read_text(std.path.normalize("${a.dir()}/${a.file}")) catch { _ => "" }
+        out.push((a.name.clone(), a.standing(raw)))
     }
     out
+}
+
+fn hooks_ls(json: bool) needs { std.sys.Host } {
+    let rows: Vec<str> = []
+    if !json { say("AGENT\tHOOKS") }
+    for h in hooks_state() {
+        rows.push("{\"agent\":${q(h.0)},\"state\":\"${h.1}\"}")
+        if !json { say("${h.0}\t${h.1}") }
+    }
+    if json { say("{\"agents\":[${std.text.join(rows, ",")}]}") }
 }

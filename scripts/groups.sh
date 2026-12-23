@@ -44,6 +44,8 @@ key 'codex' --enter; sleep 1.5
 key --key C-b; key ' '; key 'tabs or agents'; key --key enter; sleep 0.8
 check "the list of agents has the agent" "$(screen | sed 's/│.*//')" codex
 check "and not the other tab" "$(screen | sed 's/│.*//' | grep -c '◆')" 0
+g=$(inner tab ls --json | grep -o '"group":{"id":[0-9]*' | head -1 | grep -o '[0-9]*$'); [ -n "$g" ] || { inner tab ls --json; }
+check "a tab goes into a group from the command line" "$(inner tab new --group "$g" >/dev/null; inner tab ls --json | grep -o "\"group\":{\"id\":$g," | wc -l | awk '{print ($1 > 1) ? "yes" : "no " $1}')" yes
 inner server stop >/dev/null; sleep 0.5
 check "groups are kept on disk" "$(grep -rhs '"groups"' "$dir" --include=layout.json)" '"name":"Renamed"'
 exit $bad

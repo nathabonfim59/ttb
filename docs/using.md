@@ -33,7 +33,10 @@ In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts 
 
 A bare prefix reaches the program after a second in the window, and so does one with a key that means nothing here.
 
-*Keyboard Shortcuts…* in Search Everywhere lists all of them and changes those of the window.
+*Keyboard Shortcuts…* in Search Everywhere lists all of them and changes those of the window: Enter on one, then press
+the new keys, up to four in a row. Esc keeps the old ones, Backspace takes them away. If something else has the keys, it
+asks first. Ctrl-E on a row has the default again, and *Restore All Defaults…* is at the end of the list. An agent can
+have one too, *Agent: claude* there or `"LaunchAgent:claude"` in `keybindings`.
 
 ## Tabs and scrolling
 

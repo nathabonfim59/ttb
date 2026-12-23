@@ -104,6 +104,8 @@ struct Ui {
     unread: Vec<u64> = []
     /// In a window rather than a terminal, which then does what `asked` names.
     pub windowed: bool = false
+    /// Someone asked for the window.
+    pub to_front: bool = false
     pub asked: Vec<str> = []
     /// When `config.json` was last looked at, and how old it was then.
     conf_at: u64 = 0
@@ -151,6 +153,9 @@ struct Ui {
     /// The line between panes being dragged.
     divider: Option<ttb59.server.Divider> = .None
     divided_at: u64 = 0
+    /// A shortcut being recorded, and whether the settings page lists only what was changed.
+    rec: Recording = Recording {}
+    only_changed: bool = false
     /// The edge of the sidebar, the panel or the document being dragged.
     edge: u8 = 0
     /// Selecting in a document with the button down, and where a picture was taken hold of.
@@ -232,7 +237,7 @@ pub fn attach(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std
 }
 
 fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } fails { Fail } {
-    let first: std.json.Value = l.call("attach", "{\"ws\":${std.json.encode(ws)}}")?
+    let first: std.json.Value = l.call("attach", l.showing(ws, false))?
     let (rows, cols) = ttb59.sys.tty_size(1)
     let u: Ui = ui(first, rows, cols)
     u.host = l.host.clone()
@@ -322,7 +327,7 @@ pub fn Ui.survive(mut u: Ui, why: Fail) fails { Fail } {
 
 fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.gone { return false }
-    u.space = l.call("attach", "{\"ws\":${std.json.encode(u.ws)}}") catch { Fail { msg, code, lost } => {
+    u.space = l.call("attach", l.showing(u.ws, u.windowed)) catch { Fail { msg, code, lost } => {
         if lost { fail Fail { msg, code, lost } }
         return false
     } }
@@ -409,6 +414,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
     if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" || kind == "handled" { u.side_stale = true }
     if kind == "command_end" { u.past_stale = true }
     if kind == "detached" { u.gone = true }
+    if kind == "raise" { u.to_front = true }
     kind == "layout" || kind == "detached"
 }
 
@@ -427,7 +433,7 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
     if kind == "command_start" { u.began.insert(pane, std.sys.Clock.now()) }
     let took: u64 = 0
     if kind == "command_end" { if u.began.remove(pane) is .Some(t) { took = (std.sys.Clock.now() - t) / (1000 * MS) } }
-    if u.conf.notify == "never" || (u.conf.notify == "unfocused" && u.focused) { return }
+    if u.conf.notify == "never" || (u.conf.notify == "unfocused" && u.focused && !(kind == "notify" && !u.rects.any({ r => r.pane == pane }))) { return }
     let who: str = ttb59.server.text(v, "agent")
     let status: str = ttb59.server.text(v, "status")
     let s: str = if kind == "agent" && status == "waiting" { "$who needs you: ${ttb59.server.text(v, "message")}" } else if kind == "agent" && status == "done" { "$who is done" } else if kind == "command_end" && took >= u.conf.notify_after { "a command ended after ${took}s${if (ttb59.server.num(v, "exit") ?? 0) == 0 { "" } else { ", with an error" }}" } else if kind == "notify" { ttb59.server.text(v, "text") } else { "" }

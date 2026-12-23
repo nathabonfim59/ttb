@@ -33,6 +33,7 @@ BLOOD_CC=clang-19 scripts/check.sh      # type check, unit tests and end-to-end 
 ```sh
 ttb59                           # open the workspace here; Ctrl-B d leaves it running
 ttb59 window                    # the same in a window of its own
+ttb59 ~/code                    # a tab there in the window, or a window
 ttb59 new ~/code --name demo    # a workspace with a shell in it; starts the daemon
 ttb59 pane ls
 ttb59 split %3 --h              # a second pane to the right

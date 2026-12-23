@@ -29,6 +29,8 @@ N machine add pwbox far@10.99.2.2 -- -o PubkeyAuthentication=no -o UserKnownHost
 ok "machine install over real ssh" "$(N machine install far1)" "installed"
 N -m far1 new --name test >/dev/null; ok "a workspace on the other machine" "$(N -m far1 ls)" test
 fp=$(N -m far1 pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+ok "its hooks are asked for there" "$(N -m far1 hooks ls)" "HOOKS"; ok "and its skill" "$(N -m far1 skill show tasks)" "Handing over"
+ok "doctor there" "$(N -m far1 doctor)" "agent hooks     unknown"
 # password login through Search Everywhere, then the Files tab
 O new $d >/dev/null; a=%$(O pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 O new $d >/dev/null; b=%$(O pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
@@ -49,6 +51,7 @@ O send $a 'edited-'; O send $a --key C-s; sleep 1.5; ok "and is saved over there
 web() { curl -s -m 3 "http://localhost:$1/" | grep -c '<h1>Directory listing'; }
 (cd $d && exec python3 -m http.server 8124 --bind 127.0.0.1 >/dev/null 2>&1) & here=$!
 O send $b "env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$d/n/s.sock $t -m far1 attach test" --enter; sleep 1.5
+ok "ls names who shows it" "$(N -m far1 ls)" "terminal on "
 O send $b 'cd /usr; for p in 8123 8124; do python3 -m http.server $p --bind 127.0.0.1 >/dev/null 2>&1 & done' --enter
 for _ in $(seq 40); do sleep 0.25; O capture $b | grep -q 'at http://localhost:18124' && break; done
 ok "a port of the remote workspace is said to be here" "$(O capture $b)" "at http://localhost:"

@@ -4,6 +4,10 @@
 `~/.config/ttb59/config.json`; every key is optional, and edits apply
 at once.
 
+A `●` marks what you changed. *Show Only What Was Changed* hides the rest, and Ctrl-E on a row resets it. Typing finds
+settings by what they do or by their key, and keyboard shortcuts as well. *Font* lists the fonts of this machine that
+suit a terminal; *Another Name…* takes any other.
+
 | Key | Default | |
 |---|---|---|
 | `theme_preset` | `"dark"` | a built-in theme, or the name of your own |

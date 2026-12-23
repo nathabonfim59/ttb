@@ -56,6 +56,8 @@ struct Conn {
     io: ttb59.sys.Lines
     /// Gets the output of every pane of this workspace.
     ws: u64 = 0
+    /// What shows that workspace: a window or a terminal.
+    kind: str = ""
     /// Gets the output of this pane.
     pane: u64 = 0
     events: bool = false
@@ -90,17 +92,13 @@ pub struct Daemon {
     saved_at: u64 = 0
     log: str = ""
     logged: bool = false
+    level: u64 = 3
+    /// The last line, how often it came, and since when.
+    said: (str, u64, u64)
 }
 
-/// Adds a line to the log, which goes to disk with the next save.
 /// A terminal's size, with the pixels every client agrees on.
 fn win_size(rows: u64, cols: u64) -> ttb59.sys.WinSize { ttb59.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16(), xpixel: (cols * ttb59.vt.CELL_W).to_u16(), ypixel: (rows * ttb59.vt.CELL_H).to_u16() } }
-
-fn note(mut d: Daemon, what: str) needs { std.sys.Clock } {
-    d.log.push("${std.sys.Clock.wall().ns / 1000000000} $what\n")
-    if d.log.len() > 131072 { d.log = d.log[d.log.floor_char_boundary(d.log.len() - 65536)..d.log.len()].clone() }
-    d.logged = false
-}
 
 pub fn socket_path() -> str needs { ttb59.sys.Sys, std.sys.Host } {
     if std.sys.Env.var("TTB59_SOCKET") is .Some(p) && p != "" { return p }
@@ -132,7 +130,7 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
     ttb59.sys.ignore_sigpipe()
     let path: str = socket_path()
     let listener: i32 = listen(path)?
-    let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now() }
+    let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now(), said: ("", 0, 0), level: level_named(std.sys.Env.var("TTB59_LOG") ?? "") }
     d.log = std.sys.Fs.read_text("${d.state}/server.log") catch { _ => "" }
     note(mut d, "started ${ttb59.VERSION} on ${d.path}")
     merge_histories(d)
@@ -355,6 +353,7 @@ fn pump_conns(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Ho
             let id: u64 = num(v, "id") ?? 0
             let none: std.json.Value = std.json.Value.Null
             let params: std.json.Value = if v.get_view("params") is .Some(p) { p.to_owned() } else { none }
+            if d.level >= 4 { record(mut d, 4, "${d.conns[i].id} asks ${text(v, "method")}") }
             let answer: str = try { "{\"id\":$id,\"result\":${handle(mut d, i, text(v, "method"), params)?}}" } catch { Fail { msg } => "{\"id\":$id,\"error\":${std.json.encode(msg)}}" }
             d.conns[i].io.put(answer)
         }
@@ -507,8 +506,10 @@ fn size_of(v: std.json.Value) -> (u64, u64) {
 
 fn space_json(d: Daemon, w: Workspace) -> str {
     let tabs: Vec<str> = []
+    let showing: Vec<str> = []
+    for c in d.conns { if c.ws == w.id && c.kind != "" { showing.push(c.kind.clone()) } }
     for t in w.tabs { tabs.push("{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"group\":${t.group},\"out\":${t.out},\"asleep\":${d.sleeps(t)},\"root\":${t.root.json()}}") }
-    "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
+    "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"clients\":${std.json.encode(showing)},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
 }
 
 /// A command line without the settings that `env` gives it.
@@ -540,11 +541,12 @@ fn agent_json(p: Pane, exited: bool) -> str needs { ttb59.sys.Sys, ttb59.sys.Pty
     let rest: str = "\"title\":${std.json.encode(p.term.title)},\"workspace\":${p.ws},\"cwd\":${std.json.encode(p.cwd)}"
     let front: i32 = p.pty.foreground()
     let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_behind(ttb59.sys.command_line(front)) }
-    if p.agent is .Some(a) {
+    // Another agent than the one that reported last: that one is gone.
+    if p.agent is .Some(a) && (running == "" || running == a.name) {
         // Back at the shell, whatever the agent said last is over.
         let over: bool = front == p.pty.pid && p.at_prompt.is_some()
         if !over || (exited && running == "") {
-            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"launch\":${std.json.encode(if running == "" { "" } else { launch_line(a.name, ttb59.sys.command_line(front)) })},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)}}"
+            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"launch\":${std.json.encode(if running == "" { "" } else { launch_line(a.name, ttb59.sys.command_line(front)) })},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)},\"since_ms\":${(std.sys.Clock.wall().ns.to_u64() - (std.sys.Clock.now() - a.since)) / MS}}"
         }
     }
     if running == "" { return "null" }
@@ -604,7 +606,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let s: u64 = find_space(d, text(v, "ws"))?
             d.spaces[s].name = text(v, "name")
             broadcast(mut d, "{\"event\":\"layout\"}")
-            "true"
+            "{\"id\":${d.spaces[s].id},\"name\":${std.json.encode(d.spaces[s].name)}}"
         },
         "ws.close" => {
             let s: u64 = find_space(d, text(v, "ws"))?
@@ -637,7 +639,9 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let s: u64 = find_space(d, key)?
             d.panes[at].ws = d.spaces[s].id
             d.panes[at].dirty = true
+            let group: u64 = grouped(d, s, v)?
             let tab: u64 = add_tab(mut d, s, pane)
+            for t in mut d.spaces[s].tabs { if t.id == tab { t.group = group } }
             broadcast(mut d, "{\"event\":\"layout\"}")
             "{\"tab\":$tab,\"pane\":$pane}"
         },
@@ -667,6 +671,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let s: u64 = find_space(d, text(v, "ws"))?
             let (rows, cols) = size_of(v)
             let id: u64 = d.spaces[s].id
+            let group: u64 = grouped(d, s, v)?
             let cwd: str = text(v, "cwd")
             // A new tab starts where the one it was opened from is.
             if num(v, "from") is .Some(from) { for p in d.panes { if p.id == from && cwd == "" { cwd = p.cwd.clone() } } }
@@ -679,7 +684,6 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let tab: u64 = add_tab(mut d, s, pane)
             if flag(v, "next") { beside(mut d.spaces[s], was) }
             // It joins the group it was opened from, or the one asked for.
-            let group: u64 = num(v, "group") ?? 0
             if group == 0 && num(v, "from").is_some() { for t in d.spaces[s].tabs { if t.id == was { group = t.group } } }
             for t in mut d.spaces[s].tabs { if t.id == tab { t.group = group } }
             broadcast(mut d, "{\"event\":\"layout\"}")
@@ -1027,7 +1031,18 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         "attach" => {
             let s: u64 = find_space(d, text(v, "ws"))?
             d.conns[conn].ws = d.spaces[s].id
+            d.conns[conn].kind = text(v, "client")
             space_json(d, d.spaces[s])
+        },
+        // The window that came last gets a tab there and comes forward.
+        "open" => {
+            let to: Option<u64> = .None
+            for i in 0..d.conns.len() { if d.conns[i].ws != 0 && d.conns[i].kind == "window" { to = .Some(i) } }
+            let .Some(i) = to else { return "{\"delivered\":false}" }
+            let ws: u64 = d.conns[i].ws
+            if text(v, "cwd") != "" { let _ = handle(mut d, conn, "tab.new", std.json.Value.parse("{\"ws\":\"$ws\",\"cwd\":${std.json.encode(text(v, "cwd"))}}") ?? .Null)? }
+            d.conns[i].io.put("{\"event\":\"raise\"}")
+            "{\"delivered\":true,\"ws\":$ws}"
         },
         "events" => {
             d.conns[conn].events = true
@@ -1035,4 +1050,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         },
         _ => fail Fail { msg: "unknown request $method" },
     }
+}
+
+/// The group a request names, if this workspace has it; 0 for none.
+fn grouped(d: Daemon, s: u64, v: std.json.Value) -> u64 fails { Fail } {
+    let id: u64 = num(v, "group") ?? 0
+    if id != 0 && !d.spaces[s].groups.any({ g => g.id == id }) { fail Fail { msg: "${d.spaces[s].name} has no group $id" } }
+    id
 }

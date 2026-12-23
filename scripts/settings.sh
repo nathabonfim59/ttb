@@ -2,7 +2,7 @@
 # What `config.json` changes about new panes, agents and the mouse, through the terminal client.
 # Usage: scripts/settings.sh bin/ttb59
 set -uo pipefail
-t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; export SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf"
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home"; export SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" HOME="$dir/home"
 outer() { TTB59_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
 inner() { TTB59_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
@@ -36,4 +36,8 @@ check "which works" "$(inner pane ls --json | grep -o '"cols":[0-9]*' | sort | u
 sed -i 's/"program": "bash", "args": \["--norc", "--noprofile"\]/"program": "no-such-shell"/' "$dir/conf/config.json"; key --key C-b; key c; sleep 1
 key 'echo still-$((1+1))' --enter; sleep 0.5
 check "a shell that isn't there doesn't lock you out" "$(screen)" still-2
+key --key C-b; key s; key 'copy_on_sel'; key --key enter; check "a setting is found by its key, and marked when changed" "$(screen)" "on  ●"
+key --key C-e; key --key down --key enter; check "and goes back" "$(grep -c copy_on_select "$dir/conf/config.json") $(screen)" "0 "
+key 'only what'; key --key enter; check "only what was changed" "$(screen)" "Hide the sidebar"; check "without the rest" "[$(screen | grep -c 'Smooth\|Wrap long')]" "[0]"
+key --key escape; mkdir -p "$dir/home/.claude"; echo "{}" > "$dir/home/.claude/settings.json"; key --key C-b; key s; key 'agent hooks' --enter; check "hooks are listed in the settings" "$(screen)" "not installed"; key 'claude' --enter; key --enter; sleep 0.6; check "and installed there" "$(cat "$dir/home/.claude/settings.json")" "ttb59 hook claude"
 exit $bad

@@ -1,0 +1,58 @@
+/// The server's log: what level is kept, and older ones.
+namespace ttb59.server
+
+const LOG_MAX: u64 = 262144
+const LEVELS: str = "off error warn info debug trace"
+
+/// 0 is off, 3 the usual, 5 everything.
+pub fn level_named(s: str) -> u64 {
+    let all: Vec<str> = LEVELS.split(" ")
+    let low: str = std.text.ascii_lower_str(s.trim())
+    for i in 0..all.len() { if all[i] == low { return i } }
+    3
+}
+
+/// A time as `2026-01-31T09:05:07Z`.
+pub fn stamp_at(ns: i64) -> str {
+    let s: i64 = ns / 1000000000 % 86400
+    let day: str = std.time.format_date(std.time.utc(std.time.Timestamp { ns }).date)
+    let two: Vec<str> = []
+    for n in [s / 3600, s / 60 % 60, s % 60] { two.push(if n < 10 { "0$n" } else { "$n" }) }
+    "${day}T${std.text.join(two, ":")}Z"
+}
+
+/// Adds a line to the log, which goes to disk with the next save. A line that repeats is kept five
+/// times in half a minute.
+fn record(mut d: Daemon, level: u64, what: str) needs { ttb59.sys.Sys, std.sys.Clock } {
+    if level > d.level { return }
+    let now: u64 = std.sys.Clock.now()
+    if d.said.0 == what && now < d.said.2 + 30000 * MS {
+        d.said.1 += 1
+        if d.said.1 > 5 { return }
+    } else {
+        let missed: u64 = d.said.1.saturating_sub(5)
+        if missed > 0 { d.log.push("${stamp_at(std.sys.Clock.wall().ns)} info ${ttb59.sys.me()} the last line came $missed more times\n") }
+        d.said = (what.clone(), 1, now)
+    }
+    d.log.push("${stamp_at(std.sys.Clock.wall().ns)} ${LEVELS.split(" ")[level]} ${ttb59.sys.me()} ${what.replace("\n", " ")}\n")
+    d.logged = false
+}
+
+fn note(mut d: Daemon, what: str) needs { ttb59.sys.Sys, std.sys.Clock } { record(mut d, 3, what) }
+
+/// Makes a file the first of three older ones.
+pub fn put_by(path: str) needs { std.sys.Host } {
+    for i in [2u64, 1] { std.sys.Fs.rename("$path.$i", "$path.${i + 1}") catch { std.sys.IoError { .. } => {} } }
+    std.sys.Fs.rename(path, "$path.1") catch { std.sys.IoError { .. } => {} }
+}
+
+fn save_log(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
+    if d.logged { return }
+    let path: str = "${d.state}/server.log"
+    if !write_private(path, d.log) { return }
+    d.logged = true
+    if d.log.len() > LOG_MAX {
+        put_by(path)
+        d.log = ""
+    }
+}

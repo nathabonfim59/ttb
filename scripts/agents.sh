@@ -31,6 +31,12 @@ check "gone once it exits" "$(r agents --json)" '"agents":[]'
 mkdir -p "$dir/claude"; echo '{"model":"m"}' > "$dir/claude/settings.json"
 r hooks install >/dev/null; check "hooks install keeps settings" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m","hooks":{"SessionStart"'
 r hooks remove >/dev/null; check "hooks come out again" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m"}'
+r hooks install >/dev/null; check "hooks ls" "$(r hooks ls --json)" '"agent":"claude","state":"installed"'
+sed -i 's/"UserPromptSubmit"/"SomethingOld"/' "$dir/claude/settings.json"; check "hooks of an older version" "$(r hooks ls)" "outdated"; check "and doctor says so" "$(r doctor --json)" '"outdated":["claude"]'
+r send $p "$dir/bin/claude" --enter; r wait $p --until working --timeout 5 >/dev/null; check "agents names hooks that are off" "$(r agents --json)" '"diagnostics":[{"agent":"claude","hooks":"outdated"}]'; r send $p --key C-c; r wait $p --until free --timeout 5
+check "hooks install answers in JSON" "$(r hooks install claude --json)" '{"installed":["claude"]}'; check "and brings them up to date" "$(r hooks ls)" $'claude\tinstalled'; r hooks remove >/dev/null
+printf '#!/bin/bash\nprintf "\\033]9;4;3;0\\007busy\\n"; read -r; printf "\\033]9;4;0;0\\007over\\n"; exec -a goose sleep 20\n' > "$dir/bin/goose"; chmod +x "$dir/bin/goose"
+r send $p "bash -c 'exec -a goose bash $dir/bin/goose'" --enter; check "a progress bar means work" "$(r wait $p --until working --timeout 5 --json)" '"matched":true'; r send $p --enter; check "and its end that it is done" "$(r wait $p --until done --timeout 6 --json)" '"matched":true'; r send $p --key C-c; r wait $p --until free --timeout 5
 mkdir -p "$dir/h1" "$dir/h2/.codex" "$dir/h2/.gemini" "$dir/h2/.copilot" "$dir/h2/.kimi-code"; echo "model = 1" > "$dir/h2/.kimi-code/config.toml"; hooks() { env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$1" "$t" hooks install all 2>&1; echo "code $?"; }
 check "hooks for all says when there are no agents" "$(hooks "$dir/h1")" "found none"
 check "and works when there are" "$(hooks "$dir/h2"; ls "$dir/h2/.codex" "$dir/h2/.gemini")" "code 0"
