@@ -12,7 +12,7 @@ install -Dm755 ttb59-$v/ttb59 ~/.local/bin/ttb59
 ttb59 doctor
 ```
 
-To build it yourself, see the [README](../README.md#build).
+To build it yourself, see the [README](https://github.com/nathabonfim59/ttb59#build).
 
 ## Programs it uses when they are there
 

@@ -15,7 +15,7 @@ open panes, type into them, wait for commands and read the result.
 Get the binary from the [releases](https://github.com/nathabonfim59/ttb59/releases); [Install](docs/install.md)
 has the steps.
 
-**Docs:** [Using it](docs/using.md) · [Settings](docs/settings.md) · [Agents and scripts](docs/agents.md) ·
+**[Docs](https://nathabonfim59.github.io/ttb59/):** [Using it](docs/using.md) · [Settings](docs/settings.md) · [Agents and scripts](docs/agents.md) ·
 [Other machines](docs/remote.md) · [Changelog](CHANGELOG.md)
 
 ## Build
