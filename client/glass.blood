@@ -6,7 +6,10 @@ pub const LEAST_ZOOM: u64 = 50
 pub const MOST_ZOOM: u64 = 300
 
 /// Whether the document in front is drawn in cells of its own.
-pub fn Ui.magnified(u: Ui) -> bool { u.glass.is_some() && u.doc.open && u.doc.kind != "picture" }
+pub fn Ui.magnified(u: Ui) -> bool { u.glass.is_some() && u.doc.open && !u.stands() }
+
+/// A picture has no text that could have a size, unless it is a diagram looked at by itself.
+fn Ui.stands(u: Ui) -> bool { u.doc.kind == "picture" && !u.close_up() }
 
 /// Where the document is: its first column and how many it has, in the cells of what is around it.
 pub fn Ui.doc_place(u: Ui) -> (u64, u64) { (u.cols - u.panel_width() - u.doc_cols(), u.doc_cols() - (if u.panel_width() > 0 { 1 } else { 0 })) }
@@ -15,7 +18,7 @@ pub fn Ui.doc_place(u: Ui) -> (u64, u64) { (u.cols - u.panel_width() - u.doc_col
 fn Ui.doc_box(u: Ui) -> (u64, u64) {
     let (x, w) = u.doc_place()
     let .Some(g) = u.glass else { return (x, w) }
-    if u.doc.kind == "picture" { return (x, w) }
+    if u.stands() { return (x, w) }
     (0, std.num.max(w * g.0 / g.2, 8))
 }
 
@@ -23,7 +26,7 @@ fn Ui.doc_box(u: Ui) -> (u64, u64) {
 fn Ui.doc_tall(u: Ui) -> u64 {
     let h: u64 = u.rows.saturating_sub(2)
     let .Some(g) = u.glass else { return h }
-    if u.doc.kind == "picture" { h } else { std.num.max(h * g.1 / g.3, 1) }
+    if u.stands() { h } else { std.num.max(h * g.1 / g.3, 1) }
 }
 
 /// A cell under the pointer as one of the text, where that has its own; the first row is above it.
@@ -43,10 +46,10 @@ fn Ui.doc_outer(u: Ui, at: (u64, u64)) -> (u64, u64) {
 }
 
 /// The document has the keys, and text that can have another size.
-pub fn Ui.has_doc_keys(u: Ui) -> bool { u.doc.open && u.doc.focus && u.doc.kind != "picture" && !u.finder.open }
+pub fn Ui.has_doc_keys(u: Ui) -> bool { u.doc.open && u.doc.focus && !u.stands() && !u.finder.open }
 
 /// Whether a spot is on such text.
-pub fn Ui.over_text(u: Ui, row: u64, col: u64) -> bool { u.doc.open && u.doc.kind != "picture" && row < FAR && col >= u.doc_place().0 && col < u.doc_place().0 + u.doc_place().1 }
+pub fn Ui.over_text(u: Ui, row: u64, col: u64) -> bool { u.doc.open && !u.stands() && row < FAR && col >= u.doc_place().0 && col < u.doc_place().0 + u.doc_place().1 }
 
 /// The next size: ten more or less, or as it was.
 pub fn zoom_after(now: u64, how: str) -> u64 {
@@ -57,6 +60,10 @@ pub fn zoom_after(now: u64, how: str) -> u64 {
 
 /// Changes the size of the document's text and remembers it.
 pub fn Ui.zoom_doc(mut u: Ui, how: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if u.close_up() {
+        if how.ends_with("Reset") { u.fit_close() } else { u.zoom_close(how.ends_with("Up"), .None) }
+        return
+    }
     let to: u64 = zoom_after(u.conf.doc_zoom, how)
     if to == u.conf.doc_zoom { return }
     u.conf.doc_zoom = to

@@ -226,6 +226,20 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         if button < 2 { u.press_look(row, col, count) }
         return
     }
+    if over && u.close_up() {
+        if button == 0 && row > 0 && row + 1 < u.rows { if count == 2 { u.fit_close() } else {
+            let at: (u64, u64) = u.close_spot(row, col)
+            u.look_held = .Some(Spot { line: at.0, col: at.1 })
+        } }
+        return
+    }
+    if over && row > 0 && row + 1 < u.rows && button == 0 && count == 2 && (u.doc.kind == "page" || u.doc.kind == "picture") && u.doc.full.is_empty() {
+        let at: u64 = u.doc.top + u.doc_spot(row, col).0 - 1
+        for c in u.doc.charts.clone() { if at >= c.row && at < c.row + c.rows {
+            u.look_closer(c.source)
+            return
+        } }
+    }
     if over && row + 1 < u.rows && u.doc.kind != "hex" && u.doc.kind != "picture" {
         u.close_offers()
         u.card.clear()
@@ -366,6 +380,12 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
     }
     if u.look_held is .Some(from) {
         u.look_held = .Some(Spot { line: row, col })
+        if u.close_up() {
+            let b: (u64, u64) = u.close_spot(row, col)
+            u.look_held = .Some(Spot { line: b.0, col: b.1 })
+            u.pan_close(from.col.to_f64() - b.1.to_f64(), from.line.to_f64() - b.0.to_f64())
+            return
+        }
         if u.over_picture(row, col) { u.pan_look(from.col.to_f64() - col.to_f64(), from.line.to_f64() - row.to_f64()) }
         return
     }
@@ -484,6 +504,10 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
         return
     }
     if u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols {
+        if u.close_up() {
+            u.pan_close(0.0, if up { 0.0 - rows.to_f64() } else { rows.to_f64() })
+            return
+        }
         let (x, w) = u.half()
         let there: u64 = u.doc_spot(row, col).1
         let beside: bool = u.side().is_some() && (there < x || there >= x + w)
