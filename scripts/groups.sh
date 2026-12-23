@@ -35,6 +35,15 @@ check "its row opens a tab in that folder" "$(inner pane ls --json)" "$dir/pinne
 key "$(printf '\e[<0;5;%dm' 1)"
 drag "$(line '◆ pinned')" "$(line '◆ Mine')"
 check "headers change places" "$([ "$(line '◆ pinned')" -lt "$(line '◆ Mine')" ] && echo yes)" yes
+# The same with nothing but the mouse: rows of a menu are clicked, a click beside it closes it.
+at() { local l; l=$(screen | grep -n -m1 -- "$1"); local n=${l%%:*} text=${l#*:}; local before=${text%%"$1"*}; key "$(printf '\e[<0;%d;%dM\e[<0;%d;%dm' $((${#before} + 2)) "$n" $((${#before} + 2)) "$n")"; sleep 0.5; }
+key $'\e[<2;5;'"$(line '  plain')"M; check "a right click shows a menu" "$(screen)" "Move to Group…"
+at 'Move to Group…'; check "a click on a row takes it" "$(screen)" "New Group…"
+at 'New Group…'; key 'Clicked'; key --key enter; sleep 0.8; check "a group is made for a tab with the mouse" "$(screen)" "◆ Clicked"
+check "and the tab is in it" "$(inner tab ls --json)" '"name":"Clicked"'
+key $'\e[<2;5;'"$(line '  plain')"M; at 'Move to Group…'; at '│ Mine'; sleep 0.4; check "a click moves it to another" "$(inner tab ls --json | grep -c '"name":"Clicked"')" 0
+key $'\e[<2;5;'"$(line '◆ Clicked')"M; key $'\e[<0;2;1M\e[<0;2;1m'; check "a click beside it closes the menu" "$(screen | grep -c 'Delete Group')" 0
+key $'\e[<2;5;'"$(line '◆ Clicked')"M; at 'Delete Group'; check "and a click deletes a group" "$(screen | grep -c '◆ Clicked')" 0
 menu "$(line '◆ Mine')" rename; key "Renamed"; key --key enter; sleep 0.6
 check "the menu renames a group" "$(screen)" "◆ Renamed"
 menu "$(line '◆ pinned')" delete

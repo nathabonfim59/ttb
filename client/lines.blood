@@ -1,0 +1,504 @@
+/// What the editor does to whole lines, several cursors at once, and names to jump to.
+namespace ttb59.client
+
+/// Another cursor beside the first, with where its selection began.
+@derive(Copy, Eq)
+pub struct Caret {
+    row: u64
+    col: u64
+    mark: Option<(u64, u64)>
+}
+
+const MAX_CARETS: u64 = 500
+
+fn Doc.caret(d: Doc) -> Caret { Caret { row: d.row, col: d.col, mark: d.mark } }
+
+fn Doc.set_caret(mut d: Doc, c: Caret) {
+    d.row = std.num.min(c.row, d.lines.len() - 1)
+    d.col = d.lines[d.row].floor_char_boundary(std.num.min(c.col, d.lines[d.row].len()))
+    d.mark = c.mark
+}
+
+/// All cursors from the top down, and which of them is the first one.
+fn Doc.carets(d: Doc) -> (Vec<Caret>, u64) {
+    let all: Vec<Caret> = d.more.clone()
+    let main: Caret = d.caret()
+    all.push(main)
+    all.sort_by { a, b => if a.row == b.row { a.col.cmp(b.col) } else { a.row.cmp(b.row) } }
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i] == main { at = i } }
+    (all, at)
+}
+
+/// Keeps the cursors that are at different places.
+fn Doc.keep_carets(mut d: Doc, all: Vec<Caret>, main: u64) {
+    d.more.clear()
+    if all.is_empty() { return }
+    let first: Caret = all[std.num.min(main, all.len() - 1)]
+    d.set_caret(first)
+    for c in all { if !(c.row == first.row && c.col == first.col) && !d.more.any({ o => o.row == c.row && o.col == c.col }) && d.more.len() < MAX_CARETS { d.more.push(c) } }
+}
+
+/// Where a place is after the text between two others became longer or shorter.
+fn moved_along(p: (u64, u64), was: (u64, u64), now: (u64, u64)) -> (u64, u64) {
+    if earlier(p, was) { return p }
+    if p.0 == was.0 { (now.0, now.1 + p.1 - was.1) } else { (p.0 + now.0 - was.0, p.1) }
+}
+
+pub enum Stroke {
+    Put(str)
+    /// A new line that begins like the one it is made in.
+    Break
+    Back
+    Ahead
+    Drop
+}
+
+/// Makes the same change at every cursor.
+pub fn Doc.change_all(mut d: Doc, what: Stroke) {
+    let (all, main) = d.carets()
+    for i in 0..all.len() {
+        d.set_caret(all[i])
+        let here: (u64, u64) = (d.row, d.col)
+        let was: (u64, u64) = here
+        if d.ends() is .Some(e) { was = (e.2, e.3) }
+        let had: bool = d.drop_marked()
+        match what {
+            .Put(s) => d.insert(s),
+            .Break => d.break_line(),
+            .Back => if !had { d.back() },
+            .Ahead => if !had {
+                let l: u64 = d.lines[d.row].len()
+                if d.col < l { d.col += std.text.decode_char(d.lines[d.row], d.col).len } else if d.row + 1 < d.lines.len() {
+                    d.row += 1
+                    d.col = 0
+                }
+                was = (d.row, d.col)
+                if was != here { d.back() }
+            },
+            .Drop => {},
+        }
+        let now: (u64, u64) = (d.row, d.col)
+        all[i] = Caret { row: now.0, col: now.1, mark: .None }
+        for j in i + 1..all.len() {
+            let p: (u64, u64) = moved_along((all[j].row, all[j].col), was, now)
+            let m: Option<(u64, u64)> = .None
+            if all[j].mark is .Some(x) { m = .Some(moved_along(x, was, now)) }
+            all[j] = Caret { row: p.0, col: p.1, mark: m }
+        }
+    }
+    d.keep_carets(all, main)
+}
+
+fn Doc.break_line(mut d: Doc) {
+    let line: str = d.lines[d.row].clone()
+    let n: u64 = 0
+    while n < d.col && (line.byte(n) == ' ' || line.byte(n) == 9) { n += 1 }
+    d.insert("\n${line[0..n]}")
+}
+
+/// What is selected at every cursor, a line for each.
+pub fn Doc.all_marked(d: Doc) -> str {
+    if d.more.is_empty() { return d.marked_text() }
+    let out: Vec<str> = []
+    let one: Doc = Doc { lines: d.lines.clone() }
+    let (all, _) = d.carets()
+    for c in all {
+        one.set_caret(c)
+        let s: str = one.marked_text()
+        if s != "" { out.push(s) }
+    }
+    std.text.join(out, "\n")
+}
+
+/// Selects the word at the cursor, then with each call the next place that has the same.
+pub fn Doc.one_more(mut d: Doc) -> bool {
+    if d.ends().is_none() {
+        d.mark_word(false)
+        return d.ends().is_some()
+    }
+    let want: str = d.marked_text()
+    if want.contains("\n") || want == "" { return false }
+    let (all, _) = d.carets()
+    let last: Caret = all[all.len() - 1]
+    let n: u64 = d.lines.len()
+    for i in 0..n + 1 {
+        let row: u64 = (last.row + i) % n
+        let from: u64 = if i == 0 { last.col } else { 0 }
+        loop (at: u64 = from) {
+            let k: u64 = d.lines[row].find_from(want, at) catch { NotFound { .. } => break }
+            let end: u64 = k + want.len()
+            if !all.any({ c => c.row == row && c.col == end }) {
+                d.more.push(d.caret())
+                d.row = row
+                d.col = end
+                d.mark = .Some((row, k))
+                return true
+            }
+            continue(end)
+        }
+    }
+    false
+}
+
+/// Another cursor on the line above or below the outermost one.
+pub fn Doc.caret_beside(mut d: Doc, down: bool) {
+    let (all, _) = d.carets()
+    let edge: Caret = if down { all[all.len() - 1] } else { all[0] }
+    if (down && edge.row + 1 >= d.lines.len()) || (!down && edge.row == 0) { return }
+    d.more.push(d.caret())
+    d.mark = .None
+    d.row = if down { edge.row + 1 } else { edge.row - 1 }
+    let want: u64 = columns(d.lines[edge.row], edge.col)
+    d.col = byte_at(d.lines[d.row], 0, want)
+}
+
+/// The lines that are selected, or the one with the cursor; one where only the end of a selection
+/// is at its very beginning doesn't count.
+fn Doc.rows_in(d: Doc) -> (u64, u64) {
+    let .Some(e) = d.ends() else { return (d.row, d.row) }
+    (e.0, if e.3 == 0 && e.2 > e.0 { e.2 - 1 } else { e.2 })
+}
+
+fn Doc.replace_rows(mut d: Doc, a: u64, b: u64, by: Vec<str>) {
+    let out: Vec<str> = d.lines.slice(0, a)
+    for x in by { out.push(x.clone()) }
+    for i in b + 1..d.lines.len() { out.push(d.lines[i].clone()) }
+    if out.is_empty() { out.push("") }
+    d.lines = out
+    d.dirty = d.lines != d.saved
+}
+
+/// Moves lines past the one above or below.
+pub fn Doc.shift_rows(mut d: Doc, down: bool) {
+    let (a, b) = d.rows_in()
+    if (down && b + 1 >= d.lines.len()) || (!down && a == 0) { return }
+    d.keep(false)
+    let all: Vec<str> = d.lines.slice(a, b + 1)
+    if down {
+        all.insert(0, d.lines[b + 1].clone()) catch { _ => {} }
+        d.replace_rows(a, b + 1, all)
+        d.row += 1
+        if d.mark is .Some(m) { d.mark = .Some((m.0 + 1, m.1)) }
+    } else {
+        all.push(d.lines[a - 1].clone())
+        d.replace_rows(a - 1, b, all)
+        d.row -= 1
+        if d.mark is .Some(m) { d.mark = .Some((m.0 - 1, m.1)) }
+    }
+}
+
+pub fn Doc.double_rows(mut d: Doc) {
+    d.keep(false)
+    let (a, b) = d.rows_in()
+    let all: Vec<str> = d.lines.slice(a, b + 1)
+    for i in a..b + 1 { all.push(d.lines[i].clone()) }
+    d.replace_rows(a, b, all)
+    let by: u64 = b - a + 1
+    d.row += by
+    if d.mark is .Some(m) { d.mark = .Some((m.0 + by, m.1)) }
+}
+
+pub fn Doc.drop_rows(mut d: Doc) {
+    d.keep(false)
+    let (a, b) = d.rows_in()
+    d.replace_rows(a, b, [])
+    d.mark = .None
+    d.set_caret(Caret { row: std.num.min(a, d.lines.len() - 1), col: d.col, mark: .None })
+}
+
+/// Puts the next line, or all that are selected, on one.
+pub fn Doc.join_rows(mut d: Doc) {
+    let (a, b) = d.rows_in()
+    let end: u64 = std.num.min(if a == b { b + 1 } else { b }, d.lines.len() - 1)
+    if end == a { return }
+    d.keep(false)
+    let one: str = trimmed_end(d.lines[a])
+    let at: u64 = one.len()
+    for i in a + 1..end + 1 {
+        at = one.len()
+        let next: str = d.lines[i].trim()
+        if next != "" { one.push(if one == "" { next } else { " $next" }) }
+    }
+    d.replace_rows(a, end, [one])
+    d.set_caret(Caret { row: a, col: at, mark: .None })
+}
+
+/// Changes what is selected, or the word at the cursor, or the lines, by name.
+pub fn Doc.reword(mut d: Doc, how: str) {
+    if how == "sort" || how == "trim" {
+        let span: (u64, u64) = d.rows_in()
+        if how == "trim" && d.ends().is_none() { span = (0, d.lines.len() - 1) }
+        let (a, b) = span
+        let all: Vec<str> = d.lines.slice(a, b + 1)
+        if how == "sort" { all.sort() } else { for x in mut all { x = trimmed_end(x) } }
+        if all == d.lines.slice(a, b + 1) { return }
+        d.keep(false)
+        d.replace_rows(a, b, all)
+        d.set_caret(Caret { row: d.row, col: d.col, mark: d.mark })
+        return
+    }
+    if d.ends().is_none() { d.mark_word(false) }
+    let s: str = d.marked_text()
+    let .Some(e) = d.ends() else { return }
+    let by: str = if how == "upper" { std.text.ascii_upper_str(s) } else { std.text.ascii_lower_str(s) }
+    if by == s { return }
+    d.keep(false)
+    let _ = d.drop_marked()
+    d.insert(by)
+    d.mark = .Some((e.0, e.1))
+}
+
+/// How a line is turned into a comment in files with this ending: before it, and after it.
+pub fn comment_of(name: str) -> (str, str) {
+    let n: Vec<str> = std.text.ascii_lower_str(ttb59.server.leaf(name)).split(".")
+    match n[n.len() - 1] {
+        "py" | "sh" | "bash" | "zsh" | "fish" | "rb" | "pl" | "yml" | "yaml" | "toml" | "conf" | "cfg" | "r" | "nix" | "tf" | "cmake" | "make" | "mk" | "makefile" | "dockerfile" | "gitignore" | "env" | "ps1" | "ex" | "exs" | "jl" | "nim" => ("#", ""),
+        "sql" | "lua" | "hs" | "elm" | "ada" => ("--", ""),
+        "html" | "xml" | "svg" | "md" | "markdown" | "vue" | "svelte" => ("<!--", "-->"),
+        "css" => ("/*", "*/"),
+        "ini" | "asm" | "s" | "el" | "lisp" | "clj" | "scm" => (";", ""),
+        "tex" | "erl" => ("%", ""),
+        "vim" => ("\"", ""),
+        "bat" | "cmd" => ("rem", ""),
+        _ => ("//", ""),
+    }
+}
+
+/// Makes the lines comments, or takes that away when all of them are.
+pub fn Doc.comment(mut d: Doc) {
+    let (open, shut) = comment_of(d.path)
+    let (a, b) = d.rows_in()
+    let least: u64 = 100000
+    let all_are: bool = true
+    for i in a..b + 1 {
+        let l: str = d.lines[i].clone()
+        if l.trim() == "" { continue }
+        let n: u64 = 0
+        while l.byte(n) == ' ' || l.byte(n) == 9 { n += 1 }
+        least = std.num.min(least, n)
+        if !l[n..l.len()].starts_with(open) { all_are = false }
+    }
+    if least == 100000 { return }
+    d.keep(false)
+    let out: Vec<str> = []
+    for i in a..b + 1 {
+        let l: str = d.lines[i].clone()
+        if l.trim() == "" {
+            out.push(l)
+            continue
+        }
+        if !all_are {
+            out.push("${l[0..least]}$open ${l[least..l.len()]}${if shut == "" { "" } else { " $shut" }}")
+            continue
+        }
+        let at: u64 = l.find(open) ?? 0
+        let rest: str = l[at + open.len()..l.len()].clone()
+        if rest.starts_with(" ") { rest = rest[1..rest.len()].clone() }
+        if shut != "" && rest.trim().ends_with(shut) {
+            rest = trimmed_end(rest)
+            rest = trimmed_end(rest[0..rest.len() - shut.len()])
+        }
+        out.push("${l[0..at]}$rest")
+    }
+    let (was, row) = (d.lines[d.row].len(), d.row)
+    d.replace_rows(a, b, out)
+    // The cursor stays at the same letter.
+    let is: u64 = d.lines[row].len()
+    let col: u64 = if d.col < least { d.col } else if is >= was { d.col + is - was } else { d.col.saturating_sub(was - is) }
+    d.set_caret(Caret { row, col, mark: d.mark })
+}
+
+/// More or less space before the selected lines.
+pub fn Doc.indent(mut d: Doc, more: bool) {
+    let by: str = d.one_indent()
+    let (a, b) = d.rows_in()
+    d.keep(false)
+    let out: Vec<str> = []
+    for i in a..b + 1 {
+        let l: str = d.lines[i].clone()
+        if more { out.push(if l == "" { l } else { "$by$l" }) } else if l.starts_with("\t") { out.push(l[1..l.len()].clone()) } else {
+            let n: u64 = 0
+            while n < l.len() && n < std.num.max(by.len(), 1) && l.byte(n) == ' ' { n += 1 }
+            out.push(l[n..l.len()].clone())
+        }
+    }
+    let was: u64 = d.lines[d.row].len()
+    let row: u64 = d.row
+    d.replace_rows(a, b, out)
+    let is: u64 = d.lines[row].len()
+    let mark: Option<(u64, u64)> = .None
+    if d.mark is .Some(m) { mark = .Some((m.0, if m.1 == 0 { 0 } else if more { m.1 + by.len() } else { m.1.saturating_sub(by.len()) })) }
+    d.set_caret(Caret { row, col: if is >= was { d.col + is - was } else { d.col.saturating_sub(was - is) }, mark })
+}
+
+/// Goes to the bracket that belongs to the one at the cursor.
+pub fn Doc.other_bracket(mut d: Doc) -> bool {
+    let l: str = d.lines[d.row].clone()
+    let col: u64 = d.col
+    if !(col < l.len() && "([{)]}".contains(std.text.from_scalar(l.byte(col).to_u32()))) {
+        if col == 0 || !"([{)]}".contains(std.text.from_scalar(l.byte(l.floor_char_boundary(col - 1)).to_u32())) { return false }
+        col = l.floor_char_boundary(col - 1)
+    }
+    let c: u8 = l.byte(col)
+    let on: bool = c == '(' || c == '[' || c == '{'
+    let twin: u8 = match c {
+        '(' => ')'
+        '[' => ']'
+        '{' => '}'
+        ')' => '('
+        ']' => '['
+        _ => '{'
+    }
+    let deep: u64 = 0
+    let row: u64 = d.row
+    let at: u64 = col
+    loop {
+        let line: view str = d.lines[row]
+        if at < line.len() {
+            if line.byte(at) == c { deep += 1 }
+            if line.byte(at) == twin {
+                deep -= 1
+                if deep == 0 {
+                    d.row = row
+                    d.col = at
+                    d.mark = .None
+                    return true
+                }
+            }
+        }
+        if on {
+            at += 1
+            while at >= d.lines[row].len() {
+                row += 1
+                at = 0
+                if row >= d.lines.len() { return false }
+                if !d.lines[row].is_empty() { break }
+            }
+        } else {
+            while at == 0 {
+                if row == 0 { return false }
+                row -= 1
+                at = d.lines[row].len()
+            }
+            at -= 1
+        }
+    }
+}
+
+/// Puts `by` for `want`: at the next place, or everywhere, or in what is selected. How many it were.
+pub fn Doc.swap_text(mut d: Doc, want: str, by: str, where: str, exact: bool) -> u64 {
+    if want == "" || want.contains("\n") { return 0 }
+    let w: str = if exact { want.clone() } else { std.text.ascii_lower_str(want) }
+    if where == "next" {
+        // The one that a search has selected, or else the next.
+        let s: str = d.marked_text()
+        if !(s == want || (!exact && std.text.ascii_lower_str(s) == w)) {
+            let l: str = d.lines[d.row].clone()
+            let there: str = l[d.col..std.num.max(d.col, l.floor_char_boundary(std.num.min(d.col + w.len(), l.len())))].clone()
+            d.mark = .None
+            if there != want && (exact || std.text.ascii_lower_str(there) != w) {
+                // Places that differ in case are passed over when that counts.
+                let left: u64 = d.count_of(want).1
+                loop {
+                    if left == 0 || !d.find(want) { return 0 }
+                    left -= 1
+                    if !exact || d.lines[d.row][d.col..d.col + want.len()] == want { break }
+                }
+            }
+        }
+        d.keep(false)
+        if d.ends().is_none() { d.mark = .Some((d.row, d.col + want.len())) }
+        let _ = d.drop_marked()
+        d.insert(by)
+        return 1
+    }
+    let e: (u64, u64, u64, u64) = (0, 0, d.lines.len() - 1, d.lines[d.lines.len() - 1].len())
+    if where == "selected" { if d.ends() is .Some(x) { e = x } }
+    let n: u64 = 0
+    let out: Vec<str> = []
+    for i in e.0..e.2 + 1 {
+        let l: str = d.lines[i].clone()
+        let low: str = if exact { l.clone() } else { std.text.ascii_lower_str(l) }
+        let from: u64 = if i == e.0 { e.1 } else { 0 }
+        let to: u64 = if i == e.2 { e.3 } else { l.len() }
+        let s: str = l[0..from].clone()
+        while from <= to {
+            let at: u64 = low.find_from(w, from) catch { NotFound { .. } => break }
+            if at + w.len() > to { break }
+            s.push(l[from..at])
+            s.push(by)
+            from = at + w.len()
+            n += 1
+        }
+        s.push(l[from..l.len()])
+        out.push(s)
+    }
+    if n == 0 { return 0 }
+    d.keep(false)
+    d.replace_rows(e.0, e.2, out)
+    d.set_caret(Caret { row: d.row, col: d.col, mark: .None })
+    n
+}
+
+/// How many places have `want`, and which of them is the one at the cursor.
+pub fn Doc.count_of(d: Doc, want: str) -> (u64, u64) {
+    let w: str = std.text.ascii_lower_str(want)
+    if w == "" { return (0, 0) }
+    let (at, n) = (0u64, 0u64)
+    for i in 0..d.lines.len() {
+        let l: str = std.text.ascii_lower_str(d.lines[i])
+        let from: u64 = 0
+        while from < l.len() {
+            let k: u64 = l.find_from(w, from) catch { NotFound { .. } => break }
+            n += 1
+            if i < d.row || (i == d.row && k <= d.col) { at = n }
+            from = k + w.len()
+        }
+    }
+    (at, n)
+}
+
+const BEFORE_NAMES: Vec<str> = ["pub", "priv", "public", "private", "protected", "internal", "export", "default", "async", "static", "abstract", "final", "unsafe", "override", "virtual", "inline", "extern", "const", "sealed", "partial", "open", "data", "local", "declare", "linear", "pub(crate)", "pub(super)"]
+const NAMERS: Vec<str> = ["fn", "func", "function", "def", "class", "struct", "enum", "trait", "impl", "interface", "type", "module", "namespace", "mod", "union", "object", "protocol", "extension", "record", "macro_rules!", "test", "sub", "fun", "defmodule", "defp", "table", "service", "message", "effect"]
+
+/// The names a file gives to things: the line of each, how deep it is, and the text of it.
+pub fn names_in(path: str, lines: Vec<str>) -> Vec<(u64, u64, str)> {
+    let out: Vec<(u64, u64, str)> = []
+    let f: Vec<str> = std.text.ascii_lower_str(path).split(".")
+    let end: str = f[f.len() - 1].clone()
+    let prose: bool = end == "md" || end == "markdown"
+    let c_like: bool = " c h cc cpp hpp cxx m java cs ".contains(" $end ")
+    let shell: bool = " sh bash zsh ".contains(" $end ")
+    let fenced: bool = false
+    for i in 0..lines.len() {
+        let l: view str = lines[i]
+        let t: str = l.trim()
+        if t == "" || out.len() >= 5000 { continue }
+        if prose {
+            if t.starts_with("```") { fenced = !fenced }
+            let n: u64 = 0
+            while n < t.len() && t.byte(n) == '#' { n += 1 }
+            if !fenced && n > 0 && n < 7 && n < t.len() && t.byte(n) == ' ' { out.push((i, n - 1, t[n + 1..t.len()].clone())) }
+            continue
+        }
+        if t.starts_with("//") || t.starts_with("*") || (t.starts_with("#") && !t.starts_with("#define ")) { continue }
+        let n: u64 = 0
+        while l.byte(n) == ' ' || l.byte(n) == 9 { n += if l.byte(n) == 9 { 1 } else { 1 } }
+        let deep: u64 = if l.starts_with("\t") { n } else { n / 2 }
+        let words: Vec<str> = t.split(" ")
+        words.retain { w => w != "" }
+        let k: u64 = 0
+        while k < words.len() && (BEFORE_NAMES.contains(words[k]) || words[k].starts_with("\"") || words[k].starts_with("@")) { k += 1 }
+        let short: str = t.clone()
+        if short.ends_with("{") { short = trimmed_end(short[0..short.len() - 1]) }
+        let bare: str = if k < words.len() { words[k].replace("*", "") } else { "" }
+        if k + 1 < words.len() && NAMERS.contains(bare) && named(std.text.decode_char(words[k + 1].replace("\"", "x").replace("*", "x").replace("(", "x").replace("<", "x"), 0).c) {
+            out.push((i, deep, short))
+            continue
+        }
+        // `const f = (…) =>`, `name() {` in a shell, and `type name(…) {` at the edge in C.
+        if (t.starts_with("const ") || t.starts_with("export const ") || t.starts_with("let ")) && (t.contains("=> ") || t.ends_with("=>") || t.contains("= function")) { out.push((i, deep, short)) } else if shell && t.contains("() {") { out.push((i, deep, short)) } else if c_like && (n == 0 || end == "java" || end == "cs") && n <= 4 && t.contains("(") && !t.ends_with(";") && !t.contains("=") && named(std.text.decode_char(t, 0).c) && !["if", "for", "while", "switch", "return", "else", "do", "catch", "case"].any({ x => t.starts_with("$x ") || t.starts_with("$x(") }) { out.push((i, deep, short)) }
+    }
+    out
+}

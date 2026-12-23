@@ -41,12 +41,6 @@ pub fn Doc.drop_marked(mut d: Doc) -> bool {
     true
 }
 
-/// Whether the character at a byte of a line is selected.
-fn holds(e: Option<(u64, u64, u64, u64)>, row: u64, at: u64) -> bool {
-    let .Some(x) = e else { return false }
-    !earlier((row, at), (x.0, x.1)) && earlier((row, at), (x.2, x.3))
-}
-
 /// The start of the next word, or of this one or the one before.
 pub fn Doc.by_word(mut d: Doc, on: bool) {
     let l: str = d.lines[d.row].clone()
@@ -141,7 +135,14 @@ fn Doc.along(mut d: Doc, on: bool) {
 
 /// A press in the text of a document, `row` and `col` in cells of the client.
 fn Ui.press_doc(mut u: Ui, row: u64, col: u64, count: u32, more: bool) {
-    if row == 0 { return }
+    if row == 0 {
+        for x in u.doc_chips.clone() { if col >= x.0 && col < x.1 {
+            u.show_doc(x.2)
+            return
+        } }
+        return
+    }
+    u.doc.more.clear()
     let was: (u64, u64) = (u.doc.row, u.doc.col)
     u.doc.click(row - 1, col.saturating_sub(u.cols - u.panel_width() - u.doc_cols() + u.doc.gutter))
     u.doc_held = true
@@ -220,6 +221,14 @@ struct Stash {
     tab: u64
     doc: Doc
     fill: Option<bool>
+    files: Vec<Doc>
+    file_at: u64
+}
+
+fn Stash.unsaved(s: Stash) -> str {
+    if s.doc.dirty { return s.doc.title.clone() }
+    for d in s.files { if d.dirty { return d.title.clone() } }
+    ""
 }
 
 /// Every tab has its own document. Called when another one may be in front.
@@ -234,23 +243,30 @@ fn Ui.change_doc(mut u: Ui) {
     let doc: Doc = std.mem.replace(mut u.doc, move fresh)
     let fill: Option<bool> = u.fill
     u.fill = .None
-    if doc.open || fill.is_some() { u.stash.push(Stash { tab: u.doc_tab, doc: move doc, fill }) }
+    let files: Vec<Doc> = std.mem.replace(mut u.files, [])
+    if doc.open || fill.is_some() { u.stash.push(Stash { tab: u.doc_tab, doc: move doc, fill, files, file_at: u.file_at }) }
+    u.file_at = 0
     u.doc_tab = now
     let there: Vec<u64> = u.tab_ids()
     let kept: Vec<Stash> = []
     for s in move u.take_stash() {
         if s.tab == now {
             u.fill = s.fill
+            u.file_at = s.file_at
+            u.files = s.files.clone()
             u.doc = s.doc
-        } else if there.contains(s.tab) || s.doc.dirty { kept.push(move s) }
+        } else if there.contains(s.tab) || s.unsaved() != "" { kept.push(move s) }
     }
     u.stash = kept
     if u.doc.open { return }
     // What wasn't saved is not lost with its tab.
     for i in 0..u.stash.len() { if !there.contains(u.stash[i].tab) {
         let s: Stash = u.stash.remove(i) catch { _ => return }
+        let what: str = s.unsaved()
+        u.file_at = s.file_at
+        u.files = s.files.clone()
         u.doc = s.doc
-        u.note = "${u.doc.title} has unsaved changes"
+        u.note = "$what has unsaved changes"
         return
     } }
 }
@@ -259,8 +275,12 @@ fn Ui.take_stash(mut u: Ui) -> Vec<Stash> { std.mem.replace(mut u.stash, []) }
 
 /// The unsaved file of a tab, "" when there is none.
 fn Ui.unsaved_in(u: Ui, tab: u64) -> str {
-    if tab == u.doc_tab { return if u.doc.open && u.doc.dirty { u.doc.title.clone() } else { "" } }
-    for s in u.stash { if s.tab == tab && s.doc.dirty { return s.doc.title.clone() } }
+    if tab == u.doc_tab {
+        if u.doc.open && u.doc.dirty { return u.doc.title.clone() }
+        for d in u.files { if d.dirty { return d.title.clone() } }
+        return ""
+    }
+    for s in u.stash { if s.tab == tab { return s.unsaved() } }
     ""
 }
 
@@ -282,8 +302,14 @@ fn Ui.closing(u: Ui, name: str) -> Vec<u64> {
 /// Lets go of what wasn't saved in tabs that are closed anyway.
 fn Ui.throw_away(mut u: Ui, name: str) {
     let gone: Vec<u64> = u.closing(name)
-    if gone.contains(u.doc_tab) { u.doc.dirty = false }
-    for s in mut u.stash { if gone.contains(s.tab) { s.doc.dirty = false } }
+    if gone.contains(u.doc_tab) {
+        u.doc.dirty = false
+        for d in mut u.files { d.dirty = false }
+    }
+    for s in mut u.stash { if gone.contains(s.tab) {
+        s.doc.dirty = false
+        for d in mut s.files { d.dirty = false }
+    } }
 }
 
 /// Whether documents cover the panes in this tab.

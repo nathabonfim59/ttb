@@ -91,7 +91,8 @@ A tab with an agent has the first letter of its name in front, always in the sam
   to 12 MB.
 - A click on the `+5 −1` of a tab shows all its changes in one diff.
 - Drag a tab onto another to take its place. Middle click closes a tab.
-- Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread.
+- Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread. Below the tabs
+  a right click offers a new tab or group. Rows of every menu can be clicked; a click beside a menu closes it.
 - **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent
   shows its pane alone; zoom (Ctrl-B z) brings the others back.
 
@@ -147,6 +148,21 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   words, and Ctrl-A everything; Ctrl-C copies, Ctrl-X cuts and typing replaces it. The line and column are in the title.
   When another program changes the file it is read again; if you had typed something, you are told, and saving asks
   first. Each tab has its own open file, and fills or docks it by itself (*Document: Fill Window or Dock*). Ctrl-O renders Markdown and Mermaid files, and goes back.
+  - *Several files:* a tab keeps the files you open; their names are at the top, `●` marks unsaved ones. Click one, or
+    use Alt-PageUp and Alt-PageDown. Escape closes the one in front.
+  - *Several cursors:* Ctrl-D selects the word, then the same again with each press; Ctrl-Alt-Up and Ctrl-Alt-Down add a
+    cursor above or below. Typing, deleting and pasting happen at all of them. Escape leaves one.
+  - *Going somewhere:* Ctrl-G to a line or `line:column`, Ctrl-T to a function, type or heading by name (found by how
+    lines look, not by a language server), Ctrl-] to the matching bracket. F3 and Shift-F3 find the next and the previous.
+  - *Changing:* Ctrl-R replaces the next, all, or what is in the selection. Ctrl-/ comments lines, Alt-Up and Alt-Down
+    move them, Alt-Shift-Down doubles them, Ctrl-K deletes them, Tab and Shift-Tab indent them. Joining, sorting, upper
+    and lower case and removing spaces at line ends are in Search Everywhere.
+  - *How it is written:* UTF-8 with or without BOM, UTF-16 and Windows-1252 are read and written back as they were, and
+    so are line ends; *Encoding…* and *Line Ends* change them. An `.editorconfig` sets the indent, spaces at line ends
+    and the last line end. *Save As…* (Alt-S) asks before it writes over a file.
+  - A right click has the most used of these, *Show in Files*, and *Give to Agent*, which types `@file#L3-9` for the
+    agent in the tab.
+
   Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines. Other kinds stay code. A picture on a line of its own is shown there too; in issues and pull requests only when GitHub hosts it, so nobody else learns that you read them. Pictures (PNG, JPEG, GIF, WebP,
   BMP, ICO, SVG) open as pictures, whatever they are called, in a terminal as colored blocks. Ctrl and the wheel, or `+`
   and `-`, look closer; the wheel, a drag or the arrows move around. `0` fits the picture and `1` shows it at its own
@@ -154,7 +170,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or
   press Tab to type over the text beside them. There, Ctrl-F takes text, `x1f 8b` for bytes and `@1f0` for an
   offset.
-- **Info:** the shell, folder, branch, changes, processes and ports of the pane. Enter copies a branch or host, opens
+- **Info:** the shell, folder, branch, changes, processes and ports of the pane, with the processor and memory each process takes (not on Windows). Enter copies a branch or host, opens
   the changes, or offers what can be done with the folder.
 - **Search:** searches as you type, in the repositories of every pane, this one's first. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as
   does text between slashes, like `/fn \w+/`. Down goes to the results, and Enter on a file folds it. Hidden files

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fixed: a click on a row of a menu only closed the menu, so *Move to Group…* and the rest worked with the keyboard alone. Rows, tabs and fields of every menu and form can be clicked now, and the wheel scrolls them.
+- A right click below the tabs makes a new tab or group.
+- The editor keeps several files open in a tab, has several cursors, replaces, goes to lines, names and brackets, comments, moves, doubles, joins and sorts lines, saves under another name and has a menu.
+- UTF-16, UTF-8 with BOM and Windows-1252 files can be edited and stay as they are. `.editorconfig` is followed.
+- *Give to Agent* types the file and the selected lines for the agent in the tab.
+- *Info* shows the processor and memory of each process, on Linux and macOS.
+- Suggestions prefer what you ran in this folder and leave out commands that failed. Search Everywhere finds actions in every language of the interface.
+- Forking a conversation while its agent is in the middle of a turn warns first.
+- Ctrl-G in an open file goes to a line; F3 finds the next one.
 - Windows: the window, the server and the command line, with PowerShell, Command Prompt, Git Bash and WSL, the tray, the Credential Manager, Mica and Acrylic, and a zip to install from. [What is different there](https://nathabonfim59.github.io/ttb59/windows.html).
 - A window on macOS 15 and newer (Apple silicon), with its menu bar, Cmd shortcuts, input methods, the login keychain and `ttb59.app`. [What is different there](https://nathabonfim59.github.io/ttb59/macos.html).
 - Builds and packages for Linux on arm64.

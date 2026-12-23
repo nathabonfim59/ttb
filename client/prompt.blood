@@ -61,6 +61,21 @@ fn Ui.insert_newline(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host
     send_keys(u, mut l, std.bytes.of_str(if shell == "bash" || shell == "zsh" || shell == "ssh" { "\x16\n" } else { "\x1b\r" }))?
 }
 
+/// The commands to suggest, best first: `ran` says how some of them ended and whether they ran here.
+pub fn suggestions(all: Vec<str>, ran: Vec<std.json.Value>) -> Vec<str> {
+    let here: Set<str> = Set.new()
+    let wrong: Set<str> = Set.new()
+    for x in ran {
+        let c: str = ttb59.server.text(x, "cmd")
+        // 130 is one that was stopped with Ctrl-C, as a server is.
+        if ttb59.server.num(x, "code") != Option.Some(0) && ttb59.server.num(x, "code") != Option.Some(130) { let _ = wrong.insert(c) } else if ttb59.server.flag(x, "here") { let _ = here.insert(c) }
+    }
+    let out: Vec<str> = []
+    for c in all { if here.contains(c) { out.push(c.clone()) } }
+    for c in all { if !here.contains(c) && !wrong.contains(c) { out.push(c.clone()) } }
+    out
+}
+
 /// What the newest command that starts like this goes on with.
 pub fn ghost(past: Vec<str>, text: str) -> str {
     if text.trim() == "" { return "" }
@@ -136,7 +151,7 @@ fn Ui.draw_typed(u: Ui, pane: u64, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>
     }
     if !l.end || t.cur().pending { return }
     c = t.cur().col
-    for ch in ghost(u.old_lines, l.text).chars() {
+    for ch in ghost(u.good_lines, l.text).chars() {
         let w: u64 = ttb59.vt.char_width(ch).to_u64()
         if w != 1 || c >= x.cols { break }
         rows[x.row + t.cur().row].cells[x.col + c] = ttb59.vt.Cell { ch, attr: ttb59.vt.DIM }
@@ -148,7 +163,13 @@ fn Ui.draw_typed(u: Ui, pane: u64, t: ttb59.vt.Term, mut rows: Vec<ttb59.vt.Row>
 fn Ui.read_past(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.past_stale = false
     let (_, all) = u.past_of(mut l)?
-    if !all.is_empty() { u.old_lines = all }
+    if all.is_empty() { return }
+    // Only what worked is suggested, and first what was run in this folder.
+    let cwd: str = ""
+    for x in list_in(l.call("pane.list", "{}")?, "panes") { if ttb59.server.num(x, "pane") == Option.Some(u.active) { cwd = ttb59.server.text(x, "cwd") } }
+    let r: std.json.Value = l.call("ran.list", "{\"cwd\":${std.json.encode(cwd)}}") catch { Fail { .. } => std.json.Value.Null }
+    u.good_lines = suggestions(all, list_in(r, "ran"))
+    u.old_lines = all
 }
 
 /// Handles a key at the prompt; false leaves it to the shell.
@@ -168,12 +189,13 @@ fn Ui.prompt_key(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys,
     if enter && t.text.trim() != "" {
         // Known at once, even to shells that write their history when they end.
         u.old_lines.insert(0, t.text.clone()) catch { _ => {} }
+        u.good_lines.insert(0, t.text.clone()) catch { _ => {} }
         return false
     }
     if !t.end { return false }
     let key: str = std.text.from_utf8_lossy(b)
     if key == "\x1b[C" || key == "\x1bOC" || key == "\x1b[F" || key == "\x1bOF" {
-        let rest: str = ghost(u.old_lines, t.text)
+        let rest: str = ghost(u.good_lines, t.text)
         if rest == "" { return false }
         send_keys(u, mut l, std.bytes.of_str(rest))?
         return true

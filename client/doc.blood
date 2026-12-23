@@ -65,6 +65,9 @@ pub struct Doc {
     eye_x: f64 = 0.5
     eye_y: f64 = 0.5
     laid_for: u64 = 0
+    /// The other cursors.
+    more: Vec<Caret> = []
+    manner: Manner = Manner {}
 }
 
 struct Shot {
@@ -91,6 +94,7 @@ fn Doc.take(mut d: Doc, s: Shot) {
     d.dirty = d.lines != d.saved
     d.typing = false
     d.mark = .None
+    d.more.clear()
 }
 
 pub fn Doc.undo(mut d: Doc) {
@@ -377,13 +381,18 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     if at < u.doc.left { u.doc.left = at }
     if at >= u.doc.left + room { u.doc.left = at - room + 1 }
     for r in 0..h + 1 { for c in x..x + w { rows[r].cells[c] = ttb59.vt.Cell {} } }
-    put(mut rows, 0, x + 1, w - 2, "${if u.doc.kind == "picture" { u.look_title() } else { u.doc.title.clone() }}${if u.doc.dirty { " ●" } else { "" }}${if edit { "  ${u.doc.row + 1}:${std.text.char_count(u.doc.lines[u.doc.row][0..u.doc.col]) + 1}" } else { "" }}${if u.doc.kind == "picture" && !u.doc.full.is_empty() { " Fit  100 % " } else { "   " }}${if edit { "^S save  ^F find  ^Z undo  Alt-Z wrap  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  ^O other view  Esc close" } else if u.doc.kind == "page" || u.doc.kind == "picture" { "^O other view  Esc close" } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }}", ACCENT, ttb59.vt.BOLD)
+    let strip: u64 = u.draw_files(mut rows, x + 1, w - 2)
+    put(mut rows, 0, x + 1 + strip, (w - 2).saturating_sub(strip), "${if u.doc.kind == "picture" { u.look_title() } else if strip > 0 { "" } else { u.doc.title.clone() }}${if u.doc.dirty && strip == 0 { " ●" } else { "" }}${if edit { "  ${u.doc.row + 1}:${std.text.char_count(u.doc.lines[u.doc.row][0..u.doc.col]) + 1}${u.doc.manner_text()}" } else { "" }}${if u.doc.kind == "picture" && !u.doc.full.is_empty() { " Fit  100 % " } else { "   " }}${if edit { "^S save  ^F find  ^R replace  ^G line  ^T names  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  ^O other view  Esc close" } else if u.doc.kind == "page" || u.doc.kind == "picture" { "^O other view  Esc close" } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }}", ACCENT, ttb59.vt.BOLD)
     u.doc.gutter = gutter
     u.doc.room = room
     u.doc.map.clear()
-    if edit && u.conf.wrap { return u.draw_wrapped(mut rows, x, h, gutter, room) }
+    if edit && u.conf.wrap {
+        let there: (u64, u64) = u.draw_wrapped(mut rows, x, h, gutter, room)
+        u.draw_carets(mut rows, x, h, gutter, room)
+        return there
+    }
     let tones: Vec<Vec<u32>> = if edit { u.doc.tones(u.doc.top, h) } else { [] }
-    let marked: Option<(u64, u64, u64, u64)> = u.doc.ends()
+    let marked: Vec<(u64, u64, u64, u64)> = u.doc.all_ends()
     for r in 0..h {
         let i: u64 = u.doc.top + r
         if i >= u.doc.lines.len() { break }
@@ -398,7 +407,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
             if col >= u.doc.left && col + cw <= u.doc.left + room && ch >= 32 && !(ch >= 127 && ch < 160) && cw > 0 {
                 let c: u64 = x + gutter + col - u.doc.left
                 rows[r + 1].cells[c] = ttb59.vt.Cell { ch, fg: if k < colors.len() { colors[k] } else { 0 }, width: cw.to_u8() }
-                if holds(marked, i, byte) { inverse.push(c) }
+                if held_in(marked, i, byte) { inverse.push(c) }
                 if cw == 2 { rows[r + 1].cells[c + 1] = ttb59.vt.Cell { ch: 0, width: 0 } }
             }
             col += cw
@@ -417,14 +426,31 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         if u.doc.kind == "hex" { if i == u.doc.row && u.doc.focus {
             let (from, n) = u.doc.twin()
             for c in from..from + n { if c >= u.doc.left && c < u.doc.left + room { rows[r + 1].cells[x + gutter + c - u.doc.left].attr |= ttb59.vt.INVERSE } }
-        } } else if !edit && u.doc.kind != "picture" && i == u.doc.row && u.doc.focus && marked.is_none() { for c in x..x + w { rows[r + 1].cells[c].attr |= ttb59.vt.INVERSE } }
+        } } else if !edit && u.doc.kind != "picture" && i == u.doc.row && u.doc.focus && marked.is_empty() { for c in x..x + w { rows[r + 1].cells[c].attr |= ttb59.vt.INVERSE } }
     }
+    u.draw_carets(mut rows, x, h, gutter, room)
     (u.doc.row - u.doc.top + 1, x + gutter + at - u.doc.left)
 }
 
 /// Opens a file of the machine the shells are on, at a line counted from 1.
 fn Ui.open_file(mut u: Ui, mut l: Link, path: str, line: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if u.doc.open && u.doc.dirty {
+    if !u.as_bytes {
+        if u.doc.open && u.doc.kind == "file" && u.doc.path == path && u.doc.far.is_empty() && u.doc.source.is_empty() && u.doc.dirty {
+            u.doc.set_caret(Caret { row: line.saturating_sub(1), col: 0, mark: .None })
+            u.doc.more.clear()
+            u.doc.focus = true
+            u.panel.focus = false
+            return
+        }
+        for i in 0..u.files.len() { if u.files[i].path == path && u.files[i].far.is_empty() {
+            u.show_doc(i)
+            if u.doc.kind == "file" { u.doc.set_caret(Caret { row: line.saturating_sub(1), col: 0, mark: .None }) }
+            u.panel.focus = false
+            if u.doc.dirty { return }
+            break
+        } }
+    }
+    if u.doc.open && u.doc.dirty && u.doc.path == path {
         u.note = "${u.doc.title} has unsaved changes"
         return
     }
@@ -435,9 +461,14 @@ fn Ui.open_file(mut u: Ui, mut l: Link, path: str, line: u64) needs { ttb59.sys.
         }
     }
     let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
-    let valid: Result<str, str> = try { Result.Ok(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => Result.Err("") }
-    if valid.ok() is .Some(text) && !bytes.contains(0) && !u.as_bytes {
-        u.doc = text_doc("file", u.shown_name(path), path, text)
+    if u.doc.path != path { u.put_by_doc() }
+    let known: Option<(str, str)> = if u.as_bytes || (!is_picture(path) && pictured(bytes)) { .None } else { read_text_of(bytes) }
+    // Nearly any bytes could be old text; what is named or begins as something else isn't.
+    if known is .Some(t) { if t.1 == "windows-1252" && not_old_text(path) { known = .None } }
+    if known is .Some(t) {
+        u.doc = text_doc("file", u.shown_name(path), path, t.0)
+        u.doc.manner.code = t.1.clone()
+        u.learn_manner(mut l)
         u.doc.move_by(true, line.saturating_sub(1))
         u.panel.focus = false
         // A drawing opens as one, a page only when the setting says so.
@@ -479,6 +510,8 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             continue
         }
         let edit: bool = u.doc.kind == "file"
+        if edit && !u.doc.more.is_empty() { if u.many_keys(b, mut i) { continue } }
+        if edit { if u.line_keys(mut l, b, mut i)? { if u.finder.open { return } else { continue } } }
         if u.doc.kind != "hex" && u.doc.kind != "picture" {
             if u.doc_select(b, mut i) { continue }
             // Ctrl-C copies and Ctrl-X cuts.
@@ -517,8 +550,7 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             return
         }
         if b[i] == 7 {
-            let s: str = u.doc.sought.clone()
-            if s != "" && !u.doc.find(s) { u.note = "$s isn't in this file" }
+            u.find_once_more(true)
             i += 1
             continue
         }
@@ -527,7 +559,12 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             let raw: bool = u.doc.kind == "hex"
             if !edit && !raw { continue }
             if u.would_overwrite(mut l) { continue }
-            let data: str = if raw { std.enc.base64_str(u.doc.bytes, .Standard) } else { std.enc.base64_str(std.bytes.of_str(u.doc.text()), .Standard) }
+            let text: Result<Vec<u8>, str> = if raw { .Ok([]) } else { u.doc.to_write() }
+            if text is .Err(why) {
+                u.note = why.clone()
+                continue
+            }
+            let data: str = if raw { std.enc.base64_str(u.doc.bytes, .Standard) } else { std.enc.base64_str(text.ok() ?? [], .Standard) }
             let failed: str = if !u.doc.far.is_empty() { u.far_save(mut l, data) } else { try { let _ = l.call("file.write", "{\"path\":${std.json.encode(u.doc.path)},\"data\":\"$data\"}")?; "" } catch { Fail { msg, .. } => msg.clone() } }
             if failed == "" {
                 u.doc.dirty = false
@@ -580,6 +617,11 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
         let some: bool = u.doc.ends().is_some()
         if some {
             let typed_in: bool = k is .Text || k is .Enter || k is .Tab || k is .Backspace
+            // Tab moves whole lines.
+            if edit && k is .Tab && u.doc.marked_text().contains("\n") {
+                u.doc.indent(true)
+                continue
+            }
             if edit && typed_in {
                 u.doc.keep(false)
                 let _ = u.doc.drop_marked()
@@ -594,21 +636,19 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             .Escape => if u.doc.dirty && !was {
                 u.doc.warned = true
                 u.note = "unsaved changes: Ctrl-S saves, Esc again throws them away"
-            } else { u.doc = Doc {} },
+            } else { u.close_doc() },
             .Up => if edit && u.conf.wrap { u.doc.step(false, u.doc.room) } else { u.doc.move_by(false, 1) },
             .Down => if edit && u.conf.wrap { u.doc.step(true, u.doc.room) } else { u.doc.move_by(true, 1) },
             .Left => u.doc.along(false),
             .Right => u.doc.along(true),
             .Enter => if edit {
                 u.doc.keep(false)
-                let line: str = u.doc.lines[u.doc.row].clone()
-                let n: u64 = 0
-                while n < u.doc.col && (line.byte(n) == ' ' || line.byte(n) == 9) { n += 1 }
-                u.doc.insert("\n${line[0..n]}")
+                u.doc.break_line()
             } else if u.doc.kind == "log" { u.history_key(mut l, "")? } else if u.doc.kind == "diff" || u.doc.kind == "split" { u.open_changed(mut l)? },
             .Tab => if edit {
                 u.doc.keep(false)
-                u.doc.insert(if u.doc.lines.any({ x => x.starts_with("\t") }) { "\t" } else { "    " }) },
+                let by: str = u.doc.one_indent()
+                u.doc.insert(by) },
             .Backspace => if edit {
                 u.doc.keep(false)
                 u.doc.back()
@@ -616,7 +656,7 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.H
             .Text(s) => if edit {
                 u.doc.keep(true)
                 u.doc.insert(s)
-            } else if s == "q" { u.doc = Doc {} } else if u.doc.kind == "log" { u.history_key(mut l, s)? },
+            } else if s == "q" { u.close_doc() } else if u.doc.kind == "log" { u.history_key(mut l, s)? },
             _ => {},
         }
     }

@@ -175,8 +175,14 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     u.dragging = false
     u.tapped = false
     if u.finder.open {
-        u.finder.open = false
-        return
+        if u.in_finder(row, col) {
+            // The second click of a double one isn't meant for what the first one opened.
+            if button == 0 && count == 1 { if !u.finder_click(mut l, row, col)? { u.leaving = true } }
+            return
+        }
+        let _ = u.finder_keys(mut l, [27])?
+        // A right click elsewhere asks for the menu there.
+        if button != 2 { return }
     }
     u.doc_held = false
     let edge: u8 = if button == 0 { u.edge_at(row, col) } else { 0 }
@@ -211,6 +217,11 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     }
     if over && row + 1 < u.rows && u.doc.kind != "hex" && u.doc.kind != "picture" {
         if button == 0 { u.press_doc(row, col, count, force) }
+        if button == 2 {
+            if u.doc.ends().is_none() { u.press_doc(row, col, 1, false) }
+            u.doc_held = false
+            u.doc_menu()
+        }
         return
     }
     if over && row + 1 < u.rows {
@@ -297,6 +308,7 @@ fn Ui.word_at(u: Ui, t: ttb59.vt.Term, at: Spot) -> (Spot, Spot) {
 pub fn Ui.hover(mut u: Ui, mut l: Link, row: u64, col: u64, ctrl: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.mark_link(row, col, ctrl)
     u.find_grip(row, col)
+    if u.finder.open { u.finder_hover(row, col) }
     if !u.conf.follow_mouse || u.finder.open || (u.doc.open && u.doc.focus) || u.panel.focus { return }
     let .Some(at) = pane_at(u, row, col) else { return }
     if at.0 == u.active { return }
@@ -432,6 +444,11 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
 
 /// Turns the wheel over a cell by whole rows.
 pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.finder.open {
+        let n: u64 = u.finder.hits.len()
+        if n > 0 && u.finder.mode != "form" { u.finder.at = if up { u.finder.at.saturating_sub(rows) } else { std.num.min(u.finder.at + rows, n - 1) } }
+        return
+    }
     if u.inbox.open && col + 1 < u.side_width() {
         u.step_entry(mut l, !up)?
         return
