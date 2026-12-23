@@ -33,7 +33,7 @@ git init -q -b main . 2>/dev/null; git remote add origin git@github.com:me/thing
 pre G; sleep 0.8; s=$(screen); check "the project a fork is of" "$s" "them/thing"; check "issues are listed" "$s" "#7 Broken thing"; check "with their labels" "$s" "bug"
 check "the login isn't on the command line" "$(cat "$fake/argv" | grep -c gh-secret)" 0; check "but is used" "$(cat "$fake/asked")" "Bearer gh-secret"
 key l; key 'bug' --enter; sleep 0.6; s=$(screen); check "one label" "$s" "× bug"; check "and only that" "$(echo "$s" | grep -c Filler)" 0; key l; sleep 0.3
-for _ in 1 2 3 4 5 6 7 8 9 10 11; do outer send $p --key down --key down --key down --key down --key down --key down --key down --key down --key down --key down; done; sleep 0.4; check "there is more" "$(screen)" "Load More"; key --enter; sleep 0.8; key --key down --key down; check "and it comes" "$(screen)" "#60 From long ago"
+outer send $p "$(printf '\e[B%.0s' $(seq 110))"; sleep 0.4; check "there is more" "$(screen)" "Load More"; key --enter; sleep 0.8; key --key down --key down; check "and it comes" "$(screen)" "#60 From long ago"
 key o; sleep 0.6; key o; sleep 0.3; key --key down; key --enter; sleep 0.8; s=$(screen); check "an issue opens" "$s" "• step one"; check "with what was said" "$s" "I see it too"; key --key escape
 pre G; key p; sleep 0.7; s=$(screen | grep -o '#2[12]' | tr -d '\n'); check "one that builds on another is above it" "$s" "#22#21"
 key --key down; key --enter; sleep 0.8; check "a pull request opens" "$(screen)" "them:up → low"; key --key escape; pre G; key --key down --key down; key --key down; check "its files are listed" "$(screen)" "src/a.txt"; key --enter; sleep 0.3; check "a file opens as a patch" "$(screen)" "is here"; key --key escape

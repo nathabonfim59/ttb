@@ -27,6 +27,9 @@ struct Panel {
     far: Far = Far {}
     cwd: str = ""
     repo: str = ""
+    /// A pane, and the repository the Changes page shows instead of its own.
+    other_for: u64 = 0
+    other: str = ""
 }
 
 fn Ui.panel_width(u: Ui) -> u64 { if !u.inbox.open && u.panel.open && u.cols >= u.side_width() + PANEL_COLS + 30 { PANEL_COLS } else { 0 } }
@@ -93,6 +96,7 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     for x in u.side { if x.tab == u.current() { branch = x.branch.clone() } }
     let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
     if top.code == 0 { u.panel.repo = top.out.trim() }
+    if u.panel.tab >= 3 { u.other_repo() }
     if u.panel.tab == 4 {
         u.fill_github(mut l, false)
         return
@@ -269,7 +273,8 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
             if u.panel.tab == 3 { u.change_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) }
             return
         }
-        u.panel_open(mut l)?
+        // A file may be about to be dragged out; letting go opens it.
+        if u.windowed && u.panel.tab == 1 && u.panel.rows[u.panel.at].arg != "" && u.panel.rows[u.panel.at].label != "▸ .." { u.carry.pressed = .Some((row, col)) } else { u.panel_open(mut l)? }
     }
 }
 
@@ -300,6 +305,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
         let i: u64 = u.panel.top + r
         if i >= u.panel.rows.len() { break }
         let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field)
+        if i == u.carry.over { on = true }
         let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
         if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
         let pad: u64 = 1 + std.num.min(u.panel.rows[i].depth, 12) * 2

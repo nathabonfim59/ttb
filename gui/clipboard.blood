@@ -16,6 +16,51 @@ struct Clipboard {
     fresh: u32 = 0
     fresh_text: str = ""
     kind: str = ""
+    /// What is held over the window: the offer, its type and where; `own` when it is ours.
+    held: u32 = 0
+    held_kind: str = ""
+    held_at: Option<(f64, f64)> = .None
+    own: bool = false
+    dropped: bool = false
+    fresh_files: bool = false
+    /// Files of ours on their way out, and whether the pointer still has them.
+    lift: u32 = 0
+    lifted: Vec<u8> = []
+    lifting: bool = false
+}
+
+const FILES: str = "text/uri-list"
+
+/// Hands bytes to a program that asked. A reader that stalls for a second loses the rest.
+fn hand_over(fd: i32, what: [u8]) needs { ttb59.sys.Sys } {
+    let at: u64 = 0
+    ttb59.sys.set_nonblocking(fd)
+    while at < what.len() {
+        let .Some(n) = ttb59.sys.write_some(fd, what[at..what.len()]) else { break }
+        if n == 0 && !ttb59.sys.wait_one(fd, ttb59.sys.POLLOUT, 1000) { break }
+        at += n
+    }
+    ttb59.sys.close(fd)
+}
+
+/// Takes files out with the pointer, whose button was pressed at `serial`.
+fn Clipboard.lift_files(mut b: Clipboard, mut c: Conn, what: str, surface: u32, serial: u32) {
+    if b.device == 0 { return }
+    if b.lift != 0 { c.send(b.lift, 1, args()) }
+    b.lift = c.new_id()
+    b.lifted = std.bytes.of_str(what)
+    b.lifting = true
+    c.send(b.manager, 0, args().u32(b.lift))
+    c.send(b.lift, 0, args().text(FILES))
+    c.send(b.device, 0, args().u32(b.lift).u32(surface).u32(0).u32(serial))
+}
+
+/// Lets go of what is held over the window.
+fn Clipboard.let_go(mut b: Clipboard, mut c: Conn) {
+    if b.held != 0 { c.send(b.held, 2, args()) }
+    b.held = 0
+    b.held_at = .None
+    b.dropped = false
 }
 
 fn Clipboard.start(mut b: Clipboard, mut c: Conn, seat: u32) {
@@ -31,7 +76,26 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { tt
         if m.op == 0 {
             b.fresh = m.u32()
             b.fresh_text = ""
+            b.fresh_files = false
         }
+        if m.op == 1 {
+            let serial: u32 = m.u32()
+            let _ = m.u32()
+            let at: (f64, f64) = (m.fixed(), m.fixed())
+            b.let_go(mut c)
+            b.held = m.u32()
+            b.own = b.lifting
+            b.held_kind = if b.held == 0 || b.held != b.fresh { "" } else if b.fresh_files { FILES } else { b.fresh_text.clone() }
+            b.fresh = 0
+            b.held_at = .Some(at)
+            if b.held != 0 { c.send(b.held, 0, if b.held_kind == "" { args().u32(serial).u32(0) } else { args().u32(serial).text(b.held_kind) }) }
+        }
+        if m.op == 2 && !b.dropped { b.let_go(mut c) }
+        if m.op == 3 {
+            let _ = m.u32()
+            b.held_at = .Some((m.fixed(), m.fixed()))
+        }
+        if m.op == 4 { b.dropped = true }
         if m.op == 5 {
             if b.offer != 0 { c.send(b.offer, 2, args()) }
             b.offer = m.u32()
@@ -43,23 +107,14 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { tt
     if m.obj == b.fresh {
         if m.op == 0 {
             let kind: str = m.text()
-            if kind == TEXT || (b.fresh_text == "" && (kind == "UTF8_STRING" || kind == "text/plain")) { b.fresh_text = kind }
+            if kind == TEXT || (b.fresh_text == "" && (kind == "UTF8_STRING" || kind == "text/plain")) { b.fresh_text = kind.clone() }
+            if kind == FILES { b.fresh_files = true }
         }
         return true
     }
     if m.obj == b.source {
         if m.op == 1 {
-            let fd: i32 = c.take_fd()
-            let text: Vec<u8> = b.ours.clone()
-            let at: u64 = 0
-            ttb59.sys.set_nonblocking(fd)
-            // A reader that stalls for a second loses the rest.
-            while at < text.len() {
-                let .Some(n) = ttb59.sys.write_some(fd, text.view_of()[at..text.len()]) else { break }
-                if n == 0 && !ttb59.sys.wait_one(fd, ttb59.sys.POLLOUT, 1000) { break }
-                at += n
-            }
-            ttb59.sys.close(fd)
+            hand_over(c.take_fd(), b.ours)
         }
         if m.op == 2 {
             c.send(b.source, 1, args())
@@ -68,7 +123,16 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg) -> bool needs { tt
         }
         return true
     }
-    m.obj == b.offer
+    if m.obj == b.lift && b.lift != 0 {
+        if m.op == 1 { hand_over(c.take_fd(), b.lifted) }
+        if m.op == 2 {
+            c.send(b.lift, 1, args())
+            b.lift = 0
+            b.lifting = false
+        }
+        return true
+    }
+    m.obj == b.offer || m.obj == b.held
 }
 
 fn Clipboard.offer_text(mut b: Clipboard, mut c: Conn, text: str, serial: u32) { b.offer(mut c, std.bytes.of_str(text), [TEXT, "UTF8_STRING", "text/plain"], serial) }
@@ -89,9 +153,14 @@ fn Clipboard.offer(mut b: Clipboard, mut c: Conn, what: [u8], kinds: Vec<str>, s
 fn Clipboard.read(b: Clipboard, mut c: Conn) -> str needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
     if b.source != 0 { return if b.ours_text { std.text.from_utf8_lossy(b.ours) } else { "" } }
     if b.offer == 0 || b.kind == "" { return "" }
+    given(mut c, b.offer, b.kind)?
+}
+
+/// What an offer has, as one of its types.
+fn given(mut c: Conn, offer: u32, kind: str) -> str needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
     let (ours, theirs) = ttb59.sys.pipe_ends() catch { e => fail ttb59.client.Fail { msg: e.text() } }
     defer ttb59.sys.close(ours)
-    c.send_fd(b.offer, 1, args().text(b.kind), theirs) catch {
+    c.send_fd(offer, 1, args().text(kind), theirs) catch {
         ttb59.client.Fail { msg, code, .. } => {
             ttb59.sys.close(theirs)
             fail ttb59.client.Fail { msg: msg.clone(), code }

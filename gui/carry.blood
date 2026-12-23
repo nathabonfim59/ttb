@@ -1,0 +1,171 @@
+/// Files held over the window and taken out of it on an X server, as XDND version 5 has it.
+namespace ttb59.gui
+
+struct XCarry {
+    /// The window that holds something over ours, what it can give and where.
+    from: u32 = 0
+    kind: u32 = 0
+    files: bool = false
+    at: Option<(f64, f64)> = .None
+    /// What was dropped, and whether it is files.
+    dropped: Vec<(str, bool, f64, f64)> = []
+    /// Ours on the way out: whether the button is still down, the window below and its answer.
+    lifted: Vec<u8> = []
+    active: bool = false
+    to: u32 = 0
+    waiting: bool = false
+    welcome: bool = false
+}
+
+fn X11.say_to(mut x: X11, mut c: Conn, to: u32, what: str, data: Vec<u32>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let e: std.bytes.Bytes = words(33, 32, [to, x.atom(mut c, what)?])
+    for i in 0..5 { e.push_u32_le(if i < data.len() { data[i] } else { 0 }) }
+    x.event_to(mut c, to, 0, e)
+}
+
+/// Where a point of the screen is in a window, and the child of it that is there.
+fn X11.within(mut x: X11, mut c: Conn, win: u32, place: u32) -> (u32, u32, u32) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let .Some(m) = x.answer(mut c, words(40, 0, [x.root, win, place]))? else { return (0, 0, 0) }
+    (word_at(m, 8), short_at(m, 12), short_at(m, 14))
+}
+
+/// True when the message was about something dragged.
+fn X11.carried(mut x: X11, mut c: Conn, m: Vec<u8>) -> bool needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let kind: u32 = word_at(m, 8)
+    let from: u32 = word_at(m, 12)
+    let copy: u32 = x.atom(mut c, "XdndActionCopy")?
+    if kind == x.atom(mut c, "XdndEnter")? {
+        let kinds: Vec<u32> = [word_at(m, 20), word_at(m, 24), word_at(m, 28)]
+        if m[16] & 1 == 1 {
+            let list: u32 = x.atom(mut c, "XdndTypeList")?
+            let (_, all) = x.get(mut c, from, list, false)?
+            kinds.clear()
+            for i in 0..all.len() / 4 { kinds.push(word_at(all, i * 4)) }
+        }
+        x.carry.from = from
+        x.carry.kind = 0
+        x.carry.files = false
+        for name in ["text/plain", "UTF8_STRING", TEXT, FILES] {
+            let a: u32 = x.atom(mut c, name)?
+            if kinds.contains(a) {
+                x.carry.kind = a
+                x.carry.files = name == FILES
+            }
+        }
+        return true
+    }
+    if kind == x.atom(mut c, "XdndPosition")? {
+        if from != x.carry.from { return true }
+        // Both halves of the word, the other way round.
+        let p: u32 = word_at(m, 20)
+        let (_, px, py) = x.within(mut c, x.win, (p >> 16) | ((p & 0xffff) << 16))?
+        let unit: f64 = x.scale.to_f64()
+        x.carry.at = .Some((px.to_f64() / unit, py.to_f64() / unit))
+        let yes: bool = x.carry.kind != 0
+        x.say_to(mut c, from, "XdndStatus", [x.win, if yes { 3 } else { 2 }, 0, 0, if yes { copy } else { 0 }])?
+        return true
+    }
+    if kind == x.atom(mut c, "XdndLeave")? {
+        x.carry.from = 0
+        x.carry.at = .None
+        return true
+    }
+    if kind == x.atom(mut c, "XdndDrop")? {
+        if from != x.carry.from { return true }
+        let selection: u32 = x.atom(mut c, "XdndSelection")?
+        // Asking ourselves would wait for ourselves.
+        let text: str = if x.carry.kind == 0 { "" } else if from == x.win { std.text.from_utf8_lossy(x.carry.lifted) } else { x.fetch(mut c, selection, x.carry.kind, word_at(m, 20))? }
+        if x.carry.at is .Some(at) && text != "" { x.carry.dropped.push((text, x.carry.files, at.0, at.1)) }
+        x.carry.from = 0
+        x.carry.at = .None
+        x.say_to(mut c, from, "XdndFinished", [x.win, 1, copy])?
+        return true
+    }
+    if kind == x.atom(mut c, "XdndStatus")? {
+        x.heard(m)
+        return true
+    }
+    kind == x.atom(mut c, "XdndFinished")?
+}
+
+fn X11.heard(mut x: X11, m: Vec<u8>) {
+    if word_at(m, 12) != x.carry.to { return }
+    x.carry.waiting = false
+    x.carry.welcome = m[16] & 1 == 1
+}
+
+/// Takes files out with the pointer, whose button is down.
+fn X11.lift_files(mut x: X11, mut c: Conn, what: str) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    x.carry.lifted = std.bytes.of_str(what)
+    x.carry.active = true
+    x.carry.to = 0
+    x.carry.waiting = false
+    x.carry.welcome = false
+    let selection: u32 = x.atom(mut c, "XdndSelection")?
+    x.send(mut c, words(22, 0, [x.win, selection, x.time]))
+}
+
+/// The pointer is at a place of the screen with files in its hand.
+fn X11.carry_to(mut x: X11, mut c: Conn, place: u32) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let (aware, copy, files) = (x.atom(mut c, "XdndAware")?, x.atom(mut c, "XdndActionCopy")?, x.atom(mut c, FILES)?)
+    let at: u32 = x.root
+    let to: u32 = 0
+    let speaks: u32 = 5
+    // A window manager's frame lies around the window that takes files.
+    for _ in 0..8 {
+        let (below, _, _) = x.within(mut c, at, place)?
+        if below == 0 { break }
+        at = below
+        let (kind, version) = x.get(mut c, at, aware, false)?
+        if kind != 0 && version.len() >= 4 {
+            to = at
+            speaks = std.num.min(word_at(version, 0), 5)
+            break
+        }
+    }
+    if to != x.carry.to {
+        if x.carry.to != 0 { x.say_to(mut c, x.carry.to, "XdndLeave", [x.win])? }
+        x.carry.to = to
+        x.carry.waiting = false
+        x.carry.welcome = false
+        if to != 0 { x.say_to(mut c, to, "XdndEnter", [x.win, speaks << 24, files])? }
+    }
+    if to == 0 { return }
+    x.say_to(mut c, to, "XdndPosition", [x.win, 0, (place >> 16) | ((place & 0xffff) << 16), x.time, copy])?
+    x.carry.waiting = true
+}
+
+fn X11.put_down(mut x: X11, mut c: Conn) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    x.carry.active = false
+    let to: u32 = x.carry.to
+    if to == 0 { return }
+    if to != x.win && x.carry.waiting {
+        let kind: u32 = x.atom(mut c, "XdndStatus")?
+        if x.until(mut c, 0, 33, 8, kind, 500)? is .Some(m) { x.heard(m) }
+    }
+    if x.carry.welcome || to == x.win { x.say_to(mut c, to, "XdndDrop", [x.win, 0, x.time])? } else { x.say_to(mut c, to, "XdndLeave", [x.win])? }
+    x.carry.to = 0
+}
+
+/// Where something is held over the window, if anything is.
+fn Window.held_at(w: Window) -> Option<(f64, f64)> { if w.x11.is_empty() { w.clip.held_at } else { w.x11[0].carry.at } }
+
+/// What was dropped, whether it is files, and where.
+fn Window.landed(mut w: Window) -> Vec<(str, bool, f64, f64)> needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+    if !w.x11.is_empty() { return std.mem.replace(mut w.x11[0].carry.dropped, []) }
+    if !w.clip.dropped { return [] }
+    let (offer, kind) = (w.clip.held, w.clip.held_kind.clone())
+    let text: str = if offer == 0 || kind == "" { "" } else if w.clip.own { std.text.from_utf8_lossy(w.clip.lifted) } else { given(mut w.conn, offer, kind)? }
+    let at: (f64, f64) = w.clip.held_at ?? (0.0, 0.0)
+    w.clip.let_go(mut w.conn)
+    if text == "" { return [] }
+    [(text, kind == FILES, at.0, at.1)]
+}
+
+fn Window.lift_files(mut w: Window, what: str) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    if !w.x11.is_empty() { w.x11[0].lift_files(mut w.conn, what)? } else {
+        w.clip.lift_files(mut w.conn, what, w.surface, w.serial)
+        // The compositor has the pointer until the button is up.
+        w.left = false
+    }
+}

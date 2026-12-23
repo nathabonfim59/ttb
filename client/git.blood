@@ -46,6 +46,8 @@ fn Ui.change_rows(u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) need
         rows.push(PanelRow { label: st.err.trim(), color: ttb59.vt.PALETTE + 1 })
         return
     }
+    let repos: Vec<str> = u.repos_here(mut l)
+    if repos.len() > 1 { rows.push(PanelRow { label: last_part(u.panel.repo), detail: u.say("Switch Repository"), color: ACCENT, act: "git", arg: "ScmSwitchRepository" }) }
     let ahead: ttb59.sys.Done = u.run(mut l, ["git", "rev-list", "--left-right", "--count", "@{upstream}...HEAD"], u.panel.repo)
     let n: Vec<str> = ahead.out.trim().split("\t")
     let there: bool = ahead.code == 0 && n.len() == 2
@@ -122,6 +124,24 @@ fn Ui.find_repo(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fa
     if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(u.active) { u.panel.cwd = ttb59.server.text(x, "cwd") } } }
     let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
     u.panel.repo = if top.code == 0 { top.out.trim() } else { "" }
+    u.other_repo()
+}
+
+/// The repository that was switched to, while the same pane is in front.
+fn Ui.other_repo(mut u: Ui) { if u.panel.other_for == u.active && u.panel.other != "" { u.panel.repo = u.panel.other.clone() } }
+
+/// Every repository the panes are in.
+fn Ui.repos_here(u: Ui, mut l: Link) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = ["sh", "-c", "for d; do git -C \"$$d\" rev-parse --show-toplevel 2>/dev/null; done | sort -u", "sh"]
+    let r: std.json.Value = l.call("pane.list", "{}") catch { Fail { .. } => .Null }
+    if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) {
+        let cwd: str = ttb59.server.text(x, "cwd")
+        if cwd != "" && !argv.contains(cwd) && argv.len() < 64 { argv.push(cwd) }
+    } } }
+    if argv.len() < 6 { return [] }
+    let out: Vec<str> = []
+    for x in u.run(mut l, argv, "/").out.lines() { if x != "" { out.push(x.clone()) } }
+    out
 }
 
 /// These may ask for a password or take a while, so they run where that can be seen.
@@ -149,6 +169,15 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys
             if u.git(mut l, ["checkout", "--${words[0]}", "--", path.clone()], "")? { let _ = u.git(mut l, ["add", "--", path], "took ${words[0]}")? }
         },
         "ScmRefresh" => u.fill_panel(mut l)?,
+        "ScmSwitchRepository" => if arg == "" {
+            let rows: Vec<(str, str, str)> = []
+            for r in u.repos_here(mut l) { rows.push((r.clone(), "ScmSwitchRepository", r.clone())) }
+            if rows.len() < 2 { u.note = "the panes are in one repository" } else { u.menu("Switch Repository", rows) }
+        } else {
+            u.panel.other_for = u.active
+            u.panel.other = arg.clone()
+            u.fill_panel(mut l)?
+        },
         "ScmInit" => {
             let r: ttb59.sys.Done = u.run(mut l, ["git", "init"], u.panel.cwd)
             u.note = if r.code == 0 { r.out.trim() } else { "git: ${r.err.trim()}" }

@@ -43,6 +43,7 @@ struct X11 {
     blank: u32 = 0
     /// Something of the window has to be sent again.
     exposed: bool = false
+    carry: XCarry = XCarry {}
 }
 
 fn short_at(b: [u8], at: u64) -> u32 { if at + 2 > b.len() { 0 } else { b[at].to_u32() | (b[at + 1].to_u32() << 8) } }
@@ -285,6 +286,8 @@ fn X11.open(mut x: X11, mut c: Conn, mut k: Keyboard, w: u64, h: u64, see_throug
     let (close, ping, looks) = (x.atom(mut c, "WM_DELETE_WINDOW")?, x.atom(mut c, "_NET_WM_PING")?, x.atom(mut c, "_NET_WM_STATE")?)
     x.set(mut c, x.win, name, utf8, 8, std.bytes.of_str("ttb59"))
     x.set(mut c, x.win, protocols, 4, 32, packed([close, ping]))
+    let aware: u32 = x.atom(mut c, "XdndAware")?
+    x.set(mut c, x.win, aware, 4, 32, packed([5]))
     x.set(mut c, x.win, id, 6, 32, packed([(std.num.parse_u64(std.sys.Fs.read_link("/proc/self") ?? "0") ?? 0).to_u32()]))
     let look: Vec<u8> = []
     let side: u64 = 64
@@ -450,8 +453,14 @@ fn X11.offer(mut x: X11, mut c: Conn, what: [u8], kinds: Vec<str>) needs { ttb59
 /// The text on the clipboard. Another program gets two seconds between pieces to hand it over.
 fn X11.read(mut x: X11, mut c: Conn) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
     if !x.ours.is_empty() { return if x.kinds.contains("UTF8_STRING") { std.text.from_utf8_lossy(x.ours) } else { "" } }
-    let (clip, utf8, spot, pieces) = (x.atom(mut c, CLIP)?, x.atom(mut c, "UTF8_STRING")?, x.atom(mut c, "TTB59_PASTE")?, x.atom(mut c, "INCR")?)
-    x.send(mut c, words(24, 0, [x.win, clip, utf8, spot, x.time]))
+    let (clip, utf8) = (x.atom(mut c, CLIP)?, x.atom(mut c, "UTF8_STRING")?)
+    x.fetch(mut c, clip, utf8, x.time)?
+}
+
+/// Asks for what another program selected, as one of its types.
+fn X11.fetch(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let (spot, pieces) = (x.atom(mut c, "TTB59_PASTE")?, x.atom(mut c, "INCR")?)
+    x.send(mut c, words(24, 0, [x.win, clip, as_kind, spot, time]))
     let .Some(m) = x.until(mut c, 0, 31, 12, clip, 2000)? else { return "" }
     if word_at(m, 20) == 0 { return "" }
     let (kind, got) = x.get(mut c, x.win, spot, true)?
@@ -474,19 +483,23 @@ fn X11.serve(mut x: X11, mut c: Conn, m: Vec<u8>) needs { ttb59.sys.Sys, std.sys
     let prop: u32 = if word_at(m, 24) == 0 { target } else { word_at(m, 24) }
     let (targets, pieces) = (x.atom(mut c, "TARGETS")?, x.atom(mut c, "INCR")?)
     let known: Vec<u32> = []
-    for k in x.kinds.clone() { known.push(x.atom(mut c, k)?) }
+    // Files on their way out are a selection of their own.
+    let moved: bool = selection == x.atom(mut c, "XdndSelection")?
+    let what: Vec<u8> = if moved { x.carry.lifted.clone() } else { x.ours.clone() }
+    let kinds: Vec<str> = if moved { [FILES] } else { x.kinds.clone() }
+    for k in kinds { known.push(x.atom(mut c, k)?) }
     let done: bool = true
-    if x.ours.is_empty() { done = false } else if target == targets {
+    if what.is_empty() { done = false } else if target == targets {
         known.push(targets)
         x.set(mut c, to, prop, 4, 32, packed(known))
-    } else if !known.contains(target) { done = false } else if x.ours.len() <= PIECE_BYTES {
-        let data: Vec<u8> = x.ours.clone()
+    } else if !known.contains(target) { done = false } else if what.len() <= PIECE_BYTES {
+        let data: Vec<u8> = what.clone()
         x.set(mut c, to, prop, target, 8, data)
     } else {
         // Hears when a piece was taken.
         x.send(mut c, words(2, 0, [to, 0x800, 0x400000]))
-        x.set(mut c, to, prop, pieces, 32, packed([x.ours.len().to_u32()]))
-        x.sending.push(Sending { to, prop, kind: target, data: x.ours.clone() })
+        x.set(mut c, to, prop, pieces, 32, packed([what.len().to_u32()]))
+        x.sending.push(Sending { to, prop, kind: target, data: what.clone() })
     }
     x.event_to(mut c, to, 0, words(31, 0, [word_at(m, 4), to, selection, target, if done { prop } else { 0 }]))
 }
@@ -530,6 +543,15 @@ fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, st
             if news { w.pressed(code, down, now) }
             if bit != 0 { w.keys.modifiers(if down { (state & 255) | bit } else { (state & 255) & ~bit }, (state >> 13) & 3) }
         },
+        5 if w.x11[0].carry.active && m[1] < 4 => {
+            w.x11[0].time = word_at(m, 4)
+            w.x11[0].put_down(mut w.conn)?
+            w.button(0, false)
+        },
+        6 if w.x11[0].carry.active => {
+            w.x11[0].time = word_at(m, 4)
+            w.x11[0].carry_to(mut w.conn, word_at(m, 20))?
+        },
         4 | 5 => {
             w.x11[0].time = word_at(m, 4)
             w.x = signed_at(m, 24) / unit
@@ -567,13 +589,14 @@ fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, st
             }
         },
         28 => if m[16] == 1 { w.x11[0].next_piece(mut w.conn, word_at(m, 4), word_at(m, 8)) },
-        29 => {
+        29 => if word_at(m, 12) == w.x11[0].atom(mut w.conn, CLIP)? {
             w.x11[0].ours = []
             w.x11[0].kinds = []
         },
         30 => w.x11[0].serve(mut w.conn, m)?,
         33 => {
             let what: u32 = word_at(m, 12)
+            if w.x11[0].carried(mut w.conn, m)? { return }
             if what == w.x11[0].atom(mut w.conn, "WM_DELETE_WINDOW")? { w.open = false } else if what == w.x11[0].atom(mut w.conn, "_NET_WM_PING")? {
                 let e: std.bytes.Bytes = words(33, 32, [w.x11[0].root])
                 e.push_bytes(m.view_of()[8..32])

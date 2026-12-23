@@ -11,9 +11,10 @@ out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 # No check asks GitHub for a new version.
 export TTB59_UPDATE_URL=file:///nowhere
 bad=0; declare -A pids
-most=$(nproc); [ "$most" -lt 3 ] && most=3
-for s in smoke attach restore agents window verbs worktree panel files reconnect crossing groups settings desktop viewer drag pointer strip inbox themes shells pictures fonts x11 updates git seek tabs launch hosts hub; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; timeout 50 "scripts/$s.sh" bin/ttb59 >"$out/$s" 2>&1 & pids[$s]=$!; done
+# They mostly wait, so there can be more than cores. The longest ones start first.
+most=$(($(nproc) * 3 / 2)); [ "$most" -lt 3 ] && most=3
+for s in git seek panel tabs hub carry fonts hosts shells strip launch pictures files groups themes window drag smoke attach restore agents verbs worktree reconnect crossing settings desktop viewer pointer inbox x11 updates; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; (TIMEFORMAT=%0R; time timeout 75 "scripts/$s.sh" bin/ttb59 >"$out/$s" 2>&1) 2>"$out/$s.took" & pids[$s]=$!; done
 for s in "${!pids[@]}"; do
-    if wait "${pids[$s]}"; then echo "$s: $(grep -c '^ok' "$out/$s") ok"; else echo "$s FAILED"; cat "$out/$s"; bad=1; fi
+    if wait "${pids[$s]}"; then echo "$s ($(cat "$out/$s.took") s): $(grep -c '^ok' "$out/$s") ok"; else echo "$s FAILED"; cat "$out/$s"; bad=1; fi
 done
 exit $bad

@@ -1,0 +1,265 @@
+/// Files dragged in from the desktop and out to it.
+namespace ttb59.client
+
+/// What goes to or comes from another machine in one piece, in KiB.
+const CARRY_MAX: u64 = 12000
+const NOWHERE: u64 = 1000000
+
+/// A copy in the background.
+struct Job {
+    child: ttb59.sys.Child
+    out: std.bytes.Bytes
+    done: str
+}
+
+struct Carry {
+    /// Files that wait for an answer about names that are taken, and the folder they go to.
+    paths: Vec<str> = []
+    dir: str = ""
+    jobs: Vec<Job> = []
+    /// A row of the Files tab was pressed at this cell; letting go there opens it.
+    pressed: Option<(u64, u64)> = .None
+    /// A file on its way out, for the window to pick up.
+    pub out: str = ""
+    /// Files fetched from another machine to be dragged out.
+    fetched: str = ""
+    /// The row files are held over.
+    over: u64 = NOWHERE
+}
+
+/// Copies files into a folder. Everything is complete before it gets its name, and what it replaces
+/// goes only after that. $1 says what to do about taken names, $2 is the folder.
+const BRING: str = """
+exec 2>&1; h=$$1; d=$$2; shift 2; there() { [ -e "$$1" ] || [ -L "$$1" ]; }
+t=$$(mktemp -d "$$d/.ttb59-XXXXXX") || exit 1; trap 'rm -rf "$$t"' EXIT
+for s; do
+  b=$${s##*/}; n=$$d/$$b
+  [ "$$s" -ef "$$n" ] && [ "$$h" != both ] && continue
+  if there "$$n"; then case $$h in
+    replace) ;;
+    both) case $$b in ?*.*) e=.$${b##*.}; b=$${b%.*};; *) e=;; esac; i=2; while there "$$d/$$b ($$i)$$e"; do i=$$((i + 1)); done; n="$$d/$$b ($$i)$$e";;
+    *) continue;;
+  esac; fi
+  cp -a -- "$$s" "$$t/new" || exit 1
+  if there "$$n"; then
+    mv -- "$$n" "$$t/old" && { mv -- "$$t/new" "$$n" || { mv -- "$$t/old" "$$n"; exit 1; }; } || exit 1
+    rm -rf "$$t/old"
+  else mv -- "$$t/new" "$$n" || exit 1; fi
+done
+echo ok
+"""
+
+/// The files in a list of addresses, as desktops hand them over.
+pub fn dropped_files(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.replace("\r", "\n").split("\n") {
+        if !l.starts_with("file://") { continue }
+        let at: u64 = l.find_from("/", 7) catch { NotFound { .. } => continue }
+        let raw: Vec<u8> = std.bytes.of_str(l)
+        let b: Vec<u8> = []
+        while at < raw.len() {
+            let two: str = if raw[at] == '%' && at + 3 <= raw.len() { std.text.from_utf8_lossy(raw.view_of()[at + 1..at + 3]) } else { "" }
+            let n: u64 = if two.len() == 2 { std.num.parse_u64_radix(two, 16) catch { _ => 256 } } else { 256 }
+            if n < 256 {
+                b.push(n.to_u8())
+                at += 3
+            } else {
+                b.push(raw[at])
+                at += 1
+            }
+        }
+        let path: str = std.text.from_utf8(b) catch { _ => continue }
+        while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+        if path != "/" && !path.contains("\0") { out.push(path) }
+    }
+    out
+}
+
+pub fn file_address(path: str) -> str { "file://${quoted_query(path).replace("%2F", "/")}\r\n" }
+
+/// The folder a row of the Files tab stands for.
+fn Ui.row_folder(u: Ui, row: u64) -> str {
+    let far: bool = !u.panel.far.args.is_empty()
+    if row >= 2 && u.panel.top + row - 2 < u.panel.rows.len() {
+        let r: PanelRow = u.panel.rows[u.panel.top + row - 2].clone()
+        if r.act == "folder" || r.act == "far-dir" { return r.arg }
+        if r.act == "file" { return std.path.parent(r.arg) ?? "/" }
+    }
+    if far { u.panel.far.dir.clone() } else { u.root() }
+}
+
+/// Files or text are held over a cell; `.None` when they left.
+pub fn Ui.held_over(mut u: Ui, at: Option<(u64, u64)>) {
+    u.carry.over = NOWHERE
+    let .Some(a) = at else { return }
+    if u.panel_width() > 0 && u.panel.tab == 1 && a.1 >= u.cols - u.panel_width() && a.0 >= 2 && a.0 + 1 < u.rows { u.carry.over = u.panel.top + a.0 - 2 }
+}
+
+/// Something was dropped on a cell: files go where they were dropped, text to the terminal.
+pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.carry.over = NOWHERE
+    let paths: Vec<str> = if files { dropped_files(text) } else { [] }
+    if files && paths.is_empty() { return }
+    if u.finder.open || u.inbox.open { return }
+    if files && row + 1 < u.rows && col + 1 < u.side_width() {
+        for p in paths { if !l.far && ttb59.server.is_dir(p) { let _ = u.act(mut l, "GroupFolder", p)? } }
+        return
+    }
+    if files && row + 1 < u.rows && u.panel_width() > 0 && col >= u.cols - u.panel_width() {
+        if u.panel.tab != 1 { return }
+        let dir: str = u.row_folder(row)
+        if u.panel.far.args.is_empty() {
+            u.carry.paths = paths
+            u.carry.dir = dir
+            u.carry_in(mut l, "")?
+            return
+        }
+        for p in paths {
+            let to: str = joined(dir, last_part(p))
+            // Copying takes a tab of its own, which asks nothing.
+            if p.contains("\n") || l.far { u.note = "${last_part(p)} can't be copied from here" } else if u.sftp(mut l, "ls -d ${far_quote(to)}").code == 0 { u.note = "${last_part(p)} is already there" } else { u.far_copy(mut l, true, p, to)? }
+        }
+        u.panel.far.key = ""
+        return
+    }
+    if files && u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols {
+        if !l.far { u.open_file(mut l, paths[0], 1)? }
+        return
+    }
+    if pane_at(u, row, col) is .Some(at) && at.0 != u.active {
+        u.active = at.0
+        let _ = l.call("pane.focus", "{\"pane\":${at.0}}")?
+    }
+    if !files {
+        u.paste(mut l, text)?
+        return
+    }
+    let words: Vec<str> = []
+    for p in paths { words.push(ttb59.server.quoted(p)) }
+    let there: bool = u.find_far(mut l)?
+    if l.far || there { u.note = "Those files are on this computer: drop them on the Files tab to copy them" } else { u.paste(mut l, "${std.text.join(words, " ")} ")? }
+}
+
+/// Copies what was dropped into a folder here or in the far workspace; asks when names are taken.
+fn Ui.carry_in(mut u: Ui, mut l: Link, how: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let paths: Vec<str> = u.carry.paths.clone()
+    let dir: str = u.carry.dir.clone()
+    if paths.is_empty() { return }
+    if how == "" {
+        let ask: Vec<str> = ["sh", "-c", "for n; do if [ -e \"$$n\" ] || [ -L \"$$n\" ]; then printf '%s\\0' \"$$n\"; fi; done", "sh"]
+        for p in paths { if l.far || p != joined(dir, last_part(p)) { ask.push(joined(dir, last_part(p))) } }
+        let taken: Vec<str> = []
+        for t in u.run(mut l, ask, "/").out.split("\0") { if t != "" { taken.push(last_part(t)) } }
+        if !taken.is_empty() {
+            u.menu("Already there: ${std.text.join(taken, ", ")}", [("Skip", "CarryInto", "skip"), ("Keep Both", "CarryInto", "both"), ("Replace", "CarryInto", "replace")])
+            return
+        }
+    }
+    u.carry.paths = []
+    let argv: Vec<str> = ["sh", "-c", BRING, "sh", how.clone(), dir.clone()]
+    if !l.far {
+        for p in paths { argv.push(p.clone()) }
+        let env: Vec<str> = []
+        for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+        let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { e => {
+            u.note = e.text()
+            return
+        } }
+        u.note = "Copying…"
+        u.carry.jobs.push(Job { child: c, out: std.bytes.Bytes.new(), done: "copied ${paths.len()} to ${last_part(dir)}" })
+        return
+    }
+    let pack: Vec<str> = ["sh", "-c", "m=$$1; shift; [ \"$$(du -skc -- \"$$@\" | tail -1 | cut -f1)\" -le \"$$m\" ] || { echo \"that is more than $$((m / 1000)) MB: copy it with scp or rsync\" >&2; exit 1; }; for p; do shift; set -- \"$$@\" -C \"$${p%/*}/\" \"./$${p##*/}\"; done; tar -cf - \"$$@\" | base64 -w0", "sh", "$CARRY_MAX"]
+    for p in paths { pack.push(p.clone()) }
+    let r: ttb59.sys.Done = ttb59.sys.finish(pack, "/", [], 30000)
+    if r.code != 0 {
+        u.note = r.err.trim().replace("\n", " ")
+        return
+    }
+    let temp: str = u.run(mut l, ["mktemp", "-d"], "/").out.trim()
+    if temp == "" {
+        u.note = "can't make a temporary folder there"
+        return
+    }
+    let _ = l.call("file.write", "{\"path\":${std.json.encode("$temp/a")},\"data\":\"${r.out}\"}") catch { Fail { msg, code, lost } => {
+        if lost { fail Fail { msg, code, lost } }
+        u.note = msg.clone()
+        return
+    } }
+    for p in paths { argv.push("$temp/x/${last_part(p)}") }
+    let open: ttb59.sys.Done = u.run(mut l, ["sh", "-c", "mkdir \"$$1/x\" && tar -C \"$$1/x\" -xf \"$$1/a\"", "sh", temp.clone()], "/")
+    let done: ttb59.sys.Done = if open.code == 0 { u.run(mut l, argv, "/") } else { open }
+    let _ = u.run(mut l, ["rm", "-rf", "--", temp], "/")
+    u.note = if done.code == 0 { "copied ${paths.len()} to ${last_part(dir)} on ${l.host}" } else { "${done.out}${done.err}".trim().replace("\n", " ") }
+    u.fill_panel(mut l)?
+}
+
+/// Hears how the copies went.
+fn Ui.watch_jobs(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = 0
+    while i < u.carry.jobs.len() {
+        let ended: bool = ttb59.sys.read_some(u.carry.jobs[i].child.stdout, mut u.carry.jobs[i].out, 65536) is .Closed
+        if !ended {
+            i += 1
+            continue
+        }
+        let left: Vec<Job> = std.mem.replace(mut u.carry.jobs, [])
+        let j: Job = left.remove(i) catch { _ => return }
+        u.carry.jobs = left
+        j.child.close_pipes()
+        ttb59.sys.end_child(j.child.pid)
+        let said: str = std.text.from_utf8_lossy(j.out.view_of()).trim()
+        u.note = if said == "ok" { j.done.clone() } else if said == "" { "the copy ended early" } else { said.replace("\n", " ") }
+        u.side_stale = true
+        u.fill_panel(mut l)?
+    }
+}
+
+/// The address of a file that leaves by the pointer, fetched first when it is on another machine; ""
+/// when it can't.
+pub fn Ui.lift_out(mut u: Ui, mut l: Link, path: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let there: bool = !u.panel.far.args.is_empty()
+    if !l.far && !there { return file_address(path) }
+    if l.far && there {
+        u.note = "Download it with d instead"
+        return ""
+    }
+    if u.carry.fetched != "" { let _ = ttb59.sys.finish(["rm", "-rf", "--", std.mem.replace(mut u.carry.fetched, "")], "/", [], 10000) }
+    let temp: str = ttb59.sys.finish(["sh", "-c", "mktemp -d \"$${XDG_RUNTIME_DIR:-/tmp}/ttb59-drag.XXXXXX\""], "/", [], 5000).out.trim()
+    if temp == "" {
+        u.note = "can't make a temporary folder"
+        return ""
+    }
+    u.carry.fetched = temp.clone()
+    let near: str = "$temp/${last_part(path)}"
+    if there {
+        for f in u.panel.far.files { if joined(u.panel.far.dir, f.name) == path && (f.kind == "d" || f.size > CARRY_MAX * 1000) {
+            u.note = "Download it with d instead"
+            return ""
+        } }
+        let r: ttb59.sys.Done = u.sftp(mut l, "get -p ${far_quote(path)} ${far_quote(near)}")
+        if r.code != 0 {
+            u.note = why(r)
+            return ""
+        }
+        return file_address(near)
+    }
+    let r: ttb59.sys.Done = u.run(mut l, ["sh", "-c", "[ \"$$(du -sk -- \"$$1\" | cut -f1)\" -le \"$$2\" ] || { echo \"that is more than $$(($$2 / 1000)) MB: copy it with scp or rsync\" >&2; exit 1; }; tar -C \"$${1%/*}/\" -cf - \"./$${1##*/}\" | base64 -w0", "sh", path.clone(), "$CARRY_MAX"], "/")
+    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(r.out.trim()), .Standard) catch { std.Malformed { .. } => [] }
+    if r.code != 0 || raw.is_empty() {
+        u.note = if r.err.trim() == "" { "can't read ${last_part(path)}" } else { r.err.trim() }
+        return ""
+    }
+    let bag: str = ttb59.sys.finish(["mktemp", "-d", "$temp/.bag.XXXXXX"], "/", [], 5000).out.trim()
+    std.sys.Fs.write("$bag/a", raw) catch { std.sys.IoError { .. } => {
+        u.note = "can't write to $temp"
+        return ""
+    } }
+    let open: ttb59.sys.Done = ttb59.sys.finish(["tar", "-C", temp.clone(), "--no-same-owner", "-xf", "$bag/a", "./${last_part(path)}"], "/", [], 20000)
+    let _ = ttb59.sys.finish(["rm", "-rf", "--", bag], "/", [], 5000)
+    if open.code != 0 {
+        u.note = open.err.trim().replace("\n", " ")
+        return ""
+    }
+    file_address(near)
+}

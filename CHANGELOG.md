@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Files can be dragged into the window from other programs, and out of the Files tab.
+- *Switch Repository…* on the Changes page, *Set Current Launch Args as Default* for agents.
 - Fixed: restarting the server could now and then leave none running, or close the window.
 - The GitHub tab works without `gh`, loads in the background, and has labels, more than 50 rows, stacks of pull requests, the files of one with their patches, and a choice of remote. Info links to the branch at GitHub.
 - Ctrl-R shows when a command last ran and whether it failed, and puts first what you run often or in this folder. Enter now takes the command to the prompt; Alt-Enter runs it.

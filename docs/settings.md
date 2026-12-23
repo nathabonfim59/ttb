@@ -76,7 +76,7 @@ at once.
 | `tab_group_shortcuts` | `false` | Alt-1 to 9 count within the group in front, Alt-Shift-1 to 9 go to a group; the numbers show while Alt is held |
 | `tab_group_activation` | `"recent"` | the tab a group shows then: the one used last, or `first` |
 | `keybindings` | | see below |
-| `agent_launch` | | the command that starts an agent, like `{"claude": "claude --model opus"}` |
+| `agent_launch` | | the command that starts an agent, like `{"claude": "claude --model opus"}`. **Set Current Launch Args as Default** in a pane's menu takes it from the agent that runs there |
 
 An action's keys in the window are a list, which replaces the usual ones; an empty one switches them off. A text
 instead of a list adds keys to the usual ones. Keys to press one after the other have a space between them:

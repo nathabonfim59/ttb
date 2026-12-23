@@ -78,6 +78,10 @@ Tabs are listed under the repository they are in, and `ssh` tabs under their mac
 last. A `•` marks a tab where something happened while you were elsewhere.
 
 - Click a header to fold its group, and the `+` at its end to open a tab there.
+- Drop files from another program on a terminal to type their paths, or on a folder of the Files tab to copy them there;
+  a name that is taken asks first. A folder dropped on the sidebar becomes a pinned group. In the window, a file or
+  folder of the Files tab can be dragged out to another program. In a far workspace both copy between the machines, up
+  to 12 MB.
 - Drag a tab onto another to take its place. Middle click closes a tab.
 - Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread.
 - **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent
@@ -126,7 +130,8 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 - **Search:** searches as you type. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as
   does text between slashes, like `/fn \w+/`. Down goes to the results, and Enter on a file folds it. Hidden files
   are searched when Files shows them. At most 2,000 matches are shown, and 100 for each file.
-- **Changes:** `s` stages or unstages, `a` stages everything, `c` commits, `p` pushes, `h` shows the history.
+- **Changes:** `s` stages or unstages, `a` stages everything, `c` commits, `p` pushes, `h` shows the history. With panes in several
+  repositories, the first row switches between them.
   `x` discards a change after you type yes. `m` or a right click offers more: for a file in conflict, to take
   your side or theirs; for a group, to commit, stash or discard all of it. A branch nobody else has can be
   published, and a merge, rebase, cherry-pick or revert that stopped can go on or be aborted.
