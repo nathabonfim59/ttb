@@ -109,6 +109,8 @@ same ones.
 
 ## Addresses and paths
 
+Underlines are drawn as programs ask for them: double, curly, dotted or dashed, and in a color of their own.
+
 In the window, hold Ctrl over an address or a path to see it underlined, and click to open it. A path that a program
 broke over several lines opens too, if the joined path exists. `file:12:5` opens at that line and column.
 

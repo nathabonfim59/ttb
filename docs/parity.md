@@ -17,7 +17,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [ ] `ssh` panes: completing paths there, files dropped on a pane
 - [ ] Addresses wrapped in tables
 - [ ] Machines: *Test* in the form, updating from the menu, choosing from one machine, how far away it is
-- [ ] Underlines in their styles and colors, kitty pictures from files and shared memory
+- [ ] Kitty pictures from files and shared memory
 - [ ] Info: processor and memory of each process on Windows
 - [ ] macOS: a click on a notification, being the default terminal
 - [ ] A companion on the phone; screen readers
@@ -85,6 +85,7 @@ Done:
 
 - [x] Shell integration over `ssh`, a line to run first
 - [x] Mouse editing and undo at the prompt, prompt features in fish, typing on its own row behind a long prompt
+- [x] Underlines: double, curly, dotted, dashed, and in their own color
 - [x] Links underlined under the pointer, paths broken over lines, columns
 - [x] Scrollback over 10,000 lines, OSC 99, folders without shell integration
 - [x] A graphical interface in the window: interface font, surfaces, rounded selections, cards with shadows, buttons, menus at the pointer
