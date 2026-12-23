@@ -200,6 +200,13 @@ fn exec(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.
     let st: std.json.Value = l.call("pane.state", "{\"pane\":$pane}")?
     if ttb59.server.text(st, "free_unknown") != "" { fail ttb59.client.Fail { msg: "${ttb59.server.text(st, "free_unknown")}: use `ttb59 send` and `ttb59 capture` there" } }
     let ready: Option<bool> = if st.get_view("at_prompt") is .Some(x) { x.as_bool() } else { .None }
+    // A shell that just started has yet to show its first prompt.
+    let shell: str = ttb59.server.leaf(ttb59.server.text(st, "shell"))
+    while ready is .None && (shell == "bash" || shell == "zsh" || shell == "fish") && (ttb59.server.num(st, "age_ms") ?? 5000) < 5000 {
+        ttb59.sys.pause(50)
+        st = l.call("pane.state", "{\"pane\":$pane}")?
+        ready = if st.get_view("at_prompt") is .Some(x) { x.as_bool() } else { .None }
+    }
     if ready is .None { fail ttb59.client.Fail { msg: "the shell in %$pane has no shell integration: use `ttb59 send`" } }
     if ready is .Some(false) { fail ttb59.client.Fail { msg: "%$pane is busy: `ttb59 wait %$pane --until free` first" } }
     let _ = l.call("pane.watch", "{\"pane\":$pane}")?

@@ -14,6 +14,8 @@ id() { grep -o "\"$1\":[0-9]*" | head -1 | cut -d: -f2; }
 check "doctor without a server" "$(r doctor)" "not running"
 new=$(r new "$dir" --name one --json); p=%$(id pane <<<"$new"); tab=@$(id tab <<<"$new")
 r wait $p --until free --timeout 5
+mkdir "$dir/slow"; echo 'sleep 1.5' > "$dir/slow/.bashrc"; q=%$(HOME="$dir/slow" TTB59_SOCKET="$dir/slow/run/s.sock" SHELL=/bin/bash r new "$dir" --json | id pane)
+check "exec waits for the first prompt of a new shell" "$(TTB59_SOCKET="$dir/slow/run/s.sock" r exec $q --timeout 5 -- 'echo late')" late; TTB59_SOCKET="$dir/slow/run/s.sock" r server stop >/dev/null
 check "exec prints the output" "$(r exec $p --timeout 10 -- 'printf "\033[31mred\033[0m\n"; echo two')" $'red\ntwo'
 r exec $p --timeout 10 -- 'sh -c "exit 5"' >/dev/null; check "exec passes the code" "$?" 5
 r exec $p --timeout 1 -- sleep 3 >/dev/null; check "exec times out with 124" "$?" 124
