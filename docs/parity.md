@@ -10,7 +10,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [ ] Windows: a restart of the server ends the programs in the panes
 - [x] Editor: language servers, a split, GB18030
 - [x] Files of up to 4 GiB as bytes; copying and saving pictures that are shown
-- [ ] macOS: a click on a notification, being the default terminal
+- [x] macOS: a click on a notification, being the default terminal
 - [ ] A companion on the phone; screen readers
 
 ## Platforms
@@ -45,6 +45,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 
 ## Files
 
+- [x] A size of its own for the editor's text; a diagram by itself
 - [x] Mermaid diagrams: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines
 
 ## Other machines

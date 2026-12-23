@@ -28,6 +28,10 @@ between pretend to be the machine.
 When the connection of an `ssh` tab fails, the tab stays: Enter connects again and Ctrl-D closes it. Ctrl-Shift-R connects
 anew at any time.
 
+The key can be picked from `~/.ssh` with Left and Right in the form. *Password* and *Passphrase of the Key* there are
+hidden while you type; Ctrl-R shows them. They go to the keychain, as [below](#passwords), and a password is only ever
+given to that machine, not to a jump host. *Test* tries what is on the screen, before anything is saved.
+
 ### The shell there
 
 ttb59 starts your login shell there (bash, zsh or fish) with the same additions as here, so a tab over `ssh` shows its
@@ -131,6 +135,10 @@ The switcher (Ctrl-Shift-O, or Ctrl-B `w`) lists the workspaces of this computer
 used ttb59, each with the name of its machine. Enter shows it in the same window; the status line says where you
 are. *New Workspace on devbox* makes one there. On a machine seen for the first time you compare its key first, and
 where ttb59 is missing you are asked whether to install it: that writes `~/.local/bin/ttb59` and nothing else.
+
+The row on top has the machines, with a dot for how each is doing. Left and Right look at one at a time, as does its name
+after an `@` and a space (`@devbox `); Backspace goes back to all. A machine that isn't connected has a row to connect.
+*Open Workspace on Machine…* in Search Everywhere begins with the machine.
 
 *Open Workspace in Another Window* works there too, on the connection that is there already: it ends when the first
 window lets go of it, and the second then connects by itself. Search Everywhere finds the past agent sessions of the machine you are on.

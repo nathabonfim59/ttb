@@ -8,6 +8,7 @@ ttb59 exec %3 -- npm test              # at the prompt of an open pane, prints o
 ttb59 send %3 'yes' --enter            # types into a pane
 ttb59 wait %3 --until done --timeout 600
 ttb59 capture %3 --tail 40
+ttb59 scope                            # the workspace, group, tab and pane this runs in
 ttb59 events                           # everything that happens, a JSON object per line
 ```
 
@@ -38,7 +39,11 @@ about the agents there. *Outdated* means that this version of ttb59 writes other
 
 The hooks of Crush, Pi and OpenCode were tried with the real programs; most others are written from their
 documentation. OpenCode installs a package of its own the first time it has a plugin, so its next start is slow.
-Search Everywhere lists past sessions with their agent, age, branch and folder.
+Search Everywhere lists past sessions with their agent, age, branch and folder, and Enter goes on with one. It reads
+what these agents keep themselves: Claude Code, Codex, Gemini, Qwen, Qoder, CodeBuddy, Droid, Copilot, Kimi, Pi, Oh My Pi,
+Cursor (those of the folder you are in) and OpenCode. Reading was tried with files that the real Pi and OpenCode wrote;
+Gemini, Copilot and Kimi follow descriptions of their files, and the rest is partly from memory: one that has its sessions
+in another form shows none. For every other agent with hooks, sessions show once it reported them to ttb59.
 Agents that reported a session go on with it after a restart of the server or the computer.
 
 This adds entries to the agent's own settings file and leaves what is already there. Pi, Oh My Pi and OpenCode get a
@@ -58,8 +63,9 @@ asks something, the box does that by itself, so your keys reach the question.
 
 In the window, pasting a picture into an agent's pane saves it to a temporary folder and gives the agent its path.
 Bitmaps and TIFFs, which is what copied screens often are, become PNGs. Files dropped on a pane give their paths too.
-When the pane is in ssh, both are copied to that machine first, to a new folder in `/tmp` that only you can read; up to
-20 MB there, more goes with the *Files* tab.
+When the pane is in ssh, all of it is copied to that machine first, folders and large files too, and so are files whose
+paths you paste. They go to a new folder in `~/.cache/ttb59/pasted` there that only you can read; ttb59 removes those that
+are older than a week when it copies again.
 
 ## The inbox and the board
 

@@ -38,7 +38,7 @@ xdotool key --delay 20 a b c BackSpace BackSpace BackSpace; xdotool type 'echo h
 tap() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.15; xdotool click "$3"; sleep 0.5; }
 tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 105 1; tap 120 83 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
 check "a group is made with the pointer alone" "$("$t" tab ls --json)" '"name":"Pointed"'
-tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 479 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
+tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 501 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
 check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'

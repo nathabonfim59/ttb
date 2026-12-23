@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- The editor's text has a size of its own in the window: Ctrl-+, Ctrl-- and Ctrl-0 while the cursor is in it, or Ctrl and the wheel over it. `editor_zoom`.
+- `d` or a double click on a Mermaid diagram shows it by itself, to zoom into and move around.
+- Files that a tab had open come back after a restart. The title says which function you are in, a name shows its place while you choose it, and Go to File takes `name:12:5`.
+- Search Everywhere finds past sessions of Gemini, Qwen, Qoder, CodeBuddy, Droid, Copilot, Kimi, Pi, Oh My Pi, Cursor and OpenCode, without hooks too.
+- The form of a machine has its password and the passphrase of its key, hidden and kept in the keychain, and offers the keys in `~/.ssh`.
+- The switcher can look at one machine at a time. *Open Workspace on Machine…*.
+- Folders and files of any size can be dropped on or pasted into a pane in `ssh`.
+- *New Tab With…* and *Recently Closed Tabs…*. New workspaces get a name. A card says in full what the sidebar shortened.
+- Up at the prompt goes through the commands that begin with what you typed.
+- A path or address that leads somewhere has faint dots below it when the pointer rests on it.
+- `ttb59` can be called by name in every pane (`install_cli_on_path`). `ttb59 scope` says where one is.
+- `editor_git_gutter` switches off the marks for changed lines.
+- macOS: ttb59.app can be the default terminal, and a click on a notification goes to its pane.
 - The window has a graphical interface: the sidebar, tabs, panels, menus, forms and Search Everywhere are painted with your system's interface font, on surfaces of their own, with rounded selections, input fields and shadows. `"ui_style": "cells"` brings the old look back.
 - What panels, open files and forms do with a key can be clicked as well: buttons in the window, the hints themselves in a terminal.
 - Right-click menus open at the pointer and are as big as they need to be.
