@@ -11,6 +11,9 @@ struct Skin {
     cards: Vec<Card> = []
     /// What is behind the cards, with their shadows, so that only they are painted when they change.
     behind: Vec<u8> = []
+    /// The text of a document that has cells of its own, and its cursor.
+    deep: Vec<ttb59.vt.Row> = []
+    deep_cursor: Option<(u64, u64)> = .None
 }
 
 /// A box over everything else, in cells.
@@ -379,13 +382,25 @@ fn Picture.card(mut p: Picture, mut ui: Face, g: Face, rows: Vec<ttb59.vt.Row>, 
 }
 
 /// Paints the terminals and what is around them; answers from where to where something changed.
-fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Face, mut g: Face, move under: ttb59.client.Under, move rows: Vec<ttb59.vt.Row>, cursor: Option<(u64, u64)>) -> (u64, u64) {
+fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Face, mut g: Face, mut glass: Vec<Face>, move under: ttb59.client.Under, move rows: Vec<ttb59.vt.Row>, given: Option<(u64, u64)>) -> (u64, u64) {
+    let cursor: Option<(u64, u64)> = given
     let o: ttb59.client.Outline = u.outline()
     let room: ttb59.server.Rect = u.pane_room()
     let cards: Vec<Card> = cards_in(rows, o.doc, u.float)
     let ttb59.client.Under { rows: below, cursor: at } = move under
     let first: bool = s.shown.len() != rows.len() || cv.low.shown.is_empty()
     let moved: bool = first || cards != s.cards
+    // The text of a document in its own size is painted after what is around it.
+    let deep: Vec<ttb59.vt.Row> = if glass.is_empty() { [] } else { std.mem.replace(mut u.glass_rows, []) }
+    let (doc_x, doc_w) = u.doc_place()
+    let deep_cursor: Option<(u64, u64)> = .None
+    if !deep.is_empty() && cursor is .Some(c) && c.0 > 0 && c.0 + 1 < rows.len() && c.1 >= doc_x && c.1 < doc_x + doc_w && !cards.any({ k => c.0 >= k.row && c.0 < k.row + k.rows && c.1 >= k.col && c.1 < k.col + k.cols }) {
+        deep_cursor = u.glass_cursor
+        cursor = .None
+    }
+    let anew: bool = deep.len() != s.deep.len() || deep_cursor != s.deep_cursor
+    if !anew { for i in 0..deep.len() { if deep[i].cells != s.deep[i].cells { anew = true } } }
+    if deep.is_empty() != s.deep.is_empty() || (anew && !cards.is_empty()) { moved = true }
     let turned: Vec<bool> = []
     for r in 0..rows.len() {
         let same: bool = !first && rows[r].cells == s.shown[r].cells && (cursor == s.cursor_was || !((if cursor is .Some(c) { c.0 == r } else { false }) || (if s.cursor_was is .Some(c) { c.0 == r } else { false })))
@@ -438,6 +453,37 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Fa
         done.0 = std.num.min(done.0, if r == 0 { 0 } else { PAD + r * ch })
         done.1 = std.num.max(done.1, if r + 1 == rows.len() { cv.p.h } else { PAD + (r + 1) * ch })
     } }
+    if !deep.is_empty() {
+        if !moved && !anew { for r in 1..rows.len() - 1 { if turned[r] { anew = true } } }
+        if moved || anew {
+            let (x, top) = (PAD + doc_x * cw, PAD + ch)
+            let end: u64 = PAD + (rows.len() - 1) * ch
+            let wide: u64 = if doc_x + doc_w >= rows[0].cells.len() { cv.p.w - x } else { doc_w * cw }
+            cv.p.fill(x, top, wide, end - top, u.theme.back)
+            cv.p.clip_top = top
+            cv.p.clip_end = end
+            let (zw, zh) = (glass[0].cell_w, glass[0].cell_h)
+            for r in 0..deep.len() {
+                let line: ttb59.vt.Row = deep[r].clone()
+                let bars: Vec<u64> = []
+                for k in 0..line.cells.len() { if line.cells[k].ch == 0x2502 {
+                    bars.push(k)
+                    line.cells[k].ch = 32
+                } }
+                let y: i64 = (top + r * zh).to_i64()
+                let here: Option<u64> = if deep_cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
+                cv.p.row(mut glass[0], line, x, y, here, "bar", u.theme)
+                for k in bars { cv.p.block(x + k * zw + zw / 2, y, std.num.max(ch / 22, 1), zh, mixed(u.theme.back, u.theme.front, 28)) }
+                cv.p.pieces(glass[0], mut u, line, x, y)
+            }
+            cv.p.clip_top = 0
+            cv.p.clip_end = 1000000
+            done.0 = std.num.min(done.0, top)
+            done.1 = std.num.max(done.1, end)
+        }
+    }
+    s.deep = deep
+    s.deep_cursor = deep_cursor
     if !cards.is_empty() {
         // On a light theme less of it is enough, and a menu at the pointer leaves the rest as it is.
         let bright: bool = (u.theme.back & 255) + ((u.theme.back >> 8) & 255) + ((u.theme.back >> 16) & 255) > 384
