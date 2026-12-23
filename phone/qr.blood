@@ -1,0 +1,152 @@
+/// A QR code for a short text: bytes, the lowest correction, sizes 1 to 5 (up to 106 characters).
+namespace ttb59.phone
+
+/// Codewords for data and for correction of each size.
+const ROOM: [(u64, u64); 5] = [(19, 7), (34, 10), (55, 15), (80, 20), (108, 26)]
+
+fn times(a: u32, b: u32) -> u32 {
+    let (x, y, r): (u32, u32, u32) = (a, b, 0)
+    while y > 0 {
+        if y & 1 == 1 { r = r ^ x }
+        x = x << 1
+        if x & 0x100 != 0 { x = x ^ 0x11d }
+        y = y >> 1
+    }
+    r
+}
+
+/// What Reed and Solomon add to the data.
+fn correction(data: Vec<u32>, n: u64) -> Vec<u32> {
+    let by: Vec<u32> = [1]
+    let root: u32 = 1
+    for _ in 0..n {
+        by.push(0)
+        for k in 0..by.len() - 1 {
+            let i: u64 = by.len() - 1 - k
+            by[i] = by[i] ^ times(by[i - 1], root)
+        }
+        root = times(root, 2)
+    }
+    let rest: Vec<u32> = std.Vec.filled(n, 0u32)
+    for d in data {
+        let lead: u32 = d ^ rest[0]
+        for i in 0..n { rest[i] = (if i + 1 < n { rest[i + 1] } else { 0 }) ^ times(by[i + 1], lead) }
+    }
+    rest
+}
+
+struct Code {
+    size: u64
+    dark: Vec<bool>
+    /// Not for data.
+    fixed: Vec<bool>
+}
+
+fn Code.set(mut c: Code, row: u64, col: u64, dark: bool) {
+    c.dark[row * c.size + col] = dark
+    c.fixed[row * c.size + col] = true
+}
+
+/// The rows of the code, true for dark; empty when the text is too long.
+pub fn qr(text: str) -> Vec<Vec<bool>> {
+    let bytes: Vec<u8> = std.bytes.of_str(text)
+    let v: u64 = 0
+    while v < 5 && bytes.len() + 2 > ROOM[v].0 { v += 1 }
+    if v == 5 { return [] }
+    let (room, more) = ROOM[v]
+    // Four bits say that bytes follow, eight how many; the end is filled up.
+    let bits: Vec<bool> = [false, true, false, false]
+    for k in 0..8u64 { bits.push((bytes.len() >> (7 - k)) & 1 == 1) }
+    for b in bytes { for k in 0..8u32 { bits.push((b.to_u32() >> (7 - k)) & 1 == 1) } }
+    for _ in 0..4 { bits.push(false) }
+    let data: Vec<u32> = []
+    for i in 0..bits.len() / 8 {
+        let x: u32 = 0
+        for k in 0..8u64 { x = x * 2 + (if bits[i * 8 + k] { 1 } else { 0 }) }
+        data.push(x)
+    }
+    let odd: bool = true
+    while data.len() < room {
+        data.push(if odd { 0xec } else { 0x11 })
+        odd = !odd
+    }
+    let all: Vec<u32> = data.clone()
+    for x in correction(data, more) { all.push(x) }
+    let size: u64 = 21 + v * 4
+    let c: Code = Code { size, dark: std.Vec.filled(size * size, false), fixed: std.Vec.filled(size * size, false) }
+    // The three large squares with the light line around them.
+    for at in [(0u64, 0u64), (0, size - 7), (size - 7, 0)] {
+        for r in 0..9u64 { for k in 0..9u64 {
+            let (row, col) = (at.0 + r, at.1 + k)
+            if row < 1 || col < 1 || row > size || col > size { continue }
+            let ring: bool = r >= 1 && r <= 7 && k >= 1 && k <= 7 && (r == 1 || r == 7 || k == 1 || k == 7 || (r >= 3 && r <= 5 && k >= 3 && k <= 5))
+            c.set(row - 1, col - 1, ring)
+        } }
+    }
+    for i in 8..size - 8 {
+        c.set(6, i, i % 2 == 0)
+        c.set(i, 6, i % 2 == 0)
+    }
+    if v > 0 { for r in 0..5u64 { for k in 0..5u64 { c.set(size - 9 + r, size - 9 + k, r == 0 || r == 4 || k == 0 || k == 4 || (r == 2 && k == 2)) } } }
+    // The lowest correction and the first mask, with their own correction.
+    let about: u32 = 0b111011111000100
+    for i in 0..15u64 {
+        let on: bool = (about >> i.to_u32()) & 1 == 1
+        c.set(if i < 6 { i } else if i < 8 { i + 1 } else { size - 15 + i }, 8, on)
+        c.set(8, if i < 8 { size - 1 - i } else if i == 8 { 7 } else { 14 - i }, on)
+    }
+    c.set(size - 8, 8, true)
+    // Up and down in pairs of columns from the right, past the one with the dots.
+    let n: u64 = 0
+    let up: bool = true
+    let col: u64 = size - 1
+    loop {
+        for k in 0..size {
+            let row: u64 = if up { size - 1 - k } else { k }
+            for side in 0..2u64 {
+                let x: u64 = col - side
+                if c.fixed[row * size + x] { continue }
+                let on: bool = n / 8 < all.len() && (all[n / 8] >> (7 - (n % 8).to_u32())) & 1 == 1
+                n += 1
+                c.dark[row * size + x] = on != ((row + x) % 2 == 0)
+            }
+        }
+        up = !up
+        if col < 3 { break }
+        col -= 2
+        if col == 6 { col = 5 }
+    }
+    let out: Vec<Vec<bool>> = []
+    for r in 0..size { out.push(c.dark.slice(r * size, (r + 1) * size)) }
+    out
+}
+
+/// The code for a terminal, two rows in a line, light on dark whatever the colors are.
+pub fn qr_lines(text: str) -> Vec<str> {
+    let rows: Vec<Vec<bool>> = qr(text)
+    let n: u64 = rows.len()
+    let out: Vec<str> = []
+    if n == 0 { return out }
+    for r in 0..(n + 5) / 2 {
+        let s: str = "\x1b[30;107m"
+        for c in 0..n + 4 {
+            let a: bool = r * 2 >= 2 && r * 2 < n + 2 && c >= 2 && c < n + 2 && rows[r * 2 - 2][c - 2]
+            let b: bool = r * 2 + 1 >= 2 && r * 2 + 1 < n + 2 && c >= 2 && c < n + 2 && rows[r * 2 - 1][c - 2]
+            s.push(if a && b { "█" } else if a { "▀" } else if b { "▄" } else { " " })
+        }
+        s.push("\x1b[0m")
+        out.push(s)
+    }
+    out
+}
+
+test "correction of the known example" {
+    // HELLO WORLD at size 1 with ten codewords, as every description of the code has it.
+    let d: Vec<u32> = [32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17]
+    let want: Vec<u32> = [196, 35, 39, 119, 235, 215, 231, 226, 93, 23]
+    assert correction(d, 10) == want
+}
+
+test "sizes follow the length" {
+    assert qr("short").len() == 21 && qr("a".repeat(32)).len() == 25 && qr("a".repeat(106)).len() == 37 && qr("a".repeat(107)).is_empty()
+}

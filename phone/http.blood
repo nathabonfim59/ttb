@@ -1,0 +1,114 @@
+/// As much of HTTP as a page of our own needs: one request on each connection.
+namespace ttb59.phone
+
+const MOST: u64 = 0x10_0000
+
+pub struct Asked {
+    pub method: str
+    pub path: str
+    pub query: Vec<(str, str)> = []
+    pub token: str = ""
+    pub body: str = ""
+}
+
+pub enum Read {
+    More
+    Bad
+    Whole(Asked)
+}
+
+fn hex_of(c: u8) -> u64 {
+    if c >= '0' && c <= '9' { return (c - '0').to_u64() }
+    if c >= 'a' && c <= 'f' { return (c - 'a').to_u64() + 10 }
+    if c >= 'A' && c <= 'F' { return (c - 'A').to_u64() + 10 }
+    16
+}
+
+/// `%20` and `+` as what they stand for.
+pub fn plain(s: str) -> str {
+    let b: Vec<u8> = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '%' && i + 2 < b.len() && hex_of(b[i + 1]) < 16 && hex_of(b[i + 2]) < 16 {
+            out.push((hex_of(b[i + 1]) * 16 + hex_of(b[i + 2])).to_u8())
+            i += 3
+            continue
+        }
+        out.push(if b[i] == '+' { ' ' } else { b[i] })
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The request in what came so far.
+pub fn read_request(b: [u8]) -> Read {
+    let end: u64 = 0
+    while end + 4 <= b.len() && !(b[end] == 13 && b[end + 1] == 10 && b[end + 2] == 13 && b[end + 3] == 10) { end += 1 }
+    if end + 4 > b.len() { return if b.len() > 16384 { .Bad } else { .More } }
+    if end > 16384 { return .Bad }
+    let head: str = std.text.from_utf8_lossy(b[0..end])
+    let lines: Vec<str> = head.split("\r\n")
+    let first: Vec<str> = lines[0].split(" ")
+    if first.len() != 3 || !first[1].starts_with("/") || !first[2].starts_with("HTTP/1.") { return .Bad }
+    let r: Asked = Asked { method: first[0].clone(), path: first[1].clone() }
+    let size: u64 = 0
+    for i in 1..lines.len() {
+        let at: u64 = lines[i].find(":") catch { NotFound { .. } => return .Bad }
+        let name: str = std.text.ascii_lower_str(lines[i][0..at].clone())
+        let v: str = lines[i][at + 1..lines[i].len()].clone().trim()
+        if name == "content-length" { size = std.num.parse_u64(v) catch { _ => return .Bad } }
+        // Nothing of ours sends its body in pieces.
+        if name == "transfer-encoding" { return .Bad }
+        if name == "authorization" && v.starts_with("Bearer ") { r.token = v[7..v.len()].clone() }
+    }
+    if size > MOST { return .Bad }
+    if b.len() < end + 4 + size { return .More }
+    r.body = std.text.from_utf8_lossy(b[end + 4..end + 4 + size])
+    if r.path.contains("?") {
+        let at: u64 = r.path.find("?") catch { NotFound { .. } => return .Bad }
+        for part in r.path[at + 1..r.path.len()].clone().split("&") {
+            let two: Vec<str> = part.split("=")
+            r.query.push((plain(two[0]), if two.len() > 1 { plain(two[1]) } else { "" }))
+        }
+        r.path = r.path[0..at].clone()
+    }
+    .Whole(r)
+}
+
+pub fn Asked.get(a: Asked, name: str) -> str {
+    for q in a.query { if q.0 == name { return q.1.clone() } }
+    ""
+}
+
+/// An answer with the headers that keep the page to itself.
+pub fn answer(code: u64, kind: str, body: str) -> std.bytes.Bytes {
+    let word: str = match code {
+        200 => "OK",
+        204 => "No Content",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        429 => "Too Many Requests",
+        _ => "Bad Request",
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("HTTP/1.1 $code $word\r\nContent-Type: $kind; charset=utf-8\r\nContent-Length: ${body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n")
+    b.push_str("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; manifest-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\r\n")
+    b.push_str(body)
+    b
+}
+
+test "a request in pieces" {
+    let s: str = "POST /api/send?pane=3&q=a%20b HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer abc\r\nContent-Length: 2\r\n\r\nhi"
+    let b: Vec<u8> = std.bytes.of_str(s)
+    assert read_request(b.view_of()[0..40]) is .More && read_request(b.view_of()[0..b.len() - 1]) is .More
+    let .Whole(r) = read_request(b) else {
+        assert false
+        return
+    }
+    assert r.method == "POST" && r.path == "/api/send" && r.get("pane") == "3" && r.get("q") == "a b" && r.token == "abc" && r.body == "hi"
+}
+
+test "what is no request" {
+    assert read_request(std.bytes.of_str("hello\r\n\r\n")) is .Bad && read_request(std.bytes.of_str("GET / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n")) is .Bad && read_request(std.bytes.of_str("GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")) is .Bad
+}

@@ -11,7 +11,8 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [x] Editor: language servers, a split, GB18030
 - [x] Files of up to 4 GiB as bytes; copying and saving pictures that are shown
 - [x] macOS: a click on a notification, being the default terminal
-- [ ] A companion on the phone; screen readers
+- [x] Screen readers
+- [x] A companion on the phone, as a page in its browser (`ttb59 phone`) instead of an app of its own
 
 ## Platforms
 

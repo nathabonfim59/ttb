@@ -66,7 +66,7 @@ pub fn unix_connect(path: str) -> i32 needs { Sys } fails { SysError } {
 
 /// Listens on `path`; the socket file is only for this user (0600).
 pub fn unix_listen(path: str) -> i32 needs { Sys } fails { SysError } {
-    if std.os.target() is .Windows { return w_listen(sockaddr_un(path)?, "listen on $path")? }
+    if std.os.target() is .Windows { return w_listen(1, sockaddr_un(path)?, "listen on $path")? }
     let addr: Vec<u8> = sockaddr_un(path)?
     let fd: i32 = new_socket(AF_UNIX)?
     let old: u32 = Sys.umask(0x7f)
@@ -76,6 +76,27 @@ pub fn unix_listen(path: str) -> i32 needs { Sys } fails { SysError } {
     if code != 0 {
         close(fd)
         fail SysError { code, what: "listen on $path" }
+    }
+    fd
+}
+
+/// Listens on a port of one address of this computer.
+pub fn tcp_listen(ip: [u8; 4], port: u16) -> i32 needs { Sys } fails { SysError } {
+    let what: str = "listen on ${ip[0]}.${ip[1]}.${ip[2]}.${ip[3]}:$port"
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    family(mut b, 2)
+    b.push_u16_be(port)
+    b.push_bytes(ip)
+    b.push_u64_le(0)
+    let addr: Vec<u8> = std.bytes.Bytes.into_vec(move b)
+    if std.os.target() is .Windows { return w_listen(2, addr, what)? }
+    let fd: i32 = new_socket(AF_INET)?
+    // Connections that just ended don't keep the port taken.
+    let _ = Sys.setsockopt(fd, SOL_SOCKET, if std.os.linux() { 2 } else { 4 }, [1u32], 4) catch { std.os.Errno { .. } => 0 }
+    let code: i32 = try { let _ = Sys.bind(fd, addr, 16)?; let _ = Sys.listen(fd, 16)?; 0 } catch { std.os.Errno { code } => code }
+    if code != 0 {
+        close(fd)
+        fail SysError { code, what }
     }
     fd
 }

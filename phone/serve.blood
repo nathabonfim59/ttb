@@ -1,0 +1,272 @@
+/// The companion on the phone: a page of our own that shows workspaces and works in their panes. It
+/// listens on this computer alone unless told otherwise, and only answers devices that were paired
+/// with a code that works once.
+namespace ttb59.phone
+
+const MS: u64 = 1000000
+const CODE_LIFE: u64 = 600000 * MS
+/// Letters and digits that can't be taken for one another.
+const LETTERS: str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+pub struct Device {
+    pub name: str
+    /// Of the token; the token itself is only on the device.
+    hash: str
+    pub since: u64
+    pub seen: u64
+}
+
+struct Caller {
+    fd: i32
+    got: std.bytes.Bytes
+    out: std.bytes.Bytes
+    /// Waits for a pane to look different than this.
+    waits: Option<Wait> = .None
+    until: u64
+    done: bool = false
+}
+
+struct Wait {
+    pane: u64
+    back: u64
+    seen: str
+}
+
+struct Phone {
+    devices: Vec<Device>
+    code: str = ""
+    code_until: u64 = 0
+    misses: u64 = 0
+}
+
+fn file() -> str needs { ttb59.sys.Sys, std.sys.Host } { "${ttb59.server.state_dir(ttb59.server.socket_path())}/phones.json" }
+
+pub fn devices() -> Vec<Device> needs { ttb59.sys.Sys, std.sys.Host } {
+    let out: Vec<Device> = []
+    let s: str = std.sys.Fs.read_text(file()) catch { _ => return out }
+    let v: std.json.Value = std.json.Value.parse(s) catch { _ => return out }
+    for x in ttb59.client.list_in(v, "phones") { out.push(Device { name: ttb59.server.text(x, "name"), hash: ttb59.server.text(x, "hash"), since: ttb59.server.num(x, "since") ?? 0, seen: ttb59.server.num(x, "seen") ?? 0 }) }
+    out
+}
+
+pub fn keep_devices(all: Vec<Device>) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let rows: Vec<str> = []
+    for d in all { rows.push("{\"name\":${std.json.encode(d.name)},\"hash\":\"${d.hash}\",\"since\":${d.since},\"seen\":${d.seen}}") }
+    ttb59.server.write_private(file(), "{\"phones\":[${std.text.join(rows, ",")}]}\n")
+}
+
+fn hashed(token: str) -> str {
+    let s: str = ""
+    for b in std.crypto.sha256(std.bytes.of_str(token)) { s.push(std.text.fmt_hex_u64(b.to_u64(), 2)) }
+    s
+}
+
+/// Letters by chance; "" when the system has none to give.
+fn by_chance(n: u64) -> str needs { std.sys.Host } {
+    let s: str = ""
+    while s.len() < n {
+        let raw: Vec<u8> = std.sys.Random.bytes(n) catch { _ => return "" }
+        // 31 letters: what is above the last whole round would make some more likely.
+        for b in raw { if b < 248 && s.len() < n { s.push(std.text.from_scalar(LETTERS.byte((b % 31).to_u64()).to_u32())) } }
+    }
+    s
+}
+
+fn now_secs() -> u64 needs { std.sys.Host } { (std.sys.Clock.wall().ns / 1000000000).to_u64() }
+
+fn Phone.new_code(mut p: Phone) needs { std.sys.Host } {
+    p.code = by_chance(8)
+    p.code_until = std.sys.Clock.now() + CODE_LIFE
+    p.misses = 0
+}
+
+/// A token for a code that is right, else why not. Every code works once and can be missed five times.
+fn Phone.pair(mut p: Phone, code: str, name: str) -> (str, str) needs { ttb59.sys.Sys, std.sys.Host } {
+    p.devices = devices()
+    if p.code == "" || std.sys.Clock.now() > p.code_until { return ("", "This code has expired. Press Enter where ttb59 phone runs for a new one.") }
+    if std.text.ascii_upper_str(code.replace("-", "").trim()) != p.code {
+        p.misses += 1
+        if p.misses >= 5 { p.code = "" }
+        return ("", "That isn't the code.")
+    }
+    let token: str = by_chance(43)
+    if token == "" { return ("", "No random numbers to be had.") }
+    p.code = ""
+    let named: str = ""
+    for c in name.chars() { if c >= 32 && std.text.char_count(named) < 40 { named.push(std.text.from_scalar(c)) } }
+    if named.trim() == "" { named = "phone" }
+    // Paired again, the same device takes its old place.
+    p.devices.retain { d => d.name != named }
+    p.devices.push(Device { name: named, hash: hashed(token), since: now_secs(), seen: now_secs() })
+    if !keep_devices(p.devices) { return ("", "The device can't be remembered.") }
+    (token, "")
+}
+
+/// Whether a token is known. The list is read anew, so that a device can be sent away meanwhile.
+fn Phone.knows(mut p: Phone, token: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    if token == "" { return false }
+    let h: str = hashed(token)
+    p.devices = devices()
+    for d in mut p.devices {
+        if d.hash != h { continue }
+        let now: u64 = now_secs()
+        if now > d.seen + 60 {
+            d.seen = now
+            let _ = keep_devices(p.devices)
+        }
+        return true
+    }
+    false
+}
+
+fn said(code: u64, v: str) -> std.bytes.Bytes { answer(code, "application/json", v) }
+fn wrong(why: str) -> std.bytes.Bytes { said(400, "{\"error\":${std.json.encode(why)}}") }
+
+/// The screen of a pane and what tells it apart from another one.
+fn cells(mut l: ttb59.client.Link, w: Wait) -> (str, str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let s: str = std.json.encode(l.call("pane.cells", "{\"pane\":${w.pane},\"back\":${w.back}}")?)
+    let h: str = hashed(s)
+    (h[0..16].clone(), s)
+}
+
+fn run_in(mut l: ttb59.client.Link, cwd: str, argv: Vec<str>) -> std.json.Value needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } { l.call("exec", "{\"cwd\":${std.json.encode(cwd)},\"argv\":${std.json.encode(argv)}}")? }
+
+/// What a paired device asks for.
+fn serve_api(mut l: ttb59.client.Link, r: Asked, mut c: Caller) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let pane: u64 = std.num.parse_u64(r.get("pane")) ?? 0
+    match r.path {
+        "/api/all" => {
+            let w: str = std.json.encode(l.call("ws.list", "{}")?)
+            let p: str = std.json.encode(l.call("pane.list", "{}")?)
+            let a: str = std.json.encode(l.call("agent.list", "{}")?)
+            c.out = said(200, "{\"spaces\":$w,\"panes\":$p,\"agents\":$a}")
+        },
+        "/api/screen" => {
+            let w: Wait = Wait { pane, back: std.num.min(std.num.parse_u64(r.get("back")) ?? 0, 5000), seen: r.get("seen") }
+            let (mark, s) = cells(mut l, w)?
+            if mark == w.seen {
+                c.waits = .Some(w)
+                c.until = std.sys.Clock.now() + 20000 * MS
+            } else { c.out = said(200, "{\"mark\":\"$mark\",\"screen\":$s}") }
+        },
+        "/api/send" if r.method == "POST" => {
+            let _ = l.call("pane.send", "{\"pane\":$pane,\"data\":\"${std.enc.base64_str(std.bytes.of_str(r.body), .Standard)}\"}")?
+            c.out = said(200, "{}")
+        },
+        "/api/size" if r.method == "POST" => {
+            let _ = l.call("pane.resize", "{\"pane\":$pane,\"rows\":${std.num.parse_u64(r.get("rows")) ?? 24},\"cols\":${std.num.parse_u64(r.get("cols")) ?? 80}}")?
+            c.out = said(200, "{}")
+        },
+        "/api/tab" if r.method == "POST" => {
+            let v: std.json.Value = l.call("tab.new", "{\"ws\":${std.json.encode(r.get("ws"))}}")?
+            c.out = said(200, std.json.encode(v))
+        },
+        "/api/files" => c.out = said(200, std.json.encode(l.call("file.list", "{\"path\":${std.json.encode(r.get("path"))}}")?)),
+        "/api/file" => c.out = said(200, std.json.encode(l.call("file.part", "{\"path\":${std.json.encode(r.get("path"))},\"at\":0,\"len\":262144}")?)),
+        "/api/changes" => {
+            let root: std.json.Value = run_in(mut l, r.get("path"), ["git", "rev-parse", "--show-toplevel"])?
+            let top: str = ttb59.server.text(root, "out").trim()
+            let status: std.json.Value = if top == "" { .Null } else { run_in(mut l, top, ["git", "-c", "core.quotePath=false", "status", "--porcelain=v1", "--branch", "-z"])? }
+            c.out = said(200, "{\"root\":${std.json.encode(top)},\"why\":${std.json.encode(ttb59.server.text(root, "err"))},\"status\":${std.json.encode(ttb59.server.text(status, "out"))}}")
+        },
+        "/api/diff" => {
+            let v: std.json.Value = run_in(mut l, r.get("root"), if r.get("new") == "1" { ["git", "diff", "--no-ext-diff", "--no-color", "--no-index", "--", "/dev/null", r.get("path")] } else { ["git", "diff", "--no-ext-diff", "--no-color", "HEAD", "--", r.get("path")] })?
+            c.out = said(200, "{\"diff\":${std.json.encode(ttb59.server.text(v, "out"))}}")
+        },
+        _ => c.out = said(404, "{\"error\":\"no such thing\"}"),
+    }
+}
+
+fn Phone.serve(mut p: Phone, mut l: ttb59.client.Link, r: Asked, mut c: Caller) needs { ttb59.sys.Sys, std.sys.Host } {
+    match r.path {
+        "/" => c.out = answer(200, "text/html", PAGE),
+        "/app.js" => c.out = answer(200, "text/javascript", SCRIPT),
+        "/app.css" => c.out = answer(200, "text/css", STYLE),
+        "/app.webmanifest" => c.out = answer(200, "application/manifest+json", "{\"name\":\"ttb59\",\"short_name\":\"ttb59\",\"start_url\":\"/\",\"display\":\"standalone\",\"background_color\":\"#14161a\",\"theme_color\":\"#14161a\"}"),
+        "/pair" if r.method == "POST" => {
+            let (token, why) = p.pair(r.get("code"), r.get("name"))
+            if token == "" { c.out = said(429, "{\"error\":${std.json.encode(why)}}") } else {
+                note("Paired with ${p.devices[p.devices.len() - 1].name}.")
+                c.out = said(200, "{\"token\":\"$token\",\"machine\":${std.json.encode(std.sys.Env.var_non_empty("TTB59_MACHINE") ?? ttb59.client.this_host())}}")
+            }
+        },
+        _ if r.path.starts_with("/api/") => {
+            if !p.knows(r.token) { c.out = said(401, "{\"error\":\"This device isn't paired.\"}") } else { serve_api(mut l, r, mut c) catch { e => c.out = wrong(e.msg) } }
+        },
+        _ => c.out = answer(404, "text/plain", "There is nothing here.\n"),
+    }
+}
+
+fn note(s: str) needs { std.sys.Host } { std.sys.Stdio.write_out("$s\n") catch { std.sys.IoError { .. } => {} } }
+
+fn Phone.show(mut p: Phone, base: str) needs { std.sys.Host } {
+    p.new_code()
+    let url: str = "$base/#${p.code}"
+    for line in qr_lines(url) { note(line) }
+    note("$url\nCode ${p.code[0..4]}-${p.code[4..8]}, for one device within ten minutes. Enter makes another one, Ctrl-C ends it.")
+}
+
+/// Serves until it is ended. `at` is an address of this computer, `url` what the phone finds it by.
+pub fn run(mut l: ttb59.client.Link, at: str, port: u16, url: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } fails { ttb59.client.Fail } {
+    let ip: Vec<u8> = []
+    for part in at.split(".") {
+        let n: u64 = ttb59.server.whole_number(part) ?? 256
+        if n > 255 { fail ttb59.client.Fail { msg: "$at is no address like 192.168.1.5" } }
+        ip.push(n.to_u8())
+    }
+    if ip.len() != 4 { fail ttb59.client.Fail { msg: "$at is no address like 192.168.1.5" } }
+    // Asked first, so that a server too old for it says so now.
+    let ear: i32 = ttb59.sys.tcp_listen([ip[0], ip[1], ip[2], ip[3]], port) catch { e => fail ttb59.client.Fail { msg: e.text() } }
+    defer ttb59.sys.close(ear)
+    let p: Phone = Phone { devices: devices() }
+    let base: str = if url != "" { if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url.clone() } } else { "http://$at:$port" }
+    if ip[0] != 127 { note("Careful: whoever is in that network can read along, since this isn't encrypted. A VPN or a proxy with HTTPS is better, see docs/phone.md.") }
+    p.show(base)
+    let typed: bool = ttb59.sys.is_tty(0)
+    let all: Vec<Caller> = []
+    while true {
+        let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: ear, events: ttb59.sys.POLLIN, revents: 0 }, ttb59.sys.PollFd { fd: if typed { 0 } else { -1 }, events: ttb59.sys.POLLIN, revents: 0 }]
+        let waiting: bool = false
+        for c in all {
+            if c.waits.is_some() { waiting = true }
+            fds.push(ttb59.sys.PollFd { fd: c.fd, events: if c.out.is_empty() { ttb59.sys.POLLIN } else { ttb59.sys.POLLOUT }, revents: 0 })
+        }
+        let _ = ttb59.sys.wait(mut fds, if waiting { 120 } else if all.is_empty() { 30000 } else { 2000 })
+        let now: u64 = std.sys.Clock.now()
+        let i: u64 = 0
+        for c in mut all {
+            i += 1
+            if fds[i + 1].revents != 0 && c.out.is_empty() {
+                if ttb59.sys.read_some(c.fd, mut c.got, 65536) == ttb59.sys.Got.Closed { c.done = true } else if c.waits.is_none() {
+                    match read_request(c.got.view_of()) {
+                        .More => {},
+                        .Bad => c.out = wrong("That is no request."),
+                        .Whole(r) => p.serve(mut l, r, mut c),
+                    }
+                }
+            }
+            if c.waits is .Some(w) && !c.done {
+                let (mark, s) = cells(mut l, w) catch { e => ("", e.msg.clone()) }
+                if mark == "" { c.out = wrong(s) } else if mark != w.seen { c.out = said(200, "{\"mark\":\"$mark\",\"screen\":$s}") } else if now > c.until { c.out = said(204, "") }
+                if !c.out.is_empty() { c.waits = .None }
+            }
+            if !c.out.is_empty() {
+                let sent: Option<u64> = ttb59.sys.write_some(c.fd, c.out.view_of())
+                if sent is .Some(n) { c.out.consume(n) } else { c.done = true }
+                if c.out.is_empty() { c.done = true }
+            } else if c.waits.is_none() && now > c.until { c.done = true }
+            if c.done { ttb59.sys.close(c.fd) }
+        }
+        all.retain { c => !c.done }
+        while fds[0].revents != 0 && all.len() < 64 {
+            let .Some(fd) = ttb59.sys.accept(ear) else { break }
+            all.push(Caller { fd, got: std.bytes.Bytes.new(), out: std.bytes.Bytes.new(), until: now + 15000 * MS })
+        }
+        if fds[1].revents != 0 {
+            let b: std.bytes.Bytes = std.bytes.Bytes.new()
+            if ttb59.sys.read_some(0, mut b, 256) == ttb59.sys.Got.Closed { typed = false } else if std.text.from_utf8_lossy(b.view_of()).contains("\n") { p.show(base) }
+        }
+        // Nobody else takes the news of the server here.
+        l.events.clear()
+    }
+}

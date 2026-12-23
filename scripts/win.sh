@@ -55,6 +55,12 @@ for shell in cmd powershell "$bash"; do
     echo "== $shell"; r capture "%$p"
     r send "%$p" 'cd /' --enter; sleep 2; r pane ls --json | tr '{' '\n' | grep "\"pane\":$p," | grep -o '"cwd":"[^"]*"'
 done
+# The page for the phone.
+"$t" phone --port 45959 < /dev/null > "$dir/said" 2>&1 & served=$!
+for _ in $(seq 40); do grep -q '^Code' "$dir/said" && break; sleep 0.25; done
+code=$(grep -oE '#[A-Z0-9]{8}' "$dir/said" | tr -d '#'); token=$(curl -s -m 9 -X POST "http://127.0.0.1:45959/pair?code=$code&name=test" | grep -oE '"token":"[^"]*' | cut -d'"' -f4)
+check "a phone is paired" "${#token} $(r phone ls)" "43 test"; check "and sees the workspaces" "$(curl -s -m 9 -H "Authorization: Bearer $token" http://127.0.0.1:45959/api/all)" '"name":"demo"'
+check "and a screen" "$(curl -s -m 9 -H "Authorization: Bearer $token" "http://127.0.0.1:45959/api/screen?pane=$p")" "shell-"; kill $served 2>/dev/null
 # What was open comes back.
 check "restart" "$(r server restart; r ls)" "$ws"
 echo "== log"; tail -5 "$dir"/state/server.log

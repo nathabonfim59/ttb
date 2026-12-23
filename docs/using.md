@@ -154,6 +154,18 @@ file; when and how a command ended is kept beside it by ttb59, which knows it on
 
 Shift-Enter or Alt-Enter starts another line instead of running the first (Alt-Enter in a terminal), and Enter runs them all.
 
+## Screen readers
+
+The window tells the screen reader of the system what is in it: Orca on Linux, VoiceOver on macOS, Narrator and NVDA on
+Windows. Tabs, the rows of panels, menus and Search Everywhere, the fields of forms and the buttons have names and can be
+pressed. Of an open file it hears the line with the cursor, of the terminal the whole screen. On Linux it also hears what
+programs write as it comes. What is hidden in a form, like a password, is given as a number of characters.
+
+Nothing of this is worked out until something asks for it. On Linux that is when the desktop says a reader is on; to see it
+without one, `scripts/reader.py tree` prints what a reader finds.
+
+In a terminal the terminal's own support counts, since ttb59 is text there.
+
 ## The panel
 
 Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
