@@ -160,6 +160,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   - *How it is written:* UTF-8 with or without BOM, UTF-16 and Windows-1252 are read and written back as they were, and
     so are line ends; *Encoding…* and *Line Ends* change them. An `.editorconfig` sets the indent, spaces at line ends
     and the last line end. *Save As…* (Alt-S) asks before it writes over a file.
+  - *What you changed:* a mark beside the number is green for new lines, blue for changed ones and red where lines are
+    gone, compared with what is staged in git. F7 and Shift-F7 go from one to the next. A click on a mark shows what was
+    there and can put it back.
   - A right click has the most used of these, *Show in Files*, and *Give to Agent*, which types `@file#L3-9` for the
     agent in the tab.
 

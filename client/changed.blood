@@ -1,0 +1,184 @@
+/// What was changed in an open file since git last took it in: marks beside the lines, going from one
+/// change to the next, looking at what was there and putting it back.
+namespace ttb59.client
+
+/// Lines that took the place of others; both are counted from 0, and either can be none.
+@derive(Copy, Eq)
+pub struct Hunk {
+    was: u64
+    was_n: u64
+    now: u64
+    now_n: u64
+}
+
+/// After how many differences the rest counts as one change.
+const MAX_STEPS: u64 = 400
+
+/// The differences between two texts, the fewest that lead from one to the other.
+pub fn hunks_of(a: Vec<str>, b: Vec<str>) -> Vec<Hunk> {
+    let head: u64 = 0
+    while head < a.len() && head < b.len() && a[head] == b[head] { head += 1 }
+    let tail: u64 = 0
+    while tail + head < a.len() && tail + head < b.len() && a[a.len() - 1 - tail] == b[b.len() - 1 - tail] { tail += 1 }
+    let n: u64 = a.len() - head - tail
+    let m: u64 = b.len() - head - tail
+    if n == 0 && m == 0 { return [] }
+    let whole: Vec<Hunk> = [Hunk { was: head, was_n: n, now: head, now_n: m }]
+    if n == 0 || m == 0 { return whole }
+    // Myers' way: how far each diagonal gets with one more step.
+    let most: u64 = std.num.min(n + m, MAX_STEPS)
+    let mid: u64 = most + 1
+    let far: Vec<u64> = std.Vec.filled(mid * 2 + 1, 0)
+    let seen: Vec<Vec<u64>> = []
+    let found: bool = false
+    for d in 0..most + 1 {
+        seen.push(far.clone())
+        for s in 0..d + 1 {
+            // The diagonal k = 2s - d, counted from `mid`.
+            let k: u64 = mid + s * 2 - d
+            let down: bool = s == 0 || (s != d && far[k - 1] < far[k + 1])
+            let x: u64 = if down { far[k + 1] } else { far[k - 1] + 1 }
+            if x + mid < k { continue }
+            let y: u64 = x + mid - k
+            while x < n && y < m && a[head + x] == b[head + y] {
+                x += 1
+                y += 1
+            }
+            far[k] = x
+            if x >= n && y >= m {
+                found = true
+                break
+            }
+        }
+        if found { break }
+    }
+    if !found { return whole }
+    // Back from the end, one step at a time.
+    let out: Vec<Hunk> = []
+    let (x, y) = (n, m)
+    let d: u64 = seen.len()
+    while d > 1 || x > 0 || y > 0 {
+        if d == 0 { break }
+        d -= 1
+        let v: view Vec<u64> = seen[d]
+        let k: u64 = mid + x - y
+        let down: bool = k + d == mid || (k != mid + d && v[k - 1] < v[k + 1])
+        let px: u64 = if d == 0 { 0 } else if down { v[k + 1] } else { v[k - 1] }
+        let from: u64 = if down { k + 1 } else { k - 1 }
+        let py: u64 = if d == 0 { 0 } else { px + mid - from }
+        if d == 0 { break }
+        let one: Hunk = if down { Hunk { was: head + px, was_n: 0, now: head + py, now_n: 1 } } else { Hunk { was: head + px, was_n: 1, now: head + py, now_n: 0 } }
+        out.push(one)
+        x = px
+        y = py
+    }
+    // Steps that touch are one change.
+    let all: Vec<Hunk> = []
+    while !out.is_empty() {
+        let h: Hunk = out.pop() catch { _ => break }
+        if !all.is_empty() {
+            let i: u64 = all.len() - 1
+            if all[i].was + all[i].was_n == h.was && all[i].now + all[i].now_n == h.now {
+                all[i].was_n += h.was_n
+                all[i].now_n += h.now_n
+                continue
+            }
+        }
+        all.push(h)
+    }
+    all
+}
+
+/// Asks git for the file as it is in the index.
+fn Ui.learn_base(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    u.doc.base = .None
+    u.doc.compared = []
+    u.doc.hunks = []
+    u.doc.base_at = std.sys.Clock.now()
+    if u.doc.kind != "file" || !u.doc.far.is_empty() || u.doc.path == "" || u.doc.lines.len() > 50000 { return }
+    let dir: str = std.path.parent(u.doc.path) catch { NotFound { .. } => return }
+    let r: ttb59.sys.Done = u.run(mut l, ["git", "show", ":./${ttb59.server.leaf(u.doc.path)}"], dir)
+    if r.code != 0 { return }
+    let raw: str = r.out.clone()
+    if raw.starts_with("\u{feff}") { raw = raw[3..raw.len()].clone() }
+    u.doc.base = .Some(text_doc("file", "", "", raw).lines.clone())
+}
+
+/// Compares again when the text is another.
+fn Doc.compare(mut d: Doc) {
+    let .Some(base) = d.base.clone() else { return }
+    if d.compared == d.lines { return }
+    d.compared = d.lines.clone()
+    d.hunks = hunks_of(base, d.lines)
+}
+
+/// The change at a line; one that only took lines away is at the line after them.
+fn Doc.hunk_at(d: Doc, row: u64) -> Option<Hunk> {
+    for h in d.hunks { if row >= h.now && row < h.now + std.num.max(h.now_n, 1) { return .Some(h) } }
+    // Lines gone from the end are at the last one.
+    for h in d.hunks { if h.now >= d.lines.len() && row + 1 == d.lines.len() { return .Some(h) } }
+    .None
+}
+
+/// Draws the marks between the numbers and the text.
+fn Ui.draw_changed(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, h: u64, gutter: u64) {
+    if u.doc.kind != "file" { return }
+    u.doc.compare()
+    if u.doc.hunks.is_empty() || gutter == 0 { return }
+    for r in 0..h {
+        let row: u64 = u.doc.top + r
+        if u.conf.wrap {
+            if r >= u.doc.map.len() { break }
+            row = u.doc.map[r].0
+        }
+        if row >= u.doc.lines.len() { break }
+        let .Some(k) = u.doc.hunk_at(row) else { continue }
+        let gone: bool = k.now_n == 0
+        put(mut rows, r + 1, x + gutter - 1, 1, if gone { "▔" } else { "▎" }, ttb59.vt.PALETTE + (if gone { 1 } else if k.was_n == 0 { 2 } else { 4 }), 0)
+    }
+}
+
+/// Goes to the next or previous change, and around the end.
+pub fn Doc.next_change(mut d: Doc, on: bool) -> bool {
+    d.compare()
+    if d.hunks.is_empty() { return false }
+    let to: u64 = if on { d.hunks[0].now } else { d.hunks[d.hunks.len() - 1].now }
+    if on { for h in d.hunks { if h.now > d.row {
+        to = h.now
+        break
+    } } } else { for h in d.hunks { if h.now < d.row && !(d.row < h.now + h.now_n) { to = h.now } } }
+    d.set_caret(Caret { row: to, col: 0, mark: .None })
+    d.more.clear()
+    true
+}
+
+/// Puts back what was there before the change at the cursor.
+pub fn Doc.revert_change(mut d: Doc) -> bool {
+    d.compare()
+    let .Some(h) = d.hunk_at(d.row) else { return false }
+    let .Some(base) = d.base.clone() else { return false }
+    d.keep(false)
+    let out: Vec<str> = d.lines.slice(0, std.num.min(h.now, d.lines.len()))
+    for i in h.was..h.was + h.was_n { out.push(base[i].clone()) }
+    for i in h.now + h.now_n..d.lines.len() { out.push(d.lines[i].clone()) }
+    if out.is_empty() { out.push("") }
+    d.lines = out
+    d.dirty = d.lines != d.saved
+    d.set_caret(Caret { row: h.now, col: 0, mark: .None })
+    true
+}
+
+/// A small menu with what was there.
+fn Ui.show_change(mut u: Ui) {
+    u.doc.compare()
+    let .Some(h) = u.doc.hunk_at(u.doc.row) else {
+        u.note = "this line isn't changed"
+        return
+    }
+    let was: Vec<str> = (u.doc.base.clone() ?? []).slice(h.was, h.was + h.was_n)
+    let all: Vec<(str, str, str)> = [("Put Back What Was There", "RevertChange", ""), ("Next Change", "NextChange", ""), ("Previous Change", "PrevChange", "")]
+    if !was.is_empty() { all.push(("Copy What Was There", "CopyThis", std.text.join(was, "\n"))) }
+    for i in 0..std.num.min(was.len(), 10) { all.push(("−  ${was[i]}", "Nothing", "")) }
+    if was.len() > 10 { all.push(("−  … ${was.len() - 10} more", "Nothing", "")) }
+    u.menu(if h.was_n == 0 { "New lines" } else if h.now_n == 0 { "Deleted here" } else { "Changed here" }, all)
+}

@@ -31,4 +31,10 @@ key '日'; save; check "what it doesn't have is refused" "$(screen)" "can't be w
 # What the title says is done by a click there, too.
 key --key enter; open ./b.txt; key 'cc'; n=$(screen | head -1); q=${n%%"^S save"*}; key "$(printf '\e[<0;%d;1M\e[<0;%d;1m' $((${#q} + 4)) $((${#q} + 4)))"; check "a click on a hint does it" "$(cat b.txt)" "ccsecond file"
 n=$(screen | head -1); q=${n%%"^F find"*}; key "$(printf '\e[<0;%d;1M\e[<0;%d;1m' $((${#q} + 4)) $((${#q} + 4)))"; check "and another asks" "$(screen)" "Find in this file"; key --key escape --key escape
+# Marks for what git doesn't have yet.
+printf 'one\ntwo\nthree\nfour\n' > g.txt; git add g.txt; git commit -qm g; printf 'one\nTWO\nthree\nfour\nfive\n' > g.txt
+key --key enter; open ./g.txt; s=$(screen); check "a changed line is marked" "$s" "▎TWO"; check "a new one as well" "$s" "▎five"; check "and the others aren't" "$(grep -c '▎three' <<<"$s")" 0
+key $'\e[18~'; check "f7 goes to a change" "$(screen)" "g.txt  2:1"; key $'\e[18~'; check "and to the next" "$(screen)" "g.txt  5:1"; key $'\e[18~'
+n=$(screen | grep '▎TWO'); q=${n%%"▎TWO"*}; key "$(printf '\e[<0;%d;3M\e[<0;%d;3m' $((${#q} + 1)) $((${#q} + 1)))"; check "a click on the mark shows what was there" "$(screen)" "−  two"
+key --key enter; save; check "and puts it back" "$(sed -n 2p g.txt)" two; check "without its mark" "$(screen | grep -c '▎two')" 0; key --key escape
 exit $bad
