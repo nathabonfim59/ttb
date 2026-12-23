@@ -62,6 +62,9 @@ key --key enter; sleep 0.3; check "and closes when told" "$(inner pane ls --json
 pre T; check "a closed tab comes back in its folder" "$(inner pane ls --json)" "$dir/repo/sub"
 pre G; check "issues are listed" "$(screen)" "#7 Broken thing"
 key --key enter; check "and open as a page" "$(screen)" "• step one"
+key --key escape; mkdir -p "$dir/home/.codex/sessions/2026/12/23"; printf '%s\n' '{"type":"session_meta","payload":{"id":"0199-abc","cwd":"'$dir'/repo"}}' '{"type":"event_msg","payload":{"type":"user_message","message":"mend the fence"}}' > "$dir/home/.codex/sessions/2026/12/23/rollout-1.jsonl"
+printf '#!/bin/sh\necho "codex got: $*"; read -r _\n' > "$dir/bin/codex"; chmod +x "$dir/bin/codex"
+outer send $p --key C-b; key ' '; key 'mend the'; key --key enter; sleep 0.6; check "a past codex session is resumed" "$(screen)" "codex got: resume 0199-abc"; key --enter; key 'exit' --enter
 # Another machine: this one, through an ssh that starts the real sftp server or just waits.
 cat > "$dir/bin/ssh" <<'S'
 #!/bin/bash

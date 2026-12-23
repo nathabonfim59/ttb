@@ -159,7 +159,7 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Ho
     for h in ssh_hosts(std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.ssh/config") catch { _ => "" }) { all.push(Hit { label: h.clone(), detail: "ssh", tab: 4, act: "Connect", arg: h.clone() }) }
     let here: str = ""
     for x in u.side { if x.tab == u.current() { here = x.cwd.clone() } }
-    for h in claude_sessions(here) { all.push(h.clone()) }
+    for h in agent_sessions(here) { all.push(h.clone()) }
     u.finder = Finder { open: true, title: "Search Everywhere", tab, all }
     u.finder.filter()
 }
@@ -196,31 +196,65 @@ pub fn session_of(id: str, head: str) -> Option<Hit> {
     .Some(Hit { label: title, detail: "claude  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd" })
 }
 
-/// Claude Code's newest sessions, those of `here` first.
-fn claude_sessions(here: str) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
-    let root: str = "${std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.claude"}/projects"
-    let files: Vec<(i64, str, str)> = []
-    let dirs: Vec<std.sys.DirEntry> = std.sys.Fs.list(root) catch { std.sys.IoError { .. } => return [] }
-    for d in dirs {
-        let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list("$root/${d.name}") catch { std.sys.IoError { .. } => continue }
-        for f in inside {
-            if !f.name.ends_with(".jsonl") { continue }
-            let path: str = "$root/${d.name}/${f.name}"
-            let st: std.sys.Stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
-            files.push((st.modified.ns, path, f.name[0..f.name.len() - 6].clone()))
+/// What a Codex session file says it is about.
+pub fn codex_session_of(head: str) -> Option<Hit> {
+    let id: str = ""
+    let cwd: str = ""
+    let title: str = ""
+    for l in head.lines() {
+        let v: std.json.Value = std.json.Value.parse(l) catch { std.json.Bad { .. } => continue }
+        let .Some(p) = v.get_view("payload") else { continue }
+        match ttb59.server.text(v, "type") {
+            "session_meta" => if id == "" {
+                id = ttb59.server.text(p, "id")
+                cwd = ttb59.server.text(p, "cwd")
+            },
+            // Only what was typed; the messages sent along with it are not questions.
+            "event_msg" => if title == "" && ttb59.server.text(p, "type") == "user_message" { title = ttb59.server.text(p, "message").trim().replace("\n", " ") },
+            _ => {},
         }
     }
+    if id == "" || cwd == "" || title == "" || id.contains(" ") || id.contains("\t") { return .None }
+    if title.len() > 80 { title = "${title[0..title.floor_char_boundary(80)]}…" }
+    .Some(Hit { label: title, detail: "codex  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd\tcodex" })
+}
+
+/// Files under `dir` ending in `.jsonl`, with when they were written.
+fn session_files(dir: str, depth: u64, mut out: Vec<(i64, str)>) needs { std.sys.Host } {
+    let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    for f in inside {
+        let path: str = "$dir/${f.name}"
+        if f.name.ends_with(".jsonl") {
+            let st: std.sys.Stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => continue }
+            out.push((st.modified.ns, path))
+        } else if depth > 0 && !f.name.contains(".") { session_files(path, depth - 1, mut out) }
+    }
+}
+
+/// Past sessions of Claude Code and Codex, newest first, those of this folder before the others.
+fn agent_sessions(here: str) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    let files: Vec<(i64, str)> = []
+    let claude: str = "${std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"}/projects"
+    let dirs: Vec<std.sys.DirEntry> = std.sys.Fs.list(claude) catch { std.sys.IoError { .. } => [] }
+    for d in dirs { session_files("$claude/${d.name}", 0, mut files) }
+    let codex: str = "${std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"}/sessions"
+    // By year, month and day.
+    session_files(codex, 3, mut files)
     files.sort_by { a, b => b.0.cmp(a.0) }
     let mine: Vec<Hit> = []
     let rest: Vec<Hit> = []
     for i in 0..std.num.min(files.len(), 60) {
-        let fd: i32 = ttb59.sys.open_input(files[i].1)
+        let path: str = files[i].1.clone()
+        let fd: i32 = ttb59.sys.open_input(path)
         if fd < 0 { continue }
         let head: std.bytes.Bytes = std.bytes.Bytes.new()
         let _ = ttb59.sys.read_some(fd, mut head, 65536)
         ttb59.sys.close(fd)
-        let .Some(h) = session_of(files[i].2, std.text.from_utf8_lossy(head.view_of())) else { continue }
-        if here != "" && h.arg.ends_with("\t$here") { mine.push(h.clone()) } else { rest.push(h.clone()) }
+        let text: str = std.text.from_utf8_lossy(head.view_of())
+        let name: str = last_part(path)
+        let .Some(h) = (if path.starts_with("$codex/") { codex_session_of(text) } else { session_of(name[0..name.len() - 6], text) }) else { continue }
+        if here != "" && h.arg.split("\t")[1] == here { mine.push(h.clone()) } else { rest.push(h.clone()) }
     }
     for h in rest { mine.push(h.clone()) }
     mine
