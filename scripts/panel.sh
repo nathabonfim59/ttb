@@ -38,7 +38,7 @@ pre() { outer send $p --key C-b; key "$1"; }
 screen() { outer capture $p; }
 pre g; check "changes are listed" "$(screen)" "? c.txt"
 check "with their groups" "$(screen)" "Untracked"
-key --key down --key down; key --key enter; check "a change opens as a diff" "$(screen)" "+three"
+key --key down --key down --key down; key --key enter; check "a change opens as a diff" "$(screen)" "+three"
 key --key escape; pre g; key a; check "a stages everything" "$(git status --porcelain)" "A  c.txt"
 key c; key 'second' --enter; check "c commits" "$(git log --format=%s | head -1)" second
 pre e; pre e; pre e; key --key down --key enter; check "a file opens" "$(screen)" "1   one"

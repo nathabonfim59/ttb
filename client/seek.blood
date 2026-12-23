@@ -1,0 +1,280 @@
+/// The Files and Search pages of the panel.
+namespace ttb59.client
+
+const MOST_LINES: u64 = 2000
+
+/// What was found on one line.
+struct Found {
+    path: str
+    line: str
+    text: str
+}
+
+struct Seek {
+    cased: bool = false
+    word: bool = false
+    regex: bool = false
+    /// When what is typed gets searched for, 0 when it was.
+    due: u64 = 0
+    /// Keys edit the query; otherwise they walk the results.
+    field: bool = true
+    folded: Vec<str> = []
+    found: Vec<Found> = []
+    why: str = ""
+    cut: bool = false
+}
+
+/// Takes apart what `grep -n` and `git grep -n` print.
+pub fn found_in(out: str) -> Vec<Found> {
+    let all: Vec<Found> = []
+    for x in out.lines() {
+        let a: u64 = x.find(":") catch { NotFound { .. } => continue }
+        let b: u64 = x.find_from(":", a + 1) catch { NotFound { .. } => continue }
+        let path: str = x[0..a].clone()
+        if path.starts_with("./") { path = path[2..path.len()].clone() }
+        all.push(Found { path, line: x[a + 1..b].clone(), text: x[b + 1..x.len()].clone() })
+        if all.len() >= MOST_LINES { break }
+    }
+    all
+}
+
+/// Color and mark of a file by its line in `git status`.
+fn mark_color(mark: str) -> u32 { ttb59.vt.PALETTE + match mark { "?" | "A" => 2, "!" | "D" => 1, "R" | "C" => 6, _ => 3 } }
+
+fn Ui.file_rows(u: Ui, mut l: Link, dir: str, depth: u64, marks: Map<str, str>, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } {
+    if depth > 24 || rows.len() > 5000 { return }
+    let r: std.json.Value = l.call("file.list", "{\"path\":${std.json.encode(dir)}}") catch {
+        Fail { msg, .. } => {
+            rows.push(PanelRow { label: msg.clone(), color: ttb59.vt.PALETTE + 1, depth })
+            return
+        }
+    }
+    let unseen: u64 = 0
+    let seen: u64 = 0
+    for kind in ["dirs", "files"] {
+        let .Some(xs) = r.get_view(kind) else { continue }
+        for i in 0..xs.len() {
+            let name: str = if xs.at_view(i) is .Some(x) { x.as_str() ?? "" } else { "" }
+            if name == "" { continue }
+            if name.starts_with(".") && !u.conf.hidden {
+                unseen += 1
+                continue
+            }
+            seen += 1
+            let path: str = if dir == "/" { "/$name" } else { "$dir/$name" }
+            let mark: str = marks.lookup(path) ?? ""
+            let color: u32 = if mark == "" { 0 } else { mark_color(mark) }
+            if kind == "files" {
+                rows.push(PanelRow { label: name, detail: mark, color, depth, act: "file", arg: path })
+                continue
+            }
+            let open: bool = u.panel.unfolded.contains(path)
+            rows.push(PanelRow { label: "${if open { "▾" } else { "▸" }} $name", color, depth, act: "folder", arg: path.clone() })
+            if open { u.file_rows(mut l, path, depth + 1, marks, mut rows) }
+        }
+    }
+    if seen == 0 && unseen > 0 { rows.push(PanelRow { label: "Only hidden files: . shows them", depth, color: ttb59.vt.PALETTE + 8 }) }
+}
+
+/// What git thinks of the files, by full path, and a folder with changes inside as changed.
+fn Ui.file_marks(u: Ui, mut l: Link) -> Map<str, str> needs { ttb59.sys.Sys, std.sys.Host } {
+    let out: Map<str, str> = Map.new()
+    if u.panel.repo == "" { return out }
+    for c in changes(u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo).out) {
+        let path: str = "${u.panel.repo}/${c.path}"
+        out.insert(path.clone(), c.mark.clone())
+        let up: str = std.path.parent(path) ?? ""
+        while up.len() > u.panel.repo.len() {
+            if out.contains(up) { break }
+            out.insert(up.clone(), "M")
+            up = std.path.parent(up) ?? ""
+        }
+    }
+    out
+}
+
+fn Ui.file_menu(mut u: Ui, act: str, arg: str) {
+    let dir: str = if act == "folder" { arg.clone() } else if act == "file" { std.path.parent(arg) ?? "/" } else { u.root() }
+    let all: Vec<(str, str, str)> = []
+    if act == "file" { for x in [("Open", "OpenPath"), ("Open with the System", "OpenOutside"), ("Show Bytes", "OpenBytes")] { all.push((x.0.clone(), x.1.clone(), arg.clone())) } }
+    if act == "folder" { all.push(("New Tab Here", "NewTabAt", arg.clone())); all.push(("Pin as Group", "GroupFolder", arg.clone())) }
+    all.push(("New File…", "FileNew", dir.clone()))
+    all.push(("New Folder…", "FolderNew", dir.clone()))
+    if act == "file" || act == "folder" { for x in [("Rename…", "FileRename"), ("Copy Path", "CopyThis"), ("Delete…", "FileDelete")] { all.push((x.0.clone(), x.1.clone(), arg.clone())) } }
+    if !all.is_empty() { all.push((if u.conf.hidden { "Hide Hidden Files" } else { "Show Hidden Files" }, "ToggleHiddenFiles", "")) }
+    u.menu(if arg == "" { dir } else { arg.clone() }, all)
+}
+
+/// Runs a command on files and says what went wrong.
+fn Ui.on_file(mut u: Ui, mut l: Link, argv: Vec<str>, done: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let r: ttb59.sys.Done = u.run(mut l, argv, "/")
+    u.note = if r.code == 0 { done.clone() } else { r.err.trim().replace("\n", " ") }
+    u.side_stale = true
+    u.fill_panel(mut l)?
+    r.code == 0
+}
+
+/// The actions of files; false when `name` isn't one. After an answer, `arg` has it, a tab and
+/// the path.
+fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = arg.split("\t")
+    let path: str = f[f.len() - 1].clone()
+    let asks: str = match name { "FileNew" => "Name of the new file", "FolderNew" => "Name of the new folder", "FileRename" => "New name", "FileDelete" => "Delete $path? Type yes", _ => "" }
+    if asks != "" && f.len() == 1 {
+        u.ask(asks, name)
+        u.finder.extra = "\t$arg"
+        if name == "FileRename" {
+            let parts: Vec<str> = path.split("/")
+            u.finder.query = parts[parts.len() - 1].clone()
+        }
+        return true
+    }
+    if (name == "FileNew" || name == "FolderNew" || name == "FileRename") && (f[0] == "" || f[0].contains("\0")) { return true }
+    match name {
+        "OpenPath" => u.open_file(mut l, arg, 1)?,
+        "OpenBytes" => {
+            u.as_bytes = true
+            u.open_file(mut l, arg, 1)?
+        },
+        "OpenOutside" => if l.far { u.note = "this file is on ${u.host}" } else { launch(["xdg-open", arg.clone()]) },
+        "CopyThis" => {
+            u.to_copy = arg.clone()
+            u.note = "copied $arg"
+        },
+        "NewTabAt" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":${u.active},\"cwd\":${std.json.encode(arg)}}")? },
+        // Neither replaces what is already there.
+        "FileNew" => if u.on_file(mut l, ["sh", "-c", "set -C; : > \"$$1\"", "sh", "$path/${f[0]}"], "made ${f[0]}")? { u.open_file(mut l, "$path/${f[0]}", 1)? },
+        "FolderNew" => { let _ = u.on_file(mut l, ["mkdir", "--", "$path/${f[0]}"], "made ${f[0]}")? },
+        "FileRename" => {
+            let to: str = if f[0].starts_with("/") { f[0].clone() } else { "${std.path.parent(path) ?? "/"}/${f[0]}" }
+            let _ = u.on_file(mut l, ["sh", "-c", "[ -e \"$$2\" ] && { echo \"$$2 is already there\" >&2; exit 1; }; exec mv -- \"$$1\" \"$$2\"", "sh", path, to], "now ${f[0]}")?
+        },
+        "FileDelete" => if std.text.ascii_lower_str(f[0]) == "yes" { let _ = u.on_file(mut l, ["rm", "-r", "--", path.clone()], "deleted $path")? } else { u.note = "nothing was deleted" },
+        "ToggleHiddenFiles" => {
+            if !save_setting("files_show_hidden", .Bool(!u.conf.hidden)) { u.note = "couldn't write ${config_dir()}/config.json" }
+            u.reload()
+            u.fill_panel(mut l)?
+        },
+        "GoToFile" => {
+            u.find_repo(mut l)?
+            let root: str = u.root()
+            let r: ttb59.sys.Done = if u.panel.repo != "" { u.run(mut l, ["git", "ls-files", "-c", "-o", "--exclude-standard"], root) } else { u.run(mut l, ["sh", "-c", "find . -name '.?*' -prune -o -type f -print 2>/dev/null | head -20000"], root) }
+            let all: Vec<Hit> = []
+            for x in r.out.lines() {
+                let short: str = if x.starts_with("./") { x[2..x.len()].clone() } else { x.clone() }
+                if short != "" { all.push(Hit { label: short.clone(), act: "OpenPath", arg: "$root/$short" }) }
+            }
+            u.finder = Finder { open: true, mode: "pick", title: "Go to file", all }
+            u.filter_hits()
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// Has the query searched for once typing pauses.
+fn Ui.seek_soon(mut u: Ui) needs { std.sys.Clock } {
+    u.seek.field = true
+    u.seek.due = std.sys.Clock.now() + 250 * MS
+}
+
+fn Ui.find_in_files(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    u.seek.due = 0
+    u.seek.found.clear()
+    u.seek.why = ""
+    u.seek.cut = false
+    u.panel.at = 0
+    let q: str = u.panel.query.clone()
+    let regex: bool = u.seek.regex
+    // A query written as `/…/` is a regular expression as well.
+    if pattern_in(q) != "" {
+        q = pattern_in(q)
+        regex = true
+    }
+    if q != "" {
+        let argv: Vec<str> = if u.panel.repo != "" { ["git", "grep", "--untracked"] } else { ["grep", "-r"] }
+        for a in ["-n", "-I", "-m", "101", if regex { "-E" } else { "-F" }] { argv.push(a.clone()) }
+        if !u.seek.cased { argv.push("-i") }
+        if u.seek.word { argv.push("-w") }
+        if u.panel.repo == "" && !u.conf.hidden { for a in ["--exclude=.*", "--exclude-dir=.?*"] { argv.push(a.clone()) } }
+        argv.push("-e")
+        argv.push(q)
+        argv.push(if u.panel.repo == "" { "." } else { "--" })
+        // Neither hidden files nor what is in hidden folders.
+        if u.panel.repo != "" && !u.conf.hidden { for a in [":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"] { argv.push(a.clone()) } }
+        let r: ttb59.sys.Done = u.run(mut l, argv, u.root())
+        u.seek.found = found_in(r.out)
+        u.seek.cut = u.seek.found.len() >= MOST_LINES
+        if r.code > 1 && u.seek.found.is_empty() { u.seek.why = r.err.trim().replace("\n", " ") }
+    }
+    u.seek_rows()
+    let n: u64 = u.seek.found.len()
+    u.note = if u.seek.cut { "only the first $MOST_LINES matches are shown" } else if n == 1 { "1 match" } else { "$n matches" }
+}
+
+fn Ui.seek_rows(mut u: Ui) {
+    u.panel.rows.clear()
+    if u.seek.why != "" { u.panel.rows.push(PanelRow { label: u.seek.why.clone(), color: ttb59.vt.PALETTE + 1 }) }
+    let root: str = u.root()
+    let i: u64 = 0
+    while i < u.seek.found.len() {
+        let path: str = u.seek.found[i].path.clone()
+        let end: u64 = i
+        while end < u.seek.found.len() && u.seek.found[end].path == path { end += 1 }
+        let shut: bool = u.seek.folded.contains(path)
+        // One more than a hundred was asked for, to know whether there are more.
+        u.panel.rows.push(PanelRow { label: "${if shut { "▸" } else { "▾" }} $path", detail: if end - i > 100 { "100+" } else { "${end - i}" }, color: ACCENT, act: "found-in", arg: path.clone() })
+        for k in i..std.num.min(end, i + 100) { if !shut {
+            let f: Found = u.seek.found[k].clone()
+            u.panel.rows.push(PanelRow { label: "${f.line}: ${f.text.trim()}", depth: 1, act: "hit", arg: "${f.line} $root/$path" })
+        } }
+        i = end
+    }
+    u.panel.at = std.num.min(u.panel.at, u.panel.rows.len().saturating_sub(1))
+}
+
+/// Opens a file where something was found, at the match.
+fn Ui.open_found(mut u: Ui, mut l: Link, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let at: u64 = arg.find(" ") catch { NotFound { .. } => return }
+    u.open_file(mut l, arg[at + 1..arg.len()].clone(), std.num.parse_u64(arg[0..at]) catch { _ => 1 })?
+    if u.doc.kind != "file" || u.doc.row >= u.doc.lines.len() || pattern_in(u.panel.query) != "" || u.seek.regex { return }
+    let q: str = u.panel.query.clone()
+    u.doc.col = std.text.ascii_lower_str(u.doc.lines[u.doc.row]).find(std.text.ascii_lower_str(q)) catch { NotFound { .. } => 0 }
+    // Ctrl-G goes on from here.
+    u.doc.sought = q
+}
+
+/// Match case, whole words, regular expression: by letter, or by their place at the end of the row.
+fn Ui.seek_switch(mut u: Ui, what: str) needs { std.sys.Clock } {
+    match what {
+        "c" => u.seek.cased = !u.seek.cased,
+        "w" => u.seek.word = !u.seek.word,
+        "r" => u.seek.regex = !u.seek.regex,
+        _ => return,
+    }
+    u.seek_soon()
+}
+
+/// The keys of the Search page; false for one that means the same on every page.
+fn Ui.seek_key(mut u: Ui, mut l: Link, k: Key) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    match k {
+        .Up => if u.panel.at == 0 { u.seek.field = true } else { u.panel.at -= 1 },
+        .Down => if u.seek.field && !u.panel.rows.is_empty() { u.seek.field = false } else if u.panel.at + 1 < u.panel.rows.len() { u.panel.at += 1 },
+        .Enter => if u.seek.field || u.panel.rows.is_empty() { u.find_in_files(mut l) } else { u.panel_open(mut l)? },
+        .Backspace => {
+            let q: str = u.panel.query.clone()
+            if q != "" { u.panel.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
+            u.seek_soon()
+        },
+        .Clear => {
+            u.panel.query = ""
+            u.seek_soon()
+        },
+        .Text(s) => {
+            u.panel.query.push(s)
+            u.seek_soon()
+        },
+        _ => return false,
+    }
+    true
+}

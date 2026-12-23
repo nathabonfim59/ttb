@@ -23,7 +23,6 @@ struct Panel {
     top: u64 = 0
     rows: Vec<PanelRow> = []
     unfolded: Vec<str> = []
-    hidden: bool = false
     query: str = ""
     far: Far = Far {}
     cwd: str = ""
@@ -83,6 +82,7 @@ fn Ui.show_panel(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sy
     u.panel.top = 0
     arrange(mut u, mut l)?
     if !away {
+        u.seek.field = true
         if u.panel_width() == 0 { u.note = "the window is too narrow for the panel" }
         u.fill_panel(mut l)?
     }
@@ -96,10 +96,8 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     let branch: str = ""
     u.panel.repo = ""
     for x in u.side { if x.tab == u.current() { branch = x.branch.clone() } }
-    if branch != "" || u.panel.tab >= 3 {
-        let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
-        if top.code == 0 { u.panel.repo = top.out.trim() }
-    }
+    let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
+    if top.code == 0 { u.panel.repo = top.out.trim() }
     if u.panel.tab == 4 {
         u.fill_github(mut l, false)
         return
@@ -107,7 +105,10 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     let rows: Vec<PanelRow> = []
     match u.panel.tab {
         0 => u.info_rows(mut l, branch, mut rows)?,
-        1 => if u.find_far(mut l)? { u.far_rows(mut l, mut rows) } else { u.file_rows(mut l, u.root(), 0, mut rows) },
+        1 => if u.find_far(mut l)? { u.far_rows(mut l, mut rows) } else {
+            let marks: Map<str, str> = u.file_marks(mut l)
+            u.file_rows(mut l, u.root(), 0, marks, mut rows)
+        },
         2 => rows = std.mem.replace(mut u.panel.rows, []),
         _ => u.change_rows(mut l, branch, mut rows),
     }
@@ -134,61 +135,6 @@ fn Ui.info_rows(u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs 
     u.port_rows(mut l, pr, mut rows)?
 }
 
-fn Ui.file_rows(u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } {
-    if depth > 24 || rows.len() > 5000 { return }
-    let r: std.json.Value = l.call("file.list", "{\"path\":${std.json.encode(dir)}}") catch {
-        Fail { msg, .. } => {
-            rows.push(PanelRow { label: msg.clone(), color: ttb59.vt.PALETTE + 1, depth })
-            return
-        }
-    }
-    for kind in ["dirs", "files"] {
-        let .Some(xs) = r.get_view(kind) else { continue }
-        for i in 0..xs.len() {
-            let name: str = if xs.at_view(i) is .Some(x) { x.as_str() ?? "" } else { "" }
-            if name == "" || (name.starts_with(".") && !u.panel.hidden) { continue }
-            let path: str = if dir == "/" { "/$name" } else { "$dir/$name" }
-            if kind == "files" {
-                rows.push(PanelRow { label: name, depth, act: "file", arg: path })
-                continue
-            }
-            let open: bool = u.panel.unfolded.contains(path)
-            rows.push(PanelRow { label: "${if open { "▾" } else { "▸" }} $name", depth, act: "folder", arg: path.clone() })
-            if open { u.file_rows(mut l, path, depth + 1, mut rows) }
-        }
-    }
-}
-
-fn Ui.find_in_files(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
-    u.panel.rows.clear()
-    u.panel.at = 0
-    if u.panel.query == "" { return }
-    let root: str = u.root()
-    let q: str = u.panel.query.clone()
-    // A query written as `/…/` is a regular expression.
-    let how: str = "-F"
-    if pattern_in(q) != "" {
-        q = pattern_in(q)
-        how = "-E"
-    }
-    let argv: Vec<str> = if u.panel.repo != "" { ["git", "grep", "--untracked", "-n", "-I", "-i", how.clone(), "-e", q] } else { ["grep", "-r", "-n", "-I", "-i", how.clone(), "-e", q, "."] }
-    let r: ttb59.sys.Done = u.run(mut l, argv, root)
-    let last: str = ""
-    let count: u64 = 0
-    for x in r.out.lines() {
-        let a: u64 = x.find(":") catch { NotFound { .. } => continue }
-        let b: u64 = x.find_from(":", a + 1) catch { NotFound { .. } => continue }
-        let path: str = x[0..a].clone()
-        if path.starts_with("./") { path = path[2..path.len()].clone() }
-        if path != last { u.panel.rows.push(header(path)) }
-        last = path.clone()
-        u.panel.rows.push(PanelRow { label: "${x[a + 1..b]}: ${x[b + 1..x.len()].trim()}", depth: 1, act: "hit", arg: "${x[a + 1..b]} $root/$path" })
-        count += 1
-        if count >= 2000 { break }
-    }
-    u.note = if count >= 2000 { "only the first 2000 matches are shown" } else if count == 1 { "1 match" } else { "$count matches" }
-}
-
 /// Does what Enter on a row means.
 fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.panel.at >= u.panel.rows.len() { return }
@@ -208,9 +154,10 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
         },
         "far-dir" | "far-link" | "far-file" => u.far_open(mut l, act, arg)?,
         "issue" | "pull" => u.open_github(mut l, act, arg),
-        "hit" => {
-            let at: u64 = arg.find(" ") catch { NotFound { .. } => return }
-            u.open_file(mut l, arg[at + 1..arg.len()].clone(), std.num.parse_u64(arg[0..at]) catch { _ => 1 })?
+        "hit" => u.open_found(mut l, arg)?,
+        "found-in" => {
+            if u.seek.folded.contains(arg) { u.seek.folded.retain { p => p != arg } } else { u.seek.folded.push(arg) }
+            u.seek_rows()
         },
         "new" | "merge" => { let _ = u.scm(mut l, "ScmOpen", arg)? },
         "staged" | "changed" => { let _ = u.scm(mut l, if act == "staged" { "ScmDiffStaged" } else { "ScmDiffChanged" }, arg)? },
@@ -234,7 +181,14 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys
     let i: u64 = 0
     while i < b.len() && u.panel.focus && !u.finder.open {
         let n: u64 = u.panel.rows.len()
+        // Alt and a letter.
+        if u.panel.tab == 2 && b[i] == 27 && i + 1 < b.len() && (b[i + 1] == 'c' || b[i + 1] == 'w' || b[i + 1] == 'r') {
+            u.seek_switch(std.text.from_scalar(b[i + 1].to_u32()))
+            i += 2
+            continue
+        }
         let k: Key = next_key(b, mut i)
+        if u.panel.tab == 2 && u.seek_key(mut l, k)? { continue }
         match k {
             .Escape | .Left => u.panel.focus = false,
             .Up => u.panel.at = u.panel.at.saturating_sub(1),
@@ -245,21 +199,8 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys
                 u.panel.rows.clear()
                 u.fill_panel(mut l)?
             },
-            .Enter => if u.panel.tab == 2 && (n == 0 || u.panel.at == 0) { u.find_in_files(mut l) } else { u.panel_open(mut l)? },
-            .Backspace => if u.panel.tab == 2 && u.panel.query != "" {
-                let q: str = u.panel.query.clone()
-                u.panel.query = q[0..q.floor_char_boundary(q.len() - 1)].clone()
-                u.panel.rows.clear()
-            },
-            .Clear => {
-                u.panel.query = ""
-                if u.panel.tab == 2 { u.panel.rows.clear() }
-            },
-            .Text(s) => if u.panel.tab == 2 {
-                u.panel.query.push(s)
-                u.panel.rows.clear()
-                u.panel.at = 0
-            } else { u.panel_letter(mut l, s)? },
+            .Enter => u.panel_open(mut l)?,
+            .Text(s) => u.panel_letter(mut l, s)?,
             _ => {},
         }
     }
@@ -282,12 +223,13 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb59.sys.Sys, std.sy
     match s {
         "r" => u.fill_panel(mut l)?,
         "." if u.panel.tab == 1 => {
-            u.panel.hidden = !u.panel.hidden
-            u.fill_panel(mut l)?
+            let _ = u.file_act(mut l, "ToggleHiddenFiles", "")?
         },
         "s" | " " if act == "staged" => { let _ = u.scm(mut l, "ScmUnstage", arg)? },
         "s" | " " if act == "changed" || act == "new" || act == "merge" => { let _ = u.scm(mut l, "ScmStage", arg)? },
         "x" if act == "changed" || act == "new" => { let _ = u.scm(mut l, "ScmAskDiscard", "$act\t$arg")? },
+        "m" if u.panel.tab == 1 => u.file_menu(act, arg),
+        "/" if u.panel.tab == 1 => { let _ = u.file_act(mut l, "GoToFile", "")? },
         "m" if u.panel.tab == 3 => u.change_menu(act, arg),
         "a" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmStageAll", "")? },
         "c" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmCommit", "")? },
@@ -315,9 +257,17 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
         }
         return
     }
+    if row == 1 && u.panel.tab == 2 {
+        let from_end: u64 = u.panel_width().saturating_sub(col)
+        if from_end <= 9 { u.seek_switch(if from_end > 7 { "c" } else if from_end > 4 { "w" } else { "r" }) }
+        u.seek.field = true
+        return
+    }
+    u.seek.field = false
     if row >= 2 && u.panel.top + row - 2 < u.panel.rows.len() {
         u.panel.at = u.panel.top + row - 2
         if button == 2 {
+            if u.panel.tab == 1 && u.panel.far.args.is_empty() { u.file_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) }
             if u.panel.tab == 3 { u.change_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) }
             return
         }
@@ -337,26 +287,27 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
     let c: u64 = x
     for i in 0..5 { c += put(mut rows, 0, c, u.cols - c, " ${u.say(PANELS[i])} ", ACCENT, if i == u.panel.tab { ttb59.vt.INVERSE } else { 0 }) }
     let hint: str = match u.panel.tab {
-        1 => if u.panel.far.args.is_empty() { "Enter open  . hidden files" } else { "d get u put m name o mode x delete n N new" },
+        1 => if u.panel.far.args.is_empty() { "Enter open  / find  m more  . hidden files" } else { "d get u put m name o mode x delete n N new" },
         2 => "› ${u.panel.query}",
         3 => "s stage  x discard  c commit  p push  m more",
         4 => "${if u.panel.gh_closed { "Closed" } else { "Open" }} ${if u.panel.gh_pulls { "pulls" } else { "issues" }}: i p switch  o ${if u.panel.gh_closed { "open" } else { "closed" }}  b web",
         _ => u.root(),
     }
-    if h > 1 { put(mut rows, 1, x + 1, w - 3, u.words.exact(hint), 0, if u.panel.tab == 2 { 0 } else { ttb59.vt.DIM }) }
+    if h > 1 { put(mut rows, 1, x + 1, if u.panel.tab == 2 { w - 12 } else { w - 3 }, u.words.exact(hint), 0, if u.panel.tab == 2 { 0 } else { ttb59.vt.DIM }) }
+    if u.panel.tab == 2 && h > 1 { for t in [("Aa", 9u64, u.seek.cased), ("ab", 6, u.seek.word), (".*", 3, u.seek.regex)] { let _ = put(mut rows, 1, u.cols - t.1, 2, t.0, 0, if t.2 { ttb59.vt.INVERSE } else { ttb59.vt.DIM }) } }
     let room: u64 = h.saturating_sub(2)
     if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
     if room > 0 && u.panel.at >= u.panel.top + room { u.panel.top = u.panel.at - room + 1 }
     for r in 0..room {
         let i: u64 = u.panel.top + r
         if i >= u.panel.rows.len() { break }
-        let on: bool = u.panel.focus && i == u.panel.at
+        let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field)
         let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
         if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
         let pad: u64 = 1 + std.num.min(u.panel.rows[i].depth, 12) * 2
         let used: u64 = put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 2), u.words.exact(u.panel.rows[i].label), u.panel.rows[i].color, attr)
         if u.panel.rows[i].detail != "" && pad + used + 4 < w { put(mut rows, r + 2, x + pad + used + 1, w - pad - used - 3, u.panel.rows[i].detail, 0, if on { attr } else { ttb59.vt.DIM }) }
     }
-    if u.panel.focus && u.panel.tab == 2 && h > 1 { return .Some((1, std.num.min(x + 3 + std.text.char_count(u.panel.query), u.cols - 1))) }
+    if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + std.text.char_count(u.panel.query), u.cols - 1))) }
     .None
 }

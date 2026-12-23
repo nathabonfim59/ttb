@@ -85,16 +85,24 @@ Shift-Enter or Alt-Enter starts another line instead of running the first (Alt-E
 
 Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 
-- **Files:** `.` shows hidden files. A file opens in a small editor: Ctrl-S saves, Ctrl-Z and Ctrl-Y undo and
+- **Files:** `.` shows hidden files, `/` goes to a file by name, and letters on the right are what git says.
+  `m` or a right click offers new files and folders, renaming, deleting and copying the path. A file opens in a small editor: Ctrl-S saves, Ctrl-Z and Ctrl-Y undo and
   redo, Ctrl-F finds, Alt-Z wraps long lines. Ctrl-O renders Markdown and Mermaid files, and goes back.
   Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines. Other kinds stay code. Pictures (PNG, JPEG, GIF, WebP,
   BMP, SVG) open as pictures, in a terminal as colored blocks.
   Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or
   press Tab to type over the text beside them. There, Ctrl-F takes text, `x1f 8b` for bytes and `@1f0` for an
   offset.
-- **Search:** type and press Enter. Text between slashes, like `/fn \w+/`, is a regular expression.
+- **Search:** searches as you type. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as
+  does text between slashes, like `/fn \w+/`. Down goes to the results, and Enter on a file folds it. Hidden files
+  are searched when Files shows them. At most 2,000 matches are shown, and 100 for each file.
 - **Changes:** `s` stages or unstages, `a` stages everything, `c` commits, `p` pushes, `h` shows the history.
-  `x` discards a change after you type yes.
+  `x` discards a change after you type yes. `m` or a right click offers more: for a file in conflict, to take
+  your side or theirs; for a group, to commit, stash or discard all of it. A branch nobody else has can be
+  published, and a merge, rebase, cherry-pick or revert that stopped can go on or be aborted.
+- **History:** Enter shows a commit, `a` switches between all branches and this one, `/` filters by message.
+  `m` offers a commit's menu: check it out, branch from it, cherry-pick, revert, reset the branch to it, or copy
+  its SHA. A hard reset asks first, as it loses changes that aren't committed.
 - **GitHub:** issues and pull requests of the repository, through your `gh` login.
 
 When the pane is in `ssh`, Files shows [the other machine](remote.md#files).

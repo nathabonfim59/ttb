@@ -45,10 +45,10 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 ## Found when comparing with tty59's documentation again
 
-- [ ] Git: stash, commit and push in one step, publish a branch, start a repository, solve conflicts, discard everything
-- [ ] Git history: branches as lines, a filter, all branches, and a commit's menu (cherry-pick, revert, reset, branch from here)
-- [ ] Files: `files_show_hidden`; search as you type, with case, whole word and folding by file
-- [ ] Find in the scrollback: match case, regular expressions
+- [x] Git: stash, commit and push in one step, publish a branch, start a repository, solve conflicts, discard everything
+- [x] Git history: branches as lines, a filter, all branches, and a commit's menu (cherry-pick, revert, reset, branch from here)
+- [ ] Git: choose between several repositories below a folder
+- [x] Files: `files_show_hidden`; search as you type, with case, whole word and folding by file
 - [ ] Tabs: new worktree tab, offer to remove a worktree with its tab, hibernate, new agent tab, fork beside or below
 - [ ] Workspaces: stop one, open one in another window, its tabs in the switcher
 - [ ] Copy: `copy_join_wrapped`, copy the rows as shown, Ctrl-V at the prompt

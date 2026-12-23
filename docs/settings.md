@@ -45,6 +45,8 @@ at once.
 | `new_tab_position` | `"after-current"` | or `end` |
 | `diff_view` | `"split"` | or `unified` |
 | `document_layout`, `document_ratio` | `"dock"`, `0.5` | files beside the terminal, or `fill` |
+| `files_show_hidden` | `false` | files whose names start with a dot, in Files and Search |
+| `scm_graph_expanded` | `false` | the history below the changes |
 | `editor_soft_wrap` | `false` | wrap long lines in the editor; Alt-Z switches it |
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changes: menus for files, groups and commits, stash, commit and push in one step, publishing a branch, solving conflicts, and going on with or aborting a merge or rebase.
+- The history draws branches in color, filters by message and shows all branches or one. From a commit: cherry-pick, revert, reset, branch.
+- Files shows what git says of each file, goes to a file by name, and makes, renames and deletes files. `files_show_hidden` keeps hidden files shown.
+- Search looks as you type, with case, whole words and regular expressions, and folds by file.
 - The window runs on X11 too.
 - ttb59 updates itself: it finds, fetches and checks a new version, and installs it when you say so. Shells keep running. `ttb59 update` does it in a terminal.
 - *Restart the Server…* in the palette, for the server to follow an update.
