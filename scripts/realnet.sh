@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Another machine for real: a user behind a real sshd in a network of its own, whose links are cut.
+# Adds a user, network devices and firewall rules with sudo and removes them again, so it is for a
+# throwaway machine only and not part of check.sh. Takes two minutes; "files" does only the login and SFTP.
+# Usage: THROWAWAY=1 scripts/realnet.sh all|files bin/ttb59 [folder for screenshots]
+[ "${THROWAWAY:-}" = 1 ] || { echo "this changes users and networking; set THROWAWAY=1 on a machine you can lose"; exit 2; }
+id far >/dev/null 2>&1 && { echo "there is a user called far already"; exit 2; }
+bad=0; t=$(realpath "$2"); d=$(mktemp -d); pics=${3:-$d}; chmod 700 $d; mkdir -m 700 $d/o $d/n $d/run; win= sway= sshd=
+F() { sudo -n -u far env -i HOME=/home/far USER=far SHELL=/bin/bash PATH=/usr/bin:/bin:/home/far/.local/bin "$@"; }
+clean() {
+  O server stop; N server stop; kill $win $sway 2>/dev/null; F /home/far/.local/bin/ttb59 server stop
+  [ -s $d/sshd.pid ] && sudo kill $(sudo cat $d/sshd.pid); sudo pkill -u far; sudo iptables -D OUTPUT -d 10.99.1.2 -j DROP 2>/dev/null; sudo iptables -D INPUT -s 10.99.1.2 -j DROP 2>/dev/null
+  sudo ip link del n1; sudo ip link del n2; sudo ip netns del t59; sleep 0.5; sudo userdel -r far; sudo rm -rf $d; } 
+trap 'clean >/dev/null 2>&1' EXIT
+unset TTB59_PANE TTB59_WS; export TTB59_CONFIG_DIR=$d/conf SHELL=/bin/bash
+O() { TTB59_SOCKET=$d/o/s.sock timeout 20 $t "$@" 2>&1; }
+N() { TTB59_SOCKET=$d/n/s.sock timeout 60 $t "$@" 2>&1; }
+ok() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else bad=1; echo "FAIL $1: wanted '$3' in:"; echo "$2" | grep -v '^ *$' | cut -c1-150 | tail -15; fi; }
+sudo ip netns add t59
+for i in 1 2; do sudo ip link add n$i type veth peer name f$i; sudo ip link set f$i netns t59; sudo ip addr add 10.99.$i.1/24 dev n$i; sudo ip link set n$i up; sudo ip -n t59 addr add 10.99.$i.2/24 dev f$i; sudo ip -n t59 link set f$i up; done; sudo ip -n t59 link set lo up
+pw=pw$RANDOM$RANDOM; sudo useradd -m -s /bin/bash far; echo "far:$pw" | sudo chpasswd
+ssh-keygen -qt ed25519 -N '' -f $d/key; ssh-keygen -qt ed25519 -N '' -f $d/hk
+sudo install -d -o far -m 700 /home/far/.ssh; sudo install -o far -m 600 $d/key.pub /home/far/.ssh/authorized_keys; echo far-text | sudo -u far tee /home/far/notes.txt >/dev/null
+printf "HostKey $d/hk\nPidFile $d/sshd.pid\nUsePAM yes\nPasswordAuthentication yes\nSubsystem sftp internal-sftp\n" > $d/sshd.conf
+sudo mkdir -p /run/sshd; sudo ip netns exec t59 /usr/sbin/sshd -f $d/sshd.conf -E $d/sshd.log; sleep 0.5
+opt="-o UserKnownHostsFile=$d/known -o StrictHostKeyChecking=accept-new"
+for i in 1 2; do N machine add far$i far@10.99.$i.2 -- -i $d/key $opt >/dev/null; done
+N machine add pwbox far@10.99.2.2 -- -o PubkeyAuthentication=no -o UserKnownHostsFile=$d/known -o StrictHostKeyChecking=accept-new >/dev/null
+ok "machine install over real ssh" "$(N machine install far1)" "installed"
+N -m far1 new --name test >/dev/null; ok "a workspace on the other machine" "$(N -m far1 ls)" test
+fp=$(N -m far1 pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+# password login through Search Everywhere, then the Files tab
+O new $d >/dev/null; a=%$(O pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+O new $d >/dev/null; b=%$(O pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
+python3 -I - $d/o/s.sock ${a#%} <<'P'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(5)
+s.sendall(b'{"id":1,"method":"pane.resize","params":{"pane":%s,"rows":30,"cols":140}}\n' % sys.argv[2].encode()); s.recv(4096)
+P
+N new $d --name home >/dev/null; O send $a "env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$d/n/s.sock $t attach home" --enter; sleep 1.5
+O send $a --key C-b; O send $a ' '; sleep 0.6; O send $a pwbox; sleep 0.6; O send $a --key enter; for _ in $(seq 40); do sleep 0.2; O capture $a | grep -q "assword:" && break; done
+ok "asks for the password in the tab" "$(O capture $a)" "assword:"
+O send $a "$pw" --enter; sleep 2; O send $a --key C-b; O send $a e; sleep 2
+ok "the Files tab opens without asking again" "$(O capture $a)" "notes.txt"
+O send $a --key down --key down; O send $a --key enter; sleep 1.5; ok "a far file opens" "$(O capture $a)" far-text
+O send $a 'edited-'; O send $a --key C-s; sleep 1.5; ok "and is saved over there" "$(sudo cat /home/far/notes.txt)" edited-far-text
+[ "$1" = files ] && { ok "one password login only" "$(sudo grep -cE 'Accepted (password|keyboard)' $d/sshd.log)" 1; exit $bad; }
+# two clients of the other machine: a terminal on link 1, a window on link 2
+O send $b "TTB59_SOCKET=$d/n/s.sock $t -m far1 attach test" --enter
+export XDG_RUNTIME_DIR=$d/run WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+echo 'output HEADLESS-1 resolution 1000x640' > $d/cfg; sway -c $d/cfg >$d/sway.log 2>&1 & sway=$!
+sleep 1.5; export WAYLAND_DISPLAY=$(ls $d/run | grep -m1 -E '^wayland-[0-9]+$')
+TTB59_SOCKET=$d/n/s.sock $t -m far2 window test >$d/win.log 2>&1 & win=$!; sleep 2.5
+O send $b 'for i in $(seq 300); do echo tick-$i; sleep 1; done' --enter; sleep 2; ok "both show the far shell" "$(O capture $b)" tick-2
+sudo iptables -I OUTPUT -d 10.99.1.2 -j DROP; sudo iptables -I INPUT -s 10.99.1.2 -j DROP; sudo ip link set n2 down; t0=$SECONDS
+for _ in $(seq 75); do O capture $b | grep -q 'Lost the' && break; sleep 1; done
+ok "terminal, packets vanish: says it lost the connection (after $((SECONDS-t0)) s)" "$(O capture $b)" "Lost the connection"
+O capture $b | grep -o 'Lost the.*'; ok "and keeps the screen" "$(O capture $b)" tick-
+while [ $((SECONDS-t0)) -lt 62 ]; do sleep 1; done
+grim $pics/lost.png; ok "window, link down: still open" "$(kill -0 $win 2>&1 && echo up; cat $d/win.log)" up
+sudo iptables -D OUTPUT -d 10.99.1.2 -j DROP; sudo iptables -D INPUT -s 10.99.1.2 -j DROP; sudo ip link set n2 up; t0=$SECONDS
+for _ in $(seq 32); do O capture $b | grep -q 'Connected again' && break; sleep 1; done
+ok "terminal connects again by itself (after $((SECONDS-t0)) s)" "$(O capture $b)" "Connected again"
+n=$(O capture $b | grep -o 'tick-[0-9]*' | tail -1 | cut -d- -f2); ok "the far command never stopped: tick $n" "$([ "${n:-0}" -gt 55 ] && echo yes)" yes
+while [ $((SECONDS-t0)) -lt 18 ]; do sleep 1; done
+wtype -s 150 -M ctrl c -m ctrl; sleep 0.3; wtype -s 150 'echo typed-in-window'; wtype -k Return; sleep 1; grim $pics/back.png
+ok "the window is back too: its keys reach the far shell" "$(O capture $b)" "typed-in-window"
+exit $bad
