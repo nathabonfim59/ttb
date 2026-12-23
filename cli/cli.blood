@@ -2,7 +2,7 @@
 namespace ttb59.cli
 
 const USAGE: str = """
-usage: ttb59 [--json] [-q] <command>
+usage: ttb59 [-m MACHINE] [--json] [-q] <command>
   attach [WS]                           show a workspace here (the default); Ctrl-B d leaves it running
   window [WS]                           show a workspace in a window of its own (Wayland)
   ls                                    list workspaces
@@ -26,7 +26,8 @@ usage: ttb59 [--json] [-q] <command>
   pane ls [WS] [--all] | state %PANE | split ... | close %PANE... | close --orphans
   worktree new [NAME] [--branch B] [--from REF] [--agent A] [--task TEXT] [--no-setup] [--repo DIR]
   worktree ls | worktree rm NAME [--force] [--close-panes]
-  machine ls                            this machine and the ones linked to it
+  machine ls | install HOST | forward HOST PORT[:THERE]...
+                                        -m HOST sends any command there, over ssh
   skill install [--agent claude|agents] [--dir DIR] [--force] | skill show
   server start | stop | restart | status | logs
   version | help
@@ -117,7 +118,9 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
         return 0
     }
     let machine: str = "${w.value("-m")}${w.value("--machine")}"
-    if machine != "" { fail ttb59.client.Fail { msg: "no link to $machine is up" } }
+    let far: bool = std.sys.Env.var_non_empty("TTB59_MACHINE").is_some()
+    if machine != "" { on_machine(machine, args)? }
+    if far && (verb == "worktree" || verb == "hooks" || verb == "skill" || verb == "server") && w.word(1) != "status" { fail ttb59.client.Fail { msg: "$verb works on its own machine only: run it there" } }
     if w.has("-q") || w.has("--quiet") {
         // Descriptor 1 becomes one that can't be written; errors go to 2.
         ttb59.sys.close(1)
@@ -152,11 +155,15 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             skill(w, json)?
             return 0
         },
+        "machine" => {
+            machines(w, json)?
+            return 0
+        },
         "worktree" => {
             worktree(w, json)?
             return 0
         },
-        "" | "attach" | "window" | "ls" | "new" | "run" | "exec" | "machine" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" => {},
+        "" | "attach" | "window" | "ls" | "new" | "run" | "exec" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" => {},
         _ => fail usage("unknown command $verb"),
     }
     let l: ttb59.client.Link = ttb59.client.open(verb == "new" || verb == "run" || verb == "ls" || verb == "" || verb == "attach" || verb == "window")?
@@ -168,7 +175,7 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             let all: std.json.Value = l.call("ws.list", "{}")?
             let count: u64 = if all.get_view("workspaces") is .Some(xs) { xs.len() } else { 0 }
             if count == 0 && w.word(1) == "" {
-                let cwd: str = std.path.resolve(".") catch { _ => "" }
+                let cwd: str = if far { "" } else { std.path.resolve(".") catch { _ => "" } }
                 let _ = l.call("ws.new", "{\"name\":\"main\",\"cwd\":${q(cwd)}}")?
             }
             if verb == "window" { ttb59.gui.run(mut l, w.word(1))? } else { ttb59.client.attach(mut l, w.word(1))? }
@@ -178,16 +185,12 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             if json { say(r.encode()) } else { list_spaces(r) }
         },
         "new" => {
-            let path: str = std.path.resolve(if w.word(1) == "" { "." } else { w.word(1) }) catch { _ => fail ttb59.client.Fail { msg: "there is no folder ${w.word(1)}" } }
+            let path: str = if far { w.word(1) } else { std.path.resolve(if w.word(1) == "" { "." } else { w.word(1) }) catch { _ => fail ttb59.client.Fail { msg: "there is no folder ${w.word(1)}" } } }
             let r: std.json.Value = l.call("ws.new", "{\"cwd\":${q(path)},\"name\":${q(w.value("--name"))},\"argv\":${std.json.encode(w.rest)}}")?
             say(if json { r.encode() } else { "${ttb59.server.num(r, "id") ?? 0}" })
         },
         "run" => return run(mut l, w, json)?,
         "exec" => return exec(mut l, w, json)?,
-        "machine" => {
-            if w.word(1) != "ls" { fail usage("machine takes ls") }
-            say(if json { "{\"machines\":[{\"key\":\"local\",\"kind\":\"local\",\"connected\":true}]}" } else { "MACHINE\tKIND\tCONNECTED\nlocal\tlocal\tyes" })
-        },
         "split" => {
             let down: bool = w.has("--v") || w.has("--vertical")
             if down == (w.has("--h") || w.has("--horizontal")) { fail usage("split needs one of --v and --h") }
@@ -357,7 +360,8 @@ fn type_in(mut l: ttb59.client.Link, pane: u64, text: str) needs { ttb59.sys.Sys
 
 fn run(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     if w.rest.is_empty() { fail usage("run needs a command after --") }
-    let cwd: str = std.path.resolve(if w.value("--cwd") == "" { "." } else { w.value("--cwd") }) catch { _ => fail ttb59.client.Fail { msg: "there is no folder ${w.value("--cwd")}" } }
+    let far: bool = std.sys.Env.var_non_empty("TTB59_MACHINE").is_some()
+    let cwd: str = if far { w.value("--cwd") } else { std.path.resolve(if w.value("--cwd") == "" { "." } else { w.value("--cwd") }) catch { _ => fail ttb59.client.Fail { msg: "there is no folder ${w.value("--cwd")}" } } }
     let keep: bool = w.has("--keep")
     let ws: str = if w.value("--ws") != "" { w.value("--ws") } else if keep { std.sys.Env.var("TTB59_WS") ?? "" } else { "" }
     if keep && ws == "" { fail ttb59.client.Fail { msg: "--keep needs a workspace: pass --ws" } }
@@ -436,6 +440,7 @@ fn server(w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, t
             let l: ttb59.client.Link = ttb59.client.open(true)?
             ttb59.sys.close(l.fd)
         },
+        "bridge" => bridge()?,
         "restart" => {
             let old: Result<ttb59.client.Link, str> = try { Result.Ok(ttb59.client.open(false)?) } catch { ttb59.client.Fail { .. } => Result.Err("") }
             if move old is .Ok(o) {

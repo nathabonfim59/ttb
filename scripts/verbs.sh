@@ -3,7 +3,7 @@
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home"
 export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home" CLAUDE_CONFIG_DIR="$dir/claude"
-trap '"$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
+trap 'TTB59_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1; "$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; port=$((20000 + $$ % 20000))
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 r() { timeout 20 "$t" "$@" 2>&1; }
@@ -47,5 +47,19 @@ r skill install >/dev/null; check "skill install" "$(cat "$dir/claude/skills/ttb
 mkdir -p "$dir/k/ttb59"; check "skill respects a stranger" "$(r skill install --dir "$dir/k")" "--force"
 check "logs" "$(r server logs)" "server.log"
 check "restart keeps the layout" "$(r server restart; r ls)" $'one\t3\t3'
+cat > "$dir/ssh" <<S
+#!/bin/bash
+# A stand-in: runs the command here, with a server of its own.
+while [[ \$1 == -* ]]; do [ "\$1" = -o ] && shift; shift; done
+shift; export HOME="$dir/far" TTB59_SOCKET="$dir/far/s.sock"; exec sh -c "\$*"
+S
+chmod +x "$dir/ssh"; mkdir -m 700 "$dir/far"; export PATH="$dir:$PATH"
+check "a machine without ttb59 says so" "$(PATH="$dir:/usr/bin:/bin" r -m box ls)" "machine install"
+r machine install box >/dev/null; check "installs over ssh" "$(ls "$dir/far/.local/bin")" ttb59
+r -m box new --name faraway >/dev/null; check "-m reaches the other server" "$(r -m box ls)" faraway
+check "and not this one" "$(r ls | grep -c faraway)" 0
+check "run -m streams" "$(r -m box run -- sh -c 'echo far-$HOME')" "far-$dir/far"
+r -m box run -- sh -c 'exit 4' >/dev/null; check "run -m passes the code" "$?" 4
+TTB59_SOCKET="$dir/far/s.sock" "$t" server stop
 check "the server never crashed" "x$(r server logs | grep -A20 crash.log)x" xx
 exit $bad

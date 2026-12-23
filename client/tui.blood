@@ -2,7 +2,7 @@
 namespace ttb59.client
 
 const PREFIX: u8 = 2
-const HELP: str = " ^B then: space search  c new tab  n/p next/previous  % \" split  o next pane  z zoom  x close  / find  b sidebar  w workspaces  d leave "
+const HELP: str = " ^B then: space search  c new tab  n/p next/previous  % \" split  o next pane  z zoom  x close  / find  b sidebar  e files  g git  w workspaces  d leave "
 
 struct View {
     id: u64
@@ -34,6 +34,8 @@ struct Ui {
     theme: Theme
     finder: Finder = Finder {}
     find: Find = Find {}
+    panel: Panel = Panel {}
+    doc: Doc = Doc {}
     side: Vec<SideRow> = []
     side_stale: bool = true
     side_at: u64 = 0
@@ -150,7 +152,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
             let .Some(root) = t.get_view("root") else { continue }
             let node: ttb59.server.Node = if u.zoom { .Leaf(active) } else { node_of(root) }
             let left: u64 = u.side_width()
-            ttb59.server.layout(node, 0, left, std.num.max(u.rows, 2) - 1, u.cols - left, mut rects)
+            ttb59.server.layout(node, 0, left, std.num.max(u.rows, 2) - 1, u.cols - left - u.panel_width(), mut rects)
         }
     }
     u.active = active
@@ -208,6 +210,17 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
         u.find_keys(bytes)
         return true
     }
+    if !u.prefix && !(u.prefixed && bytes.len() > 0 && bytes[0] == PREFIX) {
+        if u.panel.focus && u.panel_width() > 0 {
+            u.panel_keys(mut l, bytes)?
+            return true
+        }
+        if u.doc.open {
+            u.doc_keys(mut l, bytes)?
+            return true
+        }
+        if bytes.len() == 1 && bytes[0] == 18 && u.past(mut l)? { return true }
+    }
     // Typing goes to the live screen.
     for v in mut u.views { if v.id == u.active { v.scroll = 0 } }
     u.selection = .None
@@ -226,7 +239,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
                 let name: str = prefixed_action(bytes, mut at)
                 from = at
                 if name != "" && !u.act(mut l, name, "")? { return false }
-                if u.finder.open || u.find.open {
+                if u.finder.open || u.find.open || u.panel.focus || u.doc.open {
                     // The rest is for what just opened.
                     return if from < bytes.len() { on_keys(mut u, mut l, bytes[from..bytes.len()])? } else { true }
                 }
@@ -274,6 +287,10 @@ fn prefixed_action(b: [u8], mut i: u64) -> str {
         'L' => "ResizePaneRight",
         ',' => "RenameTab",
         '$' => "RenameWorkspace",
+        'i' => "ShowRightPanelInfo",
+        'e' => "ShowRightPanelFiles",
+        'f' => "ShowRightPanelSearch",
+        'g' => "ShowRightPanelChanges",
         'w' => "SwitchWorkspace",
         'b' => "ToggleTabSidebar",
         '/' => "FindInTerminal",
@@ -308,7 +325,7 @@ fn status_row(u: Ui) -> ttb59.vt.Row {
 }
 
 /// The whole picture as cells, and where the cursor is when it shows.
-pub fn compose(u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
+pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(u.rows, u.cols)
     // Every cell no pane covers is a divider.
     for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }
@@ -333,6 +350,9 @@ pub fn compose(u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
         }
     }
     u.draw_side(mut rows)
+    if u.doc.open { cursor = .Some(u.draw_doc(mut rows)) }
+    if u.panel.focus && u.panel_width() > 0 { cursor = .None }
+    if u.draw_panel(mut rows) is .Some(p) { cursor = .Some(p) }
     rows[u.rows - 1] = status_row(u)
     if u.finder.open { cursor = .Some(u.draw_finder(mut rows)) }
     (rows, cursor)
@@ -340,7 +360,7 @@ pub fn compose(u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
 
 /// Draws the rows that differ from what the terminal already shows.
 fn draw(mut u: Ui) needs { ttb59.sys.Sys } {
-    let (rows, at) = compose(u)
+    let (rows, at) = compose(mut u)
     let cursor: str = if at is .Some(p) { "\x1b[${p.0 + 1};${p.1 + 1}H\x1b[?25h" } else { "\x1b[?25l" }
     let out: str = "\x1b[?2026h\x1b[?25l"
     if u.stale || u.shown.len() != u.rows {

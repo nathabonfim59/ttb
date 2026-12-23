@@ -30,7 +30,8 @@ keys -M ctrl -M shift v -m shift -m ctrl; sleep 0.6
 check "ctrl-shift-v pastes" "$(for q in $("$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2); do "$t" capture %$q; done)" pasted-x
 keys -M ctrl -M shift p -m shift -m ctrl; keys 'theme'; keys -k Return; keys 'nord'; keys -k Return; sleep 0.4
 check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
-keys -M ctrl -M shift p -m shift -m ctrl; keys 'spl'; sleep 0.4
+cd "$dir" && git init -q -b main shown && printf 'fn main() {\n    let x = "text" // note\n}\n' > shown/main.rs && "$t" new "$dir/shown" --name shown >/dev/null
+keys -M ctrl -M shift p -m shift -m ctrl; keys 'switch workspace'; keys -k Return; keys 'shown'; keys -k Return; sleep 0.4; keys -M ctrl -M shift e -m shift -m ctrl; sleep 0.3; keys -k Return; sleep 0.4
 grim "$dir/shot.png" && [ "$pic" != /dev/null ] && cp "$dir/shot.png" "$pic"
 check "it draws something" "$(stat -c %s "$dir/shot.png" 2>/dev/null | awk '$1>6000{print "big"}')" big
 exit $bad

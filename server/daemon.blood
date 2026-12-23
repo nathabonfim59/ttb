@@ -293,7 +293,7 @@ fn texts(v: std.json.Value, key: str) -> Vec<str> {
     out
 }
 
-fn text_starts(bytes: Vec<u8>, head: str) -> bool { bytes.len() >= head.len() && bytes.slice(0, head.len()) == std.bytes.of_str(head) }
+pub fn starts(bytes: [u8], head: str) -> bool { bytes.len() >= head.len() && bytes[0..head.len()] == std.bytes.of_str(head).view_of() }
 
 fn find_pane(d: Daemon, id: u64) -> u64 fails { Fail } {
     for i in 0..d.panes.len() { if d.panes[i].id == id { return i } }
@@ -603,7 +603,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(text(v, "data")), .Standard) catch { std.Malformed { .. } => fail Fail { msg: "bad data" } }
             d.panes[at].input.push_bytes(bytes)
             // Enter at a prompt starts something; the shell says so a moment later.
-            if d.panes[at].at_prompt is .Some(true) && bytes.contains(13) && !text_starts(bytes, "\x1b[200~") { d.panes[at].at_prompt = .Some(false) }
+            if d.panes[at].at_prompt is .Some(true) && bytes.contains(13) && !starts(bytes, "\x1b[200~") { d.panes[at].at_prompt = .Some(false) }
             "true"
         },
         "pane.resize" => {
@@ -670,7 +670,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let blind: bool = host != "" && d.panes[at].prompt_front != front
             let free: bool = !blind && (d.panes[at].at_prompt ?? (front == d.panes[at].pty.pid))
             let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
-            "{\"free\":$free,$why${context(d.panes[at])},\"bracketed_paste\":${d.panes[at].term.modes.bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at])}}"
+            "{\"free\":$free,$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes.bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at])}}"
         },
         // One command on its own terminal, its output streamed to whoever asked.
         "run" => {
@@ -682,6 +682,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             d.conns[conn].pane = pane
             "{\"pane\":$pane}"
         },
+        "file.list" | "file.read" | "file.write" | "exec" => files(method, v)?,
         "pane.watch" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             d.conns[conn].pane = d.panes[at].id

@@ -1,0 +1,297 @@
+/// A document over the panes: a file to edit, a diff or the history to read.
+namespace ttb59.client
+
+pub struct Doc {
+    pub open: bool = false
+    /// "file" can be edited; "diff" and "log" only read.
+    kind: str = ""
+    title: str = ""
+    path: str = ""
+    pub lines: Vec<str> = []
+    top: u64 = 0
+    left: u64 = 0
+    pub row: u64 = 0
+    /// In bytes, always between characters.
+    pub col: u64 = 0
+    pub dirty: bool = false
+    /// Escape was pressed on unsaved changes.
+    warned: bool = false
+    /// The file ends without a newline, or uses CRLF; both are kept.
+    bare_end: bool = false
+    crlf: bool = false
+}
+
+pub fn text_doc(kind: str, title: str, path: str, text: str) -> Doc {
+    let d: Doc = Doc { open: true, kind: kind.clone(), title: title.clone(), path: path.clone() }
+    d.crlf = text.contains("\r\n")
+    let t: str = if d.crlf { text.replace("\r\n", "\n") } else { text.clone() }
+    d.bare_end = !t.ends_with("\n")
+    d.lines = t.split("\n")
+    if !d.bare_end { let _ = d.lines.pop() catch { _ => "" } }
+    if d.lines.is_empty() { d.lines.push("") }
+    d
+}
+
+pub fn Doc.text(d: Doc) -> str {
+    let t: str = std.text.join(d.lines, "\n")
+    if !d.bare_end { t.push("\n") }
+    if d.crlf { t.replace("\n", "\r\n") } else { t }
+}
+
+pub fn Doc.insert(mut d: Doc, s: str) {
+    let l: str = d.lines[d.row].clone()
+    let rest: str = l[d.col..l.len()].clone()
+    let parts: Vec<str> = s.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    let last: u64 = parts.len() - 1
+    d.lines[d.row] = "${l[0..d.col]}${parts[0]}${if last == 0 { rest.clone() } else { "" }}"
+    for i in 1..last + 1 { d.lines.insert(d.row + i, "${parts[i]}${if i == last { rest.clone() } else { "" }}") catch { _ => {} } }
+    d.col = if last == 0 { d.col + parts[0].len() } else { parts[last].len() }
+    d.row += last
+    d.dirty = true
+}
+
+pub fn Doc.back(mut d: Doc) {
+    if d.col > 0 {
+        let l: str = d.lines[d.row].clone()
+        let at: u64 = l.floor_char_boundary(d.col - 1)
+        d.lines[d.row] = "${l[0..at]}${l[d.col..l.len()]}"
+        d.col = at
+    } else if d.row > 0 {
+        let l: str = d.lines.remove(d.row) catch { _ => return }
+        d.row -= 1
+        d.col = d.lines[d.row].len()
+        d.lines[d.row].push(l)
+    } else { return }
+    d.dirty = true
+}
+
+fn Doc.move_by(mut d: Doc, down: bool, by: u64) {
+    d.row = if down { std.num.min(d.row + by, d.lines.len() - 1) } else { d.row.saturating_sub(by) }
+    d.col = d.lines[d.row].floor_char_boundary(std.num.min(d.col, d.lines[d.row].len()))
+}
+
+const WORDS: str = " fn func function def class struct enum trait impl type interface let const var mut pub use import from export return if else elif for while loop match switch case break continue in is not and or try catch except finally raise throw async await yield new delete static void true false null nil None True False self this package namespace module extern unsafe where with as do then fi done esac echo local "
+
+/// A color for each character: comments, strings, numbers and common keywords, in any language.
+pub fn colored(line: str, kind: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if kind == "diff" || kind == "log" {
+        let c: u32 = if line.starts_with("+++") || line.starts_with("---") || line.starts_with("diff ") || line.starts_with("commit ") { ttb59.vt.PALETTE + 6 } else if line.starts_with("@@") { ttb59.vt.PALETTE + 5 } else if line.starts_with("+") { ttb59.vt.PALETTE + 2 } else if line.starts_with("-") { ttb59.vt.PALETTE + 1 } else { 0 }
+        for _ in line.chars() { out.push(c) }
+        return out
+    }
+    let chars: Vec<u32> = []
+    for c in line.chars() {
+        let u: u32 = c
+        chars.push(u)
+    }
+    let i: u64 = 0
+    let quote: u32 = 0
+    while i < chars.len() {
+        let c: u32 = chars[i]
+        if quote != 0 {
+            out.push(ttb59.vt.PALETTE + 2)
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(ttb59.vt.PALETTE + 2)
+                i += 1
+            } else if c == quote { quote = 0 }
+            i += 1
+            continue
+        }
+        let starts: bool = i == 0 || chars[i - 1] == 32
+        if (c == '#' && starts && (i + 1 >= chars.len() || chars[i + 1] == 32 || chars[i + 1] == '!')) || (c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' && (i == 0 || chars[i - 1] != ':')) {
+            while i < chars.len() {
+                out.push(ttb59.vt.PALETTE + 8)
+                i += 1
+            }
+            break
+        }
+        if c == '"' || c == '`' || (c == '\'' && closes(chars, i)) {
+            quote = c
+            out.push(ttb59.vt.PALETTE + 2)
+            i += 1
+            continue
+        }
+        if !named(c) {
+            out.push(0)
+            i += 1
+            continue
+        }
+        let word: str = ""
+        let n: u64 = 0
+        while i < chars.len() && named(chars[i]) {
+            word.push(std.text.from_scalar(chars[i]))
+            i += 1
+            n += 1
+        }
+        let color: u32 = if c >= '0' && c <= '9' { ttb59.vt.PALETTE + 3 } else if WORDS.contains(" $word ") { ttb59.vt.PALETTE + 5 } else { 0 }
+        for _ in 0..n { out.push(color) }
+    }
+    out
+}
+
+/// An apostrophe only quotes when another follows on the line.
+fn closes(chars: Vec<u32>, at: u64) -> bool {
+    for i in at + 1..chars.len() { if chars[i] == '\'' { return true } }
+    false
+}
+
+fn named(c: u32) -> bool { c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 128 }
+
+/// Columns before byte `col`, a tab going to the next multiple of four.
+fn columns(line: str, col: u64) -> u64 {
+    let n: u64 = 0
+    for c in line[0..col].chars() { n += if c == 9 { 4 - n % 4 } else { ttb59.vt.char_width(c).to_u64() } }
+    n
+}
+
+/// Where documents are drawn: beside the sidebar and the panel.
+fn Ui.doc_width(u: Ui) -> u64 { u.cols - u.side_width() - u.panel_width() }
+
+fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
+    let x: u64 = u.side_width()
+    let w: u64 = u.doc_width() - (if u.panel_width() > 0 { 1 } else { 0 })
+    let h: u64 = u.rows.saturating_sub(2)
+    let edit: bool = u.doc.kind == "file"
+    if h == 0 { return (0, x) }
+    if u.doc.row < u.doc.top { u.doc.top = u.doc.row }
+    if u.doc.row >= u.doc.top + h { u.doc.top = u.doc.row - h + 1 }
+    let gutter: u64 = if edit { std.num.max("${u.doc.lines.len()}".len(), 3) + 1 } else { 1 }
+    let at: u64 = columns(u.doc.lines[u.doc.row], u.doc.col)
+    let room: u64 = std.num.max(w.saturating_sub(gutter + 1), 1)
+    if at < u.doc.left { u.doc.left = at }
+    if at >= u.doc.left + room { u.doc.left = at - room + 1 }
+    for r in 0..h + 1 { for c in x..x + w { rows[r].cells[c] = ttb59.vt.Cell {} } }
+    put(mut rows, 0, x + 1, w - 2, "${u.doc.title}${if u.doc.dirty { " ●" } else { "" }}   ${if edit { "^S save  Esc close" } else if u.doc.kind == "log" { "Enter show commit  Esc close" } else { "Esc close" }}", ACCENT, ttb59.vt.BOLD)
+    for r in 0..h {
+        let i: u64 = u.doc.top + r
+        if i >= u.doc.lines.len() { break }
+        if edit { put(mut rows, r + 1, x, gutter, "${i + 1}", 0, ttb59.vt.DIM) }
+        let colors: Vec<u32> = colored(u.doc.lines[i], u.doc.kind)
+        let col: u64 = 0
+        let k: u64 = 0
+        for ch in u.doc.lines[i].chars() {
+            let cw: u64 = if ch == 9 { 4 - col % 4 } else { ttb59.vt.char_width(ch).to_u64() }
+            if col >= u.doc.left && col + cw <= u.doc.left + room && ch >= 32 && cw > 0 {
+                let c: u64 = x + gutter + col - u.doc.left
+                rows[r + 1].cells[c] = ttb59.vt.Cell { ch, fg: if k < colors.len() { colors[k] } else { 0 }, width: cw.to_u8() }
+                if cw == 2 { rows[r + 1].cells[c + 1] = ttb59.vt.Cell { ch: 0, width: 0 } }
+            }
+            col += cw
+            k += 1
+            if col >= u.doc.left + room { break }
+        }
+        if !edit && i == u.doc.row { for c in x..x + w { rows[r + 1].cells[c].attr |= ttb59.vt.INVERSE } }
+    }
+    (u.doc.row - u.doc.top + 1, x + gutter + at - u.doc.left)
+}
+
+/// Opens a file of the machine the shells are on, at a line counted from 1.
+fn Ui.open_file(mut u: Ui, mut l: Link, path: str, line: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.doc.open && u.doc.dirty {
+        u.note = "${u.doc.title} has unsaved changes"
+        return
+    }
+    let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(path)}}") catch {
+        Fail { msg, .. } => {
+            u.note = msg.clone()
+            return
+        }
+    }
+    let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
+    let valid: Result<str, str> = try { Result.Ok(std.text.from_utf8_slice(bytes)?) } catch { std.Malformed { .. } => Result.Err("") }
+    if valid.ok() is .Some(text) && !bytes.contains(0) {
+        let root: str = "${u.root()}/"
+        u.doc = text_doc("file", if path.starts_with(root) { path[root.len()..path.len()].clone() } else { path.clone() }, path, text)
+        u.doc.move_by(true, line.saturating_sub(1))
+        u.panel.focus = false
+    } else { u.note = "$path isn't text" }
+}
+
+/// Keys while a document is open.
+fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = 0
+    let page: u64 = std.num.max(u.rows, 5) - 3
+    while i < b.len() && u.doc.open {
+        // Pasted text goes in as it is.
+        if b[i] == 27 && ttb59.server.starts(b[i..b.len()], "\x1b[200~") {
+            let text: str = std.text.from_utf8_lossy(b[i + 6..b.len()])
+            let end: u64 = text.find("\x1b[201~") catch { NotFound { .. } => text.len() }
+            if u.doc.kind == "file" { u.doc.insert(text[0..end]) }
+            i += 6 + end + 6
+            continue
+        }
+        let edit: bool = u.doc.kind == "file"
+        if b[i] == 19 {
+            i += 1
+            if !edit { continue }
+            let data: str = std.enc.base64_str(std.bytes.of_str(u.doc.text()), .Standard)
+            let failed: str = try { let _ = l.call("file.write", "{\"path\":${std.json.encode(u.doc.path)},\"data\":\"$data\"}")?; "" } catch { Fail { msg, .. } => msg.clone() }
+            if failed == "" { u.doc.dirty = false }
+            u.note = if failed == "" { "saved ${u.doc.path}" } else { failed }
+            u.side_stale = true
+            continue
+        }
+        // Home, End, Page Up and Page Down, which menus have no use for.
+        let long: str = special(b, mut i)
+        if long != "" {
+            match long {
+                "home" => u.doc.col = 0,
+                "end" => u.doc.col = u.doc.lines[u.doc.row].len(),
+                "delete" => if edit {
+                    let l0: u64 = u.doc.lines[u.doc.row].len()
+                    if u.doc.col < l0 {
+                        u.doc.col += std.text.decode_char(u.doc.lines[u.doc.row], u.doc.col).len
+                        u.doc.back()
+                    } else if u.doc.row + 1 < u.doc.lines.len() {
+                        u.doc.row += 1
+                        u.doc.col = 0
+                        u.doc.back()
+                    }
+                },
+                _ => u.doc.move_by(long == "pagedown", page),
+            }
+            continue
+        }
+        let k: Key = next_key(b, mut i)
+        let was: bool = u.doc.warned
+        u.doc.warned = false
+        match k {
+            .Escape => if u.doc.dirty && !was {
+                u.doc.warned = true
+                u.note = "unsaved changes: Ctrl-S saves, Esc again throws them away"
+            } else { u.doc = Doc {} },
+            .Up => u.doc.move_by(false, 1),
+            .Down => u.doc.move_by(true, 1),
+            .Left => if u.doc.col > 0 { u.doc.col = u.doc.lines[u.doc.row].floor_char_boundary(u.doc.col - 1) } else if u.doc.row > 0 {
+                u.doc.row -= 1
+                u.doc.col = u.doc.lines[u.doc.row].len()
+            },
+            .Right => if u.doc.col < u.doc.lines[u.doc.row].len() { u.doc.col += std.text.decode_char(u.doc.lines[u.doc.row], u.doc.col).len } else if u.doc.row + 1 < u.doc.lines.len() {
+                u.doc.row += 1
+                u.doc.col = 0
+            },
+            .Enter => if edit {
+                let line: str = u.doc.lines[u.doc.row].clone()
+                let n: u64 = 0
+                while n < u.doc.col && (line.byte(n) == ' ' || line.byte(n) == 9) { n += 1 }
+                u.doc.insert("\n${line[0..n]}")
+            } else if u.doc.kind == "log" { u.show_commit(mut l)? },
+            .Tab => if edit { u.doc.insert(if u.doc.lines.any({ x => x.starts_with("\t") }) { "\t" } else { "    " }) },
+            .Backspace => if edit { u.doc.back() },
+            .Text(s) => if edit { u.doc.insert(s) } else if s == "q" { u.doc = Doc {} },
+            _ => {},
+        }
+    }
+}
+
+/// Reads one of the longer cursor keys, or "" and leaves `i` alone.
+fn special(b: [u8], mut i: u64) -> str {
+    for k in [("\x1b[H", "home"), ("\x1bOH", "home"), ("\x1b[1~", "home"), ("\x1b[F", "end"), ("\x1bOF", "end"), ("\x1b[4~", "end"), ("\x1b[3~", "delete"), ("\x1b[5~", "pageup"), ("\x1b[6~", "pagedown")] {
+        if ttb59.server.starts(b[i..b.len()], k.0) {
+            i += k.0.len()
+            return k.1.clone()
+        }
+    }
+    ""
+}

@@ -24,6 +24,8 @@ pub struct Finder {
     tab: u64 = 0
     /// Only rows of this action, when set.
     only: str = ""
+    /// Follows the typed text of an "ask".
+    extra: str = ""
     pub query: str = ""
     at: u64 = 0
     all: Vec<Hit> = []
@@ -253,12 +255,16 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
                 if u.finder.mode == "theme" { u.theme = theme_named(u.conf.theme) }
             },
             .Enter => {
-                let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), u.finder.query.trim()) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
+                let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.query.trim() == "" { "" } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
                 u.finder.open = false
                 if act != "" && (u.finder.mode != "ask" || arg != "") { if !u.act(mut l, act, arg)? { return false } }
             },
             .Up => if count > 0 { u.finder.at = (u.finder.at + count - 1) % count },
             .Down => if count > 0 { u.finder.at = (u.finder.at + 1) % count },
+            .Tab if u.finder.mode == "past" => {
+                u.finder.open = false
+                if count > 0 { let _ = u.act(mut l, "RunPast", "${u.finder.hits[u.finder.at].arg}\t")? }
+            },
             .Tab | .BackTab => if u.finder.mode == "" {
                 u.finder.only = ""
                 u.finder.tab = (u.finder.tab + (if k is .Tab { 1 } else { 4 })) % 5
@@ -324,7 +330,7 @@ fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         let attr: u16 = if i == f.at { ttb59.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
         let used: u64 = put(mut rows, at, x + 2, w - 4, f.hits[i].label, 0, attr)
-        if used + 6 < w { let _ = put(mut rows, at, x + 4 + used, w - 6 - used, f.hits[i].detail, 0, attr | ttb59.vt.DIM) }
+        if used + 6 < w { let _ = put(mut rows, at, x + 4 + used, w - 6 - used, f.hits[i].detail, 0, if i == f.at { attr } else { ttb59.vt.DIM }) }
     }
     if list > 0 && f.hits.is_empty() { put(mut rows, y + 2, x + 2, w - 4, "Nothing matches", 0, ttb59.vt.DIM) }
     (y + 1, std.num.min(x + 4 + std.text.char_count(q), x + w - 2))

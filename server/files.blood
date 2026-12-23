@@ -1,0 +1,48 @@
+/// What a side panel needs from the machine the shells are on: folders, files and short commands.
+namespace ttb59.server
+
+const FILE_MAX: u64 = 16777216
+
+fn home_path(p: str) -> str needs { std.sys.Env } {
+    if p == "~" || p.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}${p[1..p.len()]}" } else { p.clone() }
+}
+
+/// Answers `file.list`, `file.read`, `file.write` and `exec`.
+fn files(method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let path: str = home_path(text(v, "path"))
+    match method {
+        "file.list" => {
+            let found: Vec<std.sys.DirEntry> = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => fail Fail { msg: "can't read the folder $path" } }
+            let dirs: Vec<str> = []
+            let rest: Vec<str> = []
+            for e in found { if is_dir("$path/${e.name}") { dirs.push(e.name.clone()) } else { rest.push(e.name.clone()) } }
+            dirs.sort()
+            rest.sort()
+            "{\"dirs\":${std.json.encode(dirs)},\"files\":${std.json.encode(rest)}}"
+        },
+        "file.read" => {
+            let b: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, FILE_MAX) catch { std.sys.IoError { .. } => fail Fail { msg: "can't read $path (only ordinary files up to 16 MiB)" } }
+            "{\"data\":\"${std.enc.base64_str(b.view_of(), .Standard)}\"}"
+        },
+        "file.write" => {
+            let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(text(v, "data")), .Standard) catch { std.Malformed { .. } => fail Fail { msg: "bad data" } }
+            // Written in place, so its permissions, owner and links stay.
+            std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $path" } }
+            "true"
+        },
+        _ => {
+            let argv: Vec<str> = texts(v, "argv")
+            if argv.is_empty() { fail Fail { msg: "exec needs a command" } }
+            let r: ttb59.sys.Done = ttb59.sys.finish(argv, home_path(text(v, "cwd")), ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"], 5000)
+            "{\"code\":${r.code},\"out\":${std.json.encode(r.out)},\"err\":${std.json.encode(r.err)}}"
+        },
+    }
+}
+
+/// Follows links, so a linked folder opens like one.
+fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return false }
+    if st.kind == .Dir { return true }
+    if st.kind != .Symlink { return false }
+    try { let _ = std.sys.Fs.list(path)?; true } catch { std.sys.IoError { .. } => false }
+}

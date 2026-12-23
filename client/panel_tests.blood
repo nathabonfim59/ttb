@@ -1,0 +1,37 @@
+namespace ttb59.client
+
+test "reads git status" {
+    let c: Vec<Change> = changes("MM a.txt\0?? new file\0R  to\0from\0UU both\0")
+    assert c.len() == 5
+    assert c[0].group == "staged" && c[1].group == "changed" && c[1].path == "a.txt"
+    assert c[2].group == "new" && c[2].path == "new file"
+    assert c[3].path == "to" && c[4].group == "merge"
+}
+
+test "editing keeps the text whole" {
+    let d: Doc = text_doc("file", "t", "t", "héllo\r\nworld")
+    assert d.crlf && d.bare_end && d.lines.len() == 2
+    d.col = 3
+    d.back()
+    assert d.text() == "hllo\r\nworld"
+    d.insert("a\nb")
+    assert d.text() == "ha\r\nbllo\r\nworld" && d.row == 1 && d.col == 1
+    d.col = 0
+    d.back()
+    assert d.text() == "habllo\r\nworld" && d.row == 0 && d.col == 2
+    assert text_doc("file", "", "", "").text() == ""
+    assert text_doc("file", "", "", "x\n").text() == "x\n"
+}
+
+test "colors strings, comments and words" {
+    let c: Vec<u32> = colored("let s = \"a\" // hi", "file")
+    assert c.len() == 17 && c[0] == ttb59.vt.PALETTE + 5 && c[8] == ttb59.vt.PALETTE + 2 && c[12] == ttb59.vt.PALETTE + 8
+    assert colored("don't", "file")[4] == 0
+}
+
+test "reads each shell's history" {
+    assert past_commands("bash", "#1700000000\nls\ncd /\nls\n").len() == 2
+    let z: Vec<str> = past_commands("zsh", ": 1700000000:0;make\n: 1700000001:0;for x\\\ndone\n")
+    assert z.len() == 2 && z[0] == "for x\ndone" && z[1] == "make"
+    assert past_commands("fish", "- cmd: ls -l\n  when: 1\n")[0] == "ls -l"
+}

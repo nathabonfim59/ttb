@@ -1,0 +1,62 @@
+/// The shell's own history, searched with Ctrl-R.
+namespace ttb59.client
+
+/// The commands in a history file, newest first, each once.
+pub fn past_commands(shell: str, text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let more: bool = false
+    for l in text.lines() {
+        let s: str = l.clone()
+        if shell == "fish" {
+            if !l.starts_with("- cmd: ") { continue }
+            s = l[7..l.len()].clone().replace("\\n", "\n").clone()
+        }
+        if shell == "bash" && l.starts_with("#") && l.len() == 11 { continue }
+        if shell == "zsh" {
+            // A command of several lines has a backslash at the end of each but the last.
+            let joined: bool = more
+            more = s.ends_with("\\")
+            if more { s = s[0..s.len() - 1].clone() }
+            if joined && !all.is_empty() {
+                let last: u64 = all.len() - 1
+                all[last].push("\n$s")
+                continue
+            }
+            if s.starts_with(": ") { 
+                let at: u64 = s.find(";") catch { NotFound { .. } => continue }
+                s = s[at + 1..s.len()].clone()
+            }
+        }
+        if s.trim() != "" { all.push(s) }
+    }
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    let i: u64 = all.len()
+    while i > 0 && out.len() < 5000 {
+        i -= 1
+        if seen.insert(all[i].clone()) { out.push(all[i].clone()) }
+    }
+    out
+}
+
+/// Opens the search when the pane waits at a prompt; false hands the key to the program.
+fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.conf.history_search { return false }
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+    let shell: str = ttb59.server.leaf(ttb59.server.text(st, "shell"))
+    if !ttb59.server.flag(st, "at_prompt") || !ttb59.server.flag(st, "free") { return false }
+    let path: str = match shell {
+        "bash" => "~/.bash_history",
+        "zsh" => "~/.zsh_history",
+        "fish" => "~/.local/share/fish/fish_history",
+        _ => return false,
+    }
+    let r: std.json.Value = l.call("file.read", "{\"path\":\"$path\"}") catch { Fail { .. } => return false }
+    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
+    let all: Vec<Hit> = []
+    for c in past_commands(shell, std.text.from_utf8_lossy(raw)) { all.push(Hit { label: c.replace("\n", " "), act: "RunPast", arg: c.clone() }) }
+    if all.is_empty() { return false }
+    u.finder = Finder { open: true, mode: "past", title: "History: Enter runs, Tab edits first", all }
+    u.finder.filter()
+    true
+}

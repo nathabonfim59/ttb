@@ -5,7 +5,7 @@ with nothing but the standard library and libc.
 
 > [!WARNING]
 > **Early.** Linux only. The daemon, the command line, the terminal client and a first Wayland window
-> work. Git, remote machines, settings and much of the window are still being written.
+> work. The prompt editor, images, a settings page and other systems are still being written.
 
 A background daemon owns every shell. Close the client and they keep running; scripts and agents can
 open panes, type into them, wait for commands and read the result.
@@ -33,6 +33,7 @@ ttb59 capture %3 --tail 20
 ttb59 run -- make lint          # streams the output, exits with its code
 ttb59 hooks install             # let Claude Code report its status
 ttb59 agents
+ttb59 -m devbox attach           # the same on another machine, after `ttb59 machine install devbox`
 ```
 
 `ttb59 help` lists the rest. Inside a pane, `$TTB59_PANE` and `$TTB59_WS` are the defaults.
@@ -44,14 +45,17 @@ ttb59 agents
 | Persistent shells, workspaces, tabs, split panes | X11, macOS and Windows |
 | VT engine: colors, wide characters, alternate screen, scroll regions, scrollback | Text reflow on resize, images |
 | Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | Prompt editor |
-| Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | Changes and diffs |
+| Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | |
 | A skill for coding agents: `ttb59 skill install` | |
 | Terminal client and Wayland window: tabs, splits, zoom, resize, swap | Pinned groups, drag and drop |
 | Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past Claude Code sessions, ssh hosts | Sessions of other agents |
-| Sidebar by repository with branch and agent status; find in the scrollback | Side panel: files, changes, search |
+| Sidebar by repository with branch and agent status; find in the scrollback | |
+| Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history) | Pull requests and issues |
+| A small editor with colors, and diffs | Hex view, markdown preview |
+| History search with Ctrl-R | |
 | Themes (12, or your own YAML), `config.json`, keybindings | A settings page |
 | Mouse, selection, copy and paste, scrolling back | |
-| | SFTP, port forwarding and remote workspaces |
+| Other machines over `ssh`: `machine install`, `-m HOST` on any command, `machine forward` | SFTP browser, saved profiles, reconnecting |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |
 | Agents: detection, live status, `wait --until done`, hooks for Claude Code | Hooks for the other agents |

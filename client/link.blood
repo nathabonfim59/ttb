@@ -11,6 +11,11 @@ pub struct Fail {
 
 pub struct Link {
     pub fd: i32
+    /// Where requests go when that isn't `fd`, -1 otherwise.
+    out: i32 = -1
+    err: i32 = -1
+    /// The server is on another machine.
+    pub far: bool = false
     pub io: ttb59.sys.Lines
     seq: u64 = 0
     /// Events that arrived while an answer was awaited.
@@ -19,11 +24,12 @@ pub struct Link {
 
 /// Connects, starting the daemon first when none is running.
 pub fn open(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if std.sys.Env.var_non_empty("TTB59_MACHINE") is .Some(host) { return far_link(host)? }
     let path: str = ttb59.server.socket_path()
     let fd: i32 = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => -1 }
     if fd < 0 && start {
         let env: Vec<str> = []
-        for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+        for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" { env.push("$k=$v") } }
         let exe: str = std.sys.Fs.read_link("/proc/self/exe") catch { _ => fail Fail { msg: "can't find my own program" } }
         let _ = ttb59.sys.spawn(ttb59.sys.Spawn { argv: [exe, "server", "run", "--detached"], env, cwd: "/", capture: false }) catch { e => fail Fail { msg: e.text() } }
         for _ in 0..100 {
@@ -34,6 +40,28 @@ pub fn open(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { F
     }
     if fd < 0 { fail Fail { msg: "no server is running (start one with `ttb59 server start`)" } }
     Link { fd, io: ttb59.sys.lines(MAX_LINE) }
+}
+
+/// A link to the server of another machine, through `ssh`. It can't ask for a password, because
+/// nothing here could show the question.
+fn far_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" { env.push("$k=$v") } }
+    let argv: Vec<str> = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", host.clone(), "PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 server bridge"]
+    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
+    ttb59.sys.ignore_sigpipe()
+    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, io: ttb59.sys.lines(MAX_LINE) }
+}
+
+/// Why the link ended, in the words of `ssh` when it had any.
+fn Link.lost(l: Link) -> Fail needs { ttb59.sys.Sys } {
+    if !l.far { return Fail { msg: "the server went away" } }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let _ = ttb59.sys.wait_one(l.err, ttb59.sys.POLLIN, 500)
+    let _ = ttb59.sys.read_some(l.err, mut b, 4096)
+    let why: str = std.text.from_utf8_lossy(b.view_of()).trim()
+    if why.contains("not found") { why = "$why (`ttb59 machine install` puts it there)" }
+    Fail { msg: if why == "" { "the connection ended" } else { why } }
 }
 
 /// Asks one thing and waits for the answer. `params` is JSON.
@@ -58,10 +86,12 @@ pub fn Link.call(mut l: Link, method: str, params: str) -> std.json.Value needs 
 /// The next message, waiting at most `ms`.
 pub fn Link.next(mut l: Link, ms: i32) -> Option<std.json.Value> needs { ttb59.sys.Sys } fails { Fail } {
     let fd: i32 = l.fd
-    if !l.io.flush(fd) { fail Fail { msg: "the server went away" } }
+    let out: i32 = if l.out >= 0 { l.out } else { fd }
+    if !l.io.flush(out) { fail l.lost() }
     if l.io.next() is .Some(line) { return parse(line) }
-    if l.io.ended { fail Fail { msg: "the server went away" } }
-    let _ = ttb59.sys.wait_one(fd, if l.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, ms)
+    if l.io.ended { fail l.lost() }
+    if l.out >= 0 && l.io.pending() { let _ = ttb59.sys.wait_one(out, ttb59.sys.POLLOUT, ms) }
+    let _ = ttb59.sys.wait_one(fd, if l.out < 0 && l.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, ms)
     l.io.fill(fd)
     if l.io.next() is .Some(line) { return parse(line) }
     .None
