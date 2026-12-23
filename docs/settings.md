@@ -29,6 +29,9 @@ at once.
 | `ssh_warn_on_close` | `false` | ask before closing a pane that is in `ssh` |
 | `agent_commands` | `{}` | your own names for agents: `{"cc": "claude"}` |
 | `cursor_blink` | `true` | unless the program in the pane says otherwise |
+| `font_ligatures` | `false` | draw `->` or `!=` as one sign, with a font that has them |
+| `font_features` | | OpenType features by their four letters, like `{"zero": 1, "ss01": true}`; naming any turns ligatures on, unless `calt`, `liga` and `clig` are named as `0` |
+| `ui_font_family`, `ui_font_size` | as the terminals | the font of everything around the terminals; the size from 12 to 24 |
 | `font_family_bold`, `font_family_italic` | the family's own | |
 | `font_fallbacks` | `[]` | fonts to try, in order, for characters the first one lacks; after them any installed font that has the character |
 | `line_height` | the font's own | times the font size, 0.5 to 4 |

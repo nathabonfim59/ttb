@@ -65,10 +65,11 @@ struct Window {
     full: bool = false
     /// Wheel movement not yet worth a row.
     wheel: f64 = 0.0
+    fine: bool = false
 }
 
 @derive(Copy)
-enum Act { Press(u32), Release, Move, Hover, Wheel(f64) }
+enum Act { Press(u32), Release, Move, Hover, Wheel(f64), Slide(f64) }
 
 fn Window.bind(mut w: Window, name: u32, iface: str, version: u32) -> u32 {
     let id: u32 = w.conn.new_id()
@@ -94,11 +95,11 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
         let iface: str = m.text()
         let version: u32 = m.u32()
         match iface {
-            "wl_compositor" => w.compositor = w.bind(name, iface, std.num.min(version, 4)),
+            "wl_compositor" => w.compositor = w.bind(name, iface, std.num.min(version, 5)),
             "wl_shm" => w.shm = w.bind(name, iface, 1),
             "xdg_wm_base" => w.base = w.bind(name, iface, 1),
             "zxdg_decoration_manager_v1" => w.decor = w.bind(name, iface, 1),
-            "wl_seat" => if w.seat == 0 { w.seat = w.bind(name, iface, std.num.min(version, 4)) },
+            "wl_seat" => if w.seat == 0 { w.seat = w.bind(name, iface, std.num.min(version, 5)) },
             "wl_data_device_manager" => w.clip.manager = w.bind(name, iface, 1),
             "zwp_text_input_manager_v3" => w.ime.manager = w.bind(name, iface, 1),
             "xdg_activation_v1" => w.activation = w.bind(name, iface, 1),
@@ -215,16 +216,40 @@ fn Window.pointed(mut w: Window, mut m: Msg) {
         },
         4 => {
             let _ = m.u32()
-            if m.u32() == 0 { w.acts.push(.Wheel(m.fixed())) }
+            if m.u32() == 0 { w.acts.push(if w.fine { .Slide(m.fixed()) } else { .Wheel(m.fixed()) }) }
         },
+        // Anything but a wheel with notches moves by as much as it says.
+        6 => w.fine = m.u32() != 0,
         _ => {},
     }
 }
 
+/// The cell under the pointer. One of the terminals counts from `FAR` when they have a size of
+/// their own.
+fn Window.spot(w: Window, u: ttb59.client.Ui, f: Face, cv: Canvas) -> (u64, u64) {
+    let px: u64 = (w.x.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD)
+    let py: u64 = (w.y.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD)
+    let at: (u64, u64) = (py / f.cell_h, px / f.cell_w)
+    if !cv.around.is_empty() {
+        let (cw, ch) = (cv.around[0].cell_w, cv.around[0].cell_h)
+        let row: u64 = py / ch
+        let col: u64 = px / cw
+        let seen: bool = row < cv.top.shown.len() && col < cv.top.shown[row].cells.len() && cv.top.shown[row].cells[col].ch == ttb59.client.SEE
+        if !seen && !u.pulls() { return (row, col) }
+        let r: ttb59.server.Rect = u.pane_room()
+        let down: u64 = std.num.clamp(py, r.row * ch, (r.row + r.rows) * ch - 1) - r.row * ch
+        let right: u64 = std.num.clamp(px, r.col * cw, (r.col + r.cols) * cw - 1) - r.col * cw
+        py = down
+        at = (ttb59.client.FAR + down / f.cell_h, ttb59.client.FAR + right / f.cell_w)
+    }
+    // Rows between two places are under the pointer a little earlier.
+    let part: u64 = u.part_at(at.0, at.1)
+    if part > 0 && py % f.cell_h < part && u.part_at(at.0 - std.num.min(at.0, 1), at.1) == part { (at.0 - 1, at.1) } else { at }
+}
+
 /// Carries out what the pointer and the shortcuts asked for.
-fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f: Face, scale: u64, mut clicks: (u64, u64, u64, u32)) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let row: u64 = (w.y.max(0.0) * scale.to_f64()).to_u64().saturating_sub(PAD) / f.cell_h
-    let col: u64 = (w.x.max(0.0) * scale.to_f64()).to_u64().saturating_sub(PAD) / f.cell_w
+fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, at: (u64, u64), scale: u64, mut clicks: (u64, u64, u64, u32)) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let (row, col) = at
     for a in std.mem.replace(mut w.acts, []) {
         match a {
             .Press(b) => {
@@ -242,11 +267,18 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
                 u.release(mut l, row, col)?
                 if u.conf.copy_on_select { w.clip.offer_text(mut w.conn, u.selected(), w.serial) }
             },
-            .Wheel(by) => {
+            .Slide(by) if u.slides(row, col) != 0 && !w.zooms(u) => {
+                w.wheel += by * scale.to_f64() * u.conf.scroll
+                let n: u64 = w.wheel.abs().to_u64()
+                if n > 0 {
+                    u.slide(u.slides(row, col), w.wheel < 0.0, n)
+                    w.wheel -= if w.wheel < 0.0 { 0.0 - n.to_f64() } else { n.to_f64() }
+                }
+            },
+            .Wheel(by) | .Slide(by) => {
                 w.wheel += by
                 let rows: u64 = (w.wheel.abs() * u.conf.scroll / 5.0).to_u64()
-                let zooms: bool = match u.conf.zoom_key { "none" => false, "alt" => w.keys.alted(), _ => w.keys.controlled() }
-                if rows > 0 && zooms {
+                if rows > 0 && w.zooms(u) {
                     w.todo.push(if w.wheel < 0.0 { "FontSizeUp" } else { "FontSizeDown" })
                     w.wheel = 0.0
                 } else if rows > 0 {
@@ -257,6 +289,8 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
         }
     }
 }
+
+fn Window.zooms(w: Window, u: ttb59.client.Ui) -> bool { match u.conf.zoom_key { "none" => false, "alt" => w.keys.alted(), _ => w.keys.controlled() } }
 
 /// Runs an action, the window's own ones here; false when it means closing.
 fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
@@ -487,10 +521,51 @@ struct Canvas {
     family: str
     scale: u64 = 1
     seen: u64 = 0
-    shape_was: str = ""
-    shown: Vec<ttb59.vt.Row> = []
-    cursor_was: Option<(u64, u64)> = .None
+    /// The terminals, or everything when that has one size.
+    low: Layer = Layer {}
+    /// What is around them, in a font of its own.
+    top: Layer = Layer {}
+    around: Vec<Face> = []
+    /// Something of that was drawn over the terminals.
+    over: bool = false
     clicks: (u64, u64, u64, u32)
+}
+
+/// Has everything painted again.
+fn Canvas.again(mut cv: Canvas) {
+    cv.low = Layer {}
+    cv.top = Layer {}
+}
+
+/// Paints the terminals and over them what is around, each in its own font.
+fn Canvas.both(mut cv: Canvas, mut u: ttb59.client.Ui, mut f: Face, mut g: Face, move under: ttb59.client.Under, move rows: Vec<ttb59.vt.Row>, cursor: Option<(u64, u64)>) -> (u64, u64) {
+    let r: ttb59.server.Rect = u.pane_room()
+    let over: bool = false
+    let moved: bool = false
+    for i in r.row..r.row + r.rows { for c in r.col..r.col + r.cols {
+        if rows[i].cells[c].ch != ttb59.client.SEE { over = true }
+        if i >= cv.top.shown.len() || rows[i].cells[c] != cv.top.shown[i].cells[c] { moved = true }
+    } }
+    let below: bool = under.rows.len() != cv.low.shown.len() || under.cursor != cv.low.cursor_was || u.peeks != cv.low.peeks_were
+    if !below { for i in 0..under.rows.len() { if under.rows[i].cells != cv.low.shown[i].cells { below = true } } }
+    let x: u64 = PAD + r.col * g.cell_w
+    let y: u64 = PAD + r.row * g.cell_h
+    // What lies over a terminal is painted again with it.
+    if moved || ((over || cv.over) && below) || cv.low.shown.is_empty() {
+        cv.low = Layer {}
+        cv.p.fill(x, y, r.cols * g.cell_w, r.rows * g.cell_h, u.theme.back)
+        for i in r.row..std.num.min(r.row + r.rows, cv.top.shown.len()) { cv.top.shown[i].cells.clear() }
+    }
+    cv.over = over
+    let peeks: Vec<ttb59.client.Peek> = u.peeks.clone()
+    let ttb59.client.Under { rows: below_rows, cursor: below_cursor } = move under
+    cv.p.clip_top = y
+    cv.p.clip_end = y + below_rows.len() * f.cell_h
+    let a: (u64, u64) = cv.p.lay(mut f, mut u, mut cv.low, move below_rows, below_cursor, peeks, x, y)
+    cv.p.clip_top = 0
+    cv.p.clip_end = 1000000
+    let b: (u64, u64) = cv.p.lay(mut g, mut u, mut cv.top, move rows, cursor, [], PAD, PAD)
+    (std.num.min(a.0, b.0), std.num.max(a.1, b.1))
 }
 
 /// Draws the rows that changed.
@@ -498,32 +573,37 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
     // A compositor that has not given buffers back is not showing us; wait for it.
     if w.buffers.len() < 3 {
         let (rows, cursor) = ttb59.client.compose(mut u)
-        if cursor is .Some(c) {
-            if c.0 < rows.len() && w.ime.text != "" { cursor = .Some((c.0, draw_composed(w.ime.text, mut rows[c.0], c.1))) }
-            w.ime.place(mut w.conn, (PAD + c.1 * f.cell_w) / cv.scale, (PAD + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale)
+        let g: Vec<Face> = std.mem.replace(mut cv.around, [])
+        let whole: bool = cv.low.shown.is_empty()
+        if cursor is .Some(c) && c.0 < rows.len() {
+            if w.ime.text != "" { cursor = .Some((c.0, draw_composed(w.ime.text, mut rows[c.0], c.1))) }
+            let (cw, ch) = if !g.is_empty() { (g[0].cell_w, g[0].cell_h) } else { (f.cell_w, f.cell_h) }
+            w.ime.place(mut w.conn, (PAD + c.1 * cw) / cv.scale, (PAD + c.0 * ch) / cv.scale, cw / cv.scale, ch / cv.scale)
         }
         if !u.lit { cursor = .None }
-        let from: u64 = cv.p.h
-        let to: u64 = 0
-        for r in 0..rows.len() {
-            let here: Option<u64> = if cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
-            let was: Option<u64> = if cv.cursor_was is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
-            if r < cv.shown.len() && here == was && (here.is_none() || cv.shape_was == u.cursor_shape()) && cv.shown[r].cells == rows[r].cells { continue }
-            let y: u64 = PAD + r * f.cell_h
-            cv.p.row(mut f, rows[r], PAD, y, here, u.cursor_shape(), u.theme)
-            cv.p.pieces(f, mut u, rows[r], PAD, y)
-            from = std.num.min(from, y)
-            to = std.num.min(y + f.cell_h, cv.p.h)
+        let changed: (u64, u64) = (0, 0)
+        if !g.is_empty() && !u.under.is_empty() {
+            let below: ttb59.client.Under = u.under.pop() catch { _ => return }
+            if below.cursor is .Some(c) && c.0 < below.rows.len() {
+                if w.ime.text != "" { below.cursor = .Some((c.0, draw_composed(w.ime.text, mut below.rows[c.0], c.1))) }
+                let r: ttb59.server.Rect = u.pane_room()
+                w.ime.place(mut w.conn, (PAD + r.col * g[0].cell_w + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale)
+            }
+            if !u.lit { below.cursor = .None }
+            changed = cv.both(mut u, mut f, mut g[0], move below, move rows, cursor)
+            if !g[0].missing.is_empty() {
+                g[0].fill_gaps()
+                cv.again()
+            }
+        } else {
+            let peeks: Vec<ttb59.client.Peek> = u.peeks.clone()
+            changed = cv.p.lay(mut f, mut u, mut cv.low, move rows, cursor, peeks, PAD, PAD)
         }
-        if from < to {
-            if cv.shown.is_empty() { w.present(cv.p, cv.scale, 0, cv.p.h)? } else { w.present(cv.p, cv.scale, from, to)? }
-        }
-        cv.shown = rows
-        cv.cursor_was = cursor
-        cv.shape_was = u.cursor_shape()
+        cv.around = g
+        if changed.0 < changed.1 { if whole { w.present(cv.p, cv.scale, 0, cv.p.h)? } else { w.present(cv.p, cv.scale, changed.0, changed.1)? } }
         if !f.missing.is_empty() {
             f.fill_gaps()
-            cv.shown.clear()
+            cv.again()
         }
     }
 }
@@ -540,15 +620,26 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
                     f = face(move again, u.conf.font_size)
                     f.complete(u.conf)
                 }
+                cv.around.clear()
+                if u.conf.ui_font_family != "" || u.conf.ui_font_size > 0.0 {
+                    let conf: ttb59.client.Settings = u.conf.clone()
+                    if conf.ui_font_family != "" { conf.font_family = conf.ui_font_family.clone() }
+                    let fonts: Vec<Font> = load(conf.font_family)
+                    if !fonts.is_empty() {
+                        let g: Face = face(move fonts, conf.font_size)
+                        g.complete(conf)
+                        cv.around.push(move g)
+                    }
+                }
             }
             u.prefixed = u.conf.preset == "tmux"
             w.bound = ttb59.client.bindings(u.conf.keys, u.conf.group_keys)
-            cv.shown.clear()
+            cv.again()
             w.resized = true
         }
         if u.theme.id != cv.painted {
             cv.painted = u.theme.id.clone()
-            cv.shown.clear()
+            cv.again()
             w.resized = true
         }
         if w.resized {
@@ -556,11 +647,21 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             cv.scale = w.scale()
             f.resize(u.conf.font_size * cv.scale.to_f64())
             f.spread(u.conf.line_height)
-            let rows: u64 = std.num.max((w.h * cv.scale - 2 * PAD) / f.cell_h, 2)
-            let cols: u64 = std.num.max((w.w * cv.scale - 2 * PAD) / f.cell_w, 4)
-            if cv.p.w != w.w * cv.scale || cv.p.h != w.h * cv.scale || rows != u.rows || cols != u.cols || cv.shown.is_empty() {
+            let (cw, ch) = (f.cell_w, f.cell_h)
+            u.sizes = .None
+            for g in mut cv.around {
+                g.resize((if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else { u.conf.font_size }) * cv.scale.to_f64())
+                g.spread(u.conf.line_height)
+                cw = g.cell_w
+                ch = g.cell_h
+                u.sizes = .Some((cw, ch, f.cell_w, f.cell_h))
+            }
+            u.cell_px = f.cell_h
+            let rows: u64 = std.num.max((w.h * cv.scale - 2 * PAD) / ch, 2)
+            let cols: u64 = std.num.max((w.w * cv.scale - 2 * PAD) / cw, 4)
+            if cv.p.w != w.w * cv.scale || cv.p.h != w.h * cv.scale || rows != u.rows || cols != u.cols || cv.low.shown.is_empty() {
                 cv.p = scene(w.w * cv.scale, w.h * cv.scale, u.theme, ((if u.conf.opacity > 0.0 { u.conf.opacity } else { u.theme.opacity ?? 1.0 }) * 255.0).to_u32())
-                cv.shown.clear()
+                cv.again()
                 u.rows = rows
                 u.cols = cols
                 ttb59.client.arrange(mut u, mut l)?
@@ -610,7 +711,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             if w.fancy { w.presses.push((code, .Repeat)) } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
         }
         if w.begun != "" && now > w.begun_at + 1000000000 { w.unbegun() }
-        w.act(mut u, mut l, f, cv.scale, mut cv.clicks) catch { e => u.survive(e)? }
+        w.act(mut u, mut l, w.spot(u, f, cv), cv.scale, mut cv.clicks) catch { e => u.survive(e)? }
         let stay: bool = true
         for name in std.mem.replace(mut w.todo, []) { if stay { stay = w.do(mut u, mut l, name) catch { e => {
             u.survive(e)?

@@ -17,7 +17,7 @@ fn Ui.tab_row(u: Ui, tab: u64) -> SideRow {
 
 /// The tabs that fit, and the columns of each; the one in front is always among them.
 fn Ui.chips(u: Ui) -> Vec<(u64, u64, u64)> {
-    let all: ttb59.server.Rect = u.pane_area()
+    let all: ttb59.server.Rect = u.pane_room()
     let room: u64 = all.cols.saturating_sub(4)
     let wide: Vec<(u64, u64)> = []
     let first: u64 = 0
@@ -57,7 +57,7 @@ fn status_color(status: str) -> u32 {
 
 fn Ui.draw_strip(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     if u.strip() == 0 { return }
-    let all: ttb59.server.Rect = u.pane_area()
+    let all: ttb59.server.Rect = u.pane_room()
     for c in all.col..all.col + all.cols { rows[0].cells[c] = ttb59.vt.Cell {} }
     let end: u64 = all.col
     for x in u.chips() {
@@ -193,6 +193,7 @@ fn Ui.pull_bar(mut u: Ui, row: u64) {
             if v.id != r.pane { continue }
             let at: u64 = std.num.min(row.saturating_sub(r.row), r.rows - 1)
             v.scroll = v.term.old() - v.term.old() * at / (r.rows - 1)
+            v.part = 0
         }
     }
     u.bar_until = 0
@@ -210,10 +211,46 @@ fn Ui.fade_bar(mut u: Ui, now: u64) {
 /// Does a part of what is left of a turn of the wheel; true while more is to come.
 pub fn Ui.glides(mut u: Ui) -> bool {
     if u.glide == 0 { return false }
-    let by: u64 = (u.glide + 2) / 3
+    let by: u64 = (u.glide + 3) / 4
     u.glide -= by
-    u.scroll(u.glide_pane, u.glide_up, by)
+    u.slide(u.glide_pane, u.glide_up, by)
     u.glide > 0
+}
+
+/// Scrolls a pane by pixels.
+pub fn Ui.slide(mut u: Ui, pane: u64, up: bool, pixels: u64) {
+    if u.cell_px == 0 { return }
+    for v in mut u.views {
+        if v.id != pane || v.term.modes().alternate { continue }
+        u.bar_pane = pane
+        u.bar_until = 0
+        let at: u64 = v.scroll * u.cell_px + std.num.min(v.part, u.cell_px - 1)
+        let to: u64 = if up { std.num.min(at + pixels, v.term.old() * u.cell_px) } else { at.saturating_sub(pixels) }
+        v.scroll = to / u.cell_px
+        v.part = to % u.cell_px
+    }
+}
+
+/// The pane under a spot when it scrolls by itself, not the program in it.
+pub fn Ui.slides(u: Ui, row: u64, col: u64) -> u64 {
+    if u.covered() || (u.doc.open && u.doc_room() == 0) || !u.switching.is_empty() { return 0 }
+    let .Some(at) = pane_at(u, row, col) else { return 0 }
+    for v in u.views { if v.id == at.0 {
+        let m: ttb59.vt.Modes = v.term.modes()
+        return if m.alternate || (u.conf.mouse_apps && m.mouse != 0) { 0 } else { at.0 }
+    } }
+    0
+}
+
+/// Whether what the pointer holds belongs to the panes wherever it goes.
+pub fn Ui.pulls(u: Ui) -> bool { u.divider.is_some() || u.bar_held || u.dragging || u.held_button.is_some() }
+
+/// How many pixels lower than its own place a pane's rows stand.
+pub fn Ui.part_at(u: Ui, row: u64, col: u64) -> u64 {
+    if u.covered() { return 0 }
+    let .Some(at) = pane_at(u, row, col) else { return 0 }
+    for v in u.views { if v.id == at.0 { return v.part } }
+    0
 }
 
 /// The words on a zoomed pane, "" when nothing is hidden behind it.
@@ -238,7 +275,7 @@ fn Ui.badge_at(u: Ui) -> (u64, u64) {
 
 fn Ui.draw_badge(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     let (at, n) = u.badge_at()
-    if n > 0 { let _ = put(mut rows, u.strip(), at, n, u.badge(), ACCENT, ttb59.vt.INVERSE) }
+    if n > 0 { let _ = put(mut rows, if u.apart() { 0 } else { u.strip() }, at, n, u.badge(), ACCENT, ttb59.vt.INVERSE) }
 }
 
 /// The tabs of each group of the sidebar, with what remembers that it is folded.

@@ -180,7 +180,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         return
     }
     u.panel.focus = false
-    let over: bool = u.doc.open && col + u.doc_cols() + u.panel_width() >= u.cols
+    let over: bool = u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols
     u.doc.focus = over || u.doc_room() == 0
     if over && row + 1 < u.rows && u.doc.kind == "file" {
         if row > 0 { u.doc.click(row - 1, col.saturating_sub(u.cols - u.panel_width() - u.doc_cols() + u.doc.gutter)) }
@@ -190,7 +190,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         if row > 0 { u.doc.move_by(u.doc.top + row - 1 >= u.doc.row, if u.doc.top + row - 1 >= u.doc.row { u.doc.top + row - 1 - u.doc.row } else { u.doc.row - u.doc.top - row + 1 }) }
         return
     }
-    if row + 1 >= u.rows {
+    if row + 1 >= u.rows && row < FAR {
         let need: str = u.needy_text()
         if need != "" && col + breadth(need) >= u.cols {
             u.show_inbox(mut l, !u.inbox.open, false)?
@@ -200,7 +200,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         return
     }
     let (sign, wide) = u.badge_at()
-    if button == 0 && wide > 0 && row == u.strip() && col >= sign && col < sign + wide {
+    if button == 0 && wide > 0 && row == u.pane_area().row && col >= sign && col < sign + wide {
         let _ = u.act(mut l, "ZoomPane", "")?
         return
     }
@@ -356,12 +356,12 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
         u.side_top = if up { u.side_top.saturating_sub(rows) } else { std.num.min(u.side_top + rows, u.side.len().saturating_sub(1)) }
         return
     }
-    if u.panel_width() > 0 && col >= u.cols - u.panel_width() {
+    if u.panel_width() > 0 && row < FAR && col >= u.cols - u.panel_width() {
         let last: u64 = u.panel.rows.len().saturating_sub(1)
         u.panel.at = if up { u.panel.at.saturating_sub(rows) } else { std.num.min(u.panel.at + rows, last) }
         return
     }
-    if u.doc.open && col + u.doc_cols() + u.panel_width() >= u.cols {
+    if u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols {
         u.doc.move_by(!up, rows)
         return
     }
@@ -373,12 +373,13 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
         // A full-screen program without the mouse scrolls with its arrow keys.
         if one == "" && m.alternate { one = if up { if m.cursor_keys { "\x1bOA" } else { "\x1b[A" } } else if m.cursor_keys { "\x1bOB" } else { "\x1b[B" } }
         if one == "" {
-            if u.windowed && u.conf.smooth && rows > 1 {
-                // One row at once, the others over the next moments.
-                u.glide = if u.glide_up == up && u.glide_pane == at.0 { u.glide } else { 0 } + rows - 1
-                u.glide_up = up
+            if u.cell_px > 0 && u.conf.smooth {
+                let more: u64 = rows * u.cell_px
+                let left: u64 = if u.glide_pane == at.0 { u.glide } else { 0 }
+                // Turned back before it got there, it goes to where both turns together lead.
+                u.glide = if u.glide_up == up { left + more } else { std.num.max(left, more) - std.num.min(left, more) }
+                u.glide_up = if left > more { u.glide_up } else { up }
                 u.glide_pane = at.0
-                u.scroll(at.0, up, 1)
             } else { u.scroll(at.0, up, rows) }
             return
         }
@@ -393,6 +394,7 @@ pub fn Ui.scroll(mut u: Ui, pane: u64, up: bool, rows: u64) {
         if v.id != pane || v.term.modes().alternate { continue }
         u.bar_pane = pane
         u.bar_until = 0
+        if !up && v.scroll < rows || up && v.scroll + rows >= v.term.old() { v.part = 0 }
         v.scroll = if up { std.num.min(v.scroll + rows, v.term.old()) } else { v.scroll.saturating_sub(rows) }
     }
 }

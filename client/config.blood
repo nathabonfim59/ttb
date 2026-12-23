@@ -9,6 +9,12 @@ pub struct Settings {
     pub font_italic: str = ""
     pub fallbacks: Vec<str> = []
     pub font_size: f64 = 15.0
+    /// Of everything around the terminals; 0 and "" are the same as in them.
+    pub ui_font_size: f64 = 0.0
+    pub ui_font_family: str = ""
+    pub ligatures: bool = false
+    /// Font features by their four letters; naming any turns ligatures on unless they are named too.
+    pub features: Vec<(str, bool)> = []
     pub sidebar: bool = true
     pub side_cols: u64 = 26
     pub scroll: f64 = 1.0
@@ -95,6 +101,15 @@ pub fn settings_of(v: std.json.Value) -> Settings {
     s.font_bold = ttb59.server.text(v, "font_family_bold")
     s.font_italic = ttb59.server.text(v, "font_family_italic")
     s.fallbacks = ttb59.server.texts(v, "font_fallbacks")
+    s.ui_font_family = ttb59.server.text(v, "ui_font_family")
+    if v.get_view("ui_font_size") is .Some(x) && x.as_f64() is .Some(n) && n > 0.0 { s.ui_font_size = std.f64.clamp(n, 12.0, 24.0) }
+    s.ligatures = boolean(v, "font_ligatures", false)
+    if v.get_view("font_features") is .Some(o) && o is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let on: bool = values.get(i).as_bool() ?? ((values.get(i).as_f64() ?? 0.0) > 0.0)
+            if keys.get(i).len() == 4 { s.features.push((keys.get(i).clone(), on)) }
+        }
+    }
     s.font_size = between(v, "font_size", 4.0, 256.0, 15.0)
     s.sidebar = !boolean(v, "sidebar_collapsed", false)
     s.side_cols = between(v, "sidebar_columns", 12.0, 80.0, 26.0).to_u64()
@@ -182,4 +197,13 @@ pub fn save_setting(key: str, value: std.json.Value) -> bool needs { ttb59.sys.S
 }
 
 /// Every font setting as one text, to see that one changed.
-pub fn Settings.faces(s: Settings) -> str { "${s.font_family}|${s.font_bold}|${s.font_italic}|${std.text.join(s.fallbacks, ",")}" }
+pub fn Settings.faces(s: Settings) -> str { "${s.font_family}|${s.font_bold}|${s.font_italic}|${std.text.join(s.fallbacks, ",")}|${s.ui_font_family}|${s.ui_font_size > 0.0}|${std.text.join(s.wanted_features(), ",")}" }
+
+/// The features of the font to use.
+pub fn Settings.wanted_features(s: Settings) -> Vec<str> {
+    let out: Vec<str> = []
+    let usual: Vec<str> = ["calt", "liga", "clig"]
+    for t in usual { if (s.ligatures || !s.features.is_empty()) && !s.features.any({ x => x.0 == t }) { out.push(t.clone()) } }
+    for x in s.features { if x.1 { out.push(x.0.clone()) } }
+    out
+}

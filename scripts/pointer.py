@@ -45,6 +45,11 @@ for line in sys.stdin:
         continue
     if f[0] == "to":
         send(5, 1, struct.pack("<IIIII", now(), int(f[1]), int(f[2]), w, h))
+    elif f[0] in ("wheel", "slide"):
+        # A notch of a wheel is 15 of these; a finger moves by as much as it likes.
+        by = int(float(f[1]) * 256 * (15 if f[0] == "wheel" else 1))
+        send(5, 5, struct.pack("<I", f[0] == "slide"))
+        send(5, 7 if f[0] == "wheel" else 3, struct.pack("<IIi", now(), 0, by) + (struct.pack("<i", int(f[1])) if f[0] == "wheel" else b""))
     else:
         send(5, 2, struct.pack("<III", now(), 0x110, f[0] == "down"))
     send(5, 4)

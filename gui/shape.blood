@@ -1,0 +1,229 @@
+/// Ligatures and other features of a font: the `GSUB` table, which says what glyphs to draw instead
+/// of others. Enough for programming fonts, where each letter keeps its cell.
+namespace ttb59.gui
+
+/// Lookups inside lookups go no deeper than this.
+const DEEP: u64 = 6
+
+/// A glyph and the cell it is drawn from.
+@derive(Copy, Eq)
+pub struct Placed {
+    pub glyph: u64
+    pub cell: u64
+}
+
+/// The lookups that make up the wanted features, in the order they apply.
+pub fn Font.lookups(f: Font, wanted: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let gsub: u64 = f.table("GSUB")
+    if gsub == 0 || wanted.is_empty() { return out }
+    let scripts: u64 = gsub + f.u16(gsub + 4)
+    let features: u64 = gsub + f.u16(gsub + 6)
+    let script: u64 = 0
+    for tag in ["DFLT", "latn"] { for i in 0..f.u16(scripts) {
+        let at: u64 = scripts + 2 + i * 6
+        if f.tag_is(at, tag) { script = scripts + f.u16(at + 4) }
+    } }
+    if script == 0 { return out }
+    let lang: u64 = f.u16(script)
+    if lang == 0 && f.u16(script + 2) > 0 { lang = f.u16(script + 8) }
+    if lang == 0 { return out }
+    for i in 0..f.u16(script + lang + 4) {
+        let at: u64 = features + 2 + f.u16(script + lang + 6 + i * 2) * 6
+        if !wanted.any({ t => f.tag_is(at, t) }) { continue }
+        let one: u64 = features + f.u16(at + 4)
+        for k in 0..f.u16(one + 2) {
+            let n: u64 = f.u16(one + 4 + k * 2)
+            if !out.contains(n) { out.push(n) }
+        }
+    }
+    out.sort()
+    out
+}
+
+fn Font.tag_is(f: Font, at: u64, tag: str) -> bool { tag.len() == 4 && at + 4 <= f.raw.len() && f.raw.view_range(at, at + 4) == std.bytes.of_str(tag).view_of() }
+
+/// Runs the lookups over a line of glyphs.
+pub fn Font.shape(f: Font, lookups: Vec<u64>, glyphs: Vec<u64>) -> Vec<Placed> {
+    let line: Vec<Placed> = []
+    for i in 0..glyphs.len() { line.push(Placed { glyph: glyphs[i], cell: i }) }
+    for n in lookups {
+        let at: u64 = 0
+        while at < line.len() { at += std.num.max(f.look_up(n, mut line, at, 0), 1) }
+    }
+    line
+}
+
+/// Applies a lookup at one place; how many glyphs it was about, 0 when it doesn't apply.
+fn Font.look_up(f: Font, n: u64, mut line: Vec<Placed>, at: u64, depth: u64) -> u64 {
+    let list: u64 = f.table("GSUB") + f.u16(f.table("GSUB") + 8)
+    if n >= f.u16(list) || depth > DEEP || at >= line.len() { return 0 }
+    let lookup: u64 = list + f.u16(list + 2 + n * 2)
+    for i in 0..f.u16(lookup + 4) {
+        let kind: u64 = f.u16(lookup)
+        let sub: u64 = lookup + f.u16(lookup + 6 + i * 2)
+        if kind == 7 {
+            kind = f.u16(sub + 2)
+            sub += f.u32(sub + 4)
+        }
+        let did: u64 = match kind {
+            1 => f.single(sub, mut line, at),
+            3 => f.alternate(sub, mut line, at),
+            4 => f.ligature(sub, mut line, at),
+            5 => f.context(sub, mut line, at, depth, false),
+            6 => f.context(sub, mut line, at, depth, true),
+            _ => 0,
+        }
+        if did > 0 { return did }
+    }
+    0
+}
+
+/// Where a glyph stands in a coverage table.
+fn Font.covered(f: Font, at: u64, glyph: u64) -> Option<u64> {
+    let n: u64 = f.u16(at + 2)
+    let (low, high) = (0u64, n)
+    if f.u16(at) == 1 {
+        while low < high {
+            let mid: u64 = (low + high) / 2
+            let g: u64 = f.u16(at + 4 + mid * 2)
+            if g == glyph { return .Some(mid) }
+            if g < glyph { low = mid + 1 } else { high = mid }
+        }
+        return .None
+    }
+    while low < high {
+        let mid: u64 = (low + high) / 2
+        let r: u64 = at + 4 + mid * 6
+        if glyph < f.u16(r) { high = mid } else if glyph > f.u16(r + 2) { low = mid + 1 } else { return .Some(f.u16(r + 4) + glyph - f.u16(r)) }
+    }
+    .None
+}
+
+fn Font.class_of(f: Font, at: u64, glyph: u64) -> u64 {
+    if f.u16(at) == 1 {
+        let first: u64 = f.u16(at + 2)
+        return if glyph >= first && glyph < first + f.u16(at + 4) { f.u16(at + 6 + (glyph - first) * 2) } else { 0 }
+    }
+    for i in 0..f.u16(at + 2) {
+        let r: u64 = at + 4 + i * 6
+        if glyph >= f.u16(r) && glyph <= f.u16(r + 2) { return f.u16(r + 4) }
+    }
+    0
+}
+
+fn Font.single(f: Font, s: u64, mut line: Vec<Placed>, at: u64) -> u64 {
+    let .Some(i) = f.covered(s + f.u16(s + 2), line[at].glyph) else { return 0 }
+    line[at].glyph = if f.u16(s) == 1 { (line[at].glyph + f.u16(s + 4)) & 0xffff } else { f.u16(s + 6 + i * 2) }
+    1
+}
+
+fn Font.alternate(f: Font, s: u64, mut line: Vec<Placed>, at: u64) -> u64 {
+    let .Some(i) = f.covered(s + f.u16(s + 2), line[at].glyph) else { return 0 }
+    let set: u64 = s + f.u16(s + 6 + i * 2)
+    if f.u16(set) == 0 { return 0 }
+    line[at].glyph = f.u16(set + 2)
+    1
+}
+
+fn Font.ligature(f: Font, s: u64, mut line: Vec<Placed>, at: u64) -> u64 {
+    let .Some(i) = f.covered(s + f.u16(s + 2), line[at].glyph) else { return 0 }
+    let set: u64 = s + f.u16(s + 6 + i * 2)
+    for k in 0..f.u16(set) {
+        let one: u64 = set + f.u16(set + 2 + k * 2)
+        let n: u64 = f.u16(one + 2)
+        if n == 0 || at + n > line.len() { continue }
+        let same: bool = true
+        for j in 1..n { if line[at + j].glyph != f.u16(one + 2 + j * 2) { same = false } }
+        if !same { continue }
+        line[at].glyph = f.u16(one)
+        for _ in 1..n { let _ = try line.remove(at + 1) }
+        return 1
+    }
+    0
+}
+
+/// What a rule compares a glyph with: the glyph, its class, or a coverage table.
+enum Kind { Glyph, Class(u64), Covers(u64) }
+
+/// Whether the `n` glyphs from `at`, going back or forward, are what the list at `rule` names.
+fn Font.matches(f: Font, line: Vec<Placed>, at: i64, step: i64, rule: u64, n: u64, kind: Kind) -> bool {
+    for i in 0..n {
+        let p: i64 = at + step * i.to_i64()
+        if p < 0 || p >= line.len().to_i64() { return false }
+        let g: u64 = line[p.to_u64()].glyph
+        let want: u64 = f.u16(rule + i * 2)
+        let fits: bool = match kind {
+            .Glyph => g == want,
+            .Class(c) => f.class_of(c, g) == want,
+            .Covers(base) => f.covered(base + want, g).is_some(),
+        }
+        if !fits { return false }
+    }
+    true
+}
+
+/// A rule that applies other lookups where glyphs stand among certain others.
+fn Font.context(f: Font, s: u64, mut line: Vec<Placed>, at: u64, depth: u64, chain: bool) -> u64 {
+    let here: i64 = at.to_i64()
+    let form: u64 = f.u16(s)
+    if form == 3 {
+        let p: u64 = s + 2
+        let back: u64 = 0
+        if chain {
+            back = f.u16(p)
+            if !f.matches(line, here - 1, -1, p + 2, back, .Covers(s)) { return 0 }
+            p += 2 + back * 2
+        }
+        let n: u64 = f.u16(p)
+        let does: u64 = if chain { 0 } else { f.u16(p + 2) }
+        let list: u64 = if chain { p + 2 } else { p + 4 }
+        if n == 0 || !f.matches(line, here, 1, list, n, .Covers(s)) { return 0 }
+        p = list + n * 2
+        if chain {
+            let ahead: u64 = f.u16(p)
+            if !f.matches(line, here + n.to_i64(), 1, p + 2, ahead, .Covers(s)) { return 0 }
+            p += 2 + ahead * 2
+            does = f.u16(p)
+            p += 2
+        }
+        return f.carry_out(p, does, mut line, at, n, depth)
+    }
+    if form != 1 && form != 2 { return 0 }
+    let .Some(i) = f.covered(s + f.u16(s + 2), line[at].glyph) else { return 0 }
+    // With classes there are tables for what is before, here and after.
+    let head: u64 = if form == 1 { 4 } else if chain { 10 } else { 6 }
+    let before: Kind = if form == 1 { .Glyph } else { .Class(s + f.u16(s + 4)) }
+    let mine: Kind = if form == 1 { .Glyph } else if chain { .Class(s + f.u16(s + 6)) } else { .Class(s + f.u16(s + 4)) }
+    let after: Kind = if form == 1 { .Glyph } else { .Class(s + f.u16(s + 8)) }
+    let which: u64 = if form == 1 { i } else { f.class_of(s + f.u16(s + if chain { 6 } else { 4 }), line[at].glyph) }
+    if which >= f.u16(s + head) || f.u16(s + head + 2 + which * 2) == 0 { return 0 }
+    let set: u64 = s + f.u16(s + head + 2 + which * 2)
+    for k in 0..f.u16(set) {
+        let p: u64 = set + f.u16(set + 2 + k * 2)
+        if chain {
+            let back: u64 = f.u16(p)
+            if !f.matches(line, here - 1, -1, p + 2, back, before) { continue }
+            p += 2 + back * 2
+        }
+        let n: u64 = f.u16(p)
+        let does: u64 = if chain { 0 } else { f.u16(p + 2) }
+        let list: u64 = if chain { p + 2 } else { p + 4 }
+        if n == 0 || !f.matches(line, here + 1, 1, list, n - 1, mine) { continue }
+        p = list + (n - 1) * 2
+        if chain {
+            let ahead: u64 = f.u16(p)
+            if !f.matches(line, here + n.to_i64(), 1, p + 2, ahead, after) { continue }
+            p += 2 + ahead * 2
+            does = f.u16(p)
+            p += 2
+        }
+        return f.carry_out(p, does, mut line, at, n, depth)
+    }
+    0
+}
+
+fn Font.carry_out(f: Font, p: u64, does: u64, mut line: Vec<Placed>, at: u64, n: u64, depth: u64) -> u64 {
+    for i in 0..does { let _ = f.look_up(f.u16(p + i * 4 + 2), mut line, at + f.u16(p + i * 4), depth + 1) }
+    n
+}

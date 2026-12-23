@@ -8,7 +8,11 @@ struct View {
     term: ttb59.vt.Term
     /// Rows scrolled back.
     scroll: u64 = 0
+    /// Pixels scrolled back on top of that, less than a row.
+    part: u64 = 0
 }
+
+fn View.back(v: View) -> bool { v.scroll > 0 || v.part > 0 }
 
 struct Ui {
     ws: str
@@ -49,6 +53,13 @@ struct Ui {
     prefixed: bool = true
     /// Pictures that show or did lately.
     pics: Vec<Shown> = []
+    /// The size of a cell around the panes and in them, in pixels, when those differ.
+    pub sizes: Option<(u64, u64, u64, u64)> = .None
+    /// The height of a pane's cell in pixels, 0 in a terminal.
+    pub cell_px: u64 = 0
+    /// The terminals by themselves, when they are apart; one or none.
+    pub under: Vec<Under> = []
+    pub peeks: Vec<Peek> = []
     pic_stamp: u32 = 0
     /// When the pictures that move show their next frame, by pane and picture.
     film: Map<str, u64> = Map.new()
@@ -341,7 +352,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
             let old: u64 = w.term.old()
             w.term.feed(bytes)
             // What is being read stays in place while more is printed.
-            if w.scroll > 0 { w.scroll = std.num.min(w.scroll + w.term.old().saturating_sub(old), w.term.old()) }
+            if w.back() { w.scroll = std.num.min(w.scroll + w.term.old().saturating_sub(old), w.term.old()) }
             if w.term.old() < old { u.selection = .None }
             // The daemon already answered these.
             w.term.replies.clear()
@@ -467,7 +478,10 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
         if bytes.len() == 1 && bytes[0] == 18 && u.past(mut l)? { return true }
     }
     // Typing goes to the live screen.
-    for v in mut u.views { if v.id == u.active { v.scroll = 0 } }
+    for v in mut u.views { if v.id == u.active {
+        v.scroll = 0
+        v.part = 0
+    } }
     u.selection = .None
     if !u.prefixed {
         send_keys(u, mut l, bytes)?
@@ -592,10 +606,67 @@ fn status_row(u: Ui) -> ttb59.vt.Row {
     rows[0].clone()
 }
 
+/// The rows of a pane that stand between two places, `part` pixels lower than their own, and the
+/// one that shows above them.
+@derive(Eq)
+pub struct Peek {
+    pub at: ttb59.server.Rect
+    pub part: u64
+    pub above: ttb59.vt.Row
+}
+
+/// The terminals, when they have cells of another size than what is around them.
+pub struct Under {
+    pub rows: Vec<ttb59.vt.Row>
+    pub cursor: Option<(u64, u64)>
+}
+
+/// Whether the terminals have cells of their own size.
+fn Ui.apart(u: Ui) -> bool { u.sizes is .Some(_) }
+
 /// The whole picture as cells, and where the cursor is when it shows.
 pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
-    let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(u.rows, u.cols)
     u.few_pictures()
+    u.peeks.clear()
+    u.under.clear()
+    let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(u.rows, u.cols)
+    let cursor: Option<(u64, u64)> = .None
+    if u.apart() {
+        let area: ttb59.server.Rect = u.pane_area()
+        let deep: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(area.rows, area.cols)
+        // For a moment everything is counted from the first of their own cells.
+        let landing: Option<Landing> = u.landing()
+        for r in mut u.rects {
+            r.row -= FAR
+            r.col -= FAR
+        }
+        if landing is .Some(x) {
+            let near: Vec<ttb59.server.Rect> = []
+            for r in x.spots { near.push(ttb59.server.Rect { pane: r.pane, row: r.row - FAR, col: r.col - FAR, rows: r.rows, cols: r.cols }) }
+            landing = .Some(Landing { to: x.to, side: x.side.clone(), edge: x.edge, spots: near })
+        }
+        cursor = u.draw_panes(mut deep, landing)
+        for r in mut u.rects {
+            r.row += FAR
+            r.col += FAR
+        }
+        u.under.push(Under { rows: deep, cursor })
+        if cursor.is_some() { cursor = .Some((FAR, FAR)) }
+        for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }
+        let room: ttb59.server.Rect = u.pane_room()
+        for r in room.row..room.row + room.rows { for c in room.col..room.col + room.cols { rows[r].cells[c] = ttb59.vt.Cell { ch: SEE } } }
+    } else {
+        let landing: Option<Landing> = u.landing()
+        cursor = u.draw_panes(mut rows, landing)
+    }
+    let last: Option<(u64, u64)> = u.draw_around(mut rows, cursor)
+    if last is .Some(c) && c.0 == FAR { return (rows, .None) }
+    for x in mut u.under { x.cursor = .None }
+    (rows, last)
+}
+
+/// The panes with what is drawn on them, and where the cursor is.
+fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing>) -> Option<(u64, u64)> {
     // Every cell no pane covers is a divider.
     for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }
     for x in u.rects { if x.row > 0 { for c in x.col..(x.col + x.cols) { rows[x.row - 1].cells[c] = ttb59.vt.Cell { ch: 0x2500, attr: ttb59.vt.DIM } } } }
@@ -616,14 +687,27 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
             }
             u.lay_pictures(w.term, mut rows, x, w.term.old() - std.num.min(w.scroll, w.term.old()))
             u.draw_hits(mut rows, x, w.term.old() - std.num.min(w.scroll, w.term.old()))
-            if x.pane == u.active && w.scroll == 0 { u.draw_typed(x.pane, w.term, mut rows, x) }
-            if x.pane == u.active && w.term.modes().cursor_visible && w.scroll == 0 { cursor = .Some((x.row + w.term.cur().row, x.col + w.term.cur().col)) }
+            let top: u64 = w.term.old() - std.num.min(w.scroll, w.term.old())
+            if w.part > 0 && top > 0 && !u.covered() && row_at(w.term, top - 1) is .Some(row) {
+                let above: Vec<ttb59.vt.Row> = [ttb59.vt.Row { cells: row.cells.slice(0, std.num.min(x.cols, row.cells.len())) }]
+                while above[0].cells.len() < x.cols { above[0].cells.push(ttb59.vt.Cell {}) }
+                u.lay_pictures(w.term, mut above, ttb59.server.Rect { pane: x.pane, row: 0, col: 0, rows: 1, cols: x.cols }, top - 1)
+                u.peeks.push(Peek { at: x, part: w.part, above: above[0].clone() })
+            }
+            if x.pane == u.active && !w.back() { u.draw_typed(x.pane, w.term, mut rows, x) }
+            if x.pane == u.active && w.term.modes().cursor_visible && !w.back() { cursor = .Some((x.row + w.term.cur().row, x.col + w.term.cur().col)) }
         }
     }
     u.draw_bar(mut rows)
-    u.draw_landing(mut rows)
-    u.draw_strip(mut rows)
+    u.draw_landing(mut rows, landing)
     u.draw_badge(mut rows)
+    cursor
+}
+
+/// Everything around the panes and over them; `at` is where the cursor is so far.
+fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, at: Option<(u64, u64)>) -> Option<(u64, u64)> {
+    let cursor: Option<(u64, u64)> = at
+    u.draw_strip(mut rows)
     if u.inbox.open {
         u.draw_inbox(mut rows)
         if !u.inbox.reading { cursor = .None }
@@ -641,7 +725,7 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
         u.draw_switcher(mut rows)
         cursor = .None
     }
-    (rows, cursor)
+    cursor
 }
 
 /// Draws the rows that differ from what the terminal already shows.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Ligatures and other features of the font: `font_ligatures`, `font_features`.
+- Everything around the terminals can have its own font and size: `ui_font_family`, `ui_font_size`.
+- A touchpad scrolls by pixels, and a wheel glides.
+- Fixed: turning the wheel back while it still glided lost some rows.
 - Kitty pictures show in Unicode placeholder cells (as in tmux), beside other pictures, and as animations.
 - Programs may copy text (OSC 52) and text or pictures (OSC 5522) once allowed: `program_clipboard` for this machine, `ttb59 machine clipboard NAME on` for another.
 - Shift-Enter or Alt-Enter breaks the line at the prompt, and Enter runs all of it.
