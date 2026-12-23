@@ -31,6 +31,28 @@ In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts 
 
 *Keyboard Shortcuts…* in Search Everywhere lists all of them and changes those of the window.
 
+## The sidebar
+
+Tabs are listed under the repository they are in, and `ssh` tabs under their machine. Tabs outside any repository come
+last. A `•` marks a tab where something happened while you were elsewhere.
+
+- Click a header to fold its group, and the `+` at its end to open a tab there.
+- Drag a tab onto another to take its place. Middle click closes a tab.
+- Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread.
+- **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent
+  shows its pane alone; zoom (Ctrl-B z) brings the others back.
+
+### Pinned groups
+
+A pinned group has a `◆`, stands above the others and stays when it is empty. Every window onto the workspace shows the
+same ones.
+
+- **New Group…** in Search Everywhere makes one by name. Drag tabs onto it, or use **Move Tab to Group…**.
+- **Open Folder as Group…** makes one for a folder, and so does **Pin as Group** in the menu of a repository's header.
+  Tabs whose folder is inside join by themselves; with folders inside each other, the deepest one wins.
+- A tab only leaves a group when you take it out: drag it onto a tab or header below the pinned groups.
+- Drag headers to change the order of pinned groups. A click on the `◆` deletes the group; its tabs stay open.
+
 ## At the prompt
 
 In bash and zsh, a gray suggestion from your history follows what you type: Right takes it. Tab offers

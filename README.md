@@ -56,9 +56,9 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | |
 | Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | |
 | A skill for coding agents: `ttb59 skill install` | |
-| Terminal client and Wayland window: tabs, splits, zoom, resize, swap | Pinned groups, drag and drop |
+| Terminal client and Wayland window: tabs, splits, zoom, resize, swap | Dragging a tab into a split and back |
 | Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past Claude Code and Codex sessions, ssh hosts | Sessions of other agents |
-| Sidebar by repository with branch and agent status; find in the scrollback | |
+| Sidebar by repository or in pinned groups, with branch and agent status, or only the agents; find in the scrollback | |
 | Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests through `gh` | |
 | A small editor with undo and find, diffs in one or two columns, rendered markdown, and any file byte by byte | |
 | At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish brings its own | Other shells |

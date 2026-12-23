@@ -378,8 +378,8 @@ fn size_of(v: std.json.Value) -> (u64, u64) {
 
 fn space_json(d: Daemon, w: Workspace) -> str {
     let tabs: Vec<str> = []
-    for t in w.tabs { tabs.push("{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"root\":${t.root.json()}}") }
-    "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"tabs\":[${std.text.join(tabs, ",")}]}"
+    for t in w.tabs { tabs.push("{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"group\":${t.group},\"out\":${t.out},\"root\":${t.root.json()}}") }
+    "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
 }
 
 /// The tab a pane is in, 0 for an orphan.
@@ -522,6 +522,10 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let was: u64 = d.spaces[s].active
             let tab: u64 = add_tab(mut d, s, pane)
             if flag(v, "next") { beside(mut d.spaces[s], was) }
+            // It joins the group it was opened from, or the one asked for.
+            let group: u64 = num(v, "group") ?? 0
+            if group == 0 && num(v, "from").is_some() { for t in d.spaces[s].tabs { if t.id == was { group = t.group } } }
+            for t in mut d.spaces[s].tabs { if t.id == tab { t.group = group } }
             broadcast(mut d, "{\"event\":\"layout\"}")
             "{\"tab\":$tab,\"pane\":$pane}"
         },
@@ -620,6 +624,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         // What a sidebar shows of each tab.
         "ws.view" => {
             let s: u64 = find_space(d, text(v, "ws"))?
+            settle(mut d, s)
             let out: Vec<str> = []
             for i in 0..d.spaces[s].tabs.len() {
                 let t: Tab = d.spaces[s].tabs[i].clone()
@@ -629,13 +634,21 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                 let label: str = t.name.clone()
                 let agent: str = ""
                 let status: str = ""
+                let host: str = ""
+                let agents: Vec<str> = []
                 for p in d.panes {
                     if !ids.contains(p.id) { continue }
                     if p.id == t.active {
                         cwd = p.cwd.clone()
+                        host = remote(command_line(p.pty.foreground()))
                         if label == "" && p.at_prompt != Option.Some(true) { label = p.term.title.clone() }
                     }
                     let a: std.json.Value = std.json.Value.parse(agent_json(p)) ?? .Null
+                    if text(a, "agent") != "" {
+                        let nth: u64 = 0
+                        for k in 0..ids.len() { if ids[k] == p.id { nth = k + 1 } }
+                        agents.push("{\"pane\":${p.id},\"agent\":${std.json.encode(text(a, "agent"))},\"status\":\"${text(a, "status")}\",\"nth\":$nth}")
+                    }
                     if text(a, "agent") != "" && (agent == "" || text(a, "status") == "waiting") {
                         agent = text(a, "agent")
                         status = text(a, "status")
@@ -644,10 +657,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                 if label == "" { label = if agent != "" { agent.clone() } else { leaf(cwd) } }
                 if label == "" { label = "/" }
                 let at: Place = place_of(cwd)
-                out.push("{\"id\":${t.id},\"label\":${std.json.encode(label)},\"cwd\":${std.json.encode(cwd)},\"repo\":${std.json.encode(at.repo)},\"branch\":${std.json.encode(at.branch)},\"agent\":${std.json.encode(agent)},\"status\":\"$status\",\"panes\":${ids.len()}}")
+                out.push("{\"id\":${t.id},\"label\":${std.json.encode(label)},\"cwd\":${std.json.encode(cwd)},\"repo\":${std.json.encode(if host == "" { at.repo } else { "ssh:$host" })},\"group\":${t.group},\"agents\":[${std.text.join(agents, ",")}],\"branch\":${std.json.encode(at.branch)},\"agent\":${std.json.encode(agent)},\"status\":\"$status\",\"panes\":${ids.len()}}")
             }
-            "{\"tabs\":[${std.text.join(out, ",")}]}"
+            "{\"tabs\":[${std.text.join(out, ",")}],${groups_json(d.spaces[s])}}"
         },
+        "group.new" | "group.edit" | "group.rm" | "group.move" | "group.fold" | "tab.group" => groups(mut d, method, v)?,
         "pane.focus" => {
             let id: u64 = num(v, "pane") ?? 0
             for w in mut d.spaces { for t in mut w.tabs {

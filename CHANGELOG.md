@@ -9,6 +9,8 @@
 - Files that aren't text can be edited byte by byte, and Ctrl-O shows any file that way.
 - Search Everywhere finds past Codex sessions too, and resumes them.
 - Tabs can be dragged in the sidebar, and one where something happened while you were elsewhere is marked.
+- Pinned groups in the sidebar, by name or for a folder. Groups fold, and tabs and groups have a menu on right click.
+- The sidebar can list the running agents instead of the tabs, and puts `ssh` tabs under their machine.
 - New settings: line height, window opacity, blinking cursor and bell. Edits to `config.json` apply at once.
 - Go to Workspace 1 to 9, for keys of your own.
 - `hooks install all` says so when it finds no agents.

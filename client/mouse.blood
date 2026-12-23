@@ -115,17 +115,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         return
     }
     if row + 1 < u.rows && col + 1 < u.side_width() {
-        if row < u.side.len() && u.side[row].tab != 0 && button == 0 {
-            let to: u64 = u.side[row].tab
-            u.side_drag = to
-            u.go(mut l, to)?
-        }
-        if row < u.side.len() && u.side[row].tab != 0 && button == 1 {
-            let to: u64 = u.side[row].tab
-            u.go(mut l, to)?
-            let _ = refresh(mut u, mut l)?
-            let _ = u.act(mut l, "CloseTab", "")?
-        }
+        u.side_click(mut l, button, row, col)?
         return
     }
     let right: u64 = u.cols - u.panel_width()
@@ -192,11 +182,11 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
     u.dragging = false
     let tab: u64 = std.mem.replace(mut u.side_drag, 0)
     if tab != 0 {
-        // Dropped on another tab, it takes that one's place.
-        if col + 1 < u.side_width() && row < u.side.len() && u.side[row].tab != 0 && u.side[row].tab != tab {
-            let ids: Vec<u64> = u.tab_ids()
-            for i in 0..ids.len() { if ids[i] == u.side[row].tab { let _ = l.call("tab.move", "{\"tab\":$tab,\"to\":$i}")? } }
-        }
+        if col + 1 < u.side_width() && u.side_row(row) is .Some(to) { u.side_drop(mut l, tab, to)? }
+        return
+    }
+    if std.mem.replace(mut u.group_drag, .None) is .Some(from) {
+        if col + 1 < u.side_width() && u.side_row(row) is .Some(to) { u.group_drop(mut l, from, to)? }
         return
     }
     let .Some(b) = u.held_button else { return }
@@ -213,6 +203,10 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
 
 /// Turns the wheel over a cell by whole rows.
 pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if col + 1 < u.side_width() {
+        u.side_top = if up { u.side_top.saturating_sub(rows) } else { std.num.min(u.side_top + rows, u.side.len().saturating_sub(1)) }
+        return
+    }
     if u.panel_width() > 0 && col >= u.cols - u.panel_width() {
         let last: u64 = u.panel.rows.len().saturating_sub(1)
         u.panel.at = if up { u.panel.at.saturating_sub(rows) } else { std.num.min(u.panel.at + rows, last) }

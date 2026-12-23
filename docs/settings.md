@@ -14,6 +14,8 @@ at once.
 | `window_opacity` | `1` | 0.2 to 1 |
 | `bell` | `"visual"` | or `none`, `audible`, `both` |
 | `dim_inactive_panes` | `false` | |
+| `sidebar_auto_grouping` | `true` | off: tabs that are in no pinned group make one flat list |
+| `sidebar_agents_switch` | `true` | the Terminal / Agents switch under the sidebar |
 | `sidebar_collapsed`, `sidebar_columns` | `false`, `26` | |
 | `new_tab_position` | `"after-current"` | or `end` |
 | `diff_view` | `"split"` | or `unified` |

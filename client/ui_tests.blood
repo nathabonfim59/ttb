@@ -53,7 +53,7 @@ test "one setting changes, the rest stays" {
 
 test "tabs sit under their repository" {
     let v: std.json.Value = std.json.Value.parse("{\"tabs\":[{\"id\":1,\"label\":\"a\",\"repo\":\"\"},{\"id\":2,\"label\":\"b\",\"repo\":\"/x/api\"},{\"id\":3,\"label\":\"c\",\"repo\":\"\"}]}") ?? .Null
-    let r: Vec<SideRow> = side_rows(v)
+    let r: Vec<SideRow> = side_rows(v, false, true)
     assert r.len() == 5 && r[0].label == "api" && r[1].tab == 2 && r[2].label == "Ungrouped" && r[4].tab == 3
 }
 
@@ -71,4 +71,14 @@ test "a codex session is named after what was asked first" {
     let head: str = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"0199-a\",\"cwd\":\"/x\"}}\n{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\"}}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"fix the\\nbuild\"}}\n{\"cut"
     assert codex_session_of(head) is .Some(h) && h.label == "fix the build" && h.arg == "0199-a\t/x\tcodex"
     assert codex_session_of("{\"type\":\"session_meta\",\"payload\":{\"id\":\"a\",\"cwd\":\"/x\"}}") is .None
+}
+
+test "pinned groups come first, stay when empty and fold" {
+    let v: std.json.Value = std.json.Value.parse("{\"tabs\":[{\"id\":1,\"label\":\"a\",\"repo\":\"/x/api\",\"group\":7},{\"id\":2,\"label\":\"b\",\"repo\":\"/x/api\",\"group\":0,\"panes\":2,\"agents\":[{\"pane\":5,\"agent\":\"codex\",\"status\":\"working\",\"nth\":2}]},{\"id\":3,\"label\":\"c\",\"repo\":\"ssh:me@box\",\"group\":0}],\"groups\":[{\"id\":7,\"name\":\"Mine\"},{\"id\":8,\"name\":\"Empty\",\"folder\":\"/y\"}],\"folded\":[\"g7\"]}") ?? .Null
+    let r: Vec<SideRow> = side_rows(v, false, true)
+    assert r[0].label == "Mine 1" && r[0].folded && r[1].label == "Empty" && r[2].add && r[2].folder == "/y"
+    assert r[3].label == "api" && r[4].tab == 2 && r[5].label == "me@box" && r[6].tab == 3 && r.len() == 7
+    let a: Vec<SideRow> = side_rows(v, true, true)
+    assert a.len() == 2 && a[1].pane == 5 && a[1].label == "codex 2/2" && a[1].status == "working"
+    assert side_rows(v, false, false).len() == 6
 }

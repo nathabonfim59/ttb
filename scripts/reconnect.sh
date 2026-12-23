@@ -5,7 +5,7 @@ set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir -m 700 "$dir/far" "$dir/near" "$dir/bin"
 near() { SHELL=/bin/sh TTB59_SOCKET="$dir/near/s.sock" timeout 20 "$t" "$@" 2>&1; }
 far() { SHELL=/bin/sh TTB59_SOCKET="$dir/far/s.sock" timeout 20 "$t" "$@" 2>&1; }
-trap 'near server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
+trap 'near server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; sleep 0.3; far server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 export HOME="$dir" TTB59_CONFIG_DIR="$dir/conf" PATH="$dir/bin:$PATH"
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }

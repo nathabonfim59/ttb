@@ -1,0 +1,147 @@
+/// What the mouse and the menus do with the sidebar's tabs and groups.
+namespace ttb59.client
+
+fn Ui.side_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.conf.agent_switch && row + 2 >= u.rows {
+        let agents: bool = col > 10
+        if button == 0 && agents != u.side_agents { let _ = u.act(mut l, "ToggleAgentList", "")? }
+        return
+    }
+    let .Some(x) = u.side_row(row) else { return }
+    if button == 2 {
+        u.side_menu(x)
+        return
+    }
+    if x.tab != 0 {
+        if button == 0 { u.side_drag = x.tab }
+        u.go(mut l, x.tab)?
+        if x.pane != 0 && button == 0 {
+            // An agent is shown by itself; the usual zoom brings the others back.
+            let _ = l.call("pane.focus", "{\"pane\":${x.pane}}")?
+            u.zoom = true
+        }
+        if button == 1 {
+            let _ = refresh(mut u, mut l)?
+            let _ = u.act(mut l, "CloseTab", "")?
+        }
+        return
+    }
+    if button != 0 { return }
+    if x.add || col + 4 >= u.side_width() { u.tab_in(mut l, x)? } else if x.group != 0 && col <= 2 { u.group_act(mut l, "GroupDelete", "${x.group}")? } else {
+        u.group_drag = .Some(x)
+    }
+}
+
+/// Opens a tab where a group is.
+fn Ui.tab_in(u: Ui, mut l: Link, x: SideRow) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"group\":${x.group},${if x.folder == "" { "\"from\":${u.active}" } else { "\"cwd\":${std.json.encode(x.folder)}" }}}")?
+}
+
+/// A tab let go of on another row: into that row's group, or to that tab's place.
+fn Ui.side_drop(u: Ui, mut l: Link, tab: u64, to: SideRow) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if to.tab == tab { return }
+    let from: u64 = 0
+    for x in u.side { if x.tab == tab { from = x.group } }
+    if from != to.group { let _ = l.call("tab.group", "{\"tab\":$tab,\"group\":${to.group}}")? }
+    if to.tab == 0 { return }
+    let ids: Vec<u64> = u.tab_ids()
+    for i in 0..ids.len() { if ids[i] == to.tab { let _ = l.call("tab.move", "{\"tab\":$tab,\"to\":$i}")? } }
+}
+
+/// A header let go of: on itself it folds, on a pinned group it takes that place, pinned if it wasn't.
+fn Ui.group_drop(mut u: Ui, mut l: Link, from: SideRow, to: SideRow) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if from.key == to.key {
+        let _ = l.call("group.fold", "{\"ws\":\"${u.ws}\",\"key\":${std.json.encode(from.key)}}")?
+        return
+    }
+    if to.group == 0 || to.group == from.group { return }
+    let id: u64 = if from.group != 0 { from.group } else { u.pin(mut l, from)? }
+    let order: Vec<u64> = []
+    for x in u.side { if x.group != 0 && x.key != "" { order.push(x.group) } }
+    for i in 0..order.len() { if order[i] == to.group && id != 0 { let _ = l.call("group.move", "{\"group\":$id,\"to\":$i}")? } }
+}
+
+/// Makes a pinned group of one that was there because of its tabs. Its id, or 0.
+fn Ui.pin(mut u: Ui, mut l: Link, x: SideRow) -> u64 needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if x.folder == "" {
+        u.note = "only a group with a folder here can be pinned"
+        return 0
+    }
+    ttb59.server.num(l.call("group.new", "{\"ws\":\"${u.ws}\",\"folder\":${std.json.encode(x.folder)}}")?, "group") ?? 0
+}
+
+fn Ui.menu(mut u: Ui, title: str, all: Vec<(str, str, str)>) {
+    let hits: Vec<Hit> = []
+    for x in all { hits.push(Hit { label: x.0.clone(), act: x.1.clone(), arg: x.2.clone() }) }
+    u.finder = Finder { open: true, mode: "pick", title: title.clone(), all: hits }
+    u.finder.filter()
+}
+
+fn Ui.side_menu(mut u: Ui, x: SideRow) {
+    let id: str = "${x.group}"
+    if x.tab != 0 {
+        let t: str = "${x.tab}"
+        let all: Vec<(str, str, str)> = [("Rename…", "GroupTabName", t.clone()), ("Move to Group…", "GroupMove", t.clone())]
+        if x.group != 0 { all.push(("Take out of its group", "GroupPut", "$t 0")) }
+        if x.cwd != "" { all.push(("Copy Working Directory", "GroupCopy", x.cwd.clone())) }
+        all.push((if u.unread.contains(x.tab) { "Mark as Read" } else { "Mark as Unread" }, "GroupUnread", t.clone()))
+        all.push(("Close Tab", "GroupTabClose", t))
+        u.menu(x.label, all)
+    } else if x.group != 0 {
+        let all: Vec<(str, str, str)> = [("New Tab", "GroupTab", id.clone()), ("Rename…", "GroupName", id.clone()), ("Set Folder…", "GroupSetFolder", id.clone()), ("Use Current Tab's Folder", "GroupHere", id.clone())]
+        if x.folder != "" { all.push(("Clear Folder", "GroupNoFolder", id.clone())) }
+        all.push(("Delete Group (its tabs stay)", "GroupDelete", id))
+        u.menu(x.label, all)
+    } else if x.folder != "" { u.menu(x.label, [("Pin as Group", "GroupFolder", x.folder.clone()), ("Copy Path", "GroupCopy", x.folder.clone())]) }
+}
+
+/// Asks for the rest of an action; the answer comes back as the first of two parts.
+fn Ui.group_ask(mut u: Ui, title: str, act: str, id: str) {
+    u.ask(title, act)
+    u.finder.extra = "\t$id"
+}
+
+fn Ui.group_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = arg.split("\t")
+    let id: str = f[f.len() - 1].clone()
+    let said: str = std.json.encode(f[0])
+    match name {
+        "GroupNew" => if arg == "" { u.ask("Name of the new group", name) } else {
+            // From the menu of a tab, that tab goes in.
+            let r: std.json.Value = l.call("group.new", "{\"ws\":\"${u.ws}\",\"name\":$said}")?
+            if f.len() == 2 { let _ = l.call("tab.group", "{\"tab\":$id,\"group\":${ttb59.server.num(r, "group") ?? 0}}")? }
+        },
+        "GroupFolder" => if arg == "" { u.ask("Folder to pin as a group", name) } else { let _ = l.call("group.new", "{\"ws\":\"${u.ws}\",\"folder\":$said}")? },
+        "GroupMove" => {
+            let tab: str = if arg == "" { "${u.current()}" } else { arg.clone() }
+            let all: Vec<(str, str, str)> = []
+            for x in u.side { if x.group != 0 && x.key != "" { all.push((x.label.clone(), "GroupPut", "$tab ${x.group}")) } }
+            all.push(("New Group…", "GroupNewWith", tab.clone()))
+            all.push(("No group", "GroupPut", "$tab 0"))
+            u.menu("Move to Group", all)
+        },
+        "GroupNewWith" => u.group_ask("Name of the new group", "GroupNew", id),
+        "GroupPut" => {
+            let w: Vec<str> = arg.split(" ")
+            let _ = l.call("tab.group", "{\"tab\":${w[0]},\"group\":${w[1]}}")?
+        },
+        "GroupTabName" => if f.len() == 1 { u.group_ask("Tab name", name, id) } else { let _ = l.call("tab.rename", "{\"tab\":$id,\"name\":$said}")? },
+        "GroupTabClose" => {
+            u.go(mut l, std.num.parse_u64(id) ?? 0)?
+            let _ = refresh(mut u, mut l)?
+            let _ = u.act(mut l, "CloseTab", "")?
+        },
+        "GroupUnread" => {
+            let tab: u64 = std.num.parse_u64(id) ?? 0
+            if u.unread.contains(tab) { u.unread.retain { t => t != tab } } else { u.unread.push(tab) }
+        },
+        "GroupCopy" => u.to_copy = arg.clone(),
+        "GroupTab" => for x in u.side.clone() { if "${x.group}" == id && x.key != "" { u.tab_in(mut l, x)? } },
+        "GroupName" => if f.len() == 1 { u.group_ask("Group name", name, id) } else { let _ = l.call("group.edit", "{\"group\":$id,\"name\":$said}")? },
+        "GroupSetFolder" => if f.len() == 1 { u.group_ask("Folder of the group", name, id) } else { let _ = l.call("group.edit", "{\"group\":$id,\"folder\":$said}")? },
+        "GroupHere" => for x in u.side.clone() { if x.tab == u.current() && x.cwd != "" { let _ = l.call("group.edit", "{\"group\":$id,\"folder\":${std.json.encode(x.cwd)}}")? } },
+        "GroupNoFolder" => { let _ = l.call("group.edit", "{\"group\":$id,\"folder\":\"\"}")? },
+        "GroupDelete" => { let _ = l.call("group.rm", "{\"group\":$id}")? },
+        _ => {},
+    }
+}

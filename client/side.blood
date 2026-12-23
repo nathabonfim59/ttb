@@ -4,7 +4,7 @@ namespace ttb59.client
 const ACCENT: u32 = 0x0100_0004
 
 struct SideRow {
-    /// 0 for the header of a group.
+    /// 0 for the header of a group, and for the row that opens a tab in an empty one.
     tab: u64
     label: str
     branch: str = ""
@@ -12,6 +12,16 @@ struct SideRow {
     status: str = ""
     /// Lines added and removed since the last commit.
     counts: str = ""
+    /// The pinned group, or 0 for one made from where the tabs are.
+    group: u64 = 0
+    /// What remembers that a group is folded; only headers have one.
+    key: str = ""
+    folder: str = ""
+    folded: bool = false
+    /// Opens a tab in the group.
+    add: bool = false
+    /// The pane of an agent, in the list of agents.
+    pane: u64 = 0
 }
 
 /// Writes text into cells, cut at `width`; answers the columns used.
@@ -29,27 +39,75 @@ fn put(mut rows: Vec<ttb59.vt.Row>, row: u64, col: u64, width: u64, text: str, f
     c - col
 }
 
-/// Tabs in their groups, a group where its first tab is; tabs outside any repository last.
-pub fn side_rows(view_of: std.json.Value) -> Vec<SideRow> {
+fn list_in(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(key) is .Some(xs) { if xs.is_array() { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { out.push(x.to_owned()) } } } }
+    out
+}
+
+/// A tab, or in the list of agents one row for each agent in it.
+fn tab_rows(t: std.json.Value, agents: bool, mut out: Vec<SideRow>) {
+    let row: SideRow = SideRow { tab: ttb59.server.num(t, "id") ?? 0, label: ttb59.server.text(t, "label"), branch: ttb59.server.text(t, "branch"), cwd: ttb59.server.text(t, "cwd"), status: ttb59.server.text(t, "status"), group: ttb59.server.num(t, "group") ?? 0 }
+    if !agents {
+        out.push(row)
+        return
+    }
+    let panes: u64 = ttb59.server.num(t, "panes") ?? 1
+    for a in list_in(t, "agents") {
+        let one: SideRow = row.clone()
+        one.pane = ttb59.server.num(a, "pane") ?? 0
+        one.status = ttb59.server.text(a, "status")
+        one.label = "${ttb59.server.text(a, "agent")}${if panes > 1 { " ${ttb59.server.num(a, "nth") ?? 1}/$panes" } else { "" }}"
+        out.push(one)
+    }
+}
+
+/// Pinned groups in their order, then the other tabs by repository, a group where its first tab is;
+/// tabs outside any repository last. `auto` off puts those in one flat list.
+pub fn side_rows(view_of: std.json.Value, agents: bool, auto: bool) -> Vec<SideRow> {
+    let tabs: Vec<std.json.Value> = list_in(view_of, "tabs")
+    let folded: Vec<str> = ttb59.server.texts(view_of, "folded")
+    let out: Vec<SideRow> = []
+    let pinned: Vec<u64> = []
+    for g in list_in(view_of, "groups") {
+        let id: u64 = ttb59.server.num(g, "id") ?? 0
+        pinned.push(id)
+        let inside: Vec<SideRow> = []
+        for t in tabs { if ttb59.server.num(t, "group") == Option.Some(id) { tab_rows(t, agents, mut inside) } }
+        if agents && inside.is_empty() { continue }
+        let shut: bool = folded.contains("g$id")
+        let folder: str = ttb59.server.text(g, "folder")
+        out.push(SideRow { tab: 0, label: "${ttb59.server.text(g, "name")}${if shut && !inside.is_empty() { " ${inside.len()}" } else { "" }}", group: id, key: "g$id", folder: folder.clone(), folded: shut })
+        if shut { continue }
+        if inside.is_empty() { out.push(SideRow { tab: 0, label: "+ New Tab", group: id, folder, add: true }) }
+        for r in inside { out.push(r.clone()) }
+    }
     let groups: Vec<str> = []
-    let tabs: Vec<std.json.Value> = []
-    if view_of.get_view("tabs") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { tabs.push(x.to_owned()) } } }
+    let free: Vec<std.json.Value> = []
     for t in tabs {
-        let g: str = ttb59.server.text(t, "repo")
+        if pinned.contains(ttb59.server.num(t, "group") ?? 0) { continue }
+        let g: str = if auto { ttb59.server.text(t, "repo") } else { "" }
         if g != "" && !groups.contains(g) { groups.push(g) }
+        free.push(t.clone())
     }
     groups.push("")
-    let out: Vec<SideRow> = []
     for g in groups {
-        let first: bool = true
-        for t in tabs {
-            if ttb59.server.text(t, "repo") != g { continue }
-            if first && (g != "" || groups.len() > 1) { out.push(SideRow { tab: 0, label: if g == "" { "Ungrouped" } else { g.split("/")[g.split("/").len() - 1].clone() } }) }
-            first = false
-            out.push(SideRow { tab: ttb59.server.num(t, "id") ?? 0, label: ttb59.server.text(t, "label"), branch: ttb59.server.text(t, "branch"), cwd: ttb59.server.text(t, "cwd"), status: ttb59.server.text(t, "status") })
-        }
+        let inside: Vec<SideRow> = []
+        for t in free { if (if auto { ttb59.server.text(t, "repo") } else { "" }) == g { tab_rows(t, agents, mut inside) } }
+        if inside.is_empty() { continue }
+        let shut: bool = folded.contains(if g == "" { "-" } else { g })
+        let headed: bool = g != "" || groups.len() > 1 || !pinned.is_empty()
+        if headed { out.push(SideRow { tab: 0, label: "${if g == "" { "Ungrouped" } else if g.starts_with("ssh:") { g[4..g.len()].clone() } else { ttb59.server.leaf(g) }}${if shut { " ${inside.len()}" } else { "" }}", key: if g == "" { "-" } else { g.clone() }, folder: if g.starts_with("/") { g.clone() } else { "" }, folded: shut }) }
+        if shut && headed { continue }
+        for r in inside { out.push(r.clone()) }
     }
     out
+}
+
+/// The row of the sidebar at a line of the screen; the last line is the switch between its lists.
+fn Ui.side_row(u: Ui, row: u64) -> Option<SideRow> {
+    if u.conf.agent_switch && row + 2 >= u.rows { return .None }
+    u.side.get_cloned(row + u.side_top)
 }
 
 /// Columns the sidebar takes, its line included; none when the space is needed for panes.
@@ -60,13 +118,21 @@ fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     if w == 0 { return }
     let height: u64 = u.rows - 1
     for r in 0..height { for c in 0..w - 1 { rows[r].cells[c] = ttb59.vt.Cell {} } }
-    for i in 0..std.num.min(u.side.len(), height) {
-        let x: view SideRow = u.side[i]
+    if u.conf.agent_switch && height > 2 {
+        let used: u64 = put(mut rows, height - 1, 1, w - 3, "Terminal", 0, if u.side_agents { ttb59.vt.DIM } else { ttb59.vt.BOLD | ttb59.vt.UNDERLINE })
+        put(mut rows, height - 1, used + 3, w - 5 - used, "Agents", 0, if u.side_agents { ttb59.vt.BOLD | ttb59.vt.UNDERLINE } else { ttb59.vt.DIM })
+    }
+    for i in 0..height {
+        let .Some(x) = u.side_row(i) else { break }
         if x.tab == 0 {
-            put(mut rows, i, 1, w - 3, x.label, 0, ttb59.vt.DIM | ttb59.vt.BOLD)
+            if x.add { put(mut rows, i, 3, w - 5, x.label, 0, ttb59.vt.DIM) } else {
+                let mark: str = "${if x.group != 0 { "◆ " } else { "" }}${if x.folded { "▸ " } else { "" }}"
+                put(mut rows, i, 1, w - 5, "$mark${x.label}", 0, if x.group != 0 { ttb59.vt.BOLD } else { ttb59.vt.DIM | ttb59.vt.BOLD })
+                put(mut rows, i, w - 3, 1, "+", 0, ttb59.vt.DIM)
+            }
             continue
         }
-        let on: bool = x.tab == u.current()
+        let on: bool = x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
         let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
         for c in 0..w - 1 { rows[i].cells[c].attr = attr }
         let color: u32 = match x.status {
@@ -96,7 +162,8 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
     u.side_stale = false
     u.side_at = now
     if u.panel.open && !u.panel.focus { u.fill_panel(mut l)? }
-    u.side = side_rows(l.call("ws.view", "{\"ws\":\"${u.ws}\"}") catch { Fail { .. } => return })
+    u.side = side_rows(l.call("ws.view", "{\"ws\":\"${u.ws}\"}") catch { Fail { .. } => return }, u.side_agents, u.conf.auto_groups)
+    u.side_top = std.num.min(u.side_top, u.side.len().saturating_sub(1))
     // One question per folder.
     let seen: Map<str, str> = Map.new()
     for i in 0..u.side.len() {

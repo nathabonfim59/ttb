@@ -1,0 +1,133 @@
+/// Pinned groups of the sidebar: kept with the workspace, so every window onto it shows the same.
+namespace ttb59.server
+
+fn groups_json(w: Workspace) -> str {
+    let all: Vec<str> = []
+    for g in w.groups { all.push("{\"id\":${g.id},\"name\":${std.json.encode(g.name)},\"folder\":${std.json.encode(g.folder)}}") }
+    "\"groups\":[${std.text.join(all, ",")}],\"folded\":${std.json.encode(w.folded)}"
+}
+
+pub fn within(dir: str, folder: str) -> bool { folder != "" && (dir == folder || folder == "/" || dir.starts_with("$folder/")) }
+
+/// The folder group a tab belongs in: the deepest that holds its folder, or that its worktree is of.
+pub fn group_for(all: Vec<Group>, cwd: str, repo: str) -> u64 {
+    let best: u64 = 0
+    let deep: u64 = 0
+    for g in all {
+        if g.folder.len() <= deep || !(within(cwd, g.folder) || repo == g.folder) { continue }
+        best = g.id
+        deep = g.folder.len()
+    }
+    best
+}
+
+/// Puts tabs whose folder entered a pinned one into its group. None leaves a group by itself.
+fn settle(mut d: Daemon, s: u64) needs { std.sys.Host } {
+    if d.spaces[s].groups.is_empty() { return }
+    for i in 0..d.spaces[s].tabs.len() {
+        let t: Tab = d.spaces[s].tabs[i].clone()
+        if t.group != 0 { continue }
+        let cwd: str = ""
+        for p in d.panes { if p.id == t.active { cwd = p.cwd.clone() } }
+        let to: u64 = group_for(d.spaces[s].groups, cwd, place_of(cwd).repo)
+        if to != t.out {
+            d.spaces[s].tabs[i].out = 0
+            d.spaces[s].tabs[i].group = to
+        }
+    }
+}
+
+fn groups(mut d: Daemon, method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+    let id: u64 = num(v, "group") ?? 0
+    let answer: str = "true"
+    if method == "group.new" || method == "group.fold" {
+        let s: u64 = find_space(d, text(v, "ws"))?
+        if method == "group.new" {
+            let folder: str = folder_of(v)?
+            let name: str = if text(v, "name") != "" { text(v, "name") } else { leaf(folder) }
+            if name == "" { fail Fail { msg: "a group needs a name or a folder" } }
+            d.seq += 1
+            let fresh: u64 = d.seq
+            d.spaces[s].groups.push(Group { id: fresh, name, folder })
+            answer = "{\"group\":$fresh}"
+        } else {
+            let key: str = text(v, "key")
+            let had: bool = d.spaces[s].folded.contains(key)
+            let kept: Vec<str> = []
+            for k in d.spaces[s].folded { if k != key { kept.push(k.clone()) } }
+            if !had { kept.push(key) }
+            d.spaces[s].folded = kept
+        }
+    } else if method == "tab.group" {
+        let tab: u64 = num(v, "tab") ?? 0
+        let found: bool = false
+        for w in mut d.spaces {
+            if id != 0 && !has_group(w, id) { continue }
+            for t in mut w.tabs { if t.id == tab {
+                found = true
+                t.out = if id == 0 { t.group } else { 0 }
+                t.group = id
+            } }
+        }
+        if !found { fail Fail { msg: "no such tab or group in one workspace" } }
+    } else {
+        let folder: str = folder_of(v)?
+        let found: bool = false
+        for i in 0..d.spaces.len() {
+            if !has_group(d.spaces[i], id) { continue }
+            found = true
+            let was: Vec<Group> = d.spaces[i].groups.clone()
+            let now: Vec<Group> = []
+            if method == "group.rm" {
+                for g in was { if g.id != id { now.push(g.clone()) } }
+                for t in mut d.spaces[i].tabs { if t.group == id { t.group = 0 } }
+                let shut: Vec<str> = d.spaces[i].folded.clone()
+                let kept: Vec<str> = []
+                for k in shut { if k != "g$id" { kept.push(k.clone()) } }
+                d.spaces[i].folded = kept
+            } else if method == "group.move" {
+                let kept: Vec<Group> = []
+                let moved: Vec<Group> = []
+                for g in was { if g.id == id { moved.push(g.clone()) } else { kept.push(g.clone()) } }
+                let to: u64 = std.num.min(num(v, "to") ?? 0, kept.len())
+                for j in 0..kept.len() + 1 {
+                    if j == to { now.push(moved[0].clone()) }
+                    if j < kept.len() { now.push(kept[j].clone()) }
+                }
+            } else {
+                for g in was {
+                    let one: Group = g.clone()
+                    if g.id == id && text(v, "name") != "" { one.name = text(v, "name") }
+                    if g.id == id && v.get_view("folder").is_some() { one.folder = folder.clone() }
+                    now.push(one)
+                }
+            }
+            d.spaces[i].groups = now
+        }
+        if !found { fail Fail { msg: "no group $id" } }
+    }
+    broadcast(mut d, "{\"event\":\"layout\"}")
+    answer
+}
+
+/// The folder in a request, "" for none.
+fn folder_of(v: std.json.Value) -> str needs { std.sys.Host } fails { Fail } {
+    let f: str = text(v, "folder")
+    if f == "" { return "" }
+    f = home_path(f)
+    while f.len() > 1 && f.ends_with("/") { f = f[0..f.len() - 1].clone() }
+    let st: Option<std.sys.Stat> = (try std.sys.Fs.stat(f)).ok()
+    if !f.starts_with("/") || !(st is .Some(x) && x.kind == .Dir) { fail Fail { msg: "$f is not a folder" } }
+    f
+}
+
+fn has_group(w: Workspace, id: u64) -> bool {
+    for g in w.groups { if g.id == id { return true } }
+    false
+}
+
+test "the deepest folder wins, and a name that only starts the same does not" {
+    let all: Vec<Group> = [Group { id: 1, name: "a", folder: "/x" }, Group { id: 2, name: "b", folder: "/x/y" }, Group { id: 3, name: "c" }]
+    assert group_for(all, "/x/y/z", "") == 2 && group_for(all, "/x/yy", "") == 1 && group_for(all, "/xy", "") == 0
+    assert group_for(all, "/trees/one", "/x/y") == 2
+}
