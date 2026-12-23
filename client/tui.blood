@@ -201,6 +201,17 @@ struct Ui {
     began: Map<u64, u64> = Map.new()
     /// The folder that paths printed in a pane were last found in.
     bases: Map<u64, str> = Map.new()
+    /// The theme the server knows of.
+    worn: str = ""
+    /// Tabs picked to be moved or closed together, the one a range starts from, and what was held with
+    /// the click: 16 is Ctrl, 4 is Shift.
+    picked: Vec<u64> = []
+    pick_from: u64 = 0
+    /// For a pane that was reached by going in a direction: from which, and the way back.
+    came: Map<u64, (u64, str)> = Map.new()
+    /// Agents that are done, to be told when they still are in a moment: when, the pane and the text.
+    soon: Vec<(u64, u64, str)> = []
+    held_with: u32 = 0
 }
 
 /// A client of the workspace the daemon described in `space`.
@@ -255,6 +266,11 @@ fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
             steps(mut l, mut u)?
             return
         } catch { Fail { msg, code, lost } => Fail { msg, code, lost } }
+        if why.lost && l.renewed() {
+            fresh = false
+            u.anew()
+            continue
+        }
         if !why.lost || !l.far { fail why }
         fresh = false
         u.note = "Lost the connection. Trying again; Ctrl-C leaves. ${why.msg.replace("\n", " ")}"
@@ -448,6 +464,12 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
     // Control characters would end the sequence that carries it.
     let clean: str = ""
     for c in s.chars() { if c >= 32 && c != 127 { clean.push(std.text.from_scalar(c)) } }
+    if kind == "agent" { u.soon.retain { x => x.1 != pane } }
+    if clean != "" && kind == "agent" && status == "done" {
+        // Its next turn may begin at once.
+        u.soon.push((std.sys.Clock.now() + 1500 * MS, pane, clean))
+        return
+    }
     if clean != "" {
         u.notices.push(clean)
         u.notice_panes.push(pane)
@@ -644,16 +666,19 @@ fn tab_label(t: std.json.Value, i: u64) -> str {
     if name == "" { "${i + 1}" } else { "${i + 1} $name" }
 }
 
+/// The tabs as the last row lists them, with the numbers that `ActivateTab1` and so on go by.
+fn Ui.status_tabs(u: Ui) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let ids: Vec<u64> = u.tabs_seen()
+    let all: Vec<std.json.Value> = list_in(u.space, "tabs")
+    for i in 0..ids.len() { for t in all { if ttb59.server.num(t, "id") == Option.Some(ids[i]) { out.push((ids[i], tab_label(t, i))) } } }
+    out
+}
+
 fn status_row(u: Ui) -> ttb59.vt.Row {
     let s: str = " ${ttb59.server.text(u.space, "name")} ${if u.host == "" { "" } else { "· ${u.host} " }}"
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
-    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.space.get_view("tabs") is .Some(tabs) {
-        if u.strip() == 0 { for i in 0..tabs.len() {
-            let .Some(t) = tabs.at_view(i) else { break }
-            let label: str = tab_label(t, i)
-            s.push(if ttb59.server.num(t, "id") == Option.Some(current) { "[$label]" } else { " $label " })
-        } }
-    }
+    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.strip() == 0 { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(1, u.cols)
     for c in mut rows[0].cells { c.attr = ttb59.vt.INVERSE }
     put(mut rows, 0, 0, u.cols, s, 0, ttb59.vt.INVERSE)

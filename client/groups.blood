@@ -24,7 +24,7 @@ fn Ui.side_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs 
         return
     }
     if button != 0 { return }
-    if x.add || col + 4 >= u.side_width() { u.tab_in(mut l, x)? } else if x.group != 0 && col <= 2 { u.group_act(mut l, "GroupDelete", "${x.group}")? } else {
+    if x.add || col + 4 >= u.side_width() { u.tab_in(mut l, x)? } else {
         u.group_drag = .Some(x)
     }
 }
@@ -35,6 +35,12 @@ fn Ui.tab_click(mut u: Ui, mut l: Link, button: u32, x: SideRow) needs { ttb59.s
         u.side_menu(x)
         return
     }
+    if button == 0 && x.pane == 0 && u.held_with != 0 {
+        u.pick_tab(x.tab)
+        return
+    }
+    u.picked.clear()
+    u.pick_from = x.tab
         if button == 0 {
             u.side_drag = x.tab
             u.side_was = u.current()
@@ -59,6 +65,35 @@ fn Ui.tab_click(mut u: Ui, mut l: Link, button: u32, x: SideRow) needs { ttb59.s
             let _ = refresh(mut u, mut l)?
             let _ = u.act(mut l, "CloseTab", "")?
         }
+}
+
+/// Ctrl and a click adds a tab to those that are picked or takes it out, Shift and a click takes all
+/// from the last one to here. The first click also picks the tab in front.
+fn Ui.pick_tab(mut u: Ui, tab: u64) {
+    let here: u64 = u.current()
+    if u.held_with & 4 != 0 {
+        let order: Vec<u64> = []
+        if u.side_width() > 0 { for r in u.side { if r.tab != 0 && r.pane == 0 && !order.contains(r.tab) { order.push(r.tab) } } } else { order = u.tab_ids() }
+        let (a, b) = (order.len(), order.len())
+        let from: u64 = if u.pick_from == 0 { here } else { u.pick_from }
+        for i in 0..order.len() {
+            if order[i] == from { a = i }
+            if order[i] == tab { b = i }
+        }
+        if a >= order.len() || b >= order.len() { return }
+        u.picked = order.slice(std.num.min(a, b), std.num.max(a, b) + 1)
+        return
+    }
+    if u.picked.is_empty() && here != tab { u.picked.push(here) }
+    if u.picked.contains(tab) { u.picked.retain { t => t != tab } } else { u.picked.push(tab) }
+    u.pick_from = tab
+}
+
+/// The picked tabs, as the actions on groups take them.
+fn Ui.picks(u: Ui) -> str {
+    let all: Vec<str> = []
+    for t in u.picked { all.push("$t") }
+    std.text.join(all, ",")
 }
 
 /// Opens a tab where a group is.
@@ -108,12 +143,17 @@ fn Ui.menu(mut u: Ui, title: str, all: Vec<(str, str, str)>) {
 
 fn Ui.side_menu(mut u: Ui, x: SideRow) {
     let id: str = "${x.group}"
+    if x.tab != 0 && u.picked.len() > 1 && u.picked.contains(x.tab) {
+        u.menu("${u.picked.len()} tabs", [("Move Tabs to Group…", "GroupMove", u.picks()), ("Close Tabs", "ClosePicked", "")])
+        return
+    }
+    u.picked.clear()
     if x.tab != 0 {
         let t: str = "${x.tab}"
         let all: Vec<(str, str, str)> = [("Rename…", "GroupTabName", t.clone()), ("Move to Group…", "GroupMove", t.clone())]
         if x.group != 0 { all.push(("Take out of its group", "GroupPut", "$t 0")) }
         if x.cwd != "" { all.push(("Copy Working Directory", "GroupCopy", x.cwd.clone())) }
-        if x.tab != u.current() { all.push(("Hibernate Tab", "HibernateTab", t.clone())) }
+        if x.asleep { all.push(("Wake Tab", "GroupWake", t.clone())) } else if x.tab != u.current() { all.push(("Hibernate Tab", "HibernateTab", t.clone())) }
         if x.host && x.tab == u.current() { all.push(("Edit or Save This SSH Machine…", "EditThisHost", "")) }
         all.push(("New Worktree Tab…", "NewWorktreeTab", ""))
         all.push((if u.unread.contains(x.tab) { "Mark as Read" } else { "Mark as Unread" }, "GroupUnread", t.clone()))
@@ -141,7 +181,8 @@ fn Ui.group_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys.S
         "GroupNew" => if arg == "" { u.ask("Name of the new group", name) } else {
             // From the menu of a tab, that tab goes in.
             let r: std.json.Value = l.call("group.new", "{\"ws\":\"${u.ws}\",\"name\":$said}")?
-            if f.len() == 2 { let _ = l.call("tab.group", "{\"tab\":$id,\"group\":${ttb59.server.num(r, "group") ?? 0}}")? }
+            if f.len() == 2 { for t in id.split(",") { let _ = l.call("tab.group", "{\"tab\":$t,\"group\":${ttb59.server.num(r, "group") ?? 0}}")? } }
+            u.picked.clear()
         },
         "GroupFolder" => if arg == "" { u.ask("Folder to pin as a group", name) } else { let _ = l.call("group.new", "{\"ws\":\"${u.ws}\",\"folder\":$said}")? },
         "GroupMove" => {
@@ -155,11 +196,14 @@ fn Ui.group_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys.S
         "GroupNewWith" => u.group_ask("Name of the new group", "GroupNew", id),
         "GroupPut" => {
             let w: Vec<str> = arg.split(" ")
-            let _ = l.call("tab.group", "{\"tab\":${w[0]},\"group\":${w[1]}}")?
+            for t in w[0].split(",") { let _ = l.call("tab.group", "{\"tab\":$t,\"group\":${w[1]}}")? }
+            u.picked.clear()
         },
         "GroupTabName" => if f.len() == 1 { u.group_ask("Tab name", name, id) } else { let _ = l.call("tab.rename", "{\"tab\":$id,\"name\":$said}")? },
+        "GroupWake" => { let _ = l.call("tab.wake", "{\"tab\":$id}")? },
         "GroupTabClose" => {
-            u.close_tab(mut l, std.num.parse_u64(id) ?? 0)?
+            u.picked = [std.num.parse_u64(id) ?? 0]
+            let _ = u.act(mut l, "ClosePicked", "")?
         },
         "GroupUnread" => {
             let tab: u64 = std.num.parse_u64(id) ?? 0

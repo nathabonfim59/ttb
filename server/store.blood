@@ -24,10 +24,17 @@ fn read_node(v: std.json.Value) -> Option<Node> {
     .Some(Node.Split { down: text(s, "axis") == "Vertical", ratio, a, b })
 }
 
-/// Writes the layout, and the screens that changed since the last time.
-fn save(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
-    d.saved_at = std.sys.Clock.now()
-    save_ran(mut d)
+/// A tab as `space_json` writes it.
+fn read_tab(t: std.json.Value) -> Option<Tab> {
+    let .Some(rv) = t.get_view("root") else { return .None }
+    let .Some(root) = read_node(rv) else { return .None }
+    let ids: Vec<u64> = []
+    root.panes(mut ids)
+    .Some(Tab { id: num(t, "id") ?? 0, name: text(t, "name"), root, active: num(t, "active") ?? ids[0], group: num(t, "group") ?? 0, out: num(t, "out") ?? 0 })
+}
+
+/// Every workspace, and what is needed to open its panes again.
+fn layout_json(d: Daemon) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
     let spaces: Vec<str> = []
     for w in d.spaces { spaces.push(space_json(d, w)) }
     let panes: Vec<str> = []
@@ -38,7 +45,14 @@ fn save(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
         panes.push("${line[0..line.len() - 1]},\"resume\":${std.json.encode(resume)}}")
     }
     for p in d.sleepers { panes.push(sleeper_json(d, p)) }
-    let all: str = "{\"seq\":${d.seq},\"workspaces\":[${std.text.join(spaces, ",")}],\"panes\":[${std.text.join(panes, ",")}]}"
+    "{\"seq\":${d.seq},\"workspaces\":[${std.text.join(spaces, ",")}],\"panes\":[${std.text.join(panes, ",")}]}"
+}
+
+/// Writes the layout, and the screens that changed since the last time.
+fn save(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    d.saved_at = std.sys.Clock.now()
+    save_ran(mut d)
+    let all: str = layout_json(d)
     if all != d.saved { if write_private("${d.state}/layout.json", all) { d.saved = all } else { record(mut d, 1, "can't write ${d.state}/layout.json") } }
     save_log(mut d)
     for p in mut d.panes {
@@ -52,13 +66,19 @@ fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host 
     let raw: str = std.sys.Fs.read_text("${d.state}/layout.json") catch { _ => return }
     let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
     if read_config() is .Some(c) && c.get_view("restore_session") is .Some(b) && b.as_bool() == Option.Some(false) { return }
+    lay_out(mut d, v, [])
+}
+
+/// Brings back the layout in `v`. The panes in `taken` are there already, the others start anew.
+fn lay_out(mut d: Daemon, v: std.json.Value, taken: Vec<u64>) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
     let next: u64 = num(v, "seq") ?? 0
-    let alive: Vec<u64> = []
+    let alive: Vec<u64> = taken.clone()
     let resumes: bool = if read_config() is .Some(c) && c.get_view("restore_agent_sessions") is .Some(b) { b.as_bool() ?? true } else { true }
     if v.get_view("panes") is .Some(ps) {
         for i in 0..ps.len() {
             let .Some(p) = ps.at_view(i) else { break }
             let id: u64 = num(p, "pane") ?? 0
+            if taken.contains(id) { continue }
             let (rows, cols) = size_of(p)
             let resume: str = if resumes { text(p, "resume") } else { "" }
             if flag(p, "asleep") { d.sleepers.push(Sleeper { id, ws: num(p, "workspace") ?? 0, cwd: text(p, "cwd"), title: text(p, "title"), rows, cols, resume }) } else if !reopen(mut d, id, num(p, "workspace") ?? 0, [], text(p, "cwd"), rows, cols, resume) { continue }
@@ -72,12 +92,11 @@ fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host 
             if w.get_view("tabs") is .Some(ts) {
                 for j in 0..ts.len() {
                     let .Some(t) = ts.at_view(j) else { break }
-                    let .Some(rv) = t.get_view("root") else { continue }
-                    let .Some(root) = read_node(rv) else { continue }
+                    let .Some(tab) = read_tab(t) else { continue }
                     let ids: Vec<u64> = []
-                    root.panes(mut ids)
+                    tab.root.panes(mut ids)
                     if !ids.all({ id => alive.contains(id) }) { continue }
-                    space.tabs.push(Tab { id: num(t, "id") ?? 0, name: text(t, "name"), root, active: num(t, "active") ?? ids[0], group: num(t, "group") ?? 0, out: num(t, "out") ?? 0 })
+                    space.tabs.push(move tab)
                 }
             }
             if space.tabs.is_empty() { continue }

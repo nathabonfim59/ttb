@@ -81,6 +81,7 @@ Closing the last tab in such a checkout offers to remove it. What wasn't committ
 
 Tabs are listed under the repository they are in, and `ssh` tabs under their machine. Tabs outside any repository come
 last. A `•` marks a tab where something happened while you were elsewhere.
+Ctrl and a click pick more tabs, Shift and a click all up to there; a right click on them moves or closes them together.
 A tab with an agent has the first letter of its name in front, always in the same color for the same agent.
 
 - Click a header to fold its group, and the `+` at its end to open a tab there.
@@ -103,7 +104,7 @@ same ones.
 - **Open Folder as Group…** makes one for a folder, and so does **Pin as Group** in the menu of a repository's header.
   Tabs whose folder is inside join by themselves; with folders inside each other, the deepest one wins.
 - A tab only leaves a group when you take it out: drag it onto a tab or header below the pinned groups.
-- Drag headers to change the order of pinned groups. A click on the `◆` deletes the group; its tabs stay open.
+- Drag headers to change the order of pinned groups. *Delete Group* in its menu keeps its tabs open.
 
 ## Addresses and paths
 

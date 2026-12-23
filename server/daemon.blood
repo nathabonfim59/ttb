@@ -15,6 +15,8 @@ struct Pane {
     pty: ttb59.sys.Pty
     term: ttb59.vt.Term
     argv: Vec<str>
+    /// What a split of it runs as well: the other machine or the shell that was picked for it.
+    kind: Vec<str> = []
     cwd: str
     input: std.bytes.Bytes
     ended: bool = false
@@ -30,6 +32,8 @@ struct Pane {
     looked_at: u64 = 0
     /// Since when an agent that worked shows nothing of it.
     quiet_at: u64 = 0
+    /// When someone last tried to stop it, until that is settled.
+    stopped_at: u64 = 0
     /// The program that was in front then, and the agent it is.
     front_pid: i32 = 0
     front_agent: str = ""
@@ -70,9 +74,12 @@ struct Closed {
     ws: u64
     tab: Tab
     dirs: Vec<(u64, str)>
+    kinds: Map<u64, Vec<str>>
 }
 
 pub struct Daemon {
+    /// Background, text, cursor and the sixteen colors of who showed a workspace last.
+    look: Vec<u32> = []
     closed: Vec<Closed> = []
     sleepers: Vec<Sleeper> = []
     ran: Vec<Ran> = []
@@ -132,13 +139,20 @@ fn listen(path: str) -> i32 needs { ttb59.sys.Sys, std.sys.Host } fails { Fail }
 pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     ttb59.sys.ignore_sigpipe()
     let path: str = socket_path()
-    let listener: i32 = listen(path)?
+    let left: Option<std.json.Value> = handed(state_dir(path))
+    let listener: i32 = if left is .Some(v) { signed(v, "listener") } else { listen(path)? }
+    ttb59.sys.pass_on(listener, false)
     let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now(), said: ("", 0, 0), level: level_named(std.sys.Env.var("TTB59_LOG") ?? "") }
     d.log = std.sys.Fs.read_text("${d.state}/server.log") catch { _ => "" }
     note(mut d, "started ${ttb59.VERSION} on ${d.path}")
     merge_histories(d)
     read_ran(mut d)
-    restore(mut d)
+    if left is .Some(v) {
+        let taken: Vec<u64> = take_over(mut d, v)
+        if v.get_view("layout") is .Some(l) { lay_out(mut d, l, taken) }
+        note(mut d, "took over ${taken.len()} panes")
+    } else { restore(mut d) }
+    clear_hand(d.state)
     while !d.stopping {
         let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: d.listener, events: ttb59.sys.POLLIN, revents: 0 }]
         for c in d.conns { fds.push(ttb59.sys.PollFd { fd: c.fd, events: if c.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, revents: 0 }) }
@@ -444,12 +458,15 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let id: u64 = d.seq
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() {
-        if k == "TERM" || k == "COLORTERM" || k == "TERM_PROGRAM" || (k.starts_with("TTB59_") && k != "TTB59_CONFIG_DIR") { continue }
+        if k == "TERM" || k == "COLORTERM" || k == "TERM_PROGRAM" || k == "TERM_PROGRAM_VERSION" || (k.starts_with("TTB59_") && k != "TTB59_CONFIG_DIR") { continue }
         env.push("$k=$v")
     }
     env.push("TERM=xterm-256color")
     env.push("COLORTERM=truecolor")
     env.push("TERM_PROGRAM=ttb59")
+    env.push("TERM_PROGRAM_VERSION=${ttb59.VERSION}")
+    // Some programs write links only when told that they work here.
+    if std.sys.Env.var("FORCE_HYPERLINK").is_none() { env.push("FORCE_HYPERLINK=1") }
     env.push("TTB59_PANE=$id")
     env.push("TTB59_WS=$ws")
     env.push("TTB59_SOCKET=${d.path}")
@@ -475,6 +492,7 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let kept: u64 = 10000
     if num(conf, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
     let term: ttb59.vt.Term = ttb59.vt.Term.keeping(rows, cols, kept)
+    if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19]) }
     d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new(), hooked: cmd.len() > 1 && argv.is_empty() && cmd.any({ c => c.starts_with("$near/shell/") || c.contains("'$near/shell/") }) })
     id
 }
@@ -499,9 +517,13 @@ fn remember(mut d: Daemon, ws: u64, t: Tab) {
     let ids: Vec<u64> = []
     t.root.panes(mut ids)
     let dirs: Vec<(u64, str)> = []
-    for p in d.panes { if ids.contains(p.id) { dirs.push((p.id, p.cwd.clone())) } }
+    let kinds: Map<u64, Vec<str>> = Map.new()
+    for p in d.panes { if ids.contains(p.id) {
+        dirs.push((p.id, p.cwd.clone()))
+        kinds.insert(p.id, p.kind.clone())
+    } }
     for p in d.sleepers { if ids.contains(p.id) { dirs.push((p.id, p.cwd.clone())) } }
-    d.closed.push(Closed { ws, tab: t.clone(), dirs })
+    d.closed.push(Closed { ws, tab: t.clone(), dirs, kinds })
     if d.closed.len() > 20 { let _ = try d.closed.remove(0) }
 }
 
@@ -509,11 +531,13 @@ fn size_of(v: std.json.Value) -> (u64, u64) {
     (std.num.clamp(num(v, "rows") ?? 24, 1, 1000), std.num.clamp(num(v, "cols") ?? 80, 2, 1000))
 }
 
+fn tab_json(d: Daemon, t: Tab) -> str { "{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"group\":${t.group},\"out\":${t.out},\"asleep\":${d.sleeps(t)},\"root\":${t.root.json()}}" }
+
 fn space_json(d: Daemon, w: Workspace) -> str {
     let tabs: Vec<str> = []
     let showing: Vec<str> = []
     for c in d.conns { if c.ws == w.id && c.kind != "" { showing.push(c.kind.clone()) } }
-    for t in w.tabs { tabs.push("{\"id\":${t.id},\"name\":${std.json.encode(t.name)},\"active\":${t.active},\"group\":${t.group},\"out\":${t.out},\"asleep\":${d.sleeps(t)},\"root\":${t.root.json()}}") }
+    for t in w.tabs { tabs.push(tab_json(d, t)) }
     "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"clients\":${std.json.encode(showing)},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
 }
 
@@ -576,14 +600,15 @@ fn context(p: Pane) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Fs }
 fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
     wake_for(mut d, method, v)
     match method {
-        "tab.sleep" | "ws.stop" => sleep_request(mut d, method, v)?,
+        "tab.sleep" | "tab.wake" | "ws.stop" => sleep_request(mut d, method, v)?,
         "pane.restart" => {
             let id: u64 = num(v, "pane") ?? 0
             if !over_ssh(d.panes[find_pane(d, id)?].argv) { fail Fail { msg: "this pane wasn't opened for ssh" } }
             again(mut d, id)?
             "true"
         },
-        "status" => "{\"pid\":${ttb59.sys.me()},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"socket\":${std.json.encode(d.path)}}",
+        "status" => "{\"pid\":${ttb59.sys.me()},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"keeps\":${can_renew()},\"socket\":${std.json.encode(d.path)}}",
+        "renew" => renew(mut d, text(v, "program"), v)?,
         "stop" => {
             d.stopping = true
             "true"
@@ -685,6 +710,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let pane: u64 = open_pane(mut d, id, texts(v, "argv"), cwd, rows, cols)?
             let last: u64 = d.panes.len() - 1
             d.panes[last].first_line = text(v, "type")
+            if flag(v, "shell") || over_ssh(texts(v, "argv")) { d.panes[last].kind = texts(v, "argv") }
             let was: u64 = d.spaces[s].active
             let tab: u64 = add_tab(mut d, s, pane)
             if flag(v, "next") { beside(mut d.spaces[s], was) }
@@ -705,7 +731,9 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let first: u64 = 0
             for x in c.dirs {
                 let cwd: str = if std.sys.Fs.exists(x.1) ?? false { x.1.clone() } else { "" }
-                let pane: u64 = open_pane(mut d, id, [], cwd, 24, 80)?
+                let pane: u64 = open_pane(mut d, id, c.kinds.lookup(x.0) ?? [], cwd, 24, 80)?
+                let newest: u64 = d.panes.len() - 1
+                d.panes[newest].kind = c.kinds.lookup(x.0) ?? []
                 // Fresh numbers are higher than any old one, so none is replaced twice.
                 root = swapped(root, x.0, pane)
                 if first == 0 { first = pane }
@@ -756,8 +784,10 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let ratio: f64 = std.num.clamp(if v.get_view("ratio") is .Some(x) { x.as_f64() ?? 0.5 } else { 0.5 }, 0.05, 0.95)
             let rows: u64 = d.panes[at].term.rows
             let cols: u64 = d.panes[at].term.cols
-            let fresh: u64 = open_pane(mut d, ws, texts(v, "argv"), cwd, rows, cols)?
+            let kind: Vec<str> = if texts(v, "argv").is_empty() && text(v, "type") == "" { d.panes[at].kind.clone() } else { [] }
+            let fresh: u64 = open_pane(mut d, ws, if kind.is_empty() { texts(v, "argv") } else { kind.clone() }, cwd, rows, cols)?
             let newest: u64 = d.panes.len() - 1
+            d.panes[newest].kind = kind
             d.panes[newest].first_line = text(v, "type")
             for w in mut d.spaces { for t in mut w.tabs {
                 let ids: Vec<u64> = []
@@ -877,6 +907,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                 lost_keys(mut d, d.panes[at].id, bytes)?
                 return "true"
             }
+            stopping(mut d.panes[at], bytes)
             d.panes[at].input.push_bytes(bytes)
             // Enter at a prompt starts something; the shell says so a moment later.
             if d.panes[at].at_prompt is .Some(true) && bytes.contains(13) && !starts(bytes, "\x1b[200~") { d.panes[at].at_prompt = .Some(false) }
@@ -951,6 +982,22 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let there: bool = agent_json(d.panes[at], false) != "null"
             if d.panes[at].agent is .Some(a) && there { "{\"session\":${std.json.encode(a.session)},\"resume\":${std.json.encode(resume_line(a, false))},\"fork\":${std.json.encode(resume_line(a, true))}}" } else { "{\"session\":\"\",\"resume\":\"\",\"fork\":\"\"}" }
+        },
+        "theme.show" => {
+            let all: Vec<u32> = []
+            for x in texts(v, "colors") {
+                let c: u64 = std.num.parse_u64(x) catch { _ => fail Fail { msg: "bad color" } }
+                all.push((c & 0xffffff).to_u32())
+            }
+            if all.len() != 19 { fail Fail { msg: "nineteen colors are needed" } }
+            d.look = all.clone()
+            for i in 0..d.panes.len() {
+                d.panes[i].term.wear(all[0], all[1], all[2], all[3..19])
+                // Those that want to know are told now, not when they next say something.
+                let answers: std.bytes.Bytes = std.mem.replace(mut d.panes[i].term.replies, std.bytes.Bytes.new())
+                d.panes[i].input.push_bytes(answers.view_of())
+            }
+            "true"
         },
         "agent.list" => {
             let all: Vec<str> = []

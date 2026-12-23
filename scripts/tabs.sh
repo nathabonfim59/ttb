@@ -18,10 +18,10 @@ key --key C-u; key 'one-tree'; key --key tab --key tab --key tab; key 'claude'; 
 check "a script of the repository has to be agreed to" "$(screen)" "Run it, also next time"; key --key enter; sleep 2.5
 check "the worktree is there" "$(git worktree list)" ".ttb59/worktrees/one-tree"; check "set up, with the agent at its task" "$(screen)" "agent fix it"; check "after the script" "$(screen)" "set-up-one-tree"
 check "the tab that made it is gone" "$(inner tab ls w | wc -l)" 3
-echo x > .ttb59/worktrees/one-tree/new.txt; act 'close tab'; check "a running agent isn't closed without asking" "$(screen)" 'Close anyway'; key --key enter; check "closing the tab offers to remove it" "$(screen)" "Discard Changes & Remove"
+echo x > .ttb59/worktrees/one-tree/new.txt; act 'close tab'; check "a running agent isn't closed without asking" "$(screen)" 'Close anyway'; key --key down; key --key enter; check "closing the tab offers to remove it" "$(screen)" "Discard Changes & Remove"
 key --key down; key --key enter; sleep 0.8; check "removed" "$(git worktree list | wc -l)" 1; check "with a copy kept" "$(git show refs/ttb59/trash/one-tree:new.txt 2>&1)" x
 act 'new worktree tab'; key --key C-u; key 'two-tree'; key --key enter; sleep 2; check "the script is known now" "$(screen)" "set-up-two-tree"
-sleep 0.5; act 'close tab'; key --key enter; sleep 0.4; check "a clean one can go too" "$(screen)" "Remove Worktree"; key --key enter; check "keeping it" "$(git worktree list)" two-tree
+sleep 0.5; act 'close tab'; key --key down; key --key enter; sleep 0.4; check "a clean one can go too" "$(screen)" "Remove Worktree"; key --key enter; check "keeping it" "$(git worktree list)" two-tree
 # Sleeping.
 sleep 0.4; key 'echo before-sleep' --enter; check "back in the first tab" "$(shell)" before-sleep; act 'new tab'; sleep 0.5; first=$(inner tab ls w | sed -n 2p | cut -f1); sp=%$(panes | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 pid=$(inner pane state $sp | grep -o '"pid":[0-9]*' | head -1 | cut -d: -f2)

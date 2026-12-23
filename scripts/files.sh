@@ -31,6 +31,7 @@ screen() { outer capture $p; }
 cat > "$dir/bin/ssh" <<'S'
 #!/bin/bash
 case "$*" in *" sftp") cd "$HOME" && exec /usr/lib/openssh/sftp-server ;; esac
+[ -f "$HOME/says" ] && cat "$HOME/says"
 exec -a ssh python3 -c 'import time; time.sleep(60)' "${@: -1}"
 S
 chmod +x "$dir/bin/ssh"; far="$dir/home"; mkdir "$far/a dir"; echo far-text > "$far/notes.txt"; chmod 640 "$far/notes.txt"; echo up > "$dir/up.txt"
@@ -47,4 +48,13 @@ mkdir -p "$far/zz old/deep/er"; echo keep > "$dir/keep.txt"; ln -s "$dir" "$far/
 key --key escape; pre e; key r; for _ in $(seq 12); do screen | grep -q '▸ zz old' && break; sleep 0.2; done
 n=$(screen | grep '▸ ' | grep -n 'zz old' | cut -d: -f1); key --key up --key up --key up --key up --key up --key up --key up --key up; for _ in $(seq "$n"); do key --key down; done; key x; check "asks before a folder goes" "$(screen)" "everything in it"
 key 'yes' --enter; sleep 0.6; check "deletes it with what is in it, and not where its links lead" "$(ls "$far"; cat "$dir/keep.txt")" keep; check "all of it" "$(ls -d "$far/zz old" 2>&1)" "No such file"
+# Paths that a program there prints.
+key --key escape; key --key C-c; sleep 0.4; mkdir -p "$far/proj/src"; seq 1 90 | sed 's/^/line-/' > "$far/proj/src/far one.txt";
+printf '\033[2J\033[H  File "proj/src/far one.txt", line 47, in x\nnothing/like-it.txt\nin proj/src now\n' > "$far/says"
+# Clicks the middle of a text with a button: 16 is the left one with Ctrl, 2 the right one.
+hit() { local at; at=$(screen | grep -n -- "$2" | grep -v 'ssh me' | head -1); local text=${at#*:}; local before=${text%%"$2"*}; outer send $p "$(printf '\e[<%d;%d;%dM\e[<%d;%d;%dm' "$1" $((${#before} + 4)) "${at%%:*}" "$1" $((${#before} + 4)) "${at%%:*}")"; sleep 1.2; }
+key 'ssh me@box.test' --enter; sleep 0.8; hit 16 "far one.txt"; check "a path printed there opens from there, at its line" "$(screen)" "line-47"; check "as a file of that machine" "$(screen)" "me@box.test:"; key --key escape
+hit 16 "nothing/like"; check "or it says that there is none" "$(screen)" "can't find nothing/like-it.txt on me@box.test"
+hit 2 "far one.txt"; s=$(screen); check "a right click on it offers it" "$s" "Copy Path"; check "though not to this machine's file manager" "$(grep -c 'File Manager' <<<"$s")" 0; key --key escape
+hit 16 "proj/src "; check "a folder is shown in the files" "$(screen)" "▸ .."; check "with what is in it" "$(screen)" "far one.txt"
 exit $bad
