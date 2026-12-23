@@ -64,6 +64,9 @@ Waiting, Working, Done, Idle and Exited.
 | `o` | show or fold the other agents |
 | `b` | the board and back |
 
+An agent with hooks that waits for a permission shows what it asks for: the command, the file or the question.
+`ttb59 agents --json` has it as `prompt`.
+
 In a terminal of the inbox, Esc goes back to the list, so it does not reach the agent.
 Ctrl-Shift-U goes to the next agent that needs you. In the inbox it also marks the one you leave as dealt with.
 The right end of the status line says how many need you; a click there opens the inbox. `open_in_inbox` in the

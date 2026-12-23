@@ -10,6 +10,7 @@
 - Fixed: a click on a row of a menu only closed the menu, so *Move to Group…* and the rest worked with the keyboard alone. Rows, tabs and fields of every menu and form can be clicked now, and the wheel scrolls them.
 - A right click below the tabs makes a new tab or group.
 - The editor keeps several files open in a tab, has several cursors, replaces, goes to lines, names and brackets, comments, moves, doubles, joins and sorts lines, saves under another name and has a menu.
+- What an agent waits for is shown with it: the command, the file or the question; `prompt` in `ttb59 agents --json`.
 - Double, curly, dotted and dashed underlines, in their own colors.
 - The editor marks the lines that differ from git, goes from one change to the next with F7, and puts back what was there.
 - UTF-16, UTF-8 with BOM and Windows-1252 files can be edited and stay as they are. `.editorconfig` is followed.
