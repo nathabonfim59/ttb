@@ -63,7 +63,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | A small editor with undo and find, diffs in one or two columns, rendered markdown, and any file byte by byte | |
 | At the prompt (bash, zsh): suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish brings its own | Other shells |
 | Themes (12, or your own YAML), `config.json`, settings and shortcut pages | Languages other than English |
-| Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, input methods (not yet tried with a real one) | Tray icon |
+| Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, a tray icon with the agents, input methods (not yet tried with a real one) | |
 | Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself; ports of a remote workspace are forwarded by themselves | |
 | Shell integration for bash, zsh and fish | |
 | Layout, folders and screens come back after a crash or reboot | |

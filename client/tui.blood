@@ -61,6 +61,10 @@ struct Ui {
     focused: bool = true
     /// To be told outside the window.
     notices: Vec<str> = []
+    /// The pane each of them is about.
+    notice_panes: Vec<u64> = []
+    /// What the desktop prefers, once it said so.
+    pub system_dark: Option<bool> = .None
     forwards: Vec<Forward> = []
     /// The next file opens as bytes.
     as_bytes: bool = false
@@ -202,6 +206,7 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
             if !stay { return }
         }
         if u.to_copy != "" { write_tty("\x1b]52;c;${std.enc.base64_str(std.bytes.of_str(std.mem.replace(mut u.to_copy, "")), .Standard)}\x07") }
+        u.notice_panes.clear()
         for n in std.mem.replace(mut u.notices, []) { write_tty("\x1b]777;notify;ttb59;$n\x07") }
         while l.next(0)? is .Some(v) { l.events.push(v) }
     }
@@ -315,7 +320,10 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
     // Control characters would end the sequence that carries it.
     let clean: str = ""
     for c in s.chars() { if c >= 32 && c != 127 { clean.push(std.text.from_scalar(c)) } }
-    if clean != "" { u.notices.push(clean) }
+    if clean != "" {
+        u.notices.push(clean)
+        u.notice_panes.push(pane)
+    }
 }
 
 /// The tab of this workspace a pane is in, or 0.
@@ -326,6 +334,18 @@ fn Ui.tab_with(u: Ui, pane: u64) -> u64 {
         if ids.contains(pane) { return ttb59.server.num(t, "id") ?? 0 }
     } } }
     0
+}
+
+/// The theme to use now.
+pub fn Ui.theme_now(u: Ui) -> str {
+    if u.conf.follow_system && u.system_dark is .Some(dark) { return if dark { u.conf.theme_dark.clone() } else { u.conf.theme_light.clone() } }
+    u.conf.theme.clone()
+}
+
+/// The desktop changed between light and dark.
+pub fn Ui.set_dark(mut u: Ui, dark: bool) needs { std.sys.Host } {
+    u.system_dark = .Some(dark)
+    u.theme = theme_named(u.theme_now())
 }
 
 /// Whether the cursor blinks: as the program asked, or the setting.

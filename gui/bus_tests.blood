@@ -1,0 +1,49 @@
+namespace ttb59.gui
+
+test "a message comes back as it went" {
+    let p: Pack = pack()
+    p.text("hé")
+    let a: (u64, u64) = p.open(8)
+    p.pair_truth("on", true)
+    p.pair_text("label", "x")
+    p.shut(a)
+    p.i32(-5)
+    let b: std.bytes.Bytes = message(1, 9, 0, "org.x", "/a", "org.x.I", "Do", "sa{sv}i", p)
+    assert b.len() % 4 == 0
+    let got: Option<(BusMsg, u64)> = read_message(b.view_of()) catch { BadMessage {} => .None }
+    let .Some(m) = got else {
+        assert false
+        return
+    }
+    assert m.1 == b.len() && m.0.serial == 9 && m.0.path == "/a" && m.0.iface == "org.x.I" && m.0.member == "Do"
+    assert m.0.arg(0).str() == "hé" && m.0.arg(2).num() == -5
+    let .List(d) = m.0.arg(1) else {
+        assert false
+        return
+    }
+    let .List(e) = d[1].clone() else {
+        assert false
+        return
+    }
+    assert d.len() == 2 && e[0].str() == "label" && e[1].str() == "x"
+}
+
+test "half a message waits and a broken one is refused" {
+    let b: std.bytes.Bytes = message(4, 1, 0, "", "/a", "i.i", "S", "", pack())
+    let half: Option<(BusMsg, u64)> = read_message(b.view_of()[0..b.len() - 8]) catch { BadMessage {} => .Some((BusMsg { kind: 0 }, 0)) }
+    assert half.is_none()
+    let bad: Vec<u8> = std.slice.to_vec(b.view_of())
+    bad[12] = 255
+    bad[13] = 255
+    bad[14] = 255
+    bad[15] = 255
+    let refused: bool = try {
+        let _ = read_message(bad)?
+        false
+    } catch { BadMessage {} => true }
+    assert refused
+}
+
+test "the path of a bus address" {
+    assert bus_path("unix:path=/run/user/1/bus,guid=ab") == "/run/user/1/bus" && bus_path("tcp:host=x;unix:path=/b") == "/b" && bus_path("unix:abstract=/x") == ""
+}

@@ -14,6 +14,8 @@ ttb59 events                           # everything that happens, a JSON object 
 ## Status
 
 `ttb59 agents` lists running agents, and the sidebar marks the ones that work, wait for you or are done.
+The window also has a tray icon that turns amber when an agent waits. Its menu lists the agents, and a click shows one.
+On GNOME the tray needs the AppIndicator extension.
 For exact status, let them report it:
 
 ```sh

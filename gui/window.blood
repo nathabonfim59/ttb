@@ -46,6 +46,9 @@ struct Window {
     /// Of the pointer's last entry, which changing its picture needs.
     entry: u32 = 0
     hidden: bool = false
+    desk: Desk
+    /// For coming to the front when a notification is clicked.
+    activation: u32 = 0
     x: f64 = 0.0
     y: f64 = 0.0
     left: bool = false
@@ -92,6 +95,7 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
             "wl_seat" => if w.seat == 0 { w.seat = w.bind(name, iface, std.num.min(version, 4)) },
             "wl_data_device_manager" => w.clip.manager = w.bind(name, iface, 1),
             "zwp_text_input_manager_v3" => w.ime.manager = w.bind(name, iface, 1),
+            "xdg_activation_v1" => w.activation = w.bind(name, iface, 1),
             "wp_cursor_shape_manager_v1" => w.shapes = w.bind(name, iface, 1),
             "wl_output" => {
                 let o: u32 = w.bind(name, iface, std.num.min(version, 2))
@@ -354,7 +358,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
     let fonts: Vec<Font> = load(conf.font_family)
     if fonts.is_empty() { fail ttb59.client.Fail { msg: "no TrueType monospace font found (set TTB59_FONT to one)" } }
     let language: str = std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LC_CTYPE") ?? std.sys.Env.var("LANG") ?? ""
-    let w: Window = Window { conn: dial()?, outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")), bound: ttb59.client.bindings(conf.keys) }
+    let w: Window = Window { conn: dial()?, desk: desk(conf.tray), outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")), bound: ttb59.client.bindings(conf.keys) }
     w.registry = w.conn.new_id()
     w.conn.send(DISPLAY, 1, args().u32(w.registry))
     w.round()?
@@ -409,7 +413,14 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         }
     }
     if u.conf.keep_size && !w.full { let _ = ttb59.server.write_private(size_file(), "${w.w} ${w.h}\n") }
+    w.desk.bus.close()
     w.conn.close()
+}
+
+/// Brings the window to the front with the token the desktop gave for it.
+fn Window.raise(mut w: Window) {
+    let token: str = std.mem.replace(mut w.desk.token, "")
+    if w.activation != 0 && token != "" { w.conn.send(w.activation, 2, args().text(token).u32(w.surface)) }
 }
 
 fn size_file() -> str needs { std.sys.Host } { "${ttb59.server.config_dir()}/window-size" }
@@ -505,7 +516,11 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             }
         }
         let relayout: bool = false
-        for v in std.mem.replace(mut l.events, []) { if ttb59.client.on_event(mut u, v) { relayout = true } }
+        for v in std.mem.replace(mut l.events, []) {
+            let kind: str = ttb59.server.text(v, "event")
+            if kind == "agent" || kind == "layout" || kind == "exit" { w.desk.stale = true }
+            if ttb59.client.on_event(mut u, v) { relayout = true }
+        }
         if relayout && !ttb59.client.refresh(mut u, mut l)? { break }
         u.focused = w.focused
         u.tick(mut l) catch { e => u.survive(e)? }
@@ -522,6 +537,8 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         let fds: Vec<ttb59.sys.PollFd> = [
             ttb59.sys.PollFd { fd: w.conn.fd, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
+            // A negative one is passed over.
+            ttb59.sys.PollFd { fd: w.desk.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
         ]
         if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 }) }
         let now: u64 = std.sys.Clock.now()
@@ -548,7 +565,23 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         if !stay { break }
         if u.to_copy != "" { w.clip.offer_text(mut w.conn, std.mem.replace(mut u.to_copy, ""), w.serial) }
         for n in std.mem.replace(mut u.asked, []) { w.todo.push(n.clone()) }
-        for n in std.mem.replace(mut u.notices, []) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
+        for v in std.mem.replace(mut u.notice_panes, []) {
+            let n: str = u.notices.remove(0) catch { _ => break }
+            if !w.desk.notify(n, v) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
+        }
+        if w.desk.wants_agents(now) {
+            let r: std.json.Value = l.call("agent.list", "{}") catch { ttb59.client.Fail { .. } => .Null }
+            w.desk.agents_are(r, u.conf.notify)
+        }
+        if w.desk.scheme is .Some(dark) && u.system_dark != Option.Some(dark) { u.set_dark(dark) }
+        for d in w.desk.pump() {
+            if d.0 != "Setting" { w.raise() }
+            if d.0 == "Setting" { u.set_notify(d.1) } else if d.0 != "" { stay = u.act(mut l, d.0, d.1) catch { e => {
+                u.survive(e)?
+                true
+            } } }
+        }
+        if !stay { break }
         for p in std.mem.replace(mut w.presses, []) {
             for v in u.views { if v.id == u.active { w.typed.push(w.keys.kitty(p.0, v.term.e, p.1)) } }
         }

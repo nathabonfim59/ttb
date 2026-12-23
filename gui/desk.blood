@@ -1,0 +1,392 @@
+/// What the desktop does for the window: the tray icon and its menu, notifications that can be
+/// clicked, and whether it is light or dark.
+namespace ttb59.gui
+
+const NOTES: str = "org.freedesktop.Notifications"
+const WATCHER: str = "org.kde.StatusNotifierWatcher"
+const ITEM: str = "org.kde.StatusNotifierItem"
+const MENU: str = "com.canonical.dbusmenu"
+/// Of all windows one has the icon: whichever holds this name.
+const ONE_ICON: str = "io.github.nathabonfim59.ttb59.Tray"
+
+struct Lamp {
+    pane: u64
+    text: str
+}
+
+struct Desk {
+    pub bus: Bus
+    /// Light or dark, once the desktop said.
+    pub scheme: Option<bool> = .None
+    /// Lets the window come to the front.
+    pub token: str = ""
+    pub stale: bool = true
+    /// This window is the one with the icon.
+    mine: bool = false
+    looked: u64 = 0
+    /// Calls still out, and what for.
+    asked: Map<u32, str>
+    /// The pane of each notification.
+    shown: Map<u32, u64>
+    agents: Vec<Lamp> = []
+    needs: bool = false
+    notify: str = "unfocused"
+    revision: u32 = 1
+}
+
+fn no_args() -> Pack { pack() }
+
+fn Desk.ask(mut d: Desk, what: str, dest: str, path: str, member: str, sig: str, body: Pack) {
+    let id: u32 = d.bus.call(dest, path, member, sig, body)
+    d.asked.insert(id, what.clone())
+}
+
+fn Desk.listen(mut d: Desk, rule: str) {
+    let p: Pack = pack()
+    p.text(rule)
+    d.ask("", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.AddMatch", "s", p)
+}
+
+fn desk(tray: bool) -> Desk needs { ttb59.sys.Sys, std.sys.Host } {
+    let d: Desk = Desk { bus: session_bus(), asked: Map.new(), shown: Map.new() }
+    if d.bus.fd < 0 { return d }
+    d.ask("", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.Hello", "", no_args())
+    d.listen("type='signal',interface='$NOTES'")
+    d.listen("type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged'")
+    d.listen("type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='$WATCHER'")
+    let p: Pack = pack()
+    p.text("org.freedesktop.appearance")
+    p.text("color-scheme")
+    d.ask("scheme", "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings.Read", "ss", p)
+    if tray {
+        let q: Pack = pack()
+        q.text(ONE_ICON)
+        // Waiting in line for it.
+        q.u32(0)
+        d.ask("icon", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.RequestName", "su", q)
+    }
+    d
+}
+
+fn Desk.register(mut d: Desk) {
+    d.mine = true
+    d.stale = true
+    let p: Pack = pack()
+    p.text("/StatusNotifierItem")
+    d.ask("", WATCHER, "/StatusNotifierWatcher", "$WATCHER.RegisterStatusNotifierItem", "s", p)
+}
+
+/// Shows a notification about a pane; false when there is nothing to show it with.
+pub fn Desk.notify(mut d: Desk, text: str, pane: u64) -> bool {
+    if d.bus.fd < 0 { return false }
+    let p: Pack = pack()
+    p.text("ttb59")
+    p.u32(0)
+    p.text("utilities-terminal")
+    p.text("ttb59")
+    // The body may be read as markup.
+    p.text(text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    let actions: (u64, u64) = p.open(4)
+    p.text("default")
+    p.text("Show")
+    p.shut(actions)
+    let hints: (u64, u64) = p.open(8)
+    p.shut(hints)
+    p.i32(-1)
+    d.ask("note $pane", NOTES, "/org/freedesktop/Notifications", "$NOTES.Notify", "susssasa{sv}i", p)
+    true
+}
+
+/// Whether the icon needs a fresh list: something changed, or the waiting times have.
+pub fn Desk.wants_agents(mut d: Desk, now: u64) -> bool {
+    if !d.mine || d.bus.fd < 0 || (!d.stale && now < d.looked + 30000000000) { return false }
+    d.stale = false
+    d.looked = now
+    true
+}
+
+fn ago(secs: u64) -> str { if secs < 60 { "${secs}s" } else if secs < 3600 { "${secs / 60}m" } else { "${secs / 3600}h" } }
+
+pub fn Desk.agents_are(mut d: Desk, r: std.json.Value, notify: str) {
+    let all: Vec<Lamp> = []
+    let needs: bool = false
+    if r.get_view("agents") is .Some(xs) { for i in 0..xs.len() {
+        let .Some(x) = xs.at_view(i) else { break }
+        let status: str = ttb59.server.text(x, "status")
+        let state: str = match status {
+            "waiting" => "● needs input · waiting ${ago(ttb59.server.num(x, "for_secs") ?? 0)}",
+            "working" => "◐ working",
+            "done" => "✓ done",
+            _ => "○ ${if status == "unknown" { "running" } else { status }}",
+        }
+        needs = needs || status == "waiting"
+        all.push(Lamp { pane: ttb59.server.num(x, "pane") ?? 0, text: "${ttb59.server.text(x, "agent")}  $state" })
+    } }
+    let same: bool = all.len() == d.agents.len() && notify == d.notify
+    for i in 0..all.len() { if same { same = all[i].text == d.agents[i].text && all[i].pane == d.agents[i].pane } }
+    if needs != d.needs {
+        d.needs = needs
+        let p: Pack = pack()
+        p.text(d.status())
+        d.bus.signal("/StatusNotifierItem", ITEM, "NewStatus", "s", p)
+        d.bus.signal("/StatusNotifierItem", ITEM, "NewIcon", "", no_args())
+        d.bus.signal("/StatusNotifierItem", ITEM, "NewAttentionIcon", "", no_args())
+        d.bus.signal("/StatusNotifierItem", ITEM, "NewToolTip", "", no_args())
+    }
+    if same { return }
+    d.agents = all
+    d.notify = notify.clone()
+    d.revision += 1
+    let p: Pack = pack()
+    p.u32(d.revision)
+    p.i32(0)
+    d.bus.signal("/Menu", MENU, "LayoutUpdated", "ui", p)
+}
+
+fn Desk.status(d: Desk) -> str { if d.needs { "NeedsAttention" } else { "Active" } }
+
+/// The icon: a prompt on a rounded square, with an amber dot when an agent waits. Four bytes a pixel,
+/// opacity first.
+pub fn icon(side: u64, dot: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let n: f64 = side.to_f64() / 32.0
+    for y in 0..side {
+        for x in 0..side {
+            let (px, py) = ((x.to_f64() + 0.5) / n, (y.to_f64() + 0.5) / n)
+            let (dx, dy) = (std.f64.max((px - 16.0).abs() - 9.0, 0.0), std.f64.max((py - 16.0).abs() - 9.0, 0.0))
+            let c: u32 = 0xff1f2430
+            if dx * dx + dy * dy > 36.0 { c = 0 }
+            // The two strokes of the arrow, then the line after it.
+            let arm: f64 = 9.0 + (6.0 - (py - 16.0).abs())
+            if (py - 16.0).abs() <= 6.0 && (px - arm).abs() < 1.8 { c = 0xffe6e9ef }
+            if py > 20.0 && py < 23.0 && px > 17.0 && px < 25.0 { c = 0xffe6e9ef }
+            let (ex, ey) = (px - 25.0, py - 7.0)
+            if dot && ex * ex + ey * ey < 42.0 { c = 0xffffa726 }
+            for s in [24u32, 16, 8, 0] { out.push(((c >> s) & 255).to_u8()) }
+        }
+    }
+    out
+}
+
+fn put_icon(mut p: Pack, dot: bool) {
+    let all: (u64, u64) = p.open(8)
+    for side in [22u64, 44] {
+        p.align(8)
+        p.i32(side.to_i32())
+        p.i32(side.to_i32())
+        let px: (u64, u64) = p.open(1)
+        p.b.push_bytes(icon(side, dot))
+        p.shut(px)
+    }
+    p.shut(all)
+}
+
+/// Packs a property of the icon as a variant; false for one it doesn't have.
+fn Desk.property(d: Desk, name: str, mut p: Pack) -> bool {
+    match name {
+        "Category" | "Id" | "Title" | "Status" | "IconName" | "AttentionIconName" | "OverlayIconName" => {
+            p.sig("s")
+            p.text(match name { "Category" => "ApplicationStatus", "Id" | "Title" => "ttb59", "Status" => d.status(), _ => "" })
+        },
+        "Menu" => {
+            p.sig("o")
+            p.text("/Menu")
+        },
+        "ItemIsMenu" => {
+            p.sig("b")
+            p.truth(false)
+        },
+        "WindowId" => {
+            p.sig("i")
+            p.i32(0)
+        },
+        "IconPixmap" | "AttentionIconPixmap" => {
+            p.sig("a(iiay)")
+            // Hosts read the one for attention early, so it always has the dot.
+            put_icon(mut p, name == "AttentionIconPixmap" || d.needs)
+        },
+        "ToolTip" => {
+            p.sig("(sa(iiay)ss)")
+            p.align(8)
+            p.text("")
+            let none: (u64, u64) = p.open(8)
+            p.shut(none)
+            p.text("ttb59")
+            p.text(if d.needs { "An agent needs your input" } else if d.agents.is_empty() { "No agents running" } else { "${d.agents.len()} agents" })
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// The entries under one of the menu, by id. Agents are 100 and up.
+fn Desk.under(d: Desk, parent: i64) -> Vec<i64> {
+    if parent == 3 { return [31, 32, 33] }
+    if parent != 0 { return [] }
+    let ids: Vec<i64> = []
+    for i in 0..d.agents.len() { ids.push(100 + i.to_i64()) }
+    if !ids.is_empty() { ids.push(5) }
+    for i in [1i64, 3, 6, 4] { ids.push(i) }
+    ids
+}
+
+fn Desk.put_props(d: Desk, id: i64, mut p: Pack) {
+    let all: (u64, u64) = p.open(8)
+    if id == 5 || id == 6 { p.pair_text("type", "separator") } else if id == 0 || id == 3 { p.pair_text("children-display", "submenu") }
+    let label: str = match id {
+        1 => "Show ttb59",
+        3 => "Notifications",
+        31 => "Never",
+        32 => "When unfocused",
+        33 => "Always",
+        4 => "Quit and Stop Server…",
+        _ => if id >= 100 && (id - 100).to_u64() < d.agents.len() { d.agents[(id - 100).to_u64()].text.clone() } else { "" },
+    }
+    // An underscore marks a key; two are one.
+    if label != "" { p.pair_text("label", label.replace("_", "__")) }
+    if id >= 31 && id <= 33 {
+        p.pair_text("toggle-type", "radio")
+        p.key("toggle-state", "i")
+        p.i32(if d.notify == policy(id) { 1 } else { 0 })
+    }
+    p.shut(all)
+}
+
+fn policy(id: i64) -> str { if id == 31 { "never" } else if id == 33 { "always" } else { "unfocused" } }
+
+/// An entry and those below it.
+fn Desk.put_entry(d: Desk, id: i64, depth: i64, mut p: Pack) {
+    p.align(8)
+    p.i32(id.to_i32())
+    d.put_props(id, mut p)
+    let kids: (u64, u64) = p.open(1)
+    if depth != 0 { for k in d.under(id) {
+        p.sig("(ia{sv}av)")
+        d.put_entry(k, depth - 1, mut p)
+    } }
+    p.shut(kids)
+}
+
+/// What a click in the menu means: an action and its argument.
+fn Desk.clicked(d: Desk, id: i64) -> (str, str) {
+    if id >= 100 && (id - 100).to_u64() < d.agents.len() { return ("ShowPane", "${d.agents[(id - 100).to_u64()].pane}") }
+    if id >= 31 && id <= 33 { return ("Setting", policy(id)) }
+    if id == 4 { ("StopServer", "") } else { ("", "") }
+}
+
+/// Answers the desktop, and gives what it asks the window for.
+pub fn Desk.pump(mut d: Desk) -> Vec<(str, str)> needs { ttb59.sys.Sys } {
+    let wants: Vec<(str, str)> = []
+    for m in d.bus.pump() {
+        match m.kind {
+            1 => d.called(m, mut wants),
+            2 | 3 => {
+                let .Some(what) = d.asked.remove(m.reply) else { continue }
+                if m.kind == 3 {
+                    // Without a portal or a watcher the feature isn't there.
+                    continue
+                }
+                if what == "scheme" { d.scheme_is(m.arg(0)) }
+                if what == "icon" && m.arg(0).num() == 1 { d.register() }
+                if what.starts_with("note ") { d.shown.insert(m.arg(0).num().to_u32(), std.num.parse_u64(what[5..what.len()]) ?? 0) }
+            },
+            4 => match m.member {
+                "NameAcquired" if m.arg(0).str() == ONE_ICON => if !d.mine { d.register() },
+                "NameOwnerChanged" if m.arg(0).str() == WATCHER => if d.mine && m.arg(2).str() != "" { d.register() },
+                "SettingChanged" if m.arg(0).str() == "org.freedesktop.appearance" && m.arg(1).str() == "color-scheme" => d.scheme_is(m.arg(2)),
+                "ActivationToken" => if d.shown.contains(m.arg(0).num().to_u32()) { d.token = m.arg(1).str() },
+                "ActionInvoked" => if d.shown.remove(m.arg(0).num().to_u32()) is .Some(pane) { wants.push(("ShowPane", "$pane")) },
+                "NotificationClosed" => { let _ = d.shown.remove(m.arg(0).num().to_u32()) },
+                _ => {},
+            },
+            _ => {},
+        }
+    }
+    wants
+}
+
+/// 1 asks for dark; anything else is light.
+fn Desk.scheme_is(mut d: Desk, v: Val) { d.scheme = .Some(v.num() == 1) }
+
+fn Desk.called(mut d: Desk, m: BusMsg, mut wants: Vec<(str, str)>) {
+    let p: Pack = pack()
+    match m.member {
+        "Get" => if m.path == "/Menu" {
+            menu_property(m.arg(1).str(), mut p)
+            d.bus.answer(m, "v", p)
+        } else {
+            if !d.property(m.arg(1).str(), mut p) {
+                p.sig("s")
+                p.text("")
+            }
+            d.bus.answer(m, "v", p)
+        },
+        "GetAll" => {
+            let all: (u64, u64) = p.open(8)
+            let names: Vec<str> = if m.path == "/Menu" { ["Version", "Status", "TextDirection"] } else { ["Category", "Id", "Title", "Status", "WindowId", "IconName", "IconPixmap", "AttentionIconName", "AttentionIconPixmap", "OverlayIconName", "ToolTip", "ItemIsMenu", "Menu"] }
+            for n in names {
+                p.align(8)
+                p.text(n)
+                if m.path == "/Menu" { menu_property(n, mut p) } else { let _ = d.property(n, mut p) }
+            }
+            p.shut(all)
+            d.bus.answer(m, "a{sv}", p)
+        },
+        "Activate" | "SecondaryActivate" => {
+            wants.push(("", ""))
+            d.bus.answer(m, "", p)
+        },
+        "ProvideXdgActivationToken" => {
+            d.token = m.arg(0).str()
+            d.bus.answer(m, "", p)
+        },
+        "GetLayout" => {
+            p.u32(d.revision)
+            d.put_entry(m.arg(0).num(), m.arg(1).num(), mut p)
+            d.bus.answer(m, "u(ia{sv}av)", p)
+        },
+        "GetGroupProperties" => {
+            let all: (u64, u64) = p.open(8)
+            if m.arg(0) is .List(ids) { for id in ids {
+                p.align(8)
+                p.i32(id.num().to_i32())
+                d.put_props(id.num(), mut p)
+            } }
+            p.shut(all)
+            d.bus.answer(m, "a(ia{sv})", p)
+        },
+        "AboutToShow" => {
+            d.stale = true
+            p.truth(false)
+            d.bus.answer(m, "b", p)
+        },
+        "Event" => {
+            if m.arg(1).str() == "clicked" { wants.push(d.clicked(m.arg(0).num())) }
+            d.bus.answer(m, "", p)
+        },
+        "EventGroup" | "AboutToShowGroup" => {
+            if m.member == "EventGroup" && m.arg(0) is .List(all) { for e in all { if e is .List(x) && x.len() == 4 && x[1].str() == "clicked" { wants.push(d.clicked(x[0].num())) } } }
+            let lists: u64 = if m.member == "EventGroup" { 1 } else { 2 }
+            for _ in 0..lists {
+                let none: (u64, u64) = p.open(4)
+                p.shut(none)
+            }
+            d.bus.answer(m, if m.member == "EventGroup" { "ai" } else { "aiai" }, p)
+        },
+        "Introspect" => {
+            p.text("<node/>")
+            d.bus.answer(m, "s", p)
+        },
+        _ => d.bus.answer(m, "", p),
+    }
+}
+
+fn menu_property(name: str, mut p: Pack) {
+    if name == "Version" {
+        p.sig("u")
+        p.u32(3)
+        return
+    }
+    p.sig("s")
+    p.text(if name == "Status" { "normal" } else { "ltr" })
+}

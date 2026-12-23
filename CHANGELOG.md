@@ -11,6 +11,9 @@
 - Tabs can be dragged in the sidebar, and one where something happened while you were elsewhere is marked.
 - Pinned groups in the sidebar, by name or for a folder. Groups fold, and tabs and groups have a menu on right click.
 - The sidebar can list the running agents instead of the tabs, and puts `ssh` tabs under their machine.
+- A tray icon that turns amber when an agent waits for you. Its menu lists the agents, and a click leads to one.
+- A click on a notification leads to its pane.
+- The theme can follow the system's light and dark setting.
 - Every agent tty59 knows is recognized, and your own names for them with `agent_commands`.
 - A menu on right click in a pane. A double click takes whole addresses, paths and what is between brackets; Shift-click
   extends a selection; a double click on a tab names it.
