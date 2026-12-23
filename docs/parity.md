@@ -7,7 +7,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 ## Platforms
 
-- [ ] X11
+- [x] X11, except for input methods
 - [ ] macOS
 - [ ] Windows
 - [ ] Packages and updates

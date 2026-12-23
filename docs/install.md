@@ -24,7 +24,10 @@ To build it yourself, see the [README](https://github.com/nathabonfim59/ttb59#bu
 | `gh` | the GitHub tab |
 | `notify-send` | notifications from the window |
 
-The window needs a Wayland session. Without one, `ttb59` works in any terminal.
+The window runs on Wayland, or on X11 when there is no Wayland session. To have it use X11 (or XWayland) in a
+Wayland session, start it with `WAYLAND_DISPLAY= ttb59 window`. Without either, `ttb59` works in any terminal.
+On X11, letters come from the keyboard layout and accent keys; an input method (as for Chinese or Japanese) works
+on Wayland only.
 
 ## Update
 

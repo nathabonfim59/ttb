@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# The window on an X server: keys, clipboard, pointer, size and closing. Needs Xvfb, openbox, xdotool,
+# xclip, x11-utils and imagemagick. Usage: scripts/x11.sh bin/ttb59 [folder for pictures]
+set -uo pipefail
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}; mkdir -p "$dir/conf" "$pics"
+unset WAYLAND_DISPLAY TTB59_PANE TTB59_WS
+export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+x= wm= win= own=
+trap '"$t" server stop >/dev/null 2>&1; kill $win $own $wm $x 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
+bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
+key=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+# The server picks a free number and says which; it lets in only who has the key.
+export XAUTHORITY="$dir/auth"; touch "$XAUTHORITY"; xauth -q add :99 . "$key" 2>/dev/null
+Xvfb -displayfd 3 -screen 0 1100x700x24 -auth "$XAUTHORITY" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
+for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
+n=$(cat "$dir/number"); export DISPLAY=:$n
+xauth -q add ":$n" . "$key"
+openbox >"$dir/wm.log" 2>&1 & wm=$!; sleep 0.5
+cd "$dir"; "$t" window >"$dir/win.log" 2>&1 & win=$!
+id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
+[ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }; echo "ok   a window opens"
+sleep 0.8; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
+screen() { "$t" capture $p; }
+check "it is named" "$(xprop -id "$id" _NET_WM_NAME WM_CLASS)" '"ttb59"'
+xdotool type --delay 12 'echo "Shift: AbC ~ {} $((40+2))"'; xdotool key Return; sleep 0.4
+check "typed keys arrive" "$(screen)" 'Shift: AbC ~ {} 42'
+xdotool type --delay 30 'echo caf'; xdotool type --delay 60 'é ñ'; xdotool key Return; sleep 0.4; check "also those of another layout" "$(screen)" 'café ñ'
+xdotool key --delay 20 a b c BackSpace BackSpace BackSpace; xdotool type 'echo held'; xdotool keydown x; sleep 0.8; xdotool keyup x; xdotool key Return; sleep 0.3; check "a held key repeats" "$(screen)" heldxxx
+printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
+check "pasting" "$(screen)" 'from-outside é'
+xdotool type 'clear; cat > got'; xdotool key Return; sleep 0.2
+# In lines, since a terminal takes only so much of one.
+awk 'BEGIN { for (i = 0; i < 15000; i++) print "0123456789012345678901234567890123456789" }' | xclip -selection clipboard; xdotool key ctrl+shift+v; sleep 2.5; xdotool key ctrl+d; sleep 0.5
+check "a paste in many pieces" "$(wc -c < "$dir/got")" 615000
+xdotool key ctrl+shift+p; sleep 0.3; xdotool type 'theme'; xdotool key Return; sleep 0.2; xdotool type 'nord'; xdotool key Return; sleep 0.4; import -window "$id" "$dir/a.png"
+color() { convert "$dir/a.png" -crop "1x1+$1+$2" -depth 8 txt:- | grep -oE '#[0-9A-F]{6}' | head -1; }
+check "it draws the theme" "$(color 500 400)" '#2E3440'
+"$t" send $p 'clear; echo pick-this-word' --enter; sleep 0.4
+row() { xdotool mousemove --window "$id" "$1" "$2"; }
+# The second row of the pane, which begins after the sidebar.
+xy=$(xdotool getwindowgeometry --shell "$id"); eval "$xy"; for y in 14 32 50; do row 300 $y; xdotool click --repeat 2 --delay 60 1; sleep 0.2; xdotool key ctrl+shift+c; sleep 0.3; c=$(timeout 2 xclip -o -selection clipboard | head -c 40); [[ "$c" == *pick* ]] && break; done
+check "two clicks pick a word, and it can be copied" "$c" pick
+"$t" send $p 'clear; seq 200' --enter; sleep 0.4; xdotool click --repeat 5 --delay 40 4; sleep 0.4; import -window "$id" "$dir/a.png"; cp "$dir/a.png" "$pics/x11.png"
+c1=$("$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1); xdotool windowsize --sync "$id" 700 500; sleep 0.6
+check "the terminal follows the size" "$("$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1 | sed "s/^$c1\$/same/")" cols
+xdotool key F11; sleep 0.6; check "full screen" "$(xprop -id "$id" _NET_WM_STATE)" FULLSCREEN; xdotool key F11; sleep 0.5; check "and back" "$(xprop -id "$id" _NET_WM_STATE | grep -c FULLSCREEN)" 0
+echo '{"program_clipboard": true}' > "$dir/conf/config.json"; sleep 2.4
+"$t" send $p "clear; awk 'BEGIN { for (i = 0; i < 300000; i++) printf \"k\" }' | base64 -w0 | (printf '\\033]52;c;'; cat; printf '\\007')" --enter; sleep 1.2
+check "copying in many pieces" "$(timeout 5 xclip -o -selection clipboard | wc -c)" 300000
+xdotool windowclose "$id" 2>/dev/null || true; sleep 0.1; "$t" window >"$dir/win.log" 2>&1 & win=$!; sleep 1.5
+id=$(xdotool search --class ttb59 | tail -1); wmctl() { xprop -id "$id" WM_PROTOCOLS; }
+check "it can be asked to close" "$(wmctl)" WM_DELETE_WINDOW
+xdotool windowactivate --sync "$id" key --clearmodifiers alt+F4; for _ in $(seq 20); do kill -0 $win 2>/dev/null || break; sleep 0.1; done
+check "and closes" "$(kill -0 $win 2>/dev/null && echo still || echo closed; cat "$dir/win.log")" closed
+kill -0 $win 2>/dev/null; cat "$dir/win.log"
+exit $bad

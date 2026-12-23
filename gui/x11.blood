@@ -1,0 +1,580 @@
+/// The same window on an X server, spoken to directly in the core protocol.
+namespace ttb59.gui
+
+const CLIP: str = "CLIPBOARD"
+/// Pixels or clipboard bytes that go in one request; every server takes 256 KiB.
+const PIECE_BYTES: u64 = 240000
+
+/// Clipboard contents on their way to a program that takes them piece by piece.
+struct Sending {
+    to: u32
+    prop: u32
+    kind: u32
+    at: u64 = 0
+    data: Vec<u8>
+}
+
+struct X11 {
+    seq: u64 = 0
+    base: u32 = 0
+    ids: u32 = 0
+    root: u32 = 0
+    win: u32 = 0
+    gc: u32 = 0
+    depth: u8 = 24
+    visual: u32 = 0
+    /// A visual with an alpha channel, 0 when there is none.
+    clear: u32 = 0
+    first_key: u32 = 8
+    last_key: u32 = 255
+    scale: u64 = 1
+    atoms: Map<str, u32>
+    /// Events that came while an answer was awaited.
+    later: Vec<Vec<u8>> = []
+    /// What we put on the clipboard, while it is ours, and as what.
+    ours: Vec<u8> = []
+    kinds: Vec<str> = []
+    sending: Vec<Sending> = []
+    down: Set<u32>
+    /// The code of the events of the keyboard extension, 0 without it.
+    board: u8 = 0
+    time: u32 = 0
+    beam: u32 = 0
+    blank: u32 = 0
+    /// Something of the window has to be sent again.
+    exposed: bool = false
+}
+
+fn short_at(b: [u8], at: u64) -> u32 { if at + 2 > b.len() { 0 } else { b[at].to_u32() | (b[at + 1].to_u32() << 8) } }
+
+fn word_at(b: [u8], at: u64) -> u32 { if at + 4 > b.len() { 0 } else { std.bytes.load_u32_le(b, at) } }
+
+fn signed_at(b: [u8], at: u64) -> f64 {
+    let x: u32 = short_at(b, at)
+    if x < 0x8000 { x.to_f64() } else { x.to_f64() - 65536.0 }
+}
+
+/// `:0`, `host:10.0` as a host, "" for this one, and a number.
+pub fn display_of(s: str) -> Option<(str, u64)> {
+    let parts: Vec<str> = s.split(":")
+    if parts.len() < 2 { return .None }
+    let last: str = parts[parts.len() - 1].split(".")[0].clone()
+    let n: u64 = std.num.parse_u64(last) catch { _ => return .None }
+    if n > 50000 { return .None }
+    let host: str = s[0..s.len() - parts[parts.len() - 1].len() - 1].clone()
+    .Some((if host == "unix" { "" } else { host }, n))
+}
+
+/// The cookie for a display in an `.Xauthority` file; `host` is this machine's name.
+pub fn cookie(raw: [u8], host: str, number: u64) -> Vec<u8> {
+    let at: u64 = 0
+    let best: Vec<u8> = []
+    while at + 4 <= raw.len() {
+        let family: u32 = raw[at].to_u32() * 256 + raw[at + 1].to_u32()
+        at += 2
+        let parts: Vec<Vec<u8>> = []
+        for _ in 0..4 {
+            if at + 2 > raw.len() { return best }
+            let n: u64 = raw[at].to_u64() * 256 + raw[at + 1].to_u64()
+            if at + 2 + n > raw.len() { return best }
+            parts.push(raw[at + 2..at + 2 + n].to_vec())
+            at += 2 + n
+        }
+        let num: str = std.text.from_utf8_lossy(parts[1])
+        if (num != "" && num != "$number") || std.text.from_utf8_lossy(parts[2]) != "MIT-MAGIC-COOKIE-1" { continue }
+        // One for this very machine wins over any other.
+        if family == 256 && std.text.from_utf8_lossy(parts[0]) == host { return parts[3].clone() }
+        if best.is_empty() { best = parts[3].clone() }
+    }
+    best
+}
+
+/// A request up to its arguments.
+fn ask_x(op: u8, data: u8) -> std.bytes.Bytes {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(op)
+    b.push_byte(data)
+    b.push_u16_le(0)
+    b
+}
+
+fn words(op: u8, data: u8, all: Vec<u32>) -> std.bytes.Bytes {
+    let b: std.bytes.Bytes = ask_x(op, data)
+    for w in all { b.push_u32_le(w) }
+    b
+}
+
+fn X11.id(mut x: X11) -> u32 {
+    x.ids += 1
+    x.base + x.ids
+}
+
+fn X11.send(mut x: X11, mut c: Conn, b: std.bytes.Bytes) {
+    let n: u64 = (b.len() + 3) / 4
+    x.seq += 1
+    let head: [u8] = b.view_of()
+    c.out.push_byte(head[0])
+    c.out.push_byte(head[1])
+    c.out.push_u16_le(n.to_u16())
+    c.out.push_bytes(head[4..head.len()])
+    for _ in b.len()..n * 4 { c.out.push_byte(0) }
+}
+
+/// The next whole message already read; errors about a request are passed over.
+fn X11.packet(mut x: X11, mut c: Conn) -> Option<Vec<u8>> {
+    if c.inbuf.len() < 32 { return .None }
+    let head: [u8] = c.inbuf.view_of()
+    let kind: u8 = head[0] & 127
+    let n: u64 = 32 + (if kind == 1 || kind == 35 { word_at(head, 4).to_u64() * 4 } else { 0 })
+    if n > 0x1000_0000 {
+        c.dead = "x11: malformed message"
+        return .None
+    }
+    if c.inbuf.len() < n { return .None }
+    let m: Vec<u8> = c.inbuf.view_range(0, n).to_vec()
+    c.inbuf.consume(n)
+    .Some(m)
+}
+
+/// Waits for a message that `is` one of: the answer to request `seq`, or an event of `kind` about
+/// `atom` (at byte `at`).
+fn X11.until(mut x: X11, mut c: Conn, seq: u64, kind: u8, at: u64, atom: u32, ms: u64) -> Option<Vec<u8>> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let end: u64 = std.sys.Clock.now() + ms * 1000000
+    c.flush()?
+    loop {
+        while x.packet(mut c) is .Some(m) {
+            let k: u8 = m[0] & 127
+            if seq != 0 && k < 2 && short_at(m, 2).to_u64() == seq % 65536 { return if k == 1 { .Some(m) } else { .None } }
+            if seq == 0 && k == kind && word_at(m, at) == atom { return .Some(m) }
+            if k >= 2 { x.later.push(m) }
+        }
+        if std.sys.Clock.now() > end { return .None }
+        let _ = c.fill(50)
+        c.check()?
+    }
+}
+
+fn X11.answer(mut x: X11, mut c: Conn, b: std.bytes.Bytes) -> Option<Vec<u8>> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    x.send(mut c, b)
+    x.until(mut c, x.seq, 0, 0, 0, 3000)?
+}
+
+fn X11.atom(mut x: X11, mut c: Conn, name: str) -> u32 needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    if x.atoms.lookup(name) is .Some(a) { return a }
+    let b: std.bytes.Bytes = ask_x(16, 0)
+    b.push_u16_le(name.len().to_u16())
+    b.push_u16_le(0)
+    b.push_str(name)
+    let a: u32 = if x.answer(mut c, b)? is .Some(m) { word_at(m, 8) } else { 0 }
+    x.atoms.insert(name.clone(), a)
+    a
+}
+
+/// Sets a property of a window; `unit` is 8 or 32.
+fn X11.set(mut x: X11, mut c: Conn, win: u32, prop: u32, kind: u32, unit: u8, data: [u8]) {
+    let b: std.bytes.Bytes = words(18, 0, [win, prop, kind, unit.to_u32(), (data.len() / (unit / 8).to_u64()).to_u32()])
+    b.push_bytes(data)
+    x.send(mut c, b)
+}
+
+fn packed(all: Vec<u32>) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for a in all { b.push_u32_le(a) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// A property and its type, taken away when `gone`.
+fn X11.get(mut x: X11, mut c: Conn, win: u32, prop: u32, gone: bool) -> (u32, Vec<u8>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let b: std.bytes.Bytes = words(20, if gone { 1 } else { 0 }, [win, prop, 0, 0, 0x400_0000])
+    let .Some(m) = x.answer(mut c, b)? else { return (0, []) }
+    let unit: u64 = m[1].to_u64() / 8
+    let n: u64 = std.num.min(word_at(m, 16).to_u64() * unit, m.len() - 32)
+    (word_at(m, 8), m.view_of()[32..32 + n].to_vec())
+}
+
+/// Connects to `$DISPLAY` and says hello.
+fn dial_x() -> (Conn, X11) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let name: str = std.sys.Env.var("DISPLAY") ?? ""
+    let .Some(d) = display_of(name) else { fail ttb59.client.Fail { msg: "there is no Wayland or X session here" } }
+    let (host, number) = d
+    let fd: i32 = -1
+    if host == "" { fd = ttb59.sys.unix_connect("/tmp/.X11-unix/X$number") catch { _ => -1 } } else if host == "localhost" || host == "127.0.0.1" {
+        fd = ttb59.sys.loopback_connect((6000 + number).to_u16()) catch { _ => -1 }
+        if fd >= 0 && (!ttb59.sys.wait_one(fd, ttb59.sys.POLLOUT, 3000) || ttb59.sys.connect_error(fd) != 0) {
+            ttb59.sys.close(fd)
+            fd = -1
+        }
+    }
+    if fd < 0 { fail ttb59.client.Fail { msg: "x11: can't reach the display $name" } }
+    let c: Conn = over(fd)
+    let file: str = std.sys.Env.var_non_empty("XAUTHORITY") ?? "${std.sys.Env.var("HOME") ?? ""}/.Xauthority"
+    let raw: Vec<u8> = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => [] }
+    let key: Vec<u8> = cookie(raw, (std.sys.Fs.read_text("/proc/sys/kernel/hostname") catch { _ => "" }).trim(), number)
+    let way: str = if key.is_empty() { "" } else { "MIT-MAGIC-COOKIE-1" }
+    c.out.push_byte('l')
+    c.out.push_byte(0)
+    for n in [11u16, 0, way.len().to_u16(), key.len().to_u16(), 0u16] { c.out.push_u16_le(n) }
+    c.out.push_str(way)
+    while c.out.len() % 4 != 0 { c.out.push_byte(0) }
+    c.out.push_bytes(key)
+    while c.out.len() % 4 != 0 { c.out.push_byte(0) }
+    c.flush()?
+    let end: u64 = std.sys.Clock.now() + 5000000000
+    while c.inbuf.len() < 8 || c.inbuf.len() < 8 + short_at(c.inbuf.view_of(), 6).to_u64() * 4 {
+        if std.sys.Clock.now() > end { fail ttb59.client.Fail { msg: "x11: the server doesn't answer" } }
+        let _ = c.fill(100)
+        if c.inbuf.len() < 8 || c.inbuf.byte(0) == 1 { c.check()? } else if c.dead != "" { break }
+    }
+    let n: u64 = std.num.min(8 + short_at(c.inbuf.view_of(), 6).to_u64() * 4, c.inbuf.len())
+    let m: Vec<u8> = c.inbuf.view_range(0, n).to_vec()
+    c.inbuf.consume(n)
+    if m[0] != 1 {
+        let said: str = std.text.from_utf8_lossy(m.view_of()[8..std.num.min(8 + m[1].to_u64(), m.len())])
+        fail ttb59.client.Fail { msg: "x11: ${said.trim()}" }
+    }
+    let x: X11 = X11 { atoms: Map.new(), down: Set.new() }
+    x.read_setup(m)?
+    (move c, move x)
+}
+
+fn X11.read_setup(mut x: X11, m: Vec<u8>) fails { ttb59.client.Fail } {
+    x.base = word_at(m, 12)
+    x.first_key = m[34].to_u32()
+    x.last_key = m[35].to_u32()
+    let formats: u64 = 40 + (short_at(m, 24).to_u64() + 3) / 4 * 4
+    let wide: bool = false
+    for i in 0..m[29].to_u64() { if m[formats + i * 8] == 24 && m[formats + i * 8 + 1] == 32 { wide = true } }
+    let s: u64 = formats + m[29].to_u64() * 8
+    x.root = word_at(m, s)
+    x.visual = word_at(m, s + 32)
+    if !wide || m[s + 38] != 24 || m[30] != 0 { fail ttb59.client.Fail { msg: "x11: this display doesn't show 24-bit color" } }
+    let at: u64 = s + 40
+    for _ in 0..m[s + 39].to_u64() {
+        let depth: u8 = m[at]
+        let n: u64 = short_at(m, at + 2).to_u64()
+        for k in 0..n {
+            let v: u64 = at + 8 + k * 24
+            if depth == 32 && x.clear == 0 && m[v + 4] == 4 && word_at(m, v + 8) == 0xff0000 { x.clear = word_at(m, v) }
+        }
+        at += 8 + n * 24
+    }
+}
+
+/// Makes the window and shows it; `state` is "", "maximized" or "fullscreen".
+fn X11.open(mut x: X11, mut c: Conn, mut k: Keyboard, w: u64, h: u64, see_through: bool, state: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let (_, res) = x.get(mut c, x.root, 23, false)?
+    x.scale = scale_in(std.text.from_utf8_lossy(res))
+    let colors: u32 = x.id()
+    if see_through && x.clear != 0 {
+        x.depth = 32
+        x.visual = x.clear
+    }
+    x.send(mut c, words(78, 0, [colors, x.root, x.visual]))
+    x.win = x.id()
+    let b: std.bytes.Bytes = words(1, x.depth, [x.win, x.root, 0])
+    for n in [(w * x.scale).to_u16(), (h * x.scale).to_u16(), 0, 1] { b.push_u16_le(n) }
+    // A border, the corner that stays, the events and the colors.
+    for n in [x.visual, 0x2818, 0, 1, 0x62805f, colors] { b.push_u32_le(n) }
+    x.send(mut c, b)
+    x.gc = x.id()
+    x.send(mut c, words(55, 0, [x.gc, x.win, 0]))
+    let (text, utf8) = (31u32, x.atom(mut c, "UTF8_STRING")?)
+    x.set(mut c, x.win, 67, text, 8, std.bytes.of_str("ttb59\0ttb59\0"))
+    x.set(mut c, x.win, 39, text, 8, std.bytes.of_str("ttb59"))
+    let (name, protocols, id) = (x.atom(mut c, "_NET_WM_NAME")?, x.atom(mut c, "WM_PROTOCOLS")?, x.atom(mut c, "_NET_WM_PID")?)
+    let (close, ping, looks) = (x.atom(mut c, "WM_DELETE_WINDOW")?, x.atom(mut c, "_NET_WM_PING")?, x.atom(mut c, "_NET_WM_STATE")?)
+    x.set(mut c, x.win, name, utf8, 8, std.bytes.of_str("ttb59"))
+    x.set(mut c, x.win, protocols, 4, 32, packed([close, ping]))
+    x.set(mut c, x.win, id, 6, 32, packed([(std.num.parse_u64(std.sys.Fs.read_link("/proc/self") ?? "0") ?? 0).to_u32()]))
+    // The smallest size, as Wayland windows have it.
+    let hints: Vec<u32> = [16, 0, 0, 0, 0, (320 * x.scale).to_u32(), (200 * x.scale).to_u32()]
+    for _ in 7..18 { hints.push(0) }
+    x.set(mut c, x.win, 40, 41, 32, packed(hints))
+    let states: Vec<u32> = match state {
+        "maximized" => [x.atom(mut c, "_NET_WM_STATE_MAXIMIZED_VERT")?, x.atom(mut c, "_NET_WM_STATE_MAXIMIZED_HORZ")?],
+        "fullscreen" => [x.atom(mut c, "_NET_WM_STATE_FULLSCREEN")?],
+        _ => [],
+    }
+    if !states.is_empty() { x.set(mut c, x.win, looks, 4, 32, packed(states)) }
+    x.pointers(mut c)
+    x.show_pointer(mut c, true)
+    // Held keys as one press, which the window repeats itself.
+    let q: std.bytes.Bytes = ask_x(98, 0)
+    q.push_u16_le(9)
+    q.push_u16_le(0)
+    q.push_str("XKEYBOARD")
+    if x.answer(mut c, q)? is .Some(m) && m[8] == 1 {
+        let use_it: std.bytes.Bytes = ask_x(m[9], 0)
+        use_it.push_u16_le(1)
+        use_it.push_u16_le(0)
+        let _ = x.answer(mut c, use_it)?
+        let _ = x.answer(mut c, words(m[9], 21, [0x100, 1, 1, 0, 0, 0]))?
+        // Another keyboard or layout, and which modifiers are down.
+        x.send(mut c, words(m[9], 1, [0x0007_0100, 0x0007_0000, 0x00ff_00ff]))
+        x.board = m[10]
+    }
+    x.read_keys(mut c, mut k)?
+    x.send(mut c, words(8, 0, [x.win]))
+    c.flush()?
+}
+
+/// How many pixels a unit takes, from the resolution the desktop set.
+pub fn scale_in(resources: str) -> u64 {
+    for l in resources.lines() { if l.starts_with("Xft.dpi:") { return std.num.clamp(((std.num.parse_f64(l[8..l.len()].trim()) ?? 96.0) / 96.0).round().to_u64(), 1, 4) } }
+    1
+}
+
+/// The text cursor, and an empty one.
+fn X11.pointers(mut x: X11, mut c: Conn) {
+    let font: u32 = x.id()
+    let f: std.bytes.Bytes = words(45, 0, [font])
+    f.push_u16_le(6)
+    f.push_u16_le(0)
+    f.push_str("cursor")
+    x.send(mut c, f)
+    x.beam = x.id()
+    let g: std.bytes.Bytes = words(94, 0, [x.beam, font, font])
+    for n in [152u16, 153, 0, 0, 0, 65535, 65535, 65535u16] { g.push_u16_le(n) }
+    x.send(mut c, g)
+    let dot: u32 = x.id()
+    let p: std.bytes.Bytes = words(53, 1, [dot, x.root])
+    p.push_u16_le(1)
+    p.push_u16_le(1)
+    x.send(mut c, p)
+    let gc: u32 = x.id()
+    x.send(mut c, words(55, 0, [gc, dot, 4, 0]))
+    let r: std.bytes.Bytes = words(70, 0, [dot, gc, 0])
+    r.push_u16_le(1)
+    r.push_u16_le(1)
+    x.send(mut c, r)
+    x.blank = x.id()
+    x.send(mut c, words(93, 0, [x.blank, dot, dot, 0, 0, 0, 0]))
+}
+
+fn X11.show_pointer(mut x: X11, mut c: Conn, seen: bool) { x.send(mut c, words(2, 0, [x.win, 0x4000, if seen { x.beam } else { x.blank }])) }
+
+fn X11.read_keys(mut x: X11, mut c: Conn, mut k: Keyboard) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let b: std.bytes.Bytes = ask_x(101, 0)
+    b.push_byte(x.first_key.to_u8())
+    b.push_byte((x.last_key - x.first_key + 1).to_u8())
+    b.push_u16_le(0)
+    let .Some(m) = x.answer(mut c, b)? else { return }
+    let per: u64 = m[1].to_u64()
+    let all: Vec<u32> = []
+    for i in 0..(m.len() - 32) / 4 { all.push(word_at(m, 32 + i * 4)) }
+    k.from_symbols(x.first_key - 8, per, all)
+}
+
+/// Keys from the table of an X server: for each key two symbols of the first layout, two of the
+/// second, and then those of AltGr.
+pub fn Keyboard.from_symbols(mut k: Keyboard, first: u32, per: u64, all: Vec<u32>) {
+    k.keys = Map.new()
+    k.accent = ""
+    if per == 0 { return }
+    for i in 0..all.len() / per {
+        let groups: Vec<Vec<str>> = []
+        for g in 0..2u64 {
+            let names: Vec<str> = []
+            for at in [g * 2, g * 2 + 1, g * 2 + 4, g * 2 + 5] {
+                let v: u32 = if at < per { all[i * per + at] } else { 0 }
+                names.push(if v == 0 { "" } else { k.plain("0x${std.text.fmt_hex_u64_upper(v.to_u64(), 1)}") })
+            }
+            while !names.is_empty() && names[names.len() - 1] == "" { let _ = names.pop() ?? "" }
+            if !names.is_empty() && (g == 0 || groups.is_empty() || names != groups[0]) { groups.push(names) }
+        }
+        if !groups.is_empty() { k.keys.insert(first + i.to_u32(), groups) }
+    }
+}
+
+/// The modifier a key is, 0 for others. Locks change on their own.
+fn modifier_of(name: str) -> u32 {
+    match name {
+        "Shift_L" | "Shift_R" => SHIFT,
+        "Control_L" | "Control_R" => CONTROL,
+        "Alt_L" | "Alt_R" | "Meta_L" | "Meta_R" => ALT,
+        "Super_L" | "Super_R" => SUPER,
+        "ISO_Level3_Shift" => THIRD,
+        _ => 0,
+    }
+}
+
+/// Sends rows `from` to `to` of the picture.
+fn X11.present(mut x: X11, mut c: Conn, p: Picture, from: u64, to: u64) needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+    let line: u64 = p.w * 4
+    let most: u64 = std.num.max(PIECE_BYTES / line, 1)
+    let y: u64 = from
+    while y < to {
+        let n: u64 = std.num.min(most, to - y)
+        let b: std.bytes.Bytes = words(72, 2, [x.win, x.gc])
+        for v in [p.w.to_u16(), n.to_u16(), 0, y.to_u16()] { b.push_u16_le(v) }
+        b.push_byte(0)
+        b.push_byte(x.depth)
+        b.push_u16_le(0)
+        b.push_bytes(p.px.view_of()[y * line..(y + n) * line])
+        x.send(mut c, b)
+        y += n
+        c.flush()?
+    }
+}
+
+/// A message to the window manager about our window.
+fn X11.tell(mut x: X11, mut c: Conn, what: str, data: Vec<u32>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let kind: u32 = x.atom(mut c, what)?
+    let e: std.bytes.Bytes = words(33, 32, [x.win, kind])
+    for i in 0..5 { e.push_u32_le(if i < data.len() { data[i] } else { 0 }) }
+    x.event_to(mut c, x.root, 0x180000, e)
+}
+
+fn X11.event_to(mut x: X11, mut c: Conn, to: u32, mask: u32, e: std.bytes.Bytes) {
+    let b: std.bytes.Bytes = words(25, 0, [to, mask])
+    b.push_bytes(e.view_of())
+    for _ in e.len()..32 { b.push_byte(0) }
+    x.send(mut c, b)
+}
+
+fn X11.offer(mut x: X11, mut c: Conn, what: [u8], kinds: Vec<str>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    if what.len() == 0 { return }
+    x.ours = what.to_vec()
+    x.kinds = kinds.clone()
+    let clip: u32 = x.atom(mut c, CLIP)?
+    x.send(mut c, words(22, 0, [x.win, clip, x.time]))
+}
+
+/// The text on the clipboard. Another program gets two seconds between pieces to hand it over.
+fn X11.read(mut x: X11, mut c: Conn) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    if !x.ours.is_empty() { return if x.kinds.contains("UTF8_STRING") { std.text.from_utf8_lossy(x.ours) } else { "" } }
+    let (clip, utf8, spot, pieces) = (x.atom(mut c, CLIP)?, x.atom(mut c, "UTF8_STRING")?, x.atom(mut c, "TTB59_PASTE")?, x.atom(mut c, "INCR")?)
+    x.send(mut c, words(24, 0, [x.win, clip, utf8, spot, x.time]))
+    let .Some(m) = x.until(mut c, 0, 31, 12, clip, 2000)? else { return "" }
+    if word_at(m, 20) == 0 { return "" }
+    let (kind, got) = x.get(mut c, x.win, spot, true)?
+    if kind != pieces { return std.text.from_utf8_lossy(got) }
+    let all: Vec<u8> = []
+    while all.len() < MAX_PASTE {
+        let .Some(e) = x.until(mut c, 0, 28, 8, spot, 2000)? else { break }
+        // Taking a piece away is announced as well.
+        if e[16] != 0 { continue }
+        let (_, part) = x.get(mut c, x.win, spot, true)?
+        if part.is_empty() { break }
+        for b in part { all.push(b) }
+    }
+    std.text.from_utf8_lossy(all)
+}
+
+/// Hands the clipboard to a program that asks for it.
+fn X11.serve(mut x: X11, mut c: Conn, m: Vec<u8>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let (to, selection, target) = (word_at(m, 12), word_at(m, 16), word_at(m, 20))
+    let prop: u32 = if word_at(m, 24) == 0 { target } else { word_at(m, 24) }
+    let (targets, pieces) = (x.atom(mut c, "TARGETS")?, x.atom(mut c, "INCR")?)
+    let known: Vec<u32> = []
+    for k in x.kinds.clone() { known.push(x.atom(mut c, k)?) }
+    let done: bool = true
+    if x.ours.is_empty() { done = false } else if target == targets {
+        known.push(targets)
+        x.set(mut c, to, prop, 4, 32, packed(known))
+    } else if !known.contains(target) { done = false } else if x.ours.len() <= PIECE_BYTES {
+        let data: Vec<u8> = x.ours.clone()
+        x.set(mut c, to, prop, target, 8, data)
+    } else {
+        // Hears when a piece was taken.
+        x.send(mut c, words(2, 0, [to, 0x800, 0x400000]))
+        x.set(mut c, to, prop, pieces, 32, packed([x.ours.len().to_u32()]))
+        x.sending.push(Sending { to, prop, kind: target, data: x.ours.clone() })
+    }
+    x.event_to(mut c, to, 0, words(31, 0, [word_at(m, 4), to, selection, target, if done { prop } else { 0 }]))
+}
+
+fn X11.next_piece(mut x: X11, mut c: Conn, win: u32, prop: u32) {
+    for i in 0..x.sending.len() {
+        if x.sending[i].to != win || x.sending[i].prop != prop { continue }
+        let at: u64 = x.sending[i].at
+        let end: u64 = std.num.min(at + PIECE_BYTES, x.sending[i].data.len())
+        let part: Vec<u8> = x.sending[i].data.view_of()[at..end].to_vec()
+        x.sending[i].at = end
+        let kind: u32 = x.sending[i].kind
+        // An empty one says it was the last.
+        x.set(mut c, win, prop, kind, 8, part)
+        if at == end { let _ = try x.sending.remove(i) }
+        return
+    }
+}
+
+/// Takes in one event of the X server.
+fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+    let kind: u8 = m[0] & 127
+    let unit: f64 = w.x11[0].scale.to_f64()
+    if w.x11[0].board != 0 && kind == w.x11[0].board {
+        if m[1] == 2 { w.keys.modifiers(m[9].to_u32(), m[13].to_u32()) } else { w.x11[0].read_keys(mut w.conn, mut w.keys)? }
+        return
+    }
+    match kind {
+        2 | 3 => {
+            let code: u32 = m[1].to_u32().saturating_sub(8)
+            let state: u32 = short_at(m, 28)
+            let down: bool = kind == 2
+            w.x11[0].time = word_at(m, 4)
+            w.keys.modifiers(state & 255, (state >> 13) & 3)
+            let bit: u32 = modifier_of(w.keys.symbol(code))
+            // The server repeats held keys; so does the window.
+            let news: bool = if down { w.x11[0].down.insert(code) } else {
+                let _ = w.x11[0].down.remove(code)
+                true
+            }
+            if news { w.pressed(code, down, now) }
+            if bit != 0 { w.keys.modifiers(if down { (state & 255) | bit } else { (state & 255) & ~bit }, (state >> 13) & 3) }
+        },
+        4 | 5 => {
+            w.x11[0].time = word_at(m, 4)
+            w.x = signed_at(m, 24) / unit
+            w.y = signed_at(m, 26) / unit
+            let state: u32 = short_at(m, 28)
+            w.keys.modifiers(state & 255, (state >> 13) & 3)
+            match m[1] {
+                1 | 2 | 3 => w.button(m[1].to_u32() - 1, kind == 4),
+                4 | 5 => if kind == 4 { w.acts.push(.Wheel(if m[1] == 4 { -15.0 } else { 15.0 })) },
+                _ => {},
+            }
+        },
+        6 => {
+            w.x = signed_at(m, 24) / unit
+            w.y = signed_at(m, 26) / unit
+            w.unhide()
+            w.acts.push(if w.left { .Move } else { .Hover })
+        },
+        9 | 10 => {
+            // Not when a menu or a shortcut of the desktop holds the keyboard for a moment.
+            if m[8] == 1 || m[8] == 2 || m[1] >= 5 { return }
+            w.focused = kind == 9
+            w.held = .None
+            w.x11[0].down = Set.new()
+            if kind == 10 { w.keys.modifiers(0, 0) }
+        },
+        12 => w.x11[0].exposed = true,
+        22 => {
+            let (pw, ph) = (short_at(m, 20).to_u64(), short_at(m, 22).to_u64())
+            let s: u64 = w.x11[0].scale
+            if pw / s != w.w || ph / s != w.h {
+                w.w = std.num.clamp(pw / s, 40, 8000)
+                w.h = std.num.clamp(ph / s, 40, 8000)
+                w.resized = true
+            }
+        },
+        28 => if m[16] == 1 { w.x11[0].next_piece(mut w.conn, word_at(m, 4), word_at(m, 8)) },
+        29 => {
+            w.x11[0].ours = []
+            w.x11[0].kinds = []
+        },
+        30 => w.x11[0].serve(mut w.conn, m)?,
+        33 => {
+            let what: u32 = word_at(m, 12)
+            if what == w.x11[0].atom(mut w.conn, "WM_DELETE_WINDOW")? { w.open = false } else if what == w.x11[0].atom(mut w.conn, "_NET_WM_PING")? {
+                let e: std.bytes.Bytes = words(33, 32, [w.x11[0].root])
+                e.push_bytes(m.view_of()[8..32])
+                let root: u32 = w.x11[0].root
+                w.x11[0].event_to(mut w.conn, root, 0x180000, e)
+            }
+        },
+        34 => if m[4] < 2 { w.x11[0].read_keys(mut w.conn, mut w.keys)? },
+        _ => {},
+    }
+}

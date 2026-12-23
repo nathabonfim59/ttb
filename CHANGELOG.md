@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The window runs on X11 too.
+- Fixed: the window ended when the pointer was on the very first row while scrolling by pixels.
 - The switcher shows the workspaces of other machines and goes there in the same window.
 - Passwords for `ssh` can be kept in the keychain of the desktop; `ttb59 machine forget NAME` takes them out.
 - `machine install` and `-m` work with a password too.

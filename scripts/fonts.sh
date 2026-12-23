@@ -46,6 +46,7 @@ mouse 'to 500 300' 'slide -7'; mid=$(part "238,6 300x500"); grim "$pics/slid.png
 mouse 'slide 7'; sleep 1.6; check "and back to where it was" "$(same "$end" "$(part "238,6 300x500")")" same
 mouse 'wheel -1'; sleep 0.5; up=$(part "238,6 300x500"); check "a notch of a wheel" "$(same "$end" "$up")" different
 mouse 'wheel -1' 'wheel 1'; sleep 0.5; check "glides to whole rows" "$(same "$up" "$(part "238,6 300x500")")" same
-mouse 'slide 900'; sleep 1.6; check "down to the end" "$(same "$end" "$(part "238,6 300x500")")" same
+mouse 'to 500 9' 'slide -7' 'to 501 9' 'slide -3' 'to 500 9'; check "also from the very first row" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
+mouse 'to 500 300' 'slide 900'; sleep 1.6; check "down to the end" "$(same "$end" "$(part "238,6 300x500")")" same
 check "the window is still there" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
 exit $bad
