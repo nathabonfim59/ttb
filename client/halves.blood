@@ -1,0 +1,113 @@
+/// The editor in two halves, with the same file or two different ones. The one that has the keys is
+/// the document in front.
+namespace ttb59.client
+
+/// The half beside the one in front: which side the front is on, the file and the place in it.
+struct Side {
+    right: bool = true
+    path: str = ""
+    row: u64 = 0
+    col: u64 = 0
+    top: u64 = 0
+    left: u64 = 0
+}
+
+/// Columns from which two halves fit.
+const HALVES: u64 = 50
+
+/// Where the file of the other half is among the files that aren't in front; `len` when it is the
+/// one in front, nothing when it was closed.
+fn Ui.side_file(u: Ui, s: Side) -> Option<u64> {
+    if s.path == u.doc.path { return .Some(u.files.len()) }
+    for i in 0..u.files.len() { if u.files[i].path == s.path && u.files[i].kind == "file" { return .Some(i) } }
+    .None
+}
+
+/// The other half, when one shows.
+fn Ui.side(u: Ui) -> Option<Side> {
+    if !u.doc.open || u.doc.kind != "file" || u.doc_cols() < HALVES { return .None }
+    let .Some(s) = u.sides.lookup(u.doc_tab) else { return .None }
+    if u.side_file(s).is_none() { return .None }
+    .Some(s)
+}
+
+/// The first column of the text in front and how many it has.
+fn Ui.half(u: Ui) -> (u64, u64) {
+    let x: u64 = u.cols - u.panel_width() - u.doc_cols()
+    let w: u64 = u.doc_cols() - (if u.panel_width() > 0 { 1 } else { 0 })
+    let .Some(s) = u.side() else { return (x, w) }
+    let first: u64 = w / 2
+    if s.right { (x + first, w - first) } else { (x, first - 1) }
+}
+
+/// Makes two halves of it, or one again.
+fn Ui.split_doc(mut u: Ui) {
+    if u.side().is_some() {
+        let _ = u.sides.remove(u.doc_tab)
+        return
+    }
+    if u.doc.kind != "file" || u.doc_cols() < HALVES {
+        u.note = "there is no room for two halves"
+        return
+    }
+    u.sides.insert(u.doc_tab, Side { right: true, path: u.doc.path.clone(), row: u.doc.row, col: u.doc.col, top: u.doc.top, left: u.doc.left })
+}
+
+/// Goes to the other half.
+fn Ui.other_half(mut u: Ui) {
+    let .Some(s) = u.side() else { return }
+    u.close_offers()
+    let was: Side = Side { right: !s.right, path: u.doc.path.clone(), row: u.doc.row, col: u.doc.col, top: u.doc.top, left: u.doc.left }
+    if s.path != u.doc.path { if u.side_file(s) is .Some(i) { u.show_doc(i) } }
+    u.doc.more.clear()
+    u.doc.set_caret(Caret { row: s.row, col: s.col, mark: .None })
+    u.doc.top = std.num.min(s.top, u.doc.lines.len() - 1)
+    u.doc.left = s.left
+    u.sides.insert(u.doc_tab, was)
+}
+
+/// A column of the document: the half it is in gets the keys.
+fn Ui.reach(mut u: Ui, col: u64) {
+    let (x, w) = u.half()
+    if u.side().is_some() && (col < x || col >= x + w) { u.other_half() }
+}
+
+/// Draws the half that isn't in front.
+fn Ui.draw_half(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, h: u64, s: Side) {
+    let x: u64 = u.cols - u.panel_width() - u.doc_cols()
+    let w: u64 = u.doc_cols() - (if u.panel_width() > 0 { 1 } else { 0 })
+    let first: u64 = w / 2
+    for r in 0..h { put(mut rows, r + 1, x + first - 1, 1, "│", 0, ttb59.vt.DIM) }
+    let .Some(i) = u.side_file(s) else { return }
+    let was: Side = Side { row: u.doc.row, col: u.doc.col, top: u.doc.top, left: u.doc.left }
+    let (mark, more, focus) = (u.doc.mark, u.doc.more.clone(), u.doc.focus)
+    if i < u.files.len() {
+        let there: Doc = std.mem.replace(mut u.files[i], Doc {})
+        let front: Doc = std.mem.replace(mut u.doc, move there)
+        u.files[i] = move front
+    } else { u.doc.mark = .None }
+    if i == u.files.len() { u.doc.more.clear() }
+    let row: u64 = std.num.min(s.row, u.doc.lines.len() - 1)
+    u.doc.row = row
+    u.doc.col = u.doc.lines[row].floor_char_boundary(std.num.min(s.col, u.doc.lines[row].len()))
+    u.doc.top = std.num.min(s.top, u.doc.lines.len() - 1)
+    u.doc.left = s.left
+    let held: bool = u.doc.focus
+    u.doc.focus = false
+    let _ = if s.right { u.draw_text(mut rows, x, first - 1, h) } else { u.draw_text(mut rows, x + first, w - first, h) }
+    u.doc.focus = held
+    u.sides.insert(u.doc_tab, Side { right: s.right, path: s.path.clone(), row: u.doc.row, col: u.doc.col, top: u.doc.top, left: u.doc.left })
+    if i < u.files.len() {
+        let there: Doc = std.mem.replace(mut u.files[i], Doc {})
+        let back: Doc = std.mem.replace(mut u.doc, move there)
+        u.files[i] = move back
+    } else {
+        u.doc.row = was.row
+        u.doc.col = was.col
+        u.doc.top = was.top
+        u.doc.left = was.left
+        u.doc.mark = mark
+        u.doc.more = more
+        u.doc.focus = focus
+    }
+}

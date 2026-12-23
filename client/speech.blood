@@ -1,0 +1,316 @@
+/// What language servers send and want, as text: messages, places in a file, and edits. They count
+/// columns in UTF-16 units unless they agree to bytes.
+namespace ttb59.client
+
+/// Extensions, what the protocol calls the language, the programs that know it, and the files that
+/// mark the folder of a project.
+const TONGUES: str = """
+rs|rust|rust-analyzer|Cargo.toml
+ts,mts,cts|typescript|typescript-language-server --stdio,tsc --lsp --stdio|tsconfig.json,jsconfig.json,package.json
+tsx|typescriptreact|typescript-language-server --stdio,tsc --lsp --stdio|tsconfig.json,jsconfig.json,package.json
+js,mjs,cjs|javascript|typescript-language-server --stdio,tsc --lsp --stdio|tsconfig.json,jsconfig.json,package.json
+jsx|javascriptreact|typescript-language-server --stdio,tsc --lsp --stdio|tsconfig.json,jsconfig.json,package.json
+py,pyi|python|pyright-langserver --stdio,pylsp|pyproject.toml,setup.py,requirements.txt
+go|go|gopls|go.mod,go.work
+c,h|c|clangd|compile_commands.json,.clangd,compile_flags.txt
+cc,cpp,cxx,hpp,hh,hxx|cpp|clangd|compile_commands.json,.clangd,compile_flags.txt
+blood|blood|blood lsp|package.blood
+"""
+
+/// The row of that table for a file: its language, programs and marks, or nothing.
+pub fn tongue_row(path: str) -> Option<(str, Vec<str>, Vec<str>)> {
+    let name: str = ttb59.server.leaf(path)
+    let f: Vec<str> = name.split(".")
+    if f.len() < 2 { return .None }
+    let ext: str = std.text.ascii_lower_str(f[f.len() - 1])
+    for l in TONGUES.lines() {
+        let c: Vec<str> = l.split("|")
+        if c.len() == 4 && c[0].split(",").contains(ext) { return .Some((c[1].clone(), c[2].split(","), c[3].split(","))) }
+    }
+    .None
+}
+
+/// A path as an address.
+pub fn uri_of(path: str) -> str {
+    let out: str = if path.starts_with("/") { "file://" } else { "file:///" }
+    for b in std.bytes.of_str(path) {
+        let plain: bool = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '-' || b == '_' || b == '.' || b == '~'
+        if plain { out.push(std.text.from_scalar(b.to_u32())) } else {
+            let hex: str = "0123456789ABCDEF"
+            let (hi, lo) = ((b >> 4).to_u64(), (b & 15).to_u64())
+            out.push("%${hex[hi..hi + 1]}${hex[lo..lo + 1]}")
+        }
+    }
+    out
+}
+
+/// Takes the complete messages out of what came.
+pub fn messages_in(mut b: std.bytes.Bytes) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    let v: [u8] = b.view_of()
+    loop {
+        let end: u64 = at
+        while end + 3 < v.len() && !(v[end] == 13 && v[end + 1] == 10 && v[end + 2] == 13 && v[end + 3] == 10) { end += 1 }
+        if end + 3 >= v.len() { break }
+        let size: u64 = 0
+        for l in std.text.from_utf8_lossy(v[at..end]).lines() { if std.text.ascii_lower_str(l).starts_with("content-length:") {
+            let n: str = l[15..l.len()].clone()
+            size = std.num.parse_u64(n.trim()) ?? 0
+        } }
+        if v.len() < end + 4 + size { break }
+        out.push(std.text.from_utf8_lossy(v[end + 4..end + 4 + size]))
+        at = end + 4 + size
+    }
+    let rest: Vec<u8> = v[at..v.len()].to_vec()
+    b.clear()
+    b.push_bytes(rest)
+    out
+}
+
+/// How far a byte of a line is in the server's count.
+pub fn units(line: str, byte: u64, bytes: bool) -> u64 {
+    if bytes { return byte }
+    let n: u64 = 0
+    let at: u64 = 0
+    for c in line.chars() {
+        if at >= byte { break }
+        n += if c >= 0x10000 { 2 } else { 1 }
+        at += std.text.from_scalar(c).len()
+    }
+    n
+}
+
+/// And back, no further than the end.
+pub fn unit_byte(line: str, unit: u64, bytes: bool) -> u64 {
+    if bytes { return line.floor_char_boundary(std.num.min(unit, line.len())) }
+    let n: u64 = 0
+    let at: u64 = 0
+    for c in line.chars() {
+        if n >= unit { break }
+        n += if c >= 0x10000 { 2 } else { 1 }
+        at += std.text.from_scalar(c).len()
+    }
+    at
+}
+
+/// A piece of a text, by row and the server's columns, and what comes there.
+pub struct Edit {
+    row: u64
+    col: u64
+    end_row: u64
+    end_col: u64
+    put: str
+}
+
+fn whole(v: std.json.Value, key: str) -> u64 { ttb59.server.num(v, key) ?? 0 }
+
+/// Row and column where a range begins and ends.
+pub fn range_in(v: std.json.Value) -> (u64, u64, u64, u64) {
+    let out: (u64, u64, u64, u64) = (0, 0, 0, 0)
+    if v.get_view("start") is .Some(s) { if v.get_view("end") is .Some(e) { out = (whole(s, "line"), whole(s, "character"), whole(e, "line"), whole(e, "character")) } }
+    out
+}
+
+/// A part of a value, or nothing.
+fn part_of(v: std.json.Value, key: str) -> std.json.Value { if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null } }
+
+fn values_in(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.is_array() { for i in 0..v.len() { if v.at_view(i) is .Some(x) { out.push(x.to_owned()) } } }
+    out
+}
+
+pub fn edits_in(v: std.json.Value) -> Vec<Edit> {
+    let out: Vec<Edit> = []
+    for x in values_in(v) {
+        let .Some(r) = x.get_view("range") else { continue }
+        let p: (u64, u64, u64, u64) = range_in(r)
+        out.push(Edit { row: p.0, col: p.1, end_row: p.2, end_col: p.3, put: ttb59.server.text(x, "newText") })
+    }
+    out
+}
+
+/// A text with all of the edits made, which speak of it as it was; nothing when they overlap.
+pub fn edited(text: str, edits: Vec<Edit>, bytes: bool) -> Option<str> {
+    let lines: Vec<str> = text.split("\n")
+    let starts: Vec<u64> = []
+    let n: u64 = 0
+    for l in lines {
+        starts.push(n)
+        n += l.len() + 1
+    }
+    let spans: Vec<(u64, u64, u64)> = []
+    for i in 0..edits.len() {
+        let e: view Edit = edits[i]
+        let a: u64 = if e.row >= lines.len() { text.len() } else { starts[e.row] + unit_byte(lines[e.row], e.col, bytes) }
+        let b: u64 = if e.end_row >= lines.len() { text.len() } else { starts[e.end_row] + unit_byte(lines[e.end_row], e.end_col, bytes) }
+        if b < a { return .None }
+        spans.push((a, b, i))
+    }
+    // Those at one place stay in their order.
+    spans.sort_by { x, y => if x.0 == y.0 { x.2.cmp(y.2) } else { x.0.cmp(y.0) } }
+    let out: str = ""
+    let at: u64 = 0
+    for s in spans {
+        if s.0 < at { return .None }
+        out.push(text[at..s.0])
+        out.push(edits[s.2].put.replace("\r\n", "\n"))
+        at = s.1
+    }
+    out.push(text[at..text.len()])
+    .Some(out)
+}
+
+/// The changes of several files, by path. False beside them when files are to be made, renamed or
+/// deleted too, which isn't done.
+pub fn changes_in(v: std.json.Value) -> (Vec<(str, Vec<Edit>)>, bool) {
+    let out: Vec<(str, Vec<Edit>)> = []
+    let all: bool = true
+    if v.get_view("documentChanges") is .Some(ds) {
+        for d in values_in(ds) {
+            let .Some(t) = d.get_view("textDocument") else {
+                all = false
+                continue
+            }
+            let path: str = ttb59.vt.file_url_path(ttb59.server.text(t, "uri"))
+            if d.get_view("edits") is .Some(e) { out.push((path, edits_in(e))) }
+        }
+        return (out, all)
+    }
+    let c: std.json.Value = part_of(v, "changes")
+    if c is .Object { keys, values } { for i in 0..keys.len() { out.push((ttb59.vt.file_url_path(keys[i]), edits_in(values[i]))) } }
+    (out, all)
+}
+
+/// Places in an answer that is one, several or none, by path, row and column.
+pub fn places_in(v: std.json.Value) -> Vec<(str, u64, u64)> {
+    let all: Vec<std.json.Value> = if v.is_array() { values_in(v) } else { [v.clone()] }
+    let out: Vec<(str, u64, u64)> = []
+    for x in all {
+        let uri: str = ttb59.server.text(x, "uri")
+        let key: str = "range"
+        if uri == "" {
+            uri = ttb59.server.text(x, "targetUri")
+            key = "targetSelectionRange"
+        }
+        if !uri.starts_with("file:") { continue }
+        if x.get_view(key) is .Some(r) {
+            let p: (u64, u64, u64, u64) = range_in(r)
+            out.push((ttb59.vt.file_url_path(uri), p.0, p.1))
+        }
+    }
+    out
+}
+
+/// What a server says about a name, as plain lines.
+pub fn told_in(v: std.json.Value) -> Vec<str> {
+    let s: str = ""
+    if v.as_str() is .Some(x) { s = x.clone() } else if v.is_array() {
+        let parts: Vec<str> = []
+        for x in values_in(v) { parts.push(std.text.join(told_in(x), "\n")) }
+        s = std.text.join(parts, "\n")
+    } else { s = ttb59.server.text(v, "value") }
+    let out: Vec<str> = []
+    for l in s.replace("\r", "").lines() {
+        let t: str = l.trim()
+        // Fences and rules only mean something where Markdown is drawn.
+        if t.starts_with("```") || t == "---" || t == "***" { continue }
+        if t == "" && (out.is_empty() || out[out.len() - 1] == "") { continue }
+        out.push(l.replace("\t", "    ").replace("\\_", "_").replace("&nbsp;", " "))
+    }
+    while !out.is_empty() && out[out.len() - 1] == "" { let _ = out.pop() catch { _ => "" } }
+    out
+}
+
+/// What to type for a completion that has places to fill in: `f(${1:a}, $2)$0` as `f(a, )`.
+pub fn without_stops(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    let deep: u64 = 0
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        if c == '\\' && i + 1 < s.len() {
+            let n: u64 = std.text.decode_char(s, i + 1).len
+            out.push(s[i + 1..i + 1 + n])
+            i += 1 + n
+            continue
+        }
+        if c == '$' {
+            i += 1
+            let open: bool = i < s.len() && s.byte(i) == '{'
+            if open { i += 1 }
+            while i < s.len() && s.byte(i) >= '0' && s.byte(i) <= '9' { i += 1 }
+            if open {
+                deep += 1
+                if i < s.len() && s.byte(i) == ':' { i += 1 }
+            }
+            continue
+        }
+        if c == '}' && deep > 0 {
+            deep -= 1
+            i += 1
+            continue
+        }
+        let n: u64 = std.text.decode_char(s, i).len
+        out.push(s[i..i + n])
+        i += n
+    }
+    out
+}
+
+/// The call being typed, with the argument that is due in brackets of its own.
+pub fn call_in(v: std.json.Value) -> str {
+    let .Some(all) = v.get_view("signatures") else { return "" }
+    let .Some(s) = all.at_view(ttb59.server.num(v, "activeSignature") ?? 0) else { return "" }
+    let label: str = ttb59.server.text(s, "label")
+    let due: u64 = ttb59.server.num(s, "activeParameter") ?? (ttb59.server.num(v, "activeParameter") ?? 0)
+    let .Some(ps) = s.get_view("parameters") else { return label }
+    let .Some(p) = ps.at_view(due) else { return label }
+    let .Some(l) = p.get_view("label") else { return label }
+    let (a, b) = (0u64, 0u64)
+    if l.as_str() is .Some(w) {
+        a = label.find(w) catch { NotFound { .. } => return label }
+        b = a + w.len()
+    } else if l.at_view(0) is .Some(x) { if l.at_view(1) is .Some(y) {
+        a = unit_byte(label, x.as_u64() ?? 0, false)
+        b = unit_byte(label, y.as_u64() ?? 0, false)
+    } }
+    if b <= a { label } else { "${label[0..a]}‹${label[a..b]}›${label[b..label.len()]}" }
+}
+
+test "messages come in pieces" {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("Content-Length: 2\r\n\r\n{}Content-Type: x\r\nContent-Length: 4\r\n\r\n[1")
+    assert messages_in(mut b) == ["{}"]
+    b.push_str(",]Con")
+    assert messages_in(mut b) == ["[1,]"] && b.len() == 3
+}
+
+test "columns as servers count them" {
+    let l: str = "a\u{e9}\u{1f600}b"
+    assert units(l, 7, false) == 4 && units(l, 7, true) == 7 && units(l, 0, false) == 0
+    assert unit_byte(l, 4, false) == 7 && unit_byte(l, 99, false) == 8 && unit_byte(l, 2, true) == 1
+}
+
+test "edits speak of the text as it was" {
+    let v: std.json.Value = std.json.Value.parse(r#"[{"range":{"start":{"line":1,"character":0},"end":{"line":1,"character":3}},"newText":"xy"},{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":3}},"newText":"1"},{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":3}},"newText":"2"},{"range":{"start":{"line":9,"character":0},"end":{"line":9,"character":0}},"newText":"end"}]"#) ?? .Null
+    assert edited("one\ntwo\n", edits_in(v), false) == Option.Some("one12\nxy\nend")
+    let e: Vec<Edit> = [Edit { row: 0, col: 0, end_row: 0, end_col: 2, put: "" }, Edit { row: 0, col: 1, end_row: 0, end_col: 3, put: "" }]
+    assert edited("one", e, false).is_none()
+}
+
+test "which server a file needs" {
+    let r: (str, Vec<str>, Vec<str>) = tongue_row("/x/y/Main.RS") ?? ("", [], [])
+    assert r.0 == "rust" && r.1 == ["rust-analyzer"] && r.2 == ["Cargo.toml"]
+    assert tongue_row("/x.rs/Makefile").is_none() && tongue_row("/a/b.txt").is_none()
+    assert uri_of("/a b/\u{e9}.rs") == "file:///a%20b/%C3%A9.rs" && ttb59.vt.file_url_path(uri_of("/a b/\u{e9}.rs")) == "/a b/\u{e9}.rs"
+}
+
+test "what comes with completions and calls" {
+    assert without_stops("f($${1:a}, $$2)$$0") == "f(a, )" && without_stops("cost \\$$5 {}") == "cost $$5 {}"
+    let v: std.json.Value = std.json.Value.parse(r#"{"signatures":[{"label":"f(a: int, b: str)","parameters":[{"label":"a: int"},{"label":[10,16]}]}],"activeParameter":1}"#) ?? .Null
+    assert call_in(v) == "f(a: int, ‹b: str›)"
+    let h: std.json.Value = std.json.Value.parse(r#"{"kind":"markdown","value":"```rust\nfn f()\n```\n\n---\n\nDoes it.\n"}"#) ?? .Null
+    assert told_in(h) == ["fn f()", "", "Does it."]
+}

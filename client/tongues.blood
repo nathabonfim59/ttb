@@ -1,0 +1,472 @@
+/// Language servers for files of this computer: one for each project and language, started when a
+/// file is opened and ended a while after the last one was closed.
+namespace ttb59.client
+
+/// How long a server stays without files, in milliseconds.
+const IDLE_MS: u64 = 60000
+/// So many times one that ended by itself is started again.
+const TRIES: u64 = 3
+
+struct Tongue {
+    /// The program and the folder, which tell servers apart.
+    name: str
+    root: str
+    child: ttb59.sys.Child
+    got: std.bytes.Bytes = std.bytes.Bytes.new()
+    noise: std.bytes.Bytes = std.bytes.Bytes.new()
+    due: std.bytes.Bytes = std.bytes.Bytes.new()
+    seq: u64 = 0
+    ready: bool = false
+    /// Columns are bytes.
+    bytes: bool = false
+    can: std.json.Value = .Null
+    heard: Vec<Heard> = []
+    waits: Vec<Wait> = []
+    empty_since: u64 = 0
+    ended: bool = false
+    /// What it said when it wouldn't start.
+    why: str = ""
+}
+
+/// A file as the server knows it.
+struct Heard {
+    path: str
+    version: u64
+    lines: Vec<str>
+    dirty: bool
+    at: u64
+    /// Its faults are to be asked for again.
+    look: bool = false
+}
+
+/// A question on its way: what it was, and where.
+struct Wait {
+    id: u64
+    what: str
+    path: str
+    row: u64
+    col: u64
+    at: u64
+}
+
+/// Something wrong in a file; the columns are bytes.
+pub struct Fault {
+    pub row: u64
+    pub col: u64
+    pub end_row: u64
+    pub end_col: u64
+    /// 1 an error, 2 a warning, 3 and 4 less.
+    pub weight: u64
+    pub text: str
+    raw: str
+    /// We asked for it, rather than being told.
+    asked: bool = false
+}
+
+/// The document is one that a server can know.
+fn Doc.speaks(d: Doc) -> bool { d.open && d.kind == "file" && d.far.is_empty() && d.source.is_empty() && ttb59.sys.rooted(d.path) && d.lines.len() < 50000 }
+
+/// The folder of the project a file is in: the furthest one up that is marked, but no further than
+/// the repository or the home folder.
+fn project_of(path: str, marks: Vec<str>) -> str needs { std.sys.Host } {
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    let own: str = std.path.parent(path) ?? "/"
+    let dir: str = own.clone()
+    let best: str = ""
+    for _ in 0..64 {
+        if dir == home || dir == "/" || dir == "" { break }
+        for m in marks { if std.sys.Fs.exists("$dir/$m") ?? false { best = dir.clone() } }
+        if std.sys.Fs.exists("$dir/.git") ?? false {
+            if best == "" { best = dir.clone() }
+            break
+        }
+        let up: str = std.path.parent(dir) ?? "/"
+        if up == dir { break }
+        dir = up
+    }
+    if best == "" { own } else { best }
+}
+
+/// Which server a file has, started when there is none yet; `len` when it has none.
+fn Ui.tongue_for(mut u: Ui, path: str) -> u64 needs { ttb59.sys.Sys, std.sys.Host } {
+    let none: u64 = std.u64.MAX
+    if !u.spoken.contains(path) {
+        let key: str = ""
+        if tongue_row(path) is .Some(r) {
+            let known: bool = false
+            for p in r.1 {
+                let words: Vec<str> = p.split(" ")
+                if key != "" || ttb59.sys.which(words[0]) == "" { continue }
+                let one: str = "$p\t${project_of(path, r.2)}"
+                known = true
+                // One that doesn't work here leaves it to the next.
+                if (u.stumbles.lookup(one) ?? 0) <= TRIES { key = one }
+            }
+            if !known && !u.unspoken.contains(r.0) {
+                let first: str = r.1[0].split(" ")[0].clone()
+                u.unspoken.push(r.0.clone())
+                u.note = "No language server for ${r.0}: ${first} isn't installed"
+            }
+        }
+        u.spoken.insert(path.clone(), key)
+    }
+    let key: str = u.spoken.lookup(path) ?? ""
+    if key == "" { return none }
+    let f: Vec<str> = key.split("\t")
+    for i in 0..u.tongues.len() { if u.tongues[i].name == f[0] && u.tongues[i].root == f[1] { return i } }
+    if (u.stumbles.lookup(key) ?? 0) > TRIES { return none }
+    let argv: Vec<str> = f[0].split(" ")
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: f[1].clone(), stdin: true }) catch { ttb59.sys.SysError { .. } => {
+        u.stumbles.insert(key, TRIES + 1)
+        return none
+    } }
+    ttb59.sys.ignore_sigpipe()
+    let t: Tongue = Tongue { name: f[0].clone(), root: f[1].clone(), child: c }
+    let uri: str = std.json.encode(uri_of(f[1]))
+    t.request("initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"ttb59\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":${std.json.encode(ttb59.server.leaf(f[1]))}}],\"capabilities\":$ABLE}", Wait { id: 0, what: "initialize", path: "", row: 0, col: 0, at: std.sys.Clock.now() })
+    u.tongues.push(move t)
+    u.tongues.len() - 1
+}
+
+/// What we can do, as servers want to know it.
+const ABLE: str = r#"{"general":{"positionEncodings":["utf-8","utf-16"]},"workspace":{"applyEdit":true,"workspaceEdit":{"documentChanges":true},"configuration":true,"workspaceFolders":true,"symbol":{}},"textDocument":{"synchronization":{"didSave":true},"publishDiagnostics":{},"diagnostic":{},"completion":{"completionItem":{"snippetSupport":false},"contextSupport":true},"hover":{"contentFormat":["markdown","plaintext"]},"signatureHelp":{"signatureInformation":{"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"definition":{"linkSupport":true},"references":{},"codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix","refactor","source"]}},"dataSupport":true,"resolveSupport":{"properties":["edit"]}},"formatting":{},"rename":{}}}"#
+
+fn Tongue.forget(mut t: Tongue, path: str) { t.heard.retain { h => h.path != path } }
+
+fn Tongue.settled(mut t: Tongue, id: u64) { t.waits.retain { x => x.id != id } }
+
+fn Tongue.put(mut t: Tongue, body: str) {
+    t.due.push_str("Content-Length: ${body.len()}\r\n\r\n")
+    t.due.push_str(body)
+}
+
+fn Tongue.tell(mut t: Tongue, method: str, params: str) { t.put("{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}") }
+
+fn Tongue.request(mut t: Tongue, method: str, params: str, w: Wait) {
+    t.seq += 1
+    // Only the last question of a kind matters.
+    t.waits.retain { x => x.what != w.what }
+    t.waits.push(Wait { id: t.seq, what: w.what.clone(), path: w.path.clone(), row: w.row, col: w.col, at: w.at })
+    t.put("{\"jsonrpc\":\"2.0\",\"id\":${t.seq},\"method\":\"$method\",\"params\":$params}")
+}
+
+/// Brings what the server knows of a file up to date.
+fn Tongue.show_file(mut t: Tongue, d: Doc, now: u64) {
+    if !t.ready { return }
+    let uri: str = std.json.encode(uri_of(d.path))
+    for i in 0..t.heard.len() {
+        if t.heard[i].path != d.path { continue }
+        if t.heard[i].lines != d.lines {
+            t.heard[i].lines = d.lines.clone()
+            t.heard[i].version += 1
+            t.heard[i].at = now
+            t.heard[i].look = true
+            let v: u64 = t.heard[i].version
+            t.tell("textDocument/didChange", "{\"textDocument\":{\"uri\":$uri,\"version\":$v},\"contentChanges\":[{\"text\":${std.json.encode(plain_text(d))}}]}")
+        }
+        if t.heard[i].look {
+            t.heard[i].look = false
+            t.look_over(d.path, now)
+        }
+        if t.heard[i].dirty && !d.dirty { t.tell("textDocument/didSave", "{\"textDocument\":{\"uri\":$uri}}") }
+        t.heard[i].dirty = d.dirty
+        return
+    }
+    let lang: str = ""
+    if tongue_row(d.path) is .Some(r) { lang = r.0.clone() }
+    t.heard.push(Heard { path: d.path.clone(), version: 1, lines: d.lines.clone(), dirty: d.dirty, at: now })
+    t.tell("textDocument/didOpen", "{\"textDocument\":{\"uri\":$uri,\"languageId\":\"$lang\",\"version\":1,\"text\":${std.json.encode(plain_text(d))}}}")
+    t.look_over(d.path, now)
+}
+
+/// Asks what is wrong in a file, where the server doesn't say so by itself.
+fn Tongue.look_over(mut t: Tongue, path: str, now: u64) {
+    if part_of(t.can, "diagnosticProvider").is_null() { return }
+    t.request("textDocument/diagnostic", "{\"textDocument\":{\"uri\":${std.json.encode(uri_of(path))}}}", Wait { id: 0, what: "faults $path", path: path.clone(), row: 0, col: 0, at: now })
+}
+
+/// The text with plain line ends, whatever the file has.
+fn plain_text(d: Doc) -> str {
+    let s: str = std.text.join(d.lines, "\n")
+    if !d.bare_end { s.push("\n") }
+    s
+}
+
+/// The open files that a server may know.
+fn Ui.spoken_docs(u: Ui) -> Vec<str> {
+    let out: Vec<str> = []
+    if u.doc.speaks() { out.push(u.doc.path.clone()) }
+    for d in u.files { if d.speaks() && !out.contains(d.path) { out.push(d.path.clone()) } }
+    out
+}
+
+/// Reads and writes, starts and ends servers.
+fn Ui.watch_tongues(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let on: bool = u.conf.tongues && !l.far
+    if !on {
+        u.hush()
+        return
+    }
+    if u.tongues.is_empty() && !u.doc.speaks() { return }
+    let now: u64 = std.sys.Clock.now()
+    let all: Vec<(u64, std.json.Value)> = []
+    for i in 0..u.tongues.len() {
+        for _ in 0..32 { match ttb59.sys.read_some(u.tongues[i].child.stdout, mut u.tongues[i].got, 262144) {
+            .Data(_) => {},
+            .Empty => break,
+            .Closed => {
+                u.tongues[i].ended = true
+                break
+            },
+        } }
+        let _ = ttb59.sys.read_some(u.tongues[i].child.stderr, mut u.tongues[i].noise, 65536)
+        u.tongues[i].noise.clear()
+        for m in messages_in(mut u.tongues[i].got) { if (std.json.Value.parse(m) ?? .Null).is_object() { all.push((i, std.json.Value.parse(m) ?? .Null)) } }
+    }
+    for m in all { u.hear(mut l, m.0, m.1)? }
+    let open: Vec<str> = u.spoken_docs()
+    for p in open {
+        let i: u64 = u.tongue_for(p)
+        if i >= u.tongues.len() { continue }
+        // While somebody types, a few times a second is enough.
+        let soon: bool = false
+        for h in u.tongues[i].heard { if h.path == p && now < h.at + 150 * MS { soon = true } }
+        if !soon { u.show_to(i, p, now) }
+    }
+    for i in 0..u.tongues.len() {
+        let gone: Vec<str> = []
+        for h in u.tongues[i].heard { if !open.contains(h.path) { gone.push(h.path.clone()) } }
+        for p in gone {
+            u.tongues[i].tell("textDocument/didClose", "{\"textDocument\":{\"uri\":${std.json.encode(uri_of(p))}}}")
+            u.tongues[i].forget(p)
+            let _ = u.faults.remove(p)
+        }
+        if u.tongues[i].ready && u.tongues[i].heard.is_empty() { if u.tongues[i].empty_since == 0 { u.tongues[i].empty_since = now } } else { u.tongues[i].empty_since = 0 }
+        u.tongues[i].flush()
+    }
+    let k: u64 = u.tongues.len()
+    while k > 0 {
+        k -= 1
+        let idle: bool = u.tongues[k].empty_since != 0 && now > u.tongues[k].empty_since + IDLE_MS * MS
+        if !u.tongues[k].ended && !idle { continue }
+        if u.tongues[k].ended {
+            let key: str = "${u.tongues[k].name}\t${u.tongues[k].root}"
+            // One that never got ready won't the next time.
+            let n: u64 = if u.tongues[k].ready { (u.stumbles.lookup(key) ?? 0) + 1 } else { TRIES + 1 }
+            u.stumbles.insert(key, n)
+            let name: str = u.tongues[k].name.split(" ")[0].clone()
+            if n > TRIES {
+                u.note = if u.tongues[k].why != "" { "$name: ${u.tongues[k].why}" } else if u.tongues[k].ready { "$name keeps ending, so it isn't started again" } else { "$name doesn't start" }
+                u.spoken.clear()
+            }
+        }
+        for h in u.tongues[k].heard { let _ = u.faults.remove(h.path) }
+        u.tongues[k].stop()
+        let _ = try u.tongues.remove(k)
+    }
+}
+
+/// Shows one open file to a server.
+fn Ui.show_to(mut u: Ui, i: u64, path: str, now: u64) {
+    if u.doc.speaks() && u.doc.path == path {
+        u.tongues[i].show_file(u.doc, now)
+        return
+    }
+    for d in u.files { if d.speaks() && d.path == path {
+        u.tongues[i].show_file(d, now)
+        return
+    } }
+}
+
+fn Tongue.flush(mut t: Tongue) needs { ttb59.sys.Sys } {
+    for _ in 0..64 {
+        if t.due.is_empty() { return }
+        let n: u64 = std.num.min(t.due.len(), 32768)
+        match ttb59.sys.write_some(t.child.stdin, t.due.view_of()[0..n]) {
+            .Some(w) => {
+                if w == 0 { return }
+                t.due.consume(w)
+            },
+            .None => {
+                t.ended = true
+                t.due.clear()
+            },
+        }
+    }
+}
+
+fn Tongue.stop(mut t: Tongue) needs { ttb59.sys.Sys } {
+    let _ = t.child.kill_group()
+    t.child.close_pipes()
+    ttb59.sys.end_child(t.child.pid)
+}
+
+/// Ends all of them.
+pub fn Ui.hush(mut u: Ui) needs { ttb59.sys.Sys } {
+    for t in mut u.tongues { t.stop() }
+    u.tongues.clear()
+    u.faults.clear()
+}
+
+/// Whether an answer may come any moment.
+fn Ui.listens(u: Ui) -> bool { u.tongues.any({ t => !t.waits.is_empty() || !t.due.is_empty() }) }
+
+/// One message from a server.
+fn Ui.hear(mut u: Ui, mut l: Link, i: u64, m: std.json.Value) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let method: str = ttb59.server.text(m, "method")
+    if method != "" {
+        let params: std.json.Value = part_of(m, "params")
+        if method == "textDocument/publishDiagnostics" { u.learn_faults(i, params, "diagnostics", false) }
+        if method == "workspace/diagnostic/refresh" { for h in mut u.tongues[i].heard { h.look = true } }
+        let .Some(id) = m.get_view("id") else { return }
+        let say: str = id.encode()
+        let answer: str = "null"
+        if method == "workspace/configuration" {
+            let n: u64 = if params.get_view("items") is .Some(x) { x.len() } else { 0 }
+            let parts: Vec<str> = []
+            for _ in 0..n { parts.push("null") }
+            answer = "[${std.text.join(parts, ",")}]"
+        } else if method == "workspace/applyEdit" {
+            let ok: bool = false
+            if params.get_view("edit") is .Some(e) { ok = u.make_changes(mut l, i, e)? }
+            answer = "{\"applied\":$ok}"
+        } else if method == "workspace/workspaceFolders" { answer = "[{\"uri\":${std.json.encode(uri_of(u.tongues[i].root))},\"name\":\"project\"}]" }
+        u.tongues[i].put("{\"jsonrpc\":\"2.0\",\"id\":$say,\"result\":$answer}")
+        return
+    }
+    let id: u64 = ttb59.server.num(m, "id") ?? 0
+    let asked: Option<Wait> = .None
+    for w in u.tongues[i].waits { if w.id == id { asked = .Some(w.clone()) } }
+    let .Some(w) = asked else { return }
+    u.tongues[i].settled(id)
+    let r: std.json.Value = part_of(m, "result")
+    if m.get_view("error") is .Some(e) {
+        if w.what == "initialize" {
+            u.tongues[i].ended = true
+            u.tongues[i].why = ttb59.server.text(e, "message").replace("\n", " ")
+        }
+        if w.what != "offers" && w.what != "call" && !w.what.starts_with("faults ") { u.note = "${u.tongues[i].name.split(" ")[0]}: ${ttb59.server.text(e, "message").replace("\n", " ")}" }
+        return
+    }
+    if w.what == "initialize" {
+        u.tongues[i].can = part_of(r, "capabilities")
+        u.tongues[i].bytes = ttb59.server.text(u.tongues[i].can, "positionEncoding") == "utf-8"
+        u.tongues[i].ready = true
+        u.tongues[i].tell("initialized", "{}")
+        return
+    }
+    if w.what.starts_with("faults ") {
+        u.learn_faults(i, r, "items", true, w.path)
+        return
+    }
+    u.answered(mut l, i, w, r)?
+}
+
+fn Ui.learn_faults(mut u: Ui, i: u64, v: std.json.Value, key: str, asked: bool, of: str = "") {
+    let path: str = if of != "" { of.clone() } else { ttb59.vt.file_url_path(ttb59.server.text(v, "uri")) }
+    // Servers count from other spellings of a path on Windows.
+    for h in u.tongues[i].heard { if std.os.windows() && std.text.ascii_lower_str(h.path) == std.text.ascii_lower_str(path) { path = h.path.clone() } }
+    let lines: Vec<str> = []
+    for h in u.tongues[i].heard { if h.path == path { lines = h.lines.clone() } }
+    if lines.is_empty() { return }
+    let bytes: bool = u.tongues[i].bytes
+    let .Some(ds) = v.get_view(key) else { return }
+    let out: Vec<Fault> = u.faults_of(path)
+    out.retain { f => f.asked != asked }
+    for d in values_in(ds) {
+        let .Some(r) = d.get_view("range") else { continue }
+        let p: (u64, u64, u64, u64) = range_in(r)
+        let last: u64 = lines.len() - 1
+        let (row, end) = (std.num.min(p.0, last), std.num.min(p.2, last))
+        let text: str = ttb59.server.text(d, "message").replace("\r", "").replace("\n", " ")
+        out.push(Fault { row, col: unit_byte(lines[row], p.1, bytes), end_row: end, end_col: unit_byte(lines[end], p.3, bytes), weight: ttb59.server.num(d, "severity") ?? 1, text, raw: d.encode(), asked })
+    }
+    out.sort_by { a, b => if a.row == b.row { a.col.cmp(b.col) } else { a.row.cmp(b.row) } }
+    u.faults.insert(path, out)
+    u.stale = true
+}
+
+/// Asks the server of the open file about the place of the cursor; false when there is none to ask.
+fn Ui.ask_tongue(mut u: Ui, what: str, method: str, more: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    if !u.conf.tongues || !u.doc.speaks() || u.host != "" { return false }
+    let path: str = u.doc.path.clone()
+    let i: u64 = u.tongue_for(path)
+    if i >= u.tongues.len() || !u.tongues[i].ready { return false }
+    let now: u64 = std.sys.Clock.now()
+    u.show_to(i, path, now)
+    let at: str = "\"textDocument\":{\"uri\":${std.json.encode(uri_of(path))}},\"position\":{\"line\":${u.doc.row},\"character\":${units(u.doc.lines[u.doc.row], u.doc.col, u.tongues[i].bytes)}}"
+    u.tongues[i].request(method, if method == "workspace/symbol" || method == "workspace/executeCommand" || method == "codeAction/resolve" { more } else { "{$at$more}" }, Wait { id: 0, what: what.clone(), path, row: u.doc.row, col: u.doc.col, at: now })
+    u.tongues[i].flush()
+    true
+}
+
+/// Makes the changes of one or many files: in the editor where one is open, else on the disk.
+fn Ui.make_changes(mut u: Ui, mut l: Link, i: u64, v: std.json.Value) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let (all, whole) = changes_in(v)
+    let bytes: bool = u.tongues[i].bytes
+    if !whole {
+        u.note = "that would make, rename or delete files too, so nothing was changed"
+        return false
+    }
+    // Everything is worked out before anything is changed.
+    let paths: Vec<str> = []
+    for c in all { if !paths.contains(c.0) { paths.push(c.0.clone()) } }
+    let texts: Vec<str> = []
+    for p in paths {
+        let edits: Vec<Edit> = []
+        for c in all { if c.0 == p { for e in c.1 { edits.push(e.clone()) } } }
+        let old: Option<str> = .None
+        if u.doc.speaks() && u.doc.path == p { old = .Some(plain_text(u.doc)) }
+        for d in u.files { if d.speaks() && d.path == p { old = .Some(plain_text(d)) } }
+        for h in u.tongues[i].heard { if h.path == p && old is .Some(o) && text_doc("file", "", "", o).lines != h.lines {
+            u.note = "the text changed meanwhile, so nothing was done"
+            return false
+        } }
+        if old.is_none() { old = .Some((std.sys.Fs.read_text(p) catch { _ => {
+            u.note = "can't read $p, so nothing was changed"
+            return false
+        } }).clone()) }
+        let .Some(s) = edited((old ?? "").replace("\r\n", "\n"), edits, bytes) else {
+            u.note = "the edits don't fit together, so nothing was changed"
+            return false
+        }
+        texts.push(s)
+    }
+    let (here, there) = (0u64, 0u64)
+    for k in 0..paths.len() {
+        let done: bool = false
+        if u.doc.speaks() && u.doc.path == paths[k] {
+            u.doc.take_text(texts[k])
+            done = true
+        }
+        for d in mut u.files { if d.speaks() && d.path == paths[k] {
+            d.take_text(texts[k])
+            done = true
+        } }
+        if done {
+            here += 1
+            continue
+        }
+        let old: str = std.sys.Fs.read_text(paths[k]) catch { _ => "" }
+        let new: str = if old.contains("\r\n") { texts[k].replace("\n", "\r\n") } else { texts[k].clone() }
+        let _ = l.call("file.write", "{\"path\":${std.json.encode(paths[k])},\"data\":\"${std.enc.base64_str(std.bytes.of_str(new), .Standard)}\"}")?
+        there += 1
+    }
+    if here + there > 1 { u.note = "changed ${here + there} files, $there of them on the disk" }
+    true
+}
+
+/// Takes another text as one step that can be undone, and keeps the cursor on its line.
+fn Doc.take_text(mut d: Doc, text: str) {
+    let next: Doc = text_doc("file", "", "", text)
+    if next.lines == d.lines { return }
+    d.keep(false)
+    d.lines = next.lines.clone()
+    d.bare_end = next.bare_end
+    d.dirty = d.lines != d.saved
+    d.more.clear()
+    let c: Caret = Caret { row: d.row, col: d.col, mark: .None }
+    d.set_caret(c)
+}
