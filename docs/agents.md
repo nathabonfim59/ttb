@@ -45,6 +45,14 @@ This adds entries to the agent's own settings file and leaves what is already th
 small extension file instead. Codex asks you to
 trust new hooks before it runs them.
 
+## Writing a longer message
+
+Ctrl-Shift-I, or Ctrl-B `M`, opens a box to write to the agent in front. Enter sends it; Ctrl-J, Alt-Enter or
+Shift-Enter begins a new line. `@` names a file of the project and `/` at the start a command: the agent's own, and
+those in the project's and your folders for commands and skills. Files dropped on the window come in as their paths.
+Undo, words and selecting work as in the editor. Esc puts the box away and keeps the text for that pane. When the agent
+asks something, the box does that by itself, so your keys reach the question.
+
 ## The inbox and the board
 
 Ctrl-Shift-Y, or Ctrl-B `A`, shows the agents of the workspace instead of its tabs, with the live terminal of the one

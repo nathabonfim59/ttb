@@ -12,7 +12,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [ ] Editor: language servers, a split, GB18030
 - [ ] Files over 16 MB as bytes; copying and saving pictures that are shown
 - [ ] Changes: a filter, a tree, a diff that stays current, folding files in it
-- [ ] Agents: a composer for long messages, pasting pictures
+- [ ] Agents: pasting pictures
 - [ ] `ssh` panes: completing paths there, files dropped on a pane
 - [ ] Addresses wrapped in tables
 - [ ] Machines: *Test* in the form, updating from the menu, choosing from one machine, how far away it is

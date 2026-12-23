@@ -1,0 +1,405 @@
+/// A box to write an agent a longer message in: several lines, files by `@`, commands by `/`. What was
+/// written stays with its pane until it is sent.
+namespace ttb59.client
+
+/// How many suggestions show.
+const OFFERED: u64 = 6
+
+/// Commands that agents document, besides those found in files.
+fn own_commands(agent: str) -> str {
+    match agent {
+        "claude" => "agents clear compact config context cost doctor help hooks init mcp memory model permissions resume review status",
+        "codex" => "compact diff init mention model new permissions resume review status",
+        "gemini" => "chat clear compress copy help mcp memory restore stats theme tools",
+        "opencode" => "compact export help init models new redo sessions share undo",
+        _ => "",
+    }
+}
+
+/// The folders where people keep commands of their own, in the project and at home, with what a name
+/// there ends in; "/" for folders.
+fn command_folders(agent: str) -> Vec<(str, str)> {
+    match agent {
+        "claude" => [(".claude/commands", ".md"), (".claude/skills", "/")],
+        "codex" => [(".codex/prompts", ".md"), (".codex/skills", "/")],
+        "gemini" => [(".gemini/commands", ".toml")],
+        "opencode" => [(".opencode/command", ".md"), (".opencode/commands", ".md")],
+        "cursor" => [(".cursor/commands", ".md")],
+        _ => [],
+    }
+}
+
+/// What is being named at the cursor: '@' or '/', where it starts, and what was typed of it.
+pub fn naming(line: str, col: u64, first: bool) -> Option<(u8, u64, str)> {
+    let from: u64 = 0
+    for i in 0..col { if line.byte(i) == ' ' || line.byte(i) == 9 { from = i + 1 } }
+    if from >= col { return .None }
+    let c: u8 = line.byte(from)
+    if c != '@' && !(c == '/' && first && from == 0) { return .None }
+    let typed: str = line[from + 1..col].clone()
+    // A path from the root isn't a command.
+    if c == '/' && typed.contains("/") { return .None }
+    .Some((c, from, typed))
+}
+
+/// Opens the box for the agent in front, or puts it away.
+fn Ui.compose_message(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.finder.open && u.finder.mode == "write" {
+        u.put_away()
+        return
+    }
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+    let who: str = if st.get_view("agent") is .Some(a) { ttb59.server.text(a, "agent") } else { "" }
+    if who == "" {
+        u.note = "no agent runs in this pane"
+        return
+    }
+    if st.get_view("agent") is .Some(a) { if ttb59.server.text(a, "status") == "waiting" {
+        u.note = "$who asks something: answer that first"
+        return
+    } }
+    let text: str = ""
+    for d in u.drafts { if d.0 == u.active { text = d.1.clone() } }
+    let d: Doc = text_doc("file", "", "", text)
+    d.row = d.lines.len() - 1
+    d.col = d.lines[d.row].len()
+    u.finder = Finder { open: true, mode: "write", title: "Message to $who", extra: who, tab: u.active, draft: [d] }
+}
+
+/// Closes the box and keeps what is in it.
+fn Ui.put_away(mut u: Ui) {
+    let pane: u64 = u.finder.tab
+    let text: str = std.text.join(u.finder.draft[0].lines, "\n")
+    u.drafts.retain { d => d.0 != pane }
+    if text.trim() != "" { u.drafts.push((pane, text)) }
+    u.finder.open = false
+}
+
+/// An agent began to ask: its own menu needs the keys now.
+fn Ui.step_aside(mut u: Ui, pane: u64) {
+    if !u.finder.open || u.finder.mode != "write" || u.finder.tab != pane { return }
+    u.put_away()
+    u.note = "${u.finder.extra} asks something; your message is kept"
+}
+
+/// Pastes what was written and presses Enter a moment later, so that isn't taken for part of it.
+fn Ui.send_message(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let text: str = std.text.join(u.finder.draft[0].lines, "\n").trim()
+    if text == "" { return }
+    let pane: u64 = u.finder.tab
+    u.finder.open = false
+    u.drafts.retain { d => d.0 != pane }
+    if pane != u.active {
+        u.note = "that pane isn't in front any more; your message is kept"
+        u.drafts.push((pane, text))
+        return
+    }
+    u.paste(mut l, text)?
+    u.enter_pane = pane
+    u.enter_at = std.sys.Clock.now() + 120 * MS
+}
+
+fn Ui.late_enter(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.enter_pane == 0 || std.sys.Clock.now() < u.enter_at { return }
+    let pane: u64 = std.mem.replace(mut u.enter_pane, 0)
+    let _ = l.call("pane.send", "{\"pane\":$pane,\"data\":\"DQ==\"}")?
+}
+
+/// Looks up what can stand at the cursor.
+fn Ui.offer(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    let line: str = u.finder.draft[0].lines[u.finder.draft[0].row].clone()
+    let at: Option<(u8, u64, str)> = naming(line, u.finder.draft[0].col, u.finder.draft[0].row == 0)
+    let .Some(n) = at else {
+        u.finder.hits.clear()
+        u.finder.only = ""
+        return
+    }
+    let kind: str = if n.0 == '@' { "file" } else { "command" }
+    if u.finder.act != kind {
+        u.finder.act = kind.clone()
+        u.finder.all = if kind == "file" { u.offered_files(mut l) } else { u.offered_commands(mut l) }
+    }
+    u.finder.only = ""
+    // The tab field holds the pane; the filter would take it for one of its tabs.
+    let pane: u64 = std.mem.replace(mut u.finder.tab, 0)
+    u.finder.query = n.2.clone()
+    u.finder.filter()
+    u.finder.tab = pane
+    if u.finder.hits.len() > 50 { u.finder.hits = u.finder.hits.slice(0, 50) }
+}
+
+fn Ui.offered_files(mut u: Ui, mut l: Link) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
+    let cwd: str = u.pane_folder(mut l)
+    let r: ttb59.sys.Done = u.run(mut l, ["git", "ls-files", "-c", "-o", "--exclude-standard"], cwd)
+    let all: Vec<Hit> = []
+    if r.code != 0 {
+        let ls: std.json.Value = l.call("file.list", "{\"path\":${std.json.encode(cwd)}}") catch { Fail { .. } => .Null }
+        for x in ttb59.server.texts(ls, "files") { all.push(Hit { label: x.clone(), act: "file" }) }
+        return all
+    }
+    for x in r.out.lines() { if x != "" && all.len() < 20000 { all.push(Hit { label: x.clone(), act: "file" }) } }
+    all
+}
+
+/// The folder the agent works in.
+fn Ui.pane_folder(u: Ui, mut l: Link) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+    let r: std.json.Value = l.call("pane.list", "{}") catch { Fail { .. } => return "/" }
+    for x in list_in(r, "panes") { if ttb59.server.num(x, "pane") == Option.Some(u.active) {
+        let cwd: str = ttb59.server.text(x, "cwd")
+        return if cwd == "" { "/" } else { cwd }
+    } }
+    "/"
+}
+
+fn Ui.offered_commands(mut u: Ui, mut l: Link) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
+    let all: Vec<Hit> = []
+    let who: str = u.finder.extra.clone()
+    let cwd: str = u.pane_folder(mut l)
+    let top: str = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], cwd).out.trim()
+    if top == "" { top = cwd }
+    for f in command_folders(who) { for root in [top.clone(), "~"] {
+        let ls: std.json.Value = l.call("file.list", "{\"path\":${std.json.encode("$root/${f.0}")}}") catch { Fail { .. } => continue }
+        for x in ttb59.server.texts(ls, if f.1 == "/" { "dirs" } else { "files" }) {
+            let name: str = x.clone()
+            if f.1 != "/" { if !x.ends_with(f.1) { continue } else { name = x[0..x.len() - f.1.len()].clone() } }
+            if name.starts_with(".") || all.any({ h => h.label == name }) { continue }
+            all.push(Hit { label: name, detail: if root == "~" { "yours" } else { "project" }, act: "command" })
+        }
+    } }
+    for x in own_commands(who).split(" ") { if x != "" && !all.any({ h => h.label == x }) { all.push(Hit { label: x.clone(), act: "command" }) } }
+    all
+}
+
+/// Puts the one picked where it was being named.
+fn Ui.take_offer(mut u: Ui) {
+    let line: str = u.finder.draft[0].lines[u.finder.draft[0].row].clone()
+    let .Some(n) = naming(line, u.finder.draft[0].col, u.finder.draft[0].row == 0) else { return }
+    if u.finder.at >= u.finder.hits.len() { return }
+    let name: str = u.finder.hits[u.finder.at].label.clone()
+    u.finder.draft[0].keep(false)
+    u.finder.draft[0].mark = .Some((u.finder.draft[0].row, n.1))
+    let _ = u.finder.draft[0].drop_marked()
+    let said: str = if n.0 == '@' { "@$name " } else { "/$name " }
+    u.finder.draft[0].insert(said)
+    u.finder.hits.clear()
+}
+
+pub fn Ui.writes(u: Ui) -> bool { u.finder.open && u.finder.mode == "write" }
+
+/// Puts text in at the cursor.
+pub fn Ui.write_in(mut u: Ui, text: str) {
+    if !u.finder.open || u.finder.mode != "write" { return }
+    u.finder.draft[0].keep(false)
+    let _ = u.finder.draft[0].drop_marked()
+    u.finder.draft[0].insert(text)
+}
+
+fn Ui.write_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = 0
+    while i < b.len() && u.finder.open {
+        if ttb59.server.starts(b[i..b.len()], "\x1b[200~") {
+            let text: str = std.text.from_utf8_lossy(b[i + 6..b.len()])
+            let end: u64 = text.find("\x1b[201~") catch { NotFound { .. } => text.len() }
+            u.write_in(text[0..end])
+            u.finder.hits.clear()
+            i += 6 + end + 6
+            continue
+        }
+        // Ctrl-J, Alt-Enter, and Shift-Enter where the terminal tells it: a new line.
+        let line: u64 = if b[i] == 10 { 1 } else if ttb59.server.starts(b[i..b.len()], "\x1b\r") { 2 } else if ttb59.server.starts(b[i..b.len()], "\x1b[13;2u") { 7 } else { 0 }
+        if line > 0 {
+            u.write_in("\n")
+            u.finder.hits.clear()
+            i += line
+            continue
+        }
+        if b[i] == 26 || b[i] == 25 {
+            if b[i] == 26 { u.finder.draft[0].undo() } else { u.finder.draft[0].redo() }
+            i += 1
+            continue
+        }
+        if b[i] == 3 || b[i] == 24 {
+            let s: str = u.finder.draft[0].marked_text()
+            if s != "" { u.to_copy = s.clone() }
+            if b[i] == 24 && s != "" {
+                u.finder.draft[0].keep(false)
+                let _ = u.finder.draft[0].drop_marked()
+            }
+            i += 1
+            continue
+        }
+        // Moving by words and selecting are the editor's.
+        let mine: Doc = u.finder.draft.pop() catch { _ => return }
+        let theirs: Doc = std.mem.replace(mut u.doc, move mine)
+        let picked: bool = u.doc_select(b, mut i)
+        let back: Doc = std.mem.replace(mut u.doc, move theirs)
+        u.finder.draft.push(move back)
+        if picked { continue }
+        let long: str = special(b, mut i)
+        if long != "" {
+            let end: u64 = u.finder.draft[0].lines[u.finder.draft[0].row].len()
+            match long {
+                "home" => u.finder.draft[0].col = 0,
+                "end" => u.finder.draft[0].col = end,
+                "delete" => {
+                    u.finder.draft[0].keep(false)
+                    if !u.finder.draft[0].drop_marked() {
+                        let was: (u64, u64) = (u.finder.draft[0].row, u.finder.draft[0].col)
+                        u.finder.draft[0].along(true)
+                        if was != (u.finder.draft[0].row, u.finder.draft[0].col) { u.finder.draft[0].back() }
+                    }
+                },
+                _ => u.finder.draft[0].move_by(long == "pagedown", 5),
+            }
+            u.finder.draft[0].mark = .None
+            continue
+        }
+        let k: Key = next_key(b, mut i)
+        let n: u64 = u.finder.hits.len()
+        if n > 0 {
+            let used: bool = true
+            match k {
+                .Up => u.finder.at = (u.finder.at + n - 1) % n,
+                .Down => u.finder.at = (u.finder.at + 1) % n,
+                .Tab | .Enter => u.take_offer(),
+                .Escape => u.finder.hits.clear(),
+                _ => used = false,
+            }
+            if used { continue }
+        }
+        let some: bool = u.finder.draft[0].ends().is_some()
+        let room: u64 = u.finder.draft[0].room
+        match k {
+            .Escape => if some { u.finder.draft[0].mark = .None } else { u.put_away() },
+            .Enter => u.send_message(mut l)?,
+            .Up => u.finder.draft[0].step(false, room),
+            .Down => u.finder.draft[0].step(true, room),
+            .Left => u.finder.draft[0].along(false),
+            .Right => u.finder.draft[0].along(true),
+            .Tab => u.write_in("  "),
+            .Clear => {
+                u.finder.draft[0].keep(false)
+                u.finder.draft[0].lines = [""]
+                u.finder.draft[0].row = 0
+                u.finder.draft[0].col = 0
+            },
+            .Backspace => {
+                u.finder.draft[0].keep(false)
+                if !u.finder.draft[0].drop_marked() { u.finder.draft[0].back() }
+                u.offer(mut l)
+            },
+            .Text(s) => {
+                if some { u.write_in(s) } else {
+                    u.finder.draft[0].keep(true)
+                    u.finder.draft[0].insert(s)
+                }
+                u.offer(mut l)
+            },
+            _ => {},
+        }
+        if u.finder.open && !(k is .Text || k is .Backspace) {
+            u.finder.draft[0].mark = .None
+            u.finder.hits.clear()
+        }
+    }
+}
+
+/// How high and wide the box is: as many rows as the text needs, up to half the screen.
+fn Ui.writing_box(u: Ui) -> (u64, u64, u64, u64) {
+    let w: u64 = std.num.min(u.cols.saturating_sub(4), 100)
+    let n: u64 = 0
+    for x in u.finder.draft[0].lines { n += pieces(x, w - 4).len() }
+    let text: u64 = std.num.clamp(n, 3, std.num.max(u.rows / 2, 7) - 4)
+    let h: u64 = std.num.min(text + 3 + std.num.min(u.finder.hits.len(), OFFERED), u.rows - 1)
+    (u.rows - 1 - h, (u.cols - w) / 2, h, w)
+}
+
+fn Ui.draw_writing(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
+    let (y, x, h, w) = u.writing_box()
+    let title: str = u.finder.title.clone()
+    u.frame(mut rows, y, x, h, w, title)
+    let offers: u64 = std.num.min(u.finder.hits.len(), OFFERED)
+    let room: u64 = w - 4
+    u.finder.draft[0].room = room
+    // Every row of the text, as line and byte, and the one the cursor is in.
+    let all: Vec<(u64, u64, u64)> = []
+    let here: u64 = 0
+    let (row, col) = (u.finder.draft[0].row, u.finder.draft[0].col)
+    for i in 0..u.finder.draft[0].lines.len() {
+        let line: str = u.finder.draft[0].lines[i].clone()
+        let ps: Vec<u64> = pieces(line, room)
+        if i == row { here = all.len() + piece_of(ps, col) }
+        for j in 0..ps.len() { all.push((i, ps[j], if j + 1 < ps.len() { ps[j + 1] } else { line.len() })) }
+    }
+    let show: u64 = h.saturating_sub(3 + offers)
+    let from: u64 = if here >= show { here + 1 - show } else { 0 }
+    let marked: Vec<(u64, u64, u64, u64)> = u.finder.draft[0].all_ends()
+    for r in 0..show {
+        if from + r >= all.len() { break }
+        let p: (u64, u64, u64) = all[from + r]
+        let line: str = u.finder.draft[0].lines[p.0].clone()
+        let part: str = line[p.1..p.2].clone()
+        let flat: str = part.replace("\t", "    ")
+        put(mut rows, y + 1 + r, x + 2, room, flat, 0, 0)
+        if !marked.is_empty() {
+            let c: u64 = 0
+            let at: u64 = p.1
+            for ch in line[p.1..p.2].chars() {
+                let cw: u64 = if ch == 9 { 4 } else { ttb59.vt.char_width(ch).to_u64() }
+                if held_in(marked, p.0, at) { for k in c..std.num.min(c + cw, room) { rows[y + 1 + r].cells[x + 2 + k].attr |= ttb59.vt.INVERSE } }
+                c += cw
+                at += std.text.from_scalar(ch).len()
+            }
+        }
+    }
+    let list: u64 = u.finder.at + 1 - std.num.min(u.finder.at + 1, OFFERED)
+    for r in 0..offers {
+        let i: u64 = list + r
+        if i >= u.finder.hits.len() { break }
+        let attr: u16 = if i == u.finder.at { ttb59.vt.INVERSE } else { 0 }
+        for c in x + 1..x + w - 1 { rows[y + 1 + show + r].cells[c].attr = attr }
+        let used: u64 = put(mut rows, y + 1 + show + r, x + 2, w - 4, u.finder.hits[i].label, 0, attr)
+        if used + 12 < w { put(mut rows, y + 1 + show + r, x + 4 + used, w - 6 - used, u.say(u.finder.hits[i].detail), 0, if attr == 0 { ttb59.vt.DIM } else { attr }) }
+    }
+    let said: str = u.say("Enter send  ^J new line  @ files  / commands  Esc close").clone()
+    u.hints(mut rows, y + h - 2, x + 2, w - 4, said, 0, ttb59.vt.DIM, true)
+    let (line, start, _) = all[here]
+    (y + 1 + here - from, x + 2 + std.num.min(columns(u.finder.draft[0].lines[line][start..u.finder.draft[0].lines[line].len()], col - start), room))
+}
+
+/// A click in the box: the suggestion under it, or the place in the text.
+fn Ui.write_click(mut u: Ui, row: u64, col: u64) {
+    let (y, x, h, _) = u.writing_box()
+    let offers: u64 = std.num.min(u.finder.hits.len(), OFFERED)
+    let show: u64 = h.saturating_sub(3 + offers)
+    if row <= y || col < x + 2 { return }
+    let r: u64 = row - y - 1
+    if r >= show && r < show + offers {
+        u.finder.at = r - show + (u.finder.at + 1 - std.num.min(u.finder.at + 1, OFFERED))
+        u.take_offer()
+        return
+    }
+    if r >= show { return }
+    let room: u64 = u.finder.draft[0].room
+    let n: u64 = 0
+    let here: u64 = 0
+    let all: Vec<(u64, u64)> = []
+    for i in 0..u.finder.draft[0].lines.len() {
+        let ps: Vec<u64> = pieces(u.finder.draft[0].lines[i], room)
+        if i == u.finder.draft[0].row { here = n + piece_of(ps, u.finder.draft[0].col) }
+        for p in ps { all.push((i, p)) }
+        n += ps.len()
+    }
+    let to: u64 = std.num.min((if here >= show { here + 1 - show } else { 0 }) + r, all.len() - 1)
+    let at: (u64, u64) = all[to]
+    let byte: u64 = byte_at(u.finder.draft[0].lines[at.0], at.1, col - x - 2)
+    u.finder.draft[0].set_caret(Caret { row: at.0, col: byte, mark: .None })
+    u.finder.hits.clear()
+}
+
+test "files and commands are named" {
+    assert naming("look at @src/ma", 15, true) == Option.Some((64, 8, "src/ma"))
+    assert naming("/comp", 5, true) == Option.Some((47, 0, "comp"))
+    assert naming("/comp", 5, false).is_none() && naming("a /comp", 7, true).is_none()
+    assert naming("/usr/bin", 8, true).is_none() && naming("mail me@x", 9, true).is_none() && naming("@a b", 4, true).is_none()
+}
