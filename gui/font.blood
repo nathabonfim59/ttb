@@ -11,6 +11,7 @@ pub struct Font {
     /// Where its list of tables is; a collection holds several fonts.
     base: u64 = 0
     cff: Option<Cff> = .None
+    colors: Colors = Colors {}
     units: f64
     long_loca: bool
     loca: u64
@@ -39,6 +40,8 @@ pub struct Glyph {
     pub left: i64
     pub top: i64
     pub cover: Vec<u8>
+    /// Its own colors instead, 0xaarrggbb and premultiplied.
+    pub color: Vec<u32> = []
 }
 
 fn Font.u16(f: Font, at: u64) -> u64 { if at + 2 <= f.raw.len() { std.bytes.load_u16_be(f.raw.view_of(), at).to_u64() } else { 0 } }
@@ -68,7 +71,8 @@ pub fn parse(move raw: std.bytes.Bytes) -> Option<Font> {
     f.glyf = f.table("glyf")
     f.hmtx = f.table("hmtx")
     f.cff = f.cff_at(f.table("CFF "))
-    if head == 0 || hhea == 0 || f.hmtx == 0 || (f.cff.is_none() && (f.loca == 0 || f.glyf == 0)) { return .None }
+    f.colors = f.colors_at()
+    if head == 0 || hhea == 0 || f.hmtx == 0 || (!f.outlined() && !f.has_colors()) { return .None }
     f.units = f.i16(head + 18)
     f.long_loca = f.u16(head + 50) == 1
     f.ascent = f.i16(hhea + 4)
@@ -89,6 +93,9 @@ pub fn parse(move raw: std.bytes.Bytes) -> Option<Font> {
     if f.units <= 0.0 || f.format == 0 || f.metrics == 0 { return .None }
     .Some(f)
 }
+
+/// Whether it has letters of one color.
+fn Font.outlined(f: Font) -> bool { f.cff.is_some() || (f.loca != 0 && f.glyf != 0) }
 
 pub fn Font.glyph_of(f: Font, c: u32) -> u64 {
     let want: u64 = c.to_u64()
@@ -238,8 +245,28 @@ fn signed(b: u64) -> f64 { if b >= 128 { b.to_f64() - 256.0 } else { b.to_f64() 
 /// Draws a glyph at `size` pixels per em.
 pub fn Font.draw(f: Font, glyph: u64, size: f64) -> Glyph {
     let k: f64 = size / f.units
+    raster(f.outline(glyph, [k, 0.0, 0.0, -k, 0.0, 0.0]))
+}
+
+/// A glyph's outline, moved and scaled by `m`.
+fn Font.outline(f: Font, glyph: u64, m: [f64; 6]) -> Vec<Vec<Spot>> {
     let lines: Vec<Vec<Spot>> = []
-    if f.cff is .Some(c) { lines = f.cff_lines(c, glyph, k) } else { f.contours(glyph, [k, 0.0, 0.0, -k, 0.0, 0.0], 0, mut lines) }
+    if !f.outlined() { return lines }
+    let .Some(c) = f.cff else {
+        f.contours(glyph, m, 0, mut lines)
+        return lines
+    }
+    if m[1] == 0.0 && m[2] == 0.0 && m[3] == -m[0] && m[4] == 0.0 && m[5] == 0.0 { return f.cff_lines(c, glyph, m[0]) }
+    for l in f.cff_lines(c, glyph, 1.0) {
+        let line: Vec<Spot> = []
+        for p in l { line.push(Spot { x: p.x * m[0] - p.y * m[2] + m[4], y: p.x * m[1] - p.y * m[3] + m[5], on: p.on }) }
+        lines.push(line)
+    }
+    lines
+}
+
+/// Turns outlines into coverage.
+fn raster(lines: Vec<Vec<Spot>>) -> Glyph {
     let x0: f64 = 1.0e9
     let y0: f64 = 1.0e9
     let x1: f64 = -1.0e9
@@ -362,7 +389,7 @@ pub fn load(family: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Host } {
         if p == "" || seen.contains(p) { continue }
         seen.push(p.clone())
         let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(p, FONT_MAX) catch { _ => continue }
-        if parse(move raw) is .Some(f) { out.push(f.clone()) }
+        if parse(move raw) is .Some(f) && f.outlined() { out.push(f.clone()) }
     }
     out
 }
@@ -370,6 +397,10 @@ pub fn load(family: str) -> Vec<Font> needs { ttb59.sys.Sys, std.sys.Host } {
 /// Loads a font for the characters no other had, one fontconfig question each.
 pub fn Face.fill_gaps(mut f: Face) needs { ttb59.sys.Sys, std.sys.Host } {
     for c in std.mem.replace(mut f.missing, []) {
+        if c == 0 {
+            if !f.emoji_asked { f.find_emoji() }
+            continue
+        }
         if f.asked.len() >= 24 { return }
         if f.fonts.any({ one => one.glyph_of(c) != 0 }) {
             f.forget(c)
@@ -385,7 +416,7 @@ pub fn Face.fill_gaps(mut f: Face) needs { ttb59.sys.Sys, std.sys.Host } {
         f.asked.push(path.clone())
         let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, FONT_MAX) catch { _ => continue }
         if parse(move raw) is .Some(one) && one.glyph_of(c) != 0 {
-            f.fonts.push(one.clone())
+            if one.has_colors() { f.keep_emoji(one.clone()) } else { f.fonts.push(one.clone()) }
             f.forget(c)
         }
     }
@@ -424,7 +455,7 @@ fn Face.complete(mut f: Face, conf: ttb59.client.Settings) needs { ttb59.sys.Sys
     f.styles = [bold, italic, named(plain, ":bold:italic")]
     let rest: Vec<Font> = if f.fonts.len() > 1 { f.fonts.slice(1, f.fonts.len()) } else { [] }
     let all: Vec<Font> = [f.fonts[0].clone()]
-    for name in conf.fallbacks { for one in named(name, "") { all.push(one.clone()) } }
+    for name in conf.fallbacks { for one in named(name, "") { if one.has_colors() { f.keep_emoji(one.clone()) } else { all.push(one.clone()) } } }
     for one in rest { all.push(one.clone()) }
     f.fonts = all
     let wanted: Vec<str> = conf.wanted_features()

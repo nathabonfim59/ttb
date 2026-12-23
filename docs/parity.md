@@ -77,8 +77,8 @@ Done:
 Missing:
 
 - [x] Remote: installing for another system, downloads and *Copy as host:path* in Files, a list of transfers, other bind addresses and descriptions for ports, remote workspaces in their own window, searching sessions and sending diffs there
-- [ ] Color emoji
-- [ ] Completions for the values of flags
+- [x] Color emoji, joined sequences and flags included
+- [x] Completions for the values of flags
 - [x] Settings: recording shortcuts, resetting them, showing only what was changed, choosing a font
 - [x] Agents: hooks from the settings page, a mark when they are outdated, progress (OSC 9;4), `LaunchAgent:<name>` as a key, more programs in quick launch
 - [x] Command line: `ttb59 PATH`, `--group`, `new --open`, JSON from every command, a skill in several files

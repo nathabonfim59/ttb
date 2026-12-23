@@ -204,11 +204,20 @@ fn Ui.complete(mut u: Ui, mut l: Link, text: str) -> bool needs { ttb59.sys.Sys,
         if word == "" { return false }
         for c in u.run(mut l, ["bash", "-c", "compgen -c -- \"$$1\" | sort -u | head -300", "_", word.clone()], "/").out.lines() { if c != "" { all.push(Hit { label: c.clone(), act: "Complete", arg: "${c[word.len()..c.len()]} " }) } }
     } else {
-        for s in known(before, word) { if s.0.starts_with(word) { all.push(Hit { label: s.0.clone(), detail: s.1.clone(), act: "Complete", arg: "${s.0[word.len()..s.0.len()]} " }) } }
-        if !word.starts_with("-") {
-            let cwd: str = ""
-            let r: std.json.Value = l.call("pane.list", "{}")?
-            if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(u.active) { cwd = ttb59.server.text(x, "cwd") } } }
+        let cwd: str = ""
+        let r: std.json.Value = l.call("pane.list", "{}")?
+        if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(u.active) { cwd = ttb59.server.text(x, "cwd") } } }
+        // `--flag=value` as well as `--flag value`.
+        let eq: u64 = if word.starts_with("-") { word.find("=") catch { NotFound { .. } => word.len() } } else { word.len() }
+        let flag: str = if eq < word.len() { word[0..eq].clone() } else { "" }
+        let part: str = if flag == "" { word.clone() } else { word[eq + 1..word.len()].clone() }
+        let fixed: Vec<(str, str)> = values(before, flag)
+        for x in u.names_for(mut l, before, flag, cwd) { fixed.push(x.clone()) }
+        for s in fixed { if s.0.starts_with(part) && (flag == "" || s.0 != part) { all.push(Hit { label: s.0.clone(), detail: s.1.clone(), act: "Complete", arg: "${escaped(s.0[part.len()..s.0.len()])}${if s.0.ends_with("=") || s.0.ends_with(":") { "" } else { " " }}" }) } }
+        // After a flag that takes one of these there is nothing else to offer.
+        let only_these: bool = !all.is_empty() && (flag != "" || (before.len() > 1 && before[before.len() - 1].starts_with("-")))
+        if !only_these { for s in known(before, word) { if s.0.starts_with(word) { all.push(Hit { label: s.0.clone(), detail: s.1.clone(), act: "Complete", arg: "${s.0[word.len()..s.0.len()]} " }) } } }
+        if !word.starts_with("-") && !only_these {
             let cut: u64 = 0
             for i in 0..word.len() { if word.byte(i) == '/' { cut = i + 1 } }
             let head: str = word[0..cut].clone()

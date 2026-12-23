@@ -25,6 +25,10 @@ pub struct Cell {
     pub width: u8 = 1
     /// Which of the terminal's `links` it belongs to, 0 for none.
     pub link: u16 = 0
+    /// What follows the character when that is more than one accent, as in a flag or a family: up to
+    /// six more, packed by `with_tail`.
+    pub more: u64 = 0
+    pub rest: u64 = 0
 }
 
 /// A cell a program left for a piece of a picture it sent. `fg` holds the picture's number and `bg`
@@ -46,6 +50,83 @@ pub fn Cell.mark(c: Cell) -> u32 {
         n -= size
     }
     0
+}
+
+/// A slot has 17 bits for a character, one for a joiner before it and one for the sign after it that
+/// asks for color. The tags in flags like Scotland's are kept as the letters they stand for.
+const SLOT: u64 = 19
+const JOINED: u64 = 0x20000
+const SHOWN: u64 = 0x40000
+
+/// The cell with these characters after its own. More than fit are left out.
+fn Cell.with_tail(c: Cell, all: [u32]) -> Cell {
+    let out: Cell = c
+    if all.len() == 1 && mark_code(all[0]) != 0 {
+        out.ch = out.ch | (mark_code(all[0]) << 21)
+        return out
+    }
+    let slots: Vec<u64> = []
+    let joined: bool = false
+    for n in all {
+        if n == 0x200d {
+            joined = true
+            continue
+        }
+        if n == 0xfe0f {
+            if slots.is_empty() || joined || slots[slots.len() - 1] & SHOWN != 0 { slots.push(SHOWN | (if joined { JOINED } else { 0 })) } else { slots[slots.len() - 1] = slots[slots.len() - 1] | SHOWN }
+            joined = false
+            continue
+        }
+        let v: u64 = (if n >= 0xe0000 && n < 0xe0080 { n - 0xe0000 } else { n }).to_u64()
+        if v == 0 || v > 0x1ffff { continue }
+        slots.push(v | (if joined { JOINED } else { 0 }))
+        joined = false
+    }
+    for i in 0..std.num.min(slots.len(), 6) { if i < 3 { out.more = out.more | (slots[i] << (i * SLOT)) } else { out.rest = out.rest | (slots[i] << ((i - 3) * SLOT)) } }
+    out
+}
+
+/// The characters after the cell's own one.
+pub fn Cell.tail(c: Cell) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if c.mark() != 0 { out.push(c.mark()) }
+    if c.more == 0 { return out }
+    for part in [c.more, c.rest] { for i in 0..3u64 {
+        let s: u64 = (part >> (i * SLOT)) & 0x7ffff
+        if s == 0 { continue }
+        if s & JOINED != 0 { out.push(0x200d) }
+        let v: u32 = (s & 0x1ffff).to_u32()
+        if v != 0 { out.push(if v < 0x80 { 0xe0000 + v } else { v }) }
+        if s & SHOWN != 0 { out.push(0xfe0f) }
+    } }
+    out
+}
+
+/// Whether a character is an accent, drawn over the one before it.
+pub fn is_mark(c: u32) -> bool { mark_code(c) != 0 && !(c >= 0xfe00 && c <= 0xfe0f) }
+
+/// The characters that are pictures without being told.
+const PICTURES: [(u32, u32); 80] = [
+    (0x231a, 0x231b), (0x23e9, 0x23ec), (0x23f0, 0x23f0), (0x23f3, 0x23f3), (0x25fd, 0x25fe), (0x2614, 0x2615), (0x2648, 0x2653), (0x267f, 0x267f),
+    (0x2693, 0x2693), (0x26a1, 0x26a1), (0x26aa, 0x26ab), (0x26bd, 0x26be), (0x26c4, 0x26c5), (0x26ce, 0x26ce), (0x26d4, 0x26d4), (0x26ea, 0x26ea),
+    (0x26f2, 0x26f3), (0x26f5, 0x26f5), (0x26fa, 0x26fa), (0x26fd, 0x26fd), (0x2705, 0x2705), (0x270a, 0x270b), (0x2728, 0x2728), (0x274c, 0x274c),
+    (0x274e, 0x274e), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27b0, 0x27b0), (0x27bf, 0x27bf), (0x2b1b, 0x2b1c), (0x2b50, 0x2b50),
+    (0x2b55, 0x2b55), (0x1f004, 0x1f004), (0x1f0cf, 0x1f0cf), (0x1f18e, 0x1f18e), (0x1f191, 0x1f19a), (0x1f1e6, 0x1f1ff), (0x1f201, 0x1f201), (0x1f21a, 0x1f21a),
+    (0x1f22f, 0x1f22f), (0x1f232, 0x1f236), (0x1f238, 0x1f23a), (0x1f250, 0x1f251), (0x1f300, 0x1f320), (0x1f32d, 0x1f335), (0x1f337, 0x1f37c), (0x1f37e, 0x1f393),
+    (0x1f3a0, 0x1f3ca), (0x1f3cf, 0x1f3d3), (0x1f3e0, 0x1f3f0), (0x1f3f4, 0x1f3f4), (0x1f3f8, 0x1f43e), (0x1f440, 0x1f440), (0x1f442, 0x1f4fc), (0x1f4ff, 0x1f53d),
+    (0x1f54b, 0x1f54e), (0x1f550, 0x1f567), (0x1f57a, 0x1f57a), (0x1f595, 0x1f596), (0x1f5a4, 0x1f5a4), (0x1f5fb, 0x1f64f), (0x1f680, 0x1f6c5), (0x1f6cc, 0x1f6cc),
+    (0x1f6d0, 0x1f6d2), (0x1f6d5, 0x1f6d7), (0x1f6dc, 0x1f6df), (0x1f6eb, 0x1f6ec), (0x1f6f4, 0x1f6fc), (0x1f7e0, 0x1f7eb), (0x1f7f0, 0x1f7f0), (0x1f90c, 0x1f93a),
+    (0x1f93c, 0x1f945), (0x1f947, 0x1f9ff), (0x1fa70, 0x1fa7c), (0x1fa80, 0x1fa8a), (0x1fa8e, 0x1fac6), (0x1fac8, 0x1fac8), (0x1facd, 0x1fadc), (0x1fadf, 0x1faf8),
+]
+
+pub fn pictured(c: u32) -> bool {
+    if c < 0x231a { return false }
+    let (low, high) = (0u64, PICTURES.len())
+    while low < high {
+        let mid: u64 = (low + high) / 2
+        if c < PICTURES[mid].0 { high = mid } else if c > PICTURES[mid].1 { low = mid + 1 } else { return true }
+    }
+    false
 }
 
 /// The blocks of characters that join the one before them.
@@ -117,7 +198,7 @@ pub fn Row.text(r: Row) -> str {
 
 fn push_cell(mut b: std.bytes.Bytes, c: Cell) {
     push_utf8(mut b, c.base())
-    if c.mark() != 0 { push_utf8(mut b, c.mark()) }
+    if c.ch >> 21 != 0 || c.more != 0 { for n in c.tail() { push_utf8(mut b, n) } }
 }
 
 pub fn push_utf8(mut b: std.bytes.Bytes, c: u32) {
@@ -150,8 +231,8 @@ pub fn char_width(c: u32) -> u8 {
     if (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0xa4cf) || (c >= 0xa960 && c <= 0xa97f) { return 2 }
     if (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xfe30 && c <= 0xfe6f) { return 2 }
     if (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) { return 2 }
-    if c == 0x231a || c == 0x231b || c == 0x23e9 || c == 0x23ea || c == 0x23f0 || c == 0x23f3 || c == 0x2705 || c == 0x274c || c == 0x2728 || c == 0x2b50 { return 2 }
-    if (c >= 0x1f300 && c <= 0x1f64f) || (c >= 0x1f680 && c <= 0x1f6ff) || (c >= 0x1f900 && c <= 0x1f9ff) || (c >= 0x1fa70 && c <= 0x1faff) { return 2 }
+    // The letters flags are made of are wide only in pairs.
+    if (pictured(c) && !(c >= 0x1f1e6 && c <= 0x1f1ff)) || (c >= 0x1f200 && c <= 0x1f265) { return 2 }
     if c >= 0x20000 && c <= 0x3fffd { return 2 }
     1
 }

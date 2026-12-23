@@ -21,6 +21,11 @@ pub struct Face {
     /// The lookups of the font's features, plain and by style, and what they made of texts so far.
     shapes: Vec<Vec<u64>> = [[], [], [], []]
     shaped: Map<str, Vec<Placed>> = Map.new()
+    /// Fonts with colors, what they join, and the emoji drawn so far.
+    emoji: Vec<Font> = []
+    emoji_shapes: Vec<Vec<u64>> = []
+    emoji_asked: bool = false
+    pictures: Map<str, Glyph> = Map.new()
 }
 
 pub fn face(move fonts: Vec<Font>, size: f64) -> Face {
@@ -39,7 +44,13 @@ pub fn Face.resize(mut f: Face, size: f64) {
     let styles: Vec<Vec<Font>> = std.mem.replace(mut f.styles, [])
     let shapes: Vec<Vec<u64>> = f.shapes.clone()
     let shaped: Map<str, Vec<Placed>> = std.mem.replace(mut f.shaped, Map.new())
+    let emoji: Vec<Font> = std.mem.replace(mut f.emoji, [])
+    let emoji_shapes: Vec<Vec<u64>> = f.emoji_shapes.clone()
+    let emoji_asked: bool = f.emoji_asked
     f = face(move fonts, size)
+    f.emoji = emoji
+    f.emoji_shapes = emoji_shapes
+    f.emoji_asked = emoji_asked
     f.asked = asked
     f.styles = styles
     f.shapes = shapes
@@ -70,7 +81,20 @@ fn Face.prepare(mut f: Face, c: u32, style: u32) {
             break
         }
     }
-    if !found { f.missing.push(c) }
+    if !found {
+        // A sign that only a font with colors has.
+        for i in 0..f.emoji.len() {
+            let id: u64 = f.emoji[i].glyph_of(c)
+            if id == 0 { continue }
+            if f.emoji[i].colored(id, std.num.max(ttb59.vt.char_width(c).to_u64(), 1) * f.cell_w, f.cell_h) is .Some(one) {
+                g = one.clone()
+                g.top = -(f.base.to_i64())
+                f.drawn.insert(key, g)
+                return
+            }
+        }
+        f.missing.push(c)
+    }
     // Without a bold face the letter is drawn twice, a dot apart.
     if style & 1 != 0 { g = g.thicker() }
     f.drawn.insert(key, g)
@@ -106,7 +130,7 @@ fn Face.features(mut f: Face, r: ttb59.vt.Row, block: Option<u64>) -> Vec<Option
         let text: str = "$style"
         let ids: Vec<u64> = []
         // Under a block cursor a letter stays itself.
-        while i < r.cells.len() && r.cells[i].ch > 32 && r.cells[i].ch < 0x110000 && r.cells[i].width == 1 && style_of(r.cells[i]) == style && r.cells[i].fg == first.fg && block != Option.Some(i) {
+        while i < r.cells.len() && r.cells[i].ch > 32 && r.cells[i].ch < 0x110000 && r.cells[i].more == 0 && !ttb59.vt.pictured(r.cells[i].ch) && r.cells[i].width == 1 && style_of(r.cells[i]) == style && r.cells[i].fg == first.fg && block != Option.Some(i) {
             let id: u64 = if r.cells[i].ch == ttb59.client.PIECE || r.cells[i].ch == ttb59.client.SEE { 0 } else { f.glyph_in(r.cells[i].ch, style) }
             if id == 0 { break }
             text.push(std.text.from_scalar(r.cells[i].ch))
@@ -236,8 +260,29 @@ pub fn Picture.fill(mut p: Picture, x: u64, y: u64, w: u64, h: u64, color: u32) 
 
 fn blend(new: u32, old: u8, cover: u32) -> u8 { ((new * cover + old.to_u32() * (255 - cover) + 127) / 255).to_u8() }
 
+/// A premultiplied part over what is there.
+fn laid(new: u32, old: u8, rest: u32) -> u8 { std.num.min(new + (old.to_u32() * rest + 127) / 255, 255).to_u8() }
+
 fn Picture.glyph(mut p: Picture, g: Glyph, x: i64, y: i64, color: u32) {
     let (r, gr, b) = ((color >> 16) & 255, (color >> 8) & 255, color & 255)
+    if !g.color.is_empty() {
+        for row in 0..g.h {
+            let py: i64 = y + g.top + row.to_i64()
+            if py < p.clip_top.to_i64() || py >= std.num.min(p.h, p.clip_end).to_i64() { continue }
+            for col in 0..g.w {
+                let c: u32 = g.color[row * g.w + col]
+                let px: i64 = x + g.left + col.to_i64()
+                if c >> 24 == 0 || px < 0 || px >= p.w.to_i64() { continue }
+                let i: u64 = (py.to_u64() * p.w + px.to_u64()) * 4
+                let rest: u32 = 255 - (c >> 24)
+                p.px[i] = laid(c & 255, p.px[i], rest)
+                p.px[i + 1] = laid((c >> 8) & 255, p.px[i + 1], rest)
+                p.px[i + 2] = laid((c >> 16) & 255, p.px[i + 2], rest)
+                p.px[i + 3] = laid(c >> 24, p.px[i + 3], rest)
+            }
+        }
+        return
+    }
     for row in 0..g.h {
         let py: i64 = y + g.top + row.to_i64()
         if py < p.clip_top.to_i64() || py >= std.num.min(p.h, p.clip_end).to_i64() { continue }
@@ -315,6 +360,15 @@ pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb59.vt.Row, x0: u64, y: i64
         if cursor == Option.Some(i) && shape == "underline" { p.block(x, y + (f.cell_h - line * 2).to_i64(), f.cell_w * c.width.to_u64(), line * 2, t.cursor) }
         if c.base() <= 32 || c.ch == ttb59.client.PIECE || c.attr & ttb59.vt.HIDDEN != 0 { continue }
         let style: u32 = style_of(c)
+        if colorful(c) {
+            let key: str = f.prepare_picture(c)
+            let done: bool = false
+            if f.pictures.get_view(key) is .Some(g) && g.w != 0 {
+                p.glyph(g, x.to_i64(), base, front)
+                done = true
+            }
+            if done { continue }
+        }
         if made[i] is .Some(ids) {
             for id in ids {
                 let key: u32 = f.prepare_glyph(id, style)
@@ -323,8 +377,9 @@ pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb59.vt.Row, x0: u64, y: i64
             continue
         }
         // The accent is drawn over its letter.
-        for part in [c.base(), c.mark()] {
-            if part == 0 || (part >= 0xfe00 && part <= 0xfe0f) { continue }
+        let parts: Vec<u32> = [c.base()]
+        if c.ch >> 21 != 0 || c.more != 0 { for n in c.tail() { if ttb59.vt.is_mark(n) { parts.push(n) } } }
+        for part in parts {
             f.prepare(part, style)
             if f.drawn.get_view(styled(part, style)) is .Some(g) { p.glyph(g, x.to_i64(), base, front) }
         }

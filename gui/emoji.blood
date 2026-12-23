@@ -1,0 +1,478 @@
+/// Emoji in color: pictures kept in a font (`CBDT`, `sbix`) or drawn from its colored layers
+/// (`COLR`, with gradients in version 1).
+namespace ttb59.gui
+
+/// Paints inside paints go no deeper, and one glyph has no more of them.
+const PAINT_DEEP: u64 = 24
+const PAINTS: u64 = 20000
+
+/// Where the tables with colors are, 0 for none.
+@derive(Copy)
+struct Colors {
+    cblc: u64 = 0
+    cbdt: u64 = 0
+    sbix: u64 = 0
+    colr: u64 = 0
+    cpal: u64 = 0
+}
+
+/// A small picture, four premultiplied numbers for each pixel.
+struct Ink {
+    w: u64
+    h: u64
+    px: Vec<f64>
+}
+
+/// What a part is filled with: one color, or one that changes along a line, circle or turn.
+struct Shade {
+    kind: u64
+    extend: u64 = 0
+    stops: Vec<(f64, [f64; 4])>
+    p: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    /// From pixels back to the font's units.
+    back: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+}
+
+fn Font.colors_at(f: Font) -> Colors { Colors { cblc: f.table("CBLC"), cbdt: f.table("CBDT"), sbix: f.table("sbix"), colr: f.table("COLR"), cpal: f.table("CPAL") } }
+
+pub fn Font.has_colors(f: Font) -> bool { (f.colors.cblc != 0 && f.colors.cbdt != 0) || f.colors.sbix != 0 || (f.colors.colr != 0 && f.colors.cpal != 0) }
+
+fn Font.u24(f: Font, at: u64) -> u64 { (f.u16(at) << 8) | (f.u16(at + 1) & 255) }
+
+fn Font.fixed(f: Font, at: u64) -> f64 { f.i16(at) + f.u16(at + 2).to_f64() / 65536.0 }
+
+fn Font.short(f: Font, at: u64) -> f64 { f.i16(at) / 16384.0 }
+
+/// The glyph for a whole sequence, like a flag or a family, 0 when the font lacks its first character.
+fn Font.cluster(f: Font, lookups: Vec<u64>, base: u32, tail: Vec<u32>) -> u64 {
+    let first: u64 = f.glyph_of(base)
+    if first == 0 { return 0 }
+    for all in [false, true] {
+        let ids: Vec<u64> = [first]
+        for c in tail {
+            if c == 0xfe0f && !all { continue }
+            let id: u64 = f.glyph_of(c)
+            if id != 0 { ids.push(id) }
+        }
+        let line: Vec<Placed> = f.shape(lookups, ids)
+        if line.len() == 1 || all { return line[0].glyph }
+    }
+    first
+}
+
+/// A glyph in color that fills a box of `w` by `h` pixels as far as its shape allows.
+fn Font.colored(f: Font, glyph: u64, w: u64, h: u64) -> Option<Glyph> {
+    let (from, to) = f.picture_in(glyph, h, 0)
+    if to > from && to <= f.raw.len() {
+        let im: image.Image = image.decode(f.raw.view_range(from, to), image.Caps.default()) catch { _ => return .None }
+        return .Some(fitted(im, w, h))
+    }
+    if f.colors.colr == 0 { return .None }
+    let wide: f64 = f.advance(glyph, f.units)
+    let tall: f64 = f.ascent - f.descent
+    if wide <= 0.0 || tall <= 0.0 { return .None }
+    let k: f64 = (w.to_f64() / wide).min(h.to_f64() / tall)
+    let m: [f64; 6] = [k, 0.0, 0.0, -k, (w.to_f64() - wide * k) / 2.0, h.to_f64() / 2.0 + (f.ascent + f.descent) / 2.0 * k]
+    let ink: Ink = blank_ink(w, h)
+    let clip: Vec<f64> = std.Vec.filled(w * h, 1.0)
+    let left: u64 = PAINTS
+    if !f.paint_glyph(glyph, m, clip, mut ink, 0, mut left) { return .None }
+    let color: Vec<u32> = Vec.with_capacity(w * h)
+    for i in 0..w * h { color.push(argb(ink.px[i * 4], ink.px[i * 4 + 1], ink.px[i * 4 + 2], ink.px[i * 4 + 3])) }
+    .Some(Glyph { w, h, left: 0, top: 0, cover: [], color })
+}
+
+fn blank_ink(w: u64, h: u64) -> Ink { Ink { w, h, px: std.Vec.filled(w * h * 4, 0.0) } }
+
+/// 0xaarrggbb of premultiplied parts.
+fn argb(r: f64, g: f64, b: f64, a: f64) -> u32 {
+    let out: u32 = 0
+    for v in [a, r, g, b] { out = (out << 8) | (std.f64.clamp(v, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+    out
+}
+
+/// Where the picture of a glyph starts and ends in the file; equal when there is none.
+fn Font.picture_in(f: Font, glyph: u64, h: u64, depth: u64) -> (u64, u64) {
+    let none: (u64, u64) = (0, 0)
+    if f.colors.sbix != 0 {
+        let s: u64 = f.colors.sbix
+        let (strike, best) = (0u64, 0u64)
+        for i in 0..std.num.min(f.u32(s + 4), 64) {
+            let at: u64 = s + f.u32(s + 8 + i * 4)
+            let size: u64 = f.u16(at)
+            if best == 0 || (best < h && size > best) || (size >= h && size < best) {
+                best = size
+                strike = at
+            }
+        }
+        if strike == 0 || glyph >= f.glyphs { return none }
+        let at: u64 = strike + f.u32(strike + 4 + glyph * 4)
+        let end: u64 = strike + f.u32(strike + 8 + glyph * 4)
+        if end <= at + 8 { return none }
+        if f.tag_is(at + 4, "dupe") { return if depth < 4 { f.picture_in(f.u16(at + 8), h, depth + 1) } else { none } }
+        return (at + 8, end)
+    }
+    let c: u64 = f.colors.cblc
+    if c == 0 || f.colors.cbdt == 0 { return none }
+    let (strike, best) = (0u64, 0u64)
+    for i in 0..std.num.min(f.u32(c + 4), 64) {
+        let at: u64 = c + 8 + i * 48
+        let size: u64 = f.u16(at + 44) & 255
+        if glyph < f.u16(at + 40) || glyph > f.u16(at + 42) { continue }
+        if best == 0 || (best < h && size > best) || (size >= h && size < best) {
+            best = size
+            strike = at
+        }
+    }
+    if strike == 0 { return none }
+    let list: u64 = c + f.u32(strike)
+    for i in 0..std.num.min(f.u32(strike + 8), 65536) {
+        let first: u64 = f.u16(list + i * 8)
+        if glyph < first || glyph > f.u16(list + i * 8 + 2) { continue }
+        let s: u64 = list + f.u32(list + i * 8 + 4)
+        let data: u64 = f.colors.cbdt + f.u32(s + 4)
+        let n: u64 = glyph - first
+        let at: u64 = 0
+        match f.u16(s) {
+            1 => {
+                if f.u32(s + 8 + n * 4) == f.u32(s + 12 + n * 4) { return none }
+                at = data + f.u32(s + 8 + n * 4)
+            },
+            2 => at = data + n * f.u32(s + 8),
+            3 => {
+                if f.u16(s + 8 + n * 2) == f.u16(s + 10 + n * 2) { return none }
+                at = data + f.u16(s + 8 + n * 2)
+            },
+            4 => for k in 0..std.num.min(f.u32(s + 8), 65536) { if f.u16(s + 12 + k * 4) == glyph { at = data + f.u16(s + 14 + k * 4) } },
+            5 => for k in 0..std.num.min(f.u32(s + 20), 65536) { if f.u16(s + 24 + k * 2) == glyph { at = data + k * f.u32(s + 8) } },
+            _ => {},
+        }
+        if at == 0 { return none }
+        let skip: u64 = match f.u16(s + 2) {
+            17 => 5,
+            18 => 8,
+            19 => 0,
+            _ => return none,
+        }
+        return (at + skip + 4, at + skip + 4 + f.u32(at + skip))
+    }
+    none
+}
+
+/// Scales a picture into the middle of a box; each pixel is the mean of what it covers.
+fn fitted(im: image.Image, w: u64, h: u64) -> Glyph {
+    let (iw, ih) = (im.w.to_u64(), im.h.to_u64())
+    let color: Vec<u32> = std.Vec.filled(w * h, 0u32)
+    if iw == 0 || ih == 0 || im.pixels.len() < iw * ih * 4 { return Glyph { w: 0, h: 0, left: 0, top: 0, cover: [], color: [] } }
+    let k: f64 = (w.to_f64() / iw.to_f64()).min(h.to_f64() / ih.to_f64())
+    let tw: u64 = std.num.clamp((iw.to_f64() * k + 0.5).to_u64(), 1, w)
+    let th: u64 = std.num.clamp((ih.to_f64() * k + 0.5).to_u64(), 1, h)
+    let (x0, y0) = ((w - tw) / 2, (h - th) / 2)
+    for y in 0..th {
+        let (a, b) = (y * ih / th, std.num.max((y + 1) * ih / th, y * ih / th + 1))
+        for x in 0..tw {
+            let (c, d) = (x * iw / tw, std.num.max((x + 1) * iw / tw, x * iw / tw + 1))
+            let sum: [u64; 4] = [0, 0, 0, 0]
+            for sy in a..b { for sx in c..d {
+                let i: u64 = (sy * iw + sx) * 4
+                let alpha: u64 = im.pixels[i + 3].to_u64()
+                for n in 0..3u64 { sum[n] = sum[n] + im.pixels[i + n].to_u64() * alpha }
+                sum[3] = sum[3] + alpha
+            } }
+            let all: u64 = (b - a) * (d - c)
+            color[(y0 + y) * w + x0 + x] = ((sum[3] / all) << 24 | (sum[0] / all / 255) << 16 | (sum[1] / all / 255) << 8 | (sum[2] / all / 255)).to_u32()
+        }
+    }
+    Glyph { w, h, left: 0, top: 0, cover: [], color }
+}
+
+/// A color of the font's first palette, premultiplied; 0xffff is the text's own.
+fn Font.palette(f: Font, n: u64, alpha: f64) -> [f64; 4] {
+    if n == 0xffff { return [0.5 * alpha, 0.5 * alpha, 0.5 * alpha, alpha] }
+    let at: u64 = f.colors.cpal + f.u32(f.colors.cpal + 8) + (f.u16(f.colors.cpal + 12) + n) * 4
+    let (bg, ra) = (f.u16(at), f.u16(at + 2))
+    let a: f64 = (ra & 255).to_f64() / 255.0 * alpha
+    [(ra >> 8).to_f64() / 255.0 * a, (bg & 255).to_f64() / 255.0 * a, (bg >> 8).to_f64() / 255.0 * a, a]
+}
+
+/// `clip` less what is outside a glyph's outline.
+fn Font.within(f: Font, glyph: u64, m: [f64; 6], clip: Vec<f64>, w: u64, h: u64) -> Vec<f64> {
+    let g: Glyph = raster(f.outline(glyph, m))
+    let out: Vec<f64> = std.Vec.filled(w * h, 0.0)
+    for y in 0..g.h {
+        let py: i64 = y.to_i64() + g.top
+        if py < 0 || py >= h.to_i64() { continue }
+        for x in 0..g.w {
+            let px: i64 = x.to_i64() + g.left
+            if px < 0 || px >= w.to_i64() { continue }
+            let i: u64 = py.to_u64() * w + px.to_u64()
+            out[i] = clip[i] * g.cover[y * g.w + x].to_f64() / 255.0
+        }
+    }
+    out
+}
+
+/// Draws a glyph made of colored parts; false when it isn't one.
+fn Font.paint_glyph(f: Font, glyph: u64, m: [f64; 6], clip: Vec<f64>, mut ink: Ink, depth: u64, mut left: u64) -> bool {
+    let c: u64 = f.colors.colr
+    if f.u16(c) >= 1 && f.u32(c + 14) != 0 {
+        let list: u64 = c + f.u32(c + 14)
+        for i in 0..std.num.min(f.u32(list), 65536) {
+            if f.u16(list + 4 + i * 6) != glyph { continue }
+            f.paint(list + f.u32(list + 6 + i * 6), m, clip, mut ink, depth + 1, mut left)
+            return true
+        }
+    }
+    let base: u64 = c + f.u32(c + 4)
+    for i in 0..f.u16(c + 2) {
+        if f.u16(base + i * 6) != glyph { continue }
+        for k in 0..f.u16(base + i * 6 + 4) {
+            if left == 0 { return true }
+            left -= 1
+            let at: u64 = c + f.u32(c + 8) + (f.u16(base + i * 6 + 2) + k) * 4
+            ink.fill(f.within(f.u16(at), m, clip, ink.w, ink.h), Shade { kind: 0, stops: [(0.0, f.palette(f.u16(at + 2), 1.0))] })
+        }
+        return true
+    }
+    false
+}
+
+/// `inner` and then `m`.
+fn both(inner: [f64; 6], m: [f64; 6]) -> [f64; 6] {
+    [
+        inner[0] * m[0] + inner[1] * m[2], inner[0] * m[1] + inner[1] * m[3],
+        inner[2] * m[0] + inner[3] * m[2], inner[2] * m[1] + inner[3] * m[3],
+        inner[4] * m[0] + inner[5] * m[2] + m[4], inner[4] * m[1] + inner[5] * m[3] + m[5],
+    ]
+}
+
+/// The same around a point that stays where it is.
+fn about(t: [f64; 6], x: f64, y: f64) -> [f64; 6] { both(both([1.0, 0.0, 0.0, 1.0, -x, -y], t), [1.0, 0.0, 0.0, 1.0, x, y]) }
+
+fn undone(m: [f64; 6]) -> [f64; 6] {
+    let d: f64 = m[0] * m[3] - m[1] * m[2]
+    if d.abs() < 1.0e-12 { return [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+    [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]
+}
+
+/// One node of a version 1 glyph. An odd number is the same as the even one before it, for a font
+/// that varies; its first shape is what is drawn.
+fn Font.paint(f: Font, at: u64, m: [f64; 6], clip: Vec<f64>, mut ink: Ink, depth: u64, mut left: u64) {
+    if depth > PAINT_DEEP || left == 0 || at >= f.raw.len() { return }
+    left -= 1
+    let kind: u64 = f.u16(at) >> 8
+    let varies: bool = kind == 3 || kind == 5 || kind == 7 || kind == 9 || (kind >= 13 && kind <= 31 && kind & 1 == 1)
+    if varies { kind -= 1 }
+    match kind {
+        1 => {
+            let list: u64 = f.colors.colr + f.u32(f.colors.colr + 18)
+            let first: u64 = f.u32(at + 2)
+            for i in first..first + (f.u16(at) & 255) {
+                if i >= f.u32(list) { return }
+                f.paint(list + f.u32(list + 4 + i * 4), m, clip, mut ink, depth + 1, mut left)
+            }
+        },
+        2 => ink.fill(clip, Shade { kind: 0, stops: [(0.0, f.palette(f.u16(at + 1), f.short(at + 3)))] }),
+        4 | 6 | 8 => {
+            let line: u64 = at + f.u24(at + 1)
+            let stops: Vec<(f64, [f64; 4])> = []
+            let step: u64 = if varies { 10 } else { 6 }
+            for i in 0..std.num.min(f.u16(line + 1), 64) { stops.push((f.short(line + 3 + i * step), f.palette(f.u16(line + 5 + i * step), f.short(line + 7 + i * step)))) }
+            if stops.is_empty() { return }
+            let p: [f64; 6] = [f.i16(at + 4), f.i16(at + 6), f.i16(at + 8), f.i16(at + 10), 0.0, 0.0]
+            if kind != 8 {
+                p[4] = f.i16(at + 12)
+                p[5] = f.i16(at + 14)
+            } else {
+                p[2] = f.short(at + 8)
+                p[3] = f.short(at + 10)
+            }
+            ink.fill(clip, Shade { kind, extend: f.u16(line) >> 8, stops, p, back: undone(m) })
+        },
+        10 => f.paint(at + f.u24(at + 1), m, f.within(f.u16(at + 4), m, clip, ink.w, ink.h), mut ink, depth + 1, mut left),
+        11 => { let _ = f.paint_glyph(f.u16(at + 1), m, clip, mut ink, depth, mut left) },
+        32 => {
+            let below: Ink = blank_ink(ink.w, ink.h)
+            let above: Ink = blank_ink(ink.w, ink.h)
+            f.paint(at + f.u24(at + 5), m, clip, mut below, depth + 1, mut left)
+            f.paint(at + f.u24(at + 1), m, clip, mut above, depth + 1, mut left)
+            below.mix(above, f.u16(at + 4) >> 8)
+            ink.mix(below, 3)
+        },
+        n if n >= 12 && n <= 30 => f.paint(at + f.u24(at + 1), both(f.moved(at, kind), m), clip, mut ink, depth + 1, mut left),
+        _ => {},
+    }
+}
+
+/// How a node moves, scales or turns what is inside it.
+fn Font.moved(f: Font, at: u64, kind: u64) -> [f64; 6] {
+    let still: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    match kind {
+        12 => {
+            let t: u64 = at + f.u24(at + 4)
+            [f.fixed(t), f.fixed(t + 4), f.fixed(t + 8), f.fixed(t + 12), f.fixed(t + 16), f.fixed(t + 20)]
+        },
+        14 => [1.0, 0.0, 0.0, 1.0, f.i16(at + 4), f.i16(at + 6)],
+        16 => [f.short(at + 4), 0.0, 0.0, f.short(at + 6), 0.0, 0.0],
+        18 => about([f.short(at + 4), 0.0, 0.0, f.short(at + 6), 0.0, 0.0], f.i16(at + 8), f.i16(at + 10)),
+        20 => [f.short(at + 4), 0.0, 0.0, f.short(at + 4), 0.0, 0.0],
+        22 => about([f.short(at + 4), 0.0, 0.0, f.short(at + 4), 0.0, 0.0], f.i16(at + 6), f.i16(at + 8)),
+        24 | 26 => {
+            let a: f64 = f.short(at + 4) * HALF_TURN
+            let t: [f64; 6] = [std.f64.cos(a), std.f64.sin(a), -std.f64.sin(a), std.f64.cos(a), 0.0, 0.0]
+            if kind == 24 { t } else { about(t, f.i16(at + 6), f.i16(at + 8)) }
+        },
+        28 | 30 => {
+            let t: [f64; 6] = [1.0, std.f64.tan(f.short(at + 6) * HALF_TURN), -std.f64.tan(f.short(at + 4) * HALF_TURN), 1.0, 0.0, 0.0]
+            if kind == 28 { t } else { about(t, f.i16(at + 8), f.i16(at + 10)) }
+        },
+        _ => still,
+    }
+}
+
+const HALF_TURN: f64 = 3.141592653589793
+
+/// The color at a point given in pixels.
+fn Shade.at(s: Shade, px: f64, py: f64) -> [f64; 4] {
+    let none: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    if s.kind == 0 { return s.stops[0].1 }
+    let (x, y) = (px * s.back[0] + py * s.back[2] + s.back[4], px * s.back[1] + py * s.back[3] + s.back[5])
+    let t: f64 = 0.0
+    if s.kind == 4 {
+        // Along the line from the first point, square to the one from the first to the third.
+        let (ax, ay) = (s.p[4] - s.p[0], s.p[5] - s.p[1])
+        let whole: f64 = (s.p[2] - s.p[0]) * ay - (s.p[3] - s.p[1]) * ax
+        if whole.abs() < 1.0e-9 { return none }
+        t = ((x - s.p[0]) * ay - (y - s.p[1]) * ax) / whole
+    } else if s.kind == 6 {
+        let (cx, cy, r0) = (s.p[0], s.p[1], s.p[2])
+        let (dx, dy, dr) = (s.p[3] - cx, s.p[4] - cy, s.p[5] - r0)
+        let a: f64 = dx * dx + dy * dy - dr * dr
+        let b: f64 = (x - cx) * dx + (y - cy) * dy + r0 * dr
+        let c: f64 = (x - cx) * (x - cx) + (y - cy) * (y - cy) - r0 * r0
+        if a.abs() < 1.0e-9 {
+            if b.abs() < 1.0e-9 { return none }
+            t = c / (2.0 * b)
+            if r0 + t * dr < 0.0 { return none }
+        } else {
+            let d: f64 = b * b - a * c
+            if d < 0.0 { return none }
+            let root: f64 = std.f64.sqrt(d)
+            let (high, low) = (((b + root) / a).max((b - root) / a), ((b + root) / a).min((b - root) / a))
+            if r0 + high * dr >= 0.0 { t = high } else if r0 + low * dr >= 0.0 { t = low } else { return none }
+        }
+    } else {
+        let turn: f64 = std.f64.atan2(y - s.p[1], x - s.p[0]) / HALF_TURN
+        if turn < 0.0 { turn += 2.0 }
+        let wide: f64 = s.p[3] - s.p[2]
+        if wide.abs() < 1.0e-9 { return none }
+        t = (turn - s.p[2]) / wide
+    }
+    let (low, high) = (s.stops[0].0, s.stops[s.stops.len() - 1].0)
+    let wide: f64 = high - low
+    if s.extend != 0 && wide > 1.0e-9 {
+        let n: f64 = (t - low) / wide
+        let turns: f64 = n.floor()
+        n -= turns
+        if s.extend == 2 && ((turns / 2.0).floor() * 2.0 - turns).abs() > 0.5 { n = 1.0 - n }
+        t = low + n * wide
+    }
+    if t <= low { return s.stops[0].1 }
+    for i in 1..s.stops.len() {
+        if t > s.stops[i].0 { continue }
+        let (a, b) = (s.stops[i - 1], s.stops[i])
+        let k: f64 = if b.0 - a.0 < 1.0e-9 { 1.0 } else { (t - a.0) / (b.0 - a.0) }
+        let out: [f64; 4] = none
+        for n in 0..4u64 { out[n] = a.1[n] + (b.1[n] - a.1[n]) * k }
+        return out
+    }
+    s.stops[s.stops.len() - 1].1
+}
+
+fn Ink.fill(mut k: Ink, clip: Vec<f64>, s: Shade) {
+    for y in 0..k.h { for x in 0..k.w {
+        let part: f64 = clip[y * k.w + x]
+        if part <= 0.0 { continue }
+        let c: [f64; 4] = s.at(x.to_f64() + 0.5, y.to_f64() + 0.5)
+        let i: u64 = (y * k.w + x) * 4
+        let rest: f64 = 1.0 - c[3] * part
+        for n in 0..4u64 { k.px[i + n] = c[n] * part + k.px[i + n] * rest }
+    } }
+}
+
+/// Puts one picture over another in one of the ways fonts can ask for. The blends that change
+/// colors, except multiplying, are drawn as if it lay on top.
+fn Ink.mix(mut k: Ink, top: Ink, how: u64) {
+    for i in 0..k.w * k.h {
+        let (s, d) = (top.px[i * 4 + 3], k.px[i * 4 + 3])
+        let w: [f64; 2] = match how {
+            0 => [0.0, 0.0],
+            1 => [1.0, 0.0],
+            2 => [0.0, 1.0],
+            4 => [1.0 - d, 1.0],
+            5 => [d, 0.0],
+            6 => [0.0, s],
+            7 => [1.0 - d, 0.0],
+            8 => [0.0, 1.0 - s],
+            9 => [d, 1.0 - s],
+            10 => [1.0 - d, s],
+            11 => [1.0 - d, 1.0 - s],
+            12 => [1.0, 1.0],
+            _ => [1.0, 1.0 - s],
+        }
+        for n in 0..4u64 {
+            let (x, y) = (top.px[i * 4 + n], k.px[i * 4 + n])
+            k.px[i * 4 + n] = if how == 23 && n < 3 { x * y + x * (1.0 - d) + y * (1.0 - s) } else { (x * w[0] + y * w[1]).min(1.0) }
+        }
+    }
+}
+
+/// Whether a cell is drawn in color: an emoji, or a sign that is told to look like one.
+fn colorful(c: ttb59.vt.Cell) -> bool {
+    if c.ch >> 21 == 0 && c.more == 0 { return ttb59.vt.pictured(c.base()) }
+    let tail: Vec<u32> = c.tail()
+    if tail.contains(0xfe0e) { return false }
+    ttb59.vt.pictured(c.base()) || tail.any({ x => x == 0xfe0f || x >= 0x1f000 })
+}
+
+/// Draws a cell's emoji unless it is drawn already, and says where it is kept.
+fn Face.prepare_picture(mut f: Face, c: ttb59.vt.Cell) -> str {
+    let key: str = "${c.ch} ${c.more} ${c.rest} ${c.width}"
+    if f.pictures.contains(key) { return key }
+    // 0 asks for a font with colors.
+    if !f.emoji_asked && f.emoji.is_empty() {
+        f.missing.push(0)
+        return key
+    }
+    let made: Glyph = Glyph { w: 0, h: 0, left: 0, top: 0, cover: [] }
+    for i in 0..f.emoji.len() {
+        if made.w != 0 { break }
+        let id: u64 = f.emoji[i].cluster(f.emoji_shapes[i], c.base(), c.tail())
+        if id == 0 { continue }
+        if f.emoji[i].colored(id, c.width.to_u64() * f.cell_w, f.cell_h) is .Some(g) {
+            made = g.clone()
+            made.top = -(f.base.to_i64())
+        }
+    }
+    f.pictures.insert(key.clone(), made)
+    key
+}
+
+fn Face.keep_emoji(mut f: Face, move one: Font) {
+    f.emoji_shapes.push(one.lookups(["ccmp", "liga", "clig", "calt", "rlig"]))
+    f.emoji.push(one)
+    f.pictures.clear()
+}
+
+/// Looks for the font this system draws emoji with.
+fn Face.find_emoji(mut f: Face) needs { ttb59.sys.Sys, std.sys.Host } {
+    f.emoji_asked = true
+    for want in ["emoji", ":color=true"] {
+        if !f.emoji.is_empty() { return }
+        let path: str = ttb59.sys.output(["fc-match", "-f", "%{file}", want.clone()]).trim()
+        if path == "" { continue }
+        let raw: std.bytes.Bytes = std.sys.Fs.read_regular_bounded(path, FONT_MAX) catch { _ => continue }
+        if parse(move raw) is .Some(one) && one.has_colors() { f.keep_emoji(one.clone()) }
+    }
+    f.pictures.clear()
+}

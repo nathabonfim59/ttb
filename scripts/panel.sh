@@ -46,6 +46,9 @@ key --key right; key --enter; check "and right takes it" "$(screen)" "old-one"
 key 'git sta'; key --key tab; check "tab offers what git knows" "$(screen)" "put changes aside"
 key 'tus'; key --key enter; key --enter; check "and puts it in" "$(screen)" "On branch main"
 key 'cat su'; key --key tab; key 'b'; key --key tab; check "one match goes in by itself" "$(screen)" "cat sub/b.txt"; key --key C-u
+git branch topic-x; key 'git switch to'; key --key tab; check "a branch goes in by itself" "$(screen)" "git switch topic-x"; key --key C-u; git branch -qD topic-x
+printf 'all: x\nx:\n\ttrue\nV := 1\n' > Makefile; key 'make '; key --key tab; check "targets of a makefile" "$(screen)" "target"; key --key escape; key --key C-u; rm Makefile
+key 'git log --pretty='; key --key tab; key 'full'; check "values of a flag" "$(screen)" "fuller"; key --key down; key --key enter; check "and one goes in" "$(screen)" "--pretty=fuller"; key --key C-u
 pre s; key 'copy on'; key --key enter; check "a setting is a switch" "$(cat "$dir/conf/config.json")" '"copy_on_select": true'
 check "and shows as on" "$(screen)" "on"
 key --key escape; pre c; key 'cd sub' --enter; key 'sleep 30' --enter; pre x; check "closing asks when something runs" "$(screen)" "still running"

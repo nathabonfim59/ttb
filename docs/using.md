@@ -122,7 +122,8 @@ Backspace or cut it with Ctrl-X. Ctrl-Z takes back the last change. This works i
 suggests the rest of the line instead of fish. If a prompt takes most of the row, what you type starts on the next one.
 
 In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab offers
-completions with descriptions and Ctrl-R searches the history. Each can be switched off in the settings.
+completions with descriptions and Ctrl-R searches the history. Tab also knows the values many flags take, and looks up names
+where the shell is: branches, `make` targets, `npm` scripts, `cargo` packages, containers, units and `ssh` hosts. Each can be switched off in the settings.
 
 Ctrl-R shows when a command last ran and, with `✗`, how it failed. What you ran often, lately or in this folder comes
 first. Enter puts a command on the prompt; Alt-Enter, or Ctrl-Enter in the window, runs it. The history is your shell's own
