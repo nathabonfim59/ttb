@@ -3,6 +3,7 @@
 ## Unreleased
 
 - An inbox with the agents that need you and their live terminals (Ctrl-Shift-Y), and a board (Ctrl-Alt-Shift-Y).
+- Hooks for eleven more agents, among them OpenCode, Crush, Goose, Grok, Qoder and Pi, and resuming their sessions.
 - The status of agents without hooks is read from what they show.
 - `-m HOST attach` and `-m HOST window` keep their place when the connection is lost, and connect again.
 - A pane that ends at the wrong moment no longer closes the client.

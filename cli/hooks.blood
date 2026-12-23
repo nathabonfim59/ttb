@@ -5,10 +5,10 @@ namespace ttb59.cli
 fn event_status(event: str) -> str {
     match event {
         "SessionStart" | "sessionStart" | "session_start" => "idle",
-        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "BeforeAgent" | "BeforeTool" | "AfterTool" | "beforeSubmitPrompt" | "preToolUse" | "PermissionResult" | "pre_agent" | "pre_tool" | "post_tool" => "working",
+        "UserPromptSubmit" | "PromptSubmit" | "TurnStart" | "PreInvocation" | "agent_start" | "tool_call" | "PreToolUse" | "PostToolUse" | "BeforeAgent" | "BeforeTool" | "AfterTool" | "beforeSubmitPrompt" | "preToolUse" | "PermissionResult" | "pre_agent" | "pre_tool" | "post_tool" => "working",
         "Notification" | "PermissionRequest" | "notification" => "waiting",
-        "Stop" | "AfterAgent" | "stop" | "Interrupt" | "StopFailure" | "post_agent" => "done",
-        "SessionEnd" | "sessionEnd" | "session_end" => "gone",
+        "Stop" | "TurnEnd" | "agent_end" | "AfterAgent" | "stop" | "Interrupt" | "StopFailure" | "post_agent" => "done",
+        "SessionEnd" | "sessionEnd" | "session_end" | "session_shutdown" => "gone",
         _ => "",
     }
 }
@@ -27,6 +27,12 @@ struct Hooked {
     shell: bool = false
     /// The file is TOML: our hooks are a block at its end.
     toml: bool = false
+    /// Entries are bare commands, and the file has no version.
+    flat: bool = false
+    /// Hooks are under a name of ours instead of under `hooks`.
+    named: bool = false
+    /// The whole file is ours: a module the agent loads.
+    module: bool = false
 }
 
 fn hooked_agents() -> Vec<Hooked> {
@@ -40,29 +46,102 @@ fn hooked_agents() -> Vec<Hooked> {
         Hooked { name: "copilot", env: "COPILOT_HOME", home: ".copilot", file: "hooks/ttb59.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest Stop SessionEnd", shell: true },
         Hooked { name: "kimi", env: "KIMI_CODE_HOME", home: ".kimi-code", file: "config.toml", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest PermissionResult Stop Interrupt SessionEnd", toml: true },
         Hooked { name: "vibe", env: "", home: ".vibe", file: "hooks.toml", events: "session_start pre_agent pre_tool post_tool notification post_agent session_end", toml: true },
+        Hooked { name: "qodercli", env: "", home: ".qoder", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest Notification Stop SessionEnd" },
+        Hooked { name: "qoderclicn", env: "", home: ".qoder-cn", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest Notification Stop SessionEnd" },
+        Hooked { name: "codebuddy", env: "", home: ".codebuddy", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop SessionEnd" },
+        // Its notifications are not questions, so those are read from the screen.
+        Hooked { name: "auggie", env: "", home: ".augment", file: "settings.json", events: "SessionStart PromptSubmit PreToolUse PostToolUse Stop SessionEnd" },
+        Hooked { name: "crush", env: "", home: ".config/crush", file: "crush.json", events: "SessionStart TurnStart PreToolUse PostToolUse PermissionRequest PermissionResult TurnEnd Interrupt StopFailure SessionEnd", flat: true },
+        Hooked { name: "antigravity", env: "", home: ".gemini/antigravity-cli", file: "../config/hooks.json", events: "SessionStart PreInvocation Stop", flat: true, named: true },
+        Hooked { name: "pi", env: "", home: ".pi/agent", file: "extensions/ttb59.ts", events: "session_start agent_start tool_call agent_end session_shutdown", module: true },
+        Hooked { name: "omp", env: "", home: ".omp/agent", file: "extensions/ttb59.ts", events: "session_start agent_start tool_call agent_end session_shutdown", module: true },
+        // These are the names it is told by the module, which knows the agent's own.
+        Hooked { name: "opencode", env: "", home: ".config/opencode", file: "plugins/ttb59.js", events: "SessionStart UserPromptSubmit PermissionRequest Stop", module: true },
+        Hooked { name: "grok", env: "", home: ".grok", file: "hooks/ttb59.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop StopFailure SessionEnd" },
+        Hooked { name: "goose", env: "", home: ".config/goose", file: "../../.agents/plugins/ttb59/hooks/hooks.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Stop SessionEnd" },
     ]
+}
+
+fn first_of(v: std.json.Value, names: Vec<str>) -> str {
+    for n in names { if ttb59.server.text(v, n) != "" { return ttb59.server.text(v, n) } }
+    ""
+}
+
+/// The module an agent loads: it hands each event to `ttb59 hook`, and does nothing elsewhere.
+pub fn Hooked.source(a: Hooked) -> str {
+    if a.name == "opencode" { return """
+// Written by ttb59. `${a.mark()}` learns from it what the agent is doing.
+import { spawnSync } from "node:child_process"
+
+const said = {}
+const inner = new Set()
+
+function tell(event, session, message = "") {
+  if (!process.env.TTB59_PANE || said.last === event + session) return
+  said.last = event + session
+  try {
+    spawnSync("ttb59", ["hook", "opencode"], { input: JSON.stringify({ hook_event_name: event, session_id: session, message }), timeout: 2000 })
+  } catch {}
+}
+
+export const Ttb59 = async () => ({
+  event: async ({ event }) => {
+    const p = event.properties ?? {}
+    const id = p.sessionID ?? p.info?.id ?? ""
+    // What its own helpers do is not the turn.
+    if (event.type === "session.created" && p.info?.parentID) inner.add(id)
+    if (event.type === "permission.asked" || event.type === "permission.updated") return tell("PermissionRequest", id, p.title ?? p.permission ?? "")
+    if (event.type === "permission.replied") return tell("UserPromptSubmit", id)
+    if (inner.has(id)) return
+    if (event.type === "session.created") tell("SessionStart", id)
+    if (event.type === "session.status" && p.status?.type === "busy") tell("UserPromptSubmit", id)
+    if (event.type === "session.idle" || event.type === "session.error") tell("Stop", id)
+  },
+})
+
+""" }
+    let on: str = ""
+    for e in a.events.split(" ") { on.push("  pi.on(\"$e\", (_event, ctx) => tell(\"$e\", ctx))\n") }
+    """
+// Written by ttb59. `${a.mark()}` learns from it what the agent is doing.
+import { spawnSync } from "node:child_process"
+
+function tell(event, ctx) {
+  if (!process.env.TTB59_PANE) return
+  try {
+    const session = ctx?.sessionManager?.getSessionId?.() ?? ""
+    spawnSync("ttb59", ["hook", "${a.name}"], { input: JSON.stringify({ hook_event_name: event, session_id: session }), timeout: 2000 })
+  } catch {}
+}
+
+export default function (pi) {
+$on}
+
+"""
 }
 
 /// The report a hook's input stands for, as request parameters, or "" when there is nothing to say.
 pub fn report(agent: str, pane: u64, input: str) -> str {
     let v: std.json.Value = std.json.Value.parse(input) catch { std.json.Bad { .. } => return "" }
-    let status: str = event_status(ttb59.server.text(v, "hook_event_name"))
+    let status: str = event_status(first_of(v, ["hook_event_name", "hookEventName", "event"]))
     // An idle reminder after a finished turn is not a question.
     if ttb59.server.text(v, "notification_type") == "idle_prompt" { return "" }
     if status == "" { return "" }
-    "{\"pane\":$pane,\"agent\":${q(agent)},\"status\":\"$status\",\"message\":${q(ttb59.server.text(v, "message"))},\"session\":${q(if ttb59.server.text(v, "session_id") == "" { ttb59.server.text(v, "conversation_id") } else { ttb59.server.text(v, "session_id") })}}"
+    "{\"pane\":$pane,\"agent\":${q(agent)},\"status\":\"$status\",\"message\":${q(ttb59.server.text(v, "message"))},\"session\":${q(first_of(v, ["session_id", "conversation_id", "conversationId", "sessionId"]))}}"
 }
 
 fn Hooked.mark(a: Hooked) -> str { "ttb59 hook ${a.name}" }
 
-fn Hooked.entry(a: Hooked) -> str { if a.shell { "{\"type\":\"command\",\"bash\":\"${a.mark()}\"}" } else if a.bare { "{\"command\":\"${a.mark()}\"}" } else { "{\"hooks\":[{\"type\":\"command\",\"command\":\"${a.mark()}\"}]}" } }
+fn Hooked.key(a: Hooked) -> str { if a.named { "ttb59" } else { "hooks" } }
+
+fn Hooked.entry(a: Hooked) -> str { if a.flat { "{${if a.named { "\"type\":\"command\"," } else { "" }}\"command\":\"${a.mark()}\"}" } else if a.shell { "{\"type\":\"command\",\"bash\":\"${a.mark()}\"}" } else if a.bare { "{\"command\":\"${a.mark()}\"}" } else { "{\"hooks\":[{\"type\":\"command\",\"command\":\"${a.mark()}\"}]}" } }
 
 /// An agent's settings with our hooks added, or taken out. Everything else stays as it was.
 pub fn Hooked.settings(a: Hooked, old: std.json.Value, add: bool) -> std.json.Value {
     let hooks: std.json.ObjectBuilder = std.json.object()
     let events: Vec<str> = a.events.split(" ")
     let seen: Vec<str> = []
-    if old.get_view("hooks") is .Some(h) && h is .Object { keys, values } {
+    if old.get_view(a.key()) is .Some(h) && h is .Object { keys, values } {
         for i in 0..keys.len() {
             let name: str = keys.get(i).clone()
             let list: view std.json.Value = values.get(i)
@@ -84,16 +163,18 @@ pub fn Hooked.settings(a: Hooked, old: std.json.Value, add: bool) -> std.json.Va
     let placed: bool = false
     if old is .Object { keys, values } {
         for i in 0..keys.len() {
-            if keys.get(i) == "hooks" {
+            if keys.get(i) == a.key() {
                 placed = true
-                if done.len() > 0 { out.push("hooks", done.clone()) }
+                if done.len() > 0 { out.push(a.key(), done.clone()) }
             } else { out.push(keys.get(i), values.get(i).clone()) }
         }
     }
     if add && (a.bare || a.shell) && old.get_view("version").is_none() { out.push("version", std.json.Value.parse("1") ?? .Null) }
-    if !placed && done.len() > 0 { out.push("hooks", done) }
+    if !placed && done.len() > 0 { out.push(a.key(), done) }
     std.json.ObjectBuilder.finish(move out)
 }
+
+const GOOSE_PLUGIN: str = "../../.agents/plugins/ttb59/plugin.json"
 
 const BLOCK: str = "# >>> ttb59 hooks"
 const BLOCK_END: str = "# <<< ttb59 hooks"
@@ -124,6 +205,12 @@ fn Hooked.dir(a: Hooked) -> str needs { std.sys.Host } {
     "${std.sys.Env.var("HOME") ?? ""}/${a.home}"
 }
 
+fn hooked_names() -> Vec<str> {
+    let out: Vec<str> = []
+    for a in hooked_agents() { out.push(a.name.clone()) }
+    out
+}
+
 /// For one agent, or "all" of those that have a folder here.
 pub fn hooks(add: bool, which: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let any: bool = false
@@ -132,17 +219,33 @@ pub fn hooks(add: bool, which: str) needs { ttb59.sys.Sys, std.sys.Host } fails 
         any = true
         change_hooks(a, add)?
     }
-    if !any && which == "all" { fail ttb59.client.Fail { msg: "found none of the agents that take hooks (claude, codex, gemini, qwen, droid, cursor, copilot, kimi, vibe)" } }
-    if !any { fail ttb59.client.Fail { msg: "no hooks for `$which`; there are for claude, codex, gemini, qwen, droid, cursor, copilot, kimi and vibe" } }
+    if !any && which == "all" { fail ttb59.client.Fail { msg: "found none of the agents that take hooks (${std.text.join(hooked_names(), ", ")})" } }
+    if !any { fail ttb59.client.Fail { msg: "no hooks for `$which`; there are for ${std.text.join(hooked_names(), ", ")}" } }
 }
 
 fn change_hooks(a: Hooked, add: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let path: str = "${a.dir()}/${a.file}"
+    let path: str = std.path.normalize("${a.dir()}/${a.file}")
     let there: bool = std.sys.Fs.exists(path) ?? false
     if !there && !add { return }
     // Droid reads this file instead when it is there.
     if a.name == "droid" && present("${a.dir()}/hooks.json") { fail ttb59.client.Fail { msg: "droid keeps its hooks in ${a.dir()}/hooks.json here: add `${a.mark()}` with its /hooks command" } }
-    let raw: str = if there { std.sys.Fs.read_text(path) catch { _ => fail ttb59.client.Fail { msg: "can't read $path" } } } else { if a.toml { "" } else { "{}" } }
+    let raw: str = if there { std.sys.Fs.read_text(path) catch { _ => fail ttb59.client.Fail { msg: "can't read $path" } } } else { if a.toml || a.module { "" } else { "{}" } }
+    // A file of our own goes as a whole.
+    if !add && !a.module && a.file.contains("ttb59") {
+        std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't remove $path" } }
+        if a.name == "goose" { std.sys.Fs.remove(std.path.normalize("${a.dir()}/$GOOSE_PLUGIN")) catch { std.sys.IoError { .. } => {} } }
+        say("removed $path")
+        return
+    }
+    if add && a.name == "goose" && !ttb59.server.write_private(std.path.normalize("${a.dir()}/$GOOSE_PLUGIN"), "{\"name\": \"ttb59\", \"version\": \"1.0.0\", \"description\": \"Tells ttb59 what goose is doing\"}\n") { fail ttb59.client.Fail { msg: "can't write its plugin.json" } }
+    if a.module {
+        if there && !raw.contains(a.mark()) { fail ttb59.client.Fail { msg: "$path is not from ttb59, so I left it alone" } }
+        if add { write_hooks(a, add, path, false, "", a.source())? } else {
+            std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't remove $path" } }
+            say("removed $path")
+        }
+        return
+    }
     if a.toml {
         for l in raw.lines() { if l.replace(" ", "").starts_with("hooks=") { fail ttb59.client.Fail { msg: "$path already has a `hooks =` line, so I left it alone" } } }
         write_hooks(a, add, path, there, raw, a.toml_with(raw, add))?

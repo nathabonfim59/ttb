@@ -30,8 +30,9 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 - [x] Inbox and Kanban
 - [x] Status read from the screen for agents without hooks
-- [ ] Hooks beyond Claude Code, Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi and Vibe
-- [ ] Resuming sessions of every agent; past sessions of more than Claude Code and Codex
+- [x] Hooks for the agents that document theirs
+- [ ] Hooks for TraeCode, Prime Agent, Empryo, Muse and jcode: I found no description of theirs
+- [x] Resuming sessions
 
 ## Files
 

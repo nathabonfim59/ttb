@@ -22,11 +22,22 @@ menus it asks with. That is a good guess, not more. For exact status, let them r
 
 ```sh
 ttb59 hooks install          # Claude Code
-ttb59 hooks install all      # every one it finds: also Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi, Vibe
+ttb59 hooks install codex    # another one
+ttb59 hooks install all      # every one it finds
 ttb59 hooks remove all
 ```
 
-This adds entries to the agent's own settings file and leaves what is already there. Codex asks you to
+| Agents | |
+| --- | --- |
+| Claude Code, Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi, Vibe, Grok, Goose, Qoder, Qoder CN, CodeBuddy, Auggie, Crush, Antigravity, Pi, Oh My Pi, OpenCode 1 | have hooks |
+| Aider, Amp, Hermes, TraeCode, Prime Agent, Empryo, Muse, jcode | status from the screen |
+
+The hooks of Crush, Pi and OpenCode were tried with the real programs; most others are written from their
+documentation. OpenCode installs a package of its own the first time it has a plugin, so its next start is slow.
+Agents that reported a session go on with it after a restart of the server or the computer.
+
+This adds entries to the agent's own settings file and leaves what is already there. Pi, Oh My Pi and OpenCode get a
+small extension file instead. Codex asks you to
 trust new hooks before it runs them.
 
 ## The inbox and the board
