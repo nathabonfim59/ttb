@@ -56,6 +56,16 @@ xdotool key ctrl+comma; sleep 0.4; xdotool type 'zoompane'; sleep 0.2; xdotool k
 xdotool key Escape; sleep 0.2; xdotool key ctrl+comma; sleep 0.4; xdotool type 'closepane'; sleep 0.2; xdotool key Return; sleep 0.3; xdotool key ctrl+alt+j; sleep 1.7; xdotool key Return; sleep 0.4; check "taken from another action when told" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ZoomPane":[],"ClosePane":["ctrl-alt-j"]'
 xdotool key Return; sleep 0.3; xdotool key BackSpace; sleep 0.4; check "and taken away" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ClosePane":[]'; xdotool key Escape; sleep 0.2
 xdotool key F11; sleep 0.6; check "full screen" "$(xprop -id "$id" _NET_WM_STATE)" FULLSCREEN; xdotool key F11; sleep 0.5; check "and back" "$(xprop -id "$id" _NET_WM_STATE | grep -c FULLSCREEN)" 0
+# The sidebar's edge stays under the pointer, also where that is over a terminal; programs hear of the new size once.
+xdotool windowsize --sync "$id" 1000 600; sleep 0.8; mkdir -p "$dir/bin"; "$t" send $p "clear; trap 'echo sized' WINCH" --enter; sleep 0.4
+xdotool mousemove --window "$id" 208 300 mousedown 1; for to in $(seq 218 10 308); do xdotool mousemove --window "$id" $to 300; sleep 0.06; done; 
+# Where the first pixel of the terminal is, for four steps in a row.
+edge() { import -window "$id" -crop 1000x1+0+300 +repage "$dir/row.png"; convert "$dir/row.png" -depth 8 txt:- | awk -v b="$(convert "$dir/row.png" -depth 8 -format '%[hex:p{700,0}]' info:)" 'NR > 1 && index($3, b) { split($1, a, ","); print a[1]; exit }'; }
+off=; for to in 312 316 320 324; do xdotool mousemove --window "$id" $to 300; sleep 0.15; e=$(edge); [ "${e:-999}" -ge $((to - 10)) ] && [ "$e" -le $((to + 12)) ] || off="$off $to:$e"; done; check "it doesn't jump on the way" "at$off." "at."; xdotool mousemove --window "$id" 308 300; sleep 0.1
+wide() { tr -d ' \n' < "$dir/conf/config.json" | grep -o '"sidebar_columns":[0-9]*' | cut -d: -f2; }
+xdotool mouseup 1; sleep 0.5; w=$(wide); check "the sidebar is as wide as it was dragged" "$([ "${w:-0}" -ge 37 ] && [ "$w" -le 40 ] && echo right || echo "$w columns")" right
+"$t" send $p "" --enter; sleep 0.3; check "and the terminal took one new size" "$("$t" capture $p | grep -c '^sized')" 1
+xdotool mousemove --window "$id" 308 300 mousedown 1; for to in $(seq 298 -10 208); do xdotool mousemove --window "$id" $to 300; sleep 0.03; done; xdotool mouseup 1; sleep 0.5; w=$(wide); check "and back again" "$([ "${w:-0}" -ge 25 ] && [ "$w" -le 27 ] && echo right || echo "$w columns")" right
 echo '{"tab_bar_position": "top"}' > "$dir/conf/config.json"; sleep 2.2; check "tabs move to the top" "$(kill -0 $win && echo up; "$t" pane ls --json; cat "$dir/win.log")" up
 echo '{"program_clipboard": true}' > "$dir/conf/config.json"; sleep 2.4
 "$t" send $p "clear; awk 'BEGIN { for (i = 0; i < 300000; i++) printf \"k\" }' | base64 -w0 | (printf '\\033]52;c;'; cat; printf '\\007')" --enter; sleep 1.2

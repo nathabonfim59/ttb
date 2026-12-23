@@ -53,4 +53,12 @@ check "with the finished one in its own" "$(screen | sed -n 3p)" "Done 1"
 key l; key --key enter; sleep 0.4; check "enter on a card opens its terminal" "$(screen)" "finished with sure"
 key --key escape; key q; sleep 0.4; check "q goes back to the tabs" "$(screen | grep -c 'Kanban')" 0
 inner send "$b" --key C-c; sleep 1.5; key --key C-b; key B; sleep 0.8; check "one that ended is under exited" "$(screen | sed -n 3p)" "Exited 1"
+# With hooks the question comes along, and a reminder after it doesn't take it away.
+says() { TTB59_SOCKET="$dir/in/s.sock" TTB59_PANE=${c#%} "$t" hook claude <<<"$1"; }
+c=%$(inner tab new w --cwd "$dir/one" --json | grep -o '"pane":[0-9]*' | cut -d: -f2); inner send "$c" "sleep 60" --enter; sleep 0.4
+says '{"hook_event_name":"UserPromptSubmit","session_id":"q1"}'
+says '{"hook_event_name":"PermissionRequest","session_id":"q1","tool_name":"Bash","tool_input":{"command":"make clean"}}'
+says '{"hook_event_name":"Notification","session_id":"q1","message":"needs your permission"}'
+check "what it asks is in the list of agents" "$(inner agents --json)" '"prompt":"Bash: make clean"'
+says '{"hook_event_name":"PostToolUse","session_id":"q1"}'; check "until it is answered" "$(inner agents --json | grep -c 'make clean')" 0
 exit $bad

@@ -575,11 +575,11 @@ fn agent_json(p: Pane, exited: bool) -> str needs { ttb59.sys.Sys, ttb59.sys.Pty
         // Back at the shell, whatever the agent said last is over.
         let over: bool = front == p.pty.pid && p.at_prompt.is_some()
         if !over || (exited && running == "") {
-            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"launch\":${std.json.encode(if running == "" { "" } else { launch_line(a.name, ttb59.sys.command_line(front)) })},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)},\"since_ms\":${(std.sys.Clock.wall().ns.to_u64() - (std.sys.Clock.now() - a.since)) / MS}}"
+            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"prompt\":${std.json.encode(a.prompt)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"launch\":${std.json.encode(if running == "" { "" } else { launch_line(a.name, ttb59.sys.command_line(front)) })},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)},\"since_ms\":${(std.sys.Clock.wall().ns.to_u64() - (std.sys.Clock.now() - a.since)) / MS}}"
         }
     }
     if running == "" { return "null" }
-    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"handled\":false,$rest,\"session_id\":\"\",\"launch\":${std.json.encode(launch_line(running, ttb59.sys.command_line(front)))},\"for_secs\":0}"
+    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"prompt\":\"\",\"handled\":false,$rest,\"session_id\":\"\",\"launch\":${std.json.encode(launch_line(running, ttb59.sys.command_line(front)))},\"for_secs\":0}"
 }
 
 /// How much of the machine a process took, where the system says so.
@@ -939,6 +939,9 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                 .Some(s) => {
                     let same: bool = if d.panes[at].agent is .Some(a) { a.status == s } else { false }
                     let since: u64 = if d.panes[at].agent is .Some(a) && same { a.since } else { std.sys.Clock.now() }
+                    // A reminder of a question doesn't repeat it.
+                    let prompt: str = text(v, "prompt")
+                    if prompt == "" && s == Status.Waiting && same && d.panes[at].agent is .Some(a) { prompt = a.prompt.clone() }
                     let argv: Vec<str> = if d.panes[at].agent is .Some(a) && a.session == text(v, "session") { a.argv.clone() } else { [] }
                     if argv.is_empty() {
                         let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
@@ -949,13 +952,13 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                             if agent_behind(words) == name { argv = words }
                         } }
                     }
-                    d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), session: text(v, "session"), since, argv, handled: same && (if d.panes[at].agent is .Some(a) { a.handled } else { false }) })
+                    d.panes[at].agent = .Some(Agent { name: name.clone(), status: s, message: text(v, "message"), prompt: prompt.clone(), session: text(v, "session"), since, argv, handled: same && (if d.panes[at].agent is .Some(a) { a.handled } else { false }) })
                     let cwd: str = d.panes[at].cwd.clone()
                     if d.panes[at].agent is .Some(a) {
                         let one: Agent = a.clone()
                         d.had(one, cwd, text(v, "title"), epoch())
                     }
-                    if !same { broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[at].id},\"agent\":${std.json.encode(name)},\"status\":\"${s.name()}\",\"message\":${std.json.encode(text(v, "message"))}}") }
+                    if !same { broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[at].id},\"agent\":${std.json.encode(name)},\"status\":\"${s.name()}\",\"message\":${std.json.encode(if prompt != "" { prompt.clone() } else { text(v, "message") })}}") }
                 },
                 .None => d.panes[at].agent = .None,
             }
