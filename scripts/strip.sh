@@ -32,4 +32,12 @@ m 64 20 10 M; check "it shows while scrolling" "$(screen | grep -c '▐')" 1
 b=$(screen | grep -n '▐' | cut -d: -f1); m 0 80 "$b" M; m 32 80 2 M; m 0 80 2 m
 check "dragged to the top" "$(screen | sed -n 2,8p)" "seq 1 300"
 sleep 1.6; check "it fades" "$(screen | grep -c '▐')" 0
+# Other languages.
+echo '{"gui_language": "zh-CN", "prefix": "ctrl-a"}' > "$dir/conf/config.json"; sleep 2.4
+check "the interface in Chinese" "$(screen)" "终端  智能体"
+key --key C-a; key ' '; key '拆分'; check "search finds the Chinese name" "$(screen)" "向右拆分"
+key --key escape; key --key C-a; key ' '; key 'split ri'; check "and the English one" "$(screen)" "向右拆分"; key --key escape
+echo '{"gui_language": "ru-RU", "prefix": "ctrl-a"}' > "$dir/conf/config.json"; sleep 2.4
+key --key C-a; key ' '; sleep 0.3; check "and in Russian" "$(screen)" "Действия"; key --key escape
+m 0 14 23 M; m 0 14 23 m; sleep 1; check "a click on the longer words of the switch" "$(screen | grep -c 'New Tab\|Новая вкладка')" 0
 exit $bad

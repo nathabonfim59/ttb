@@ -14,7 +14,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 ## Window
 
-- [ ] Chinese, Japanese and Russian
+- [x] Chinese, Japanese and Russian
 - [ ] Scrolling by less than a row
 - [ ] Ligatures, a size of its own for everything around the terminal
 - [x] Theme gradients and background images, `.itermcolors` files, a color editor

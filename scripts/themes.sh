@@ -46,5 +46,6 @@ check "the editor changes a copy" "$(cat "$dir/conf/themes/my_nord.yaml" 2>&1)" 
 keys -k Escape; sleep 0.3; check "and the window at once" "$(at 1000 500)" "102030"
 keys -M ctrl -M shift p -m shift -m ctrl; keys 'change theme'; keys -k Return; keys 'broken'; sleep 0.3; grim "$pics/broken.png"; keys -k Escape
 theme dark ', "window_opacity": 0.5'; check "an opacity lets the desktop through" "$(at 1000 500)" "2a2b2d"
+theme dark ', "gui_language": "ja-JP"'; keys -M ctrl , -m ctrl; sleep 0.4; grim "$pics/words.png"
 check "the window is still there" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
 exit $bad

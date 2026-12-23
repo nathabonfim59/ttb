@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The interface in Chinese, Japanese and Russian (`gui_language`). Search finds the names in both languages.
 - Themes can have a gradient or a picture as background, a selection color and an opacity. `.itermcolors` files work as
   themes, and Edit Theme Colors changes one color by color.
 - An inbox with the agents that need you and their live terminals (Ctrl-Shift-Y), and a board (Ctrl-Alt-Shift-Y).

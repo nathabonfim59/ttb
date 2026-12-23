@@ -131,7 +131,7 @@ fn Ui.needy(u: Ui) -> u64 {
 /// What the status line says about them, "" when there is nothing to say.
 fn Ui.needy_text(u: Ui) -> str {
     let n: u64 = u.needy()
-    if n == 0 { "" } else if n == 1 { " 1 agent needs you " } else { " $n agents need you " }
+    if n == 0 { "" } else if n == 1 { " ${u.say("1 agent needs you")} " } else { " ${u.say("$n agents need you")} " }
 }
 
 /// Keeps something picked that shows, and its terminal on screen.
@@ -356,18 +356,18 @@ fn Ui.draw_inbox(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     let c: u64 = left + 1
     for name in ["Inbox", "Kanban"] {
         let on: bool = (name == "Kanban") == u.inbox.board
-        c += put(mut rows, 0, c, 8, name, 0, if on { ttb59.vt.BOLD | ttb59.vt.UNDERLINE } else { ttb59.vt.DIM }) + 2
+        c += put(mut rows, 0, c, 16, u.say(name), 0, if on { ttb59.vt.BOLD | ttb59.vt.UNDERLINE } else { ttb59.vt.DIM }) + 2
     }
-    let hint: str = if u.inbox.typing { "/${u.inbox.query}█" } else if u.inbox.query != "" { "/${u.inbox.query}" } else { "/ search" }
+    let hint: str = if u.inbox.typing { "/${u.inbox.query}█" } else if u.inbox.query != "" { "/${u.inbox.query}" } else { u.say("/ search") }
     put(mut rows, 0, c + 1, end.saturating_sub(c + 3), hint, if u.inbox.typing { ACCENT } else { 0 }, if u.inbox.typing { 0 } else { ttb59.vt.DIM })
     if left > 0 {
-        put(mut rows, 0, 1, left - 3, "Projects", 0, ttb59.vt.BOLD)
+        put(mut rows, 0, 1, left - 3, u.say("Projects"), 0, ttb59.vt.BOLD)
         for i in 0..u.inbox.projects.len() + 1 {
             if i + 2 >= u.rows { break }
             let name: str = if i == 0 { "" } else { u.inbox.projects[i - 1].clone() }
             let attr: u16 = if name == u.inbox.project { ttb59.vt.INVERSE } else { 0 }
             for k in 0..left - 1 { rows[i + 1].cells[k].attr = attr }
-            put(mut rows, i + 1, 2, left - 7, if i == 0 { "All in workspace" } else { name.clone() }, 0, attr)
+            put(mut rows, i + 1, 2, left - 7, if i == 0 { u.say("All in workspace") } else { u.words.exact(name) }, 0, attr)
             let n: u64 = 0
             for e in u.inbox.all { if e.needs() && (i == 0 || e.project == name) { n += 1 } }
             if n > 0 { put(mut rows, i + 1, left - 4, 2, "$n", if attr == 0 { ttb59.vt.PALETTE + 3 } else { 0 }, attr) }
@@ -384,8 +384,8 @@ fn Ui.draw_inbox(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
         u.draw_entry(mut rows, r, left, wide - 1, all[i])
         r += 2
     }
-    if all.is_empty() { put(mut rows, r, left + 1, wide - 3, if u.inbox.all.is_empty() { "No agent is running" } else { "No agent needs you" }, 0, ttb59.vt.DIM) }
-    if r + 3 < u.rows && (more > 0 || u.inbox.others) { let _ = put(mut rows, if all.is_empty() { r + 2 } else { r + 1 }, left + 1, wide - 3, if u.inbox.others { "▾ Other agents" } else { "▸ Other agents ($more)" }, 0, ttb59.vt.DIM) }
+    if all.is_empty() { put(mut rows, r, left + 1, wide - 3, u.say(if u.inbox.all.is_empty() { "No agent is running" } else { "No agent needs you" }), 0, ttb59.vt.DIM) }
+    if r + 3 < u.rows && (more > 0 || u.inbox.others) { let _ = put(mut rows, if all.is_empty() { r + 2 } else { r + 1 }, left + 1, wide - 3, u.say(if u.inbox.others { "▾ Other agents" } else { "▸ Other agents ($more)" }), 0, ttb59.vt.DIM) }
 }
 
 /// The first entry on screen, so that the one picked shows.
@@ -401,7 +401,7 @@ fn Ui.draw_board(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     for k in 0..5u64 {
         let cards: Vec<Entry> = []
         for e in all { if column_of(e.status) == k { cards.push(e.clone()) } }
-        put(mut rows, 2, k * w + 1, w - 2, "${COLUMNS.split(" ")[k]} ${cards.len()}", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { 0 }, ttb59.vt.BOLD)
+        put(mut rows, 2, k * w + 1, w - 2, "${u.say(COLUMNS.split(" ")[k])} ${cards.len()}", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { 0 }, ttb59.vt.BOLD)
         let room: u64 = std.num.max(u.rows.saturating_sub(5) / 3, 1)
         let first: u64 = 0
         for i in 0..cards.len() { if cards[i].pane == u.inbox.at { first = (i + 1).saturating_sub(room) } }
@@ -419,7 +419,8 @@ fn Ui.inbox_click(mut u: Ui, mut l: Link, row: u64, col: u64, twice: bool) needs
     let (left, wide) = u.inbox_columns()
     u.inbox.reading = false
     if row == 0 && col >= left {
-        if col < left + 7 { u.show_inbox(mut l, true, false)? } else if col < left + 15 { u.show_inbox(mut l, true, true)? } else { u.inbox.typing = true }
+        let inbox: u64 = breadth(u.say("Inbox"))
+        if col < left + 2 + inbox { u.show_inbox(mut l, true, false)? } else if col < left + 4 + inbox + breadth(u.say("Kanban")) { u.show_inbox(mut l, true, true)? } else { u.inbox.typing = true }
         return
     }
     if col < left {

@@ -13,6 +13,8 @@ pub struct Hit {
     pub act: str
     pub arg: str = ""
     score: i64 = 0
+    /// The label in the language of the interface, when that is another.
+    also: str = ""
     /// Shown as a patch before the detail.
     color: Option<u32> = .None
 }
@@ -87,6 +89,16 @@ fn scored(mut m: fuzzy.Matcher, query: str, text: str) -> i64 {
     total
 }
 
+fn Ui.filter_hits(mut u: Ui) {
+    // What people named themselves stays as it is.
+    let own: bool = u.finder.mode == "past" || u.finder.title.starts_with("Complete ") || u.finder.title == "Switch to branch"
+    if !own && u.words.language != "" { for h in mut u.finder.all { if h.also == "" && (h.tab == 1 || h.act == "LaunchAgent") {
+        let there: str = u.words.say(h.label)
+        if there != h.label { h.also = there }
+    } } }
+    u.finder.filter()
+}
+
 pub fn Finder.filter(mut f: Finder) {
     f.at = 0
     f.hits.clear()
@@ -95,7 +107,7 @@ pub fn Finder.filter(mut f: Finder) {
     for h in f.all {
         if f.only != "" && h.act != f.only { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
-        let s: i64 = scored(mut m, f.query, "${h.label} ${h.detail}")
+        let s: i64 = scored(mut m, f.query, "${h.label} ${h.also} ${h.detail}")
         if s < 0 { continue }
         let one: Hit = h.clone()
         one.score = s
@@ -133,7 +145,7 @@ fn Ui.pick_theme(mut u: Ui) needs { std.sys.Host } {
     // The files that aren't themes, with the reason.
     for b in bad { all.push(Hit { label: "Not loaded: $b", act: "KeepOpen" }) }
     u.finder = Finder { open: true, mode: "theme", title: "Theme", all }
-    u.finder.filter()
+    u.filter_hits()
     for i in 0..u.finder.hits.len() { if u.finder.hits[i].arg == u.conf.theme { u.finder.at = i } }
 }
 
@@ -160,14 +172,14 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Ho
             all.push(Hit { label: "Agent: $a", detail: "new tab", tab: 2, act: "LaunchAgent", arg: a.clone() })
         }
     }
-    for a in actions() { if a.name != "SearchEverywhere" { all.push(Hit { label: a.label.clone(), detail: "${a.group}${if a.keys == "" { "" } else { "  ${a.keys}" }}", tab: 1, act: a.name.clone() }) } }
+    for a in actions() { if a.name != "SearchEverywhere" { all.push(Hit { label: a.label.clone(), detail: "${u.say(a.group)}${if a.keys == "" { "" } else { "  ${a.keys}" }}", tab: 1, act: a.name.clone() }) } }
     for h in saved_hosts() { all.push(Hit { label: h.name.clone(), detail: h.host.clone(), tab: 4, act: "Connect", arg: h.name.clone() }) }
     for h in ssh_hosts(std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.ssh/config") catch { _ => "" }) { all.push(Hit { label: h.clone(), detail: "ssh", tab: 4, act: "Connect", arg: h.clone() }) }
     let here: str = ""
     for x in u.side { if x.tab == u.current() { here = x.cwd.clone() } }
     for h in agent_sessions(here) { all.push(h.clone()) }
     u.finder = Finder { open: true, title: "Search Everywhere", tab, all }
-    u.finder.filter()
+    u.filter_hits()
 }
 
 /// The names in an ssh configuration that stand for one host.
@@ -291,20 +303,20 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             .Tab | .BackTab => if u.finder.mode == "" {
                 u.finder.only = ""
                 u.finder.tab = (u.finder.tab + (if k is .Tab { 1 } else { 4 })) % 5
-                u.finder.filter()
+                u.filter_hits()
             },
             .Backspace => {
                 let q: str = u.finder.query.clone()
                 if q != "" { u.finder.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
-                u.finder.filter()
+                u.filter_hits()
             },
             .Clear => {
                 u.finder.query = ""
-                u.finder.filter()
+                u.filter_hits()
             },
             .Text(s) => {
                 u.finder.query.push(s)
-                u.finder.filter()
+                u.filter_hits()
             },
             _ => {},
         }
@@ -332,12 +344,12 @@ fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     if f.mode == "" {
         let c: u64 = x + 2
         for i in 0..5 {
-            let label: str = " ${TABS[i]} "
+            let label: str = " ${u.say(TABS[i])} "
             put(mut rows, y, c, x + w - c - 1, label, ACCENT, if i == f.tab { ttb59.vt.INVERSE } else { 0 })
-            c += label.len()
+            c += breadth(label)
             if c + 12 > x + w { break }
         }
-    } else { put(mut rows, y, x + 2, w - 4, " ${f.title} ", ACCENT, ttb59.vt.BOLD) }
+    } else { put(mut rows, y, x + 2, w - 4, " ${u.say(f.title)} ", ACCENT, ttb59.vt.BOLD) }
     // A long query shows its end.
     let q: str = f.query.clone()
     while std.text.char_count(q) + 6 > w && q != "" {
@@ -352,10 +364,10 @@ fn Ui.draw_finder(u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         let at: u64 = y + 2 + r
         let attr: u16 = if i == f.at { ttb59.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
-        let used: u64 = put(mut rows, at, x + 2, w - 4, f.hits[i].label, 0, attr)
+        let used: u64 = put(mut rows, at, x + 2, w - 4, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
         if f.hits[i].color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb59.vt.RGB | c, 0) + 1 }
-        if used + 6 < w { let _ = put(mut rows, at, x + 4 + used, w - 6 - used, f.hits[i].detail, 0, if i == f.at { attr } else { ttb59.vt.DIM }) }
+        if used + 6 < w { let _ = put(mut rows, at, x + 4 + used, w - 6 - used, u.words.exact(f.hits[i].detail), 0, if i == f.at { attr } else { ttb59.vt.DIM }) }
     }
-    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2, x + 2, w - 4, "Nothing matches", 0, ttb59.vt.DIM) }
+    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2, x + 2, w - 4, u.say("Nothing matches"), 0, ttb59.vt.DIM) }
     (y + 1, std.num.min(x + 4 + std.text.char_count(q), x + w - 2))
 }

@@ -9,6 +9,7 @@ at once.
 | `theme_preset` | `"dark"` | a built-in theme, or the name of your own |
 | `font_family`, `font_size` | automatic, `15` | the window's font |
 | `cursor_style` | `"block"` | or `bar`, `underline` |
+| `gui_language` | `"en"` | also `zh-CN`, `ja-JP` and `ru-RU`; some longer messages and the command line stay English |
 | `theme_follow_system` | `false` | in the window; uses `theme_preset_light` and `theme_preset_dark` |
 | `show_tray_icon` | `true` | |
 | `prompt_cursor_style` | `"follow"` | the cursor at the shell prompt: `block`, `bar`, `underline`, or as elsewhere |
