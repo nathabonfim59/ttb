@@ -1,0 +1,911 @@
+/// Mermaid diagrams that aren't flowcharts. Those made of boxes and lines are written again as a
+/// flowchart for `pkg/mermaid` to lay out; sequences, pies and Gantt charts are drawn here.
+namespace ttb59.client
+
+/// Words on a diagram, in columns and rows; `y` is the middle of the row.
+struct Tag {
+    x: f32
+    y: f32
+    text: str
+    left: bool = false
+    /// It may move a row when something else is written there.
+    loose: bool = false
+}
+
+/// A diagram being drawn: `w` columns by `h` rows, shapes as SVG in the same units.
+struct Board {
+    w: u64 = 0
+    h: u64 = 0
+    shapes: str = ""
+    tags: Vec<Tag> = []
+    line: str
+    fill: str
+    soft: str
+}
+
+fn svg_color(c: u32) -> str {
+    let digits: str = "0123456789abcdef"
+    let out: str = "#"
+    for i in 0..6 {
+        let at: u64 = ((c >> ((5 - i) * 4).to_u32()) & 15).to_u64()
+        out.push(digits[at..at + 1])
+    }
+    out
+}
+
+fn board(t: Theme) -> Board { Board { line: svg_color(mixed(t.back, t.front, 0.60)), fill: svg_color(mixed(t.back, t.front, 0.12)), soft: svg_color(mixed(t.back, t.front, 0.30)) } }
+
+fn px(x: f64, unit: f32) -> str { std.text.show((x * unit.to_f64() * 100.0).round() / 100.0) }
+
+fn Board.stroke(mut b: Board, x1: f64, y1: f64, x2: f64, y2: f64, color: str) {
+    b.shapes.push("<line x1=\"${px(x1, UNIT_W)}\" y1=\"${px(y1, UNIT_H)}\" x2=\"${px(x2, UNIT_W)}\" y2=\"${px(y2, UNIT_H)}\" stroke=\"$color\" stroke-width=\"1.4\"/>")
+}
+
+/// A line that goes straight along or down, in dashes when asked.
+fn Board.run(mut b: Board, x1: f64, y1: f64, x2: f64, y2: f64, dashed: bool, color: str) {
+    if !dashed {
+        b.stroke(x1, y1, x2, y2, color)
+        return
+    }
+    let long: f64 = std.f64.max((x2 - x1).abs(), (y2 - y1).abs() * 2.0)
+    let n: u64 = std.num.max((long / 1.0).to_u64(), 1)
+    for i in 0..n {
+        let a: f64 = i.to_f64() / n.to_f64()
+        let z: f64 = a + 0.55 / n.to_f64()
+        b.stroke(x1 + (x2 - x1) * a, y1 + (y2 - y1) * a, x1 + (x2 - x1) * z, y1 + (y2 - y1) * z, color)
+    }
+}
+
+fn Board.rect(mut b: Board, x: f64, y: f64, w: f64, h: f64, fill: str, edge: str) {
+    b.shapes.push("<rect x=\"${px(x, UNIT_W)}\" y=\"${px(y, UNIT_H)}\" width=\"${px(w, UNIT_W)}\" height=\"${px(h, UNIT_H)}\" rx=\"3\" fill=\"$fill\" stroke=\"$edge\" stroke-width=\"1.2\"/>")
+}
+
+fn Board.say(mut b: Board, x: f64, y: f64, s: str, left: bool) { if s != "" { b.tags.push(Tag { x: x.to_f32(), y: y.to_f32(), text: s.clone(), left }) } }
+
+fn Board.svg(b: Board) -> str { "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${px(b.w.to_f64(), UNIT_W)}\" height=\"${px(b.h.to_f64(), UNIT_H)}\">${b.shapes}</svg>" }
+
+/// The lines of a diagram that say something, and the word it starts with.
+fn said_in(source: str) -> (str, Vec<str>) {
+    let out: Vec<str> = []
+    let head: str = ""
+    let front: bool = false
+    for l in source.split("\n") {
+        let s: str = l.trim()
+        if head == "" && s == "---" {
+            front = !front
+            continue
+        }
+        if front || s == "" || s.starts_with("%%") { continue }
+        if head == "" {
+            head = s.split(" ")[0].clone()
+            let rest: str = s[head.len()..s.len()].trim()
+            if head.ends_with(":") { head = head[0..head.len() - 1].clone() }
+            if rest != "" { out.push(rest) }
+        } else { out.push(s) }
+    }
+    (head, out)
+}
+
+/// Splits at the first `mark`; the second part is "" without one.
+fn parted(s: str, mark: str) -> (str, str) {
+    let at: u64 = s.find(mark) catch { NotFound { .. } => return (s.trim(), "") }
+    (s[0..at].trim(), s[at + mark.len()..s.len()].trim())
+}
+
+fn bare_text(s: str) -> str { if s.len() >= 2 && s.starts_with("\"") && s.ends_with("\"") { s[1..s.len() - 1].clone() } else { s.clone() } }
+
+/// Text as a label in quotes of a flowchart.
+fn label(s: str) -> str { "\"${s.replace("&", "&amp;").replace("\"", "&quot;").replace("<br/>", "\n").replace("<br>", "\n").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br/>")}\"" }
+
+/// A name of anything as an identifier of a flowchart.
+fn ident(s: str) -> str {
+    let out: str = "n_"
+    for c in s.chars() {
+        let u: u32 = c
+        if (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') { out.push(std.text.from_scalar(u)) } else { out.push("_$u") }
+    }
+    out
+}
+
+/// A diagram as a flowchart; `.None` for a kind that isn't one of boxes and lines.
+pub fn as_flowchart(source: str) -> Option<str> {
+    let (head, lines) = said_in(source)
+    match head {
+        "stateDiagram" | "stateDiagram-v2" => .Some(states(lines)),
+        "classDiagram" | "classDiagram-v2" => .Some(classes(lines)),
+        "erDiagram" => .Some(entities(lines)),
+        "mindmap" => .Some(mindmap(source)),
+        "timeline" => .Some(timeline(lines)),
+        _ => .None,
+    }
+}
+
+fn states(lines: Vec<str>) -> str {
+    let way: str = "TB"
+    let out: Vec<str> = []
+    let names: Map<str, str> = Map.new()
+    let shapes: Map<str, str> = Map.new()
+    let seen: Vec<str> = []
+    let path: Vec<str> = []
+    let note: bool = false
+    let notes: u64 = 0
+    for l in lines {
+        if note {
+            if l == "end note" { note = false } else { names.insert("note $notes", "${names.lookup("note $notes") ?? ""}${if names.contains("note $notes") { "\n" } else { "" }}$l") }
+            continue
+        }
+        if l.starts_with("direction ") {
+            if path.is_empty() { way = l[10..l.len()].trim() } else { out.push(l.clone()) }
+            continue
+        }
+        if l == "--" || l.starts_with("classDef ") || l.starts_with("class ") || l.starts_with("hide ") || l.starts_with("scale ") { continue }
+        if l == "}" {
+            if (path.pop() ?? "") != "" { out.push("end") }
+            continue
+        }
+        if l.starts_with("note ") {
+            let (place, text) = parted(l, ":")
+            let w: Vec<str> = place.split(" ")
+            notes += 1
+            let id: str = "note $notes"
+            if text == "" { note = true } else { names.insert(id.clone(), text) }
+            shapes.insert(id.clone(), "note")
+            seen.push(id.clone())
+            out.push("${ident(w[w.len() - 1])} -.- ${ident(id)}")
+            continue
+        }
+        if l.starts_with("state ") {
+            let rest: str = l[6..l.len()].trim()
+            let opens: bool = rest.ends_with("{")
+            if opens { rest = rest[0..rest.len() - 1].trim() }
+            let (one, kind) = parted(rest, "<<")
+            let (text, id) = parted(one, " as ")
+            if id == "" { id = text.clone() }
+            if id != text { names.insert(id.clone(), bare_text(text)) }
+            if kind != "" { shapes.insert(id.clone(), kind.replace(">>", "")) }
+            if opens {
+                out.push("subgraph ${ident(id)}[${label(names.lookup(id) ?? id)}]")
+                path.push(id.clone())
+                shapes.insert(id.clone(), "group")
+            } else if !seen.contains(id) { seen.push(id.clone()) }
+            continue
+        }
+        let (from, rest) = parted(l, "-->")
+        if rest == "" {
+            let (id, text) = parted(l, ":")
+            if text != "" { names.insert(id.clone(), if names.lookup(id) is .Some(was) { "$was\n$text" } else { text }) }
+            if !seen.contains(id) { seen.push(id.clone()) }
+            continue
+        }
+        let (to, text) = parted(rest, ":")
+        let where_at: str = if path.is_empty() { "" } else { path[path.len() - 1].clone() }
+        let a: str = if from == "[*]" { "start $where_at" } else { from.split(":::")[0].clone() }
+        let b: str = if to == "[*]" { "stop $where_at" } else { to.split(":::")[0].clone() }
+        for (id, kind) in [(a.clone(), "start"), (b.clone(), "stop")] {
+            if (id == a && from == "[*]") || (id == b && to == "[*]") { shapes.insert(id.clone(), kind.clone()) }
+            if !seen.contains(id) { seen.push(id.clone()) }
+            // Named inside its group, so that it lands there.
+            if !path.is_empty() { out.push(ident(id)) }
+        }
+        out.push("${ident(a)} -->${if text == "" { "" } else { "|${label(text)}|" }} ${ident(b)}")
+    }
+    for _ in path { out.push("end") }
+    let first: Vec<str> = []
+    for id in seen {
+        let name: str = label(names.lookup(id) ?? id)
+        match shapes.lookup(id) ?? "" {
+            "group" => {},
+            "start" => first.push("${ident(id)}((\"●\"))"),
+            "stop" => first.push("${ident(id)}((\"◉\"))"),
+            "choice" => first.push("${ident(id)}{\"?\"}"),
+            "fork" | "join" => first.push("${ident(id)}[\"━━━━━━\"]"),
+            "note" => first.push("${ident(id)}[/$name/]"),
+            _ => first.push("${ident(id)}($name)"),
+        }
+    }
+    "graph $way\n${std.text.join(out, "\n")}\n${std.text.join(first, "\n")}\n"
+}
+
+/// `~T~` as `<T>`.
+fn generic(s: str) -> str {
+    let out: str = ""
+    let open: bool = false
+    for part in s.split("~") {
+        if out != "" || open { out.push(if open { ">" } else { "<" }) }
+        if out != "" { open = !open }
+        out.push(part)
+    }
+    out
+}
+
+const HEADS: [str; 4] = ["<|", "*", "o", "<"]
+
+fn classes(lines: Vec<str>) -> str {
+    let way: str = ""
+    let out: Vec<str> = []
+    let order: Vec<str> = []
+    let members: Map<str, Vec<str>> = Map.new()
+    let titles: Map<str, str> = Map.new()
+    let kinds: Map<str, str> = Map.new()
+    let inside: str = ""
+    let spaces: u64 = 0
+    let up: u64 = 0
+    let down: u64 = 0
+    let links: Vec<(str, str, str, bool)> = []
+    for l in lines {
+        if inside != "" {
+            if l == "}" { inside = "" } else if l.starts_with("<<") { kinds.insert(inside.clone(), l.clone()) } else {
+                let all: Vec<str> = members.lookup(inside) ?? []
+                all.push(generic(l))
+                members.insert(inside.clone(), all)
+            }
+            continue
+        }
+        if l.starts_with("direction ") {
+            way = l[10..l.len()].trim()
+            continue
+        }
+        if l.starts_with("namespace ") {
+            let name: str = l[10..l.len()].clone().replace("{", "").trim()
+            out.push("subgraph ${ident("space $name")}[${label(name)}]")
+            spaces += 1
+            continue
+        }
+        if l == "}" {
+            if spaces > 0 {
+                spaces -= 1
+                out.push("end")
+            }
+            continue
+        }
+        if l.starts_with("note ") || l.starts_with("click ") || l.starts_with("link ") || l.starts_with("callback ") || l.starts_with("style ") || l.starts_with("classDef ") || l.starts_with("cssClass ") { continue }
+        if l.starts_with("class ") {
+            let rest: str = l[6..l.len()].trim()
+            let opens: bool = rest.ends_with("{")
+            if opens { rest = rest[0..rest.len() - 1].trim() }
+            rest = rest.split(":::")[0].trim()
+            let (name, title) = parted(rest, "[")
+            if title.ends_with("]") { titles.insert(name.clone(), bare_text(title[0..title.len() - 1].clone())) }
+            if !order.contains(name) { order.push(name.clone()) }
+            if spaces > 0 { out.push(ident(name)) }
+            if opens { inside = name }
+            continue
+        }
+        if l.starts_with("<<") {
+            let (kind, name) = parted(l, ">>")
+            kinds.insert(name.clone(), "$kind>>")
+            if !order.contains(name) { order.push(name) }
+            continue
+        }
+        let (line, name) = parted(l, " : ")
+        let dots: bool = line.contains("..")
+        if !dots && !line.contains("--") {
+            // `Name : member`
+            let (one, member) = parted(l, ":")
+            if member == "" { continue }
+            let all: Vec<str> = members.lookup(one) ?? []
+            all.push(generic(member))
+            members.insert(one.clone(), all)
+            if !order.contains(one) { order.push(one) }
+            continue
+        }
+        if name == "" && line.contains(":") {
+            let (a, b) = parted(line, ":")
+            line = a
+            name = b
+        }
+        let (a, b) = parted(line, if dots { ".." } else { "--" })
+        let left: str = ""
+        let right: str = ""
+        for h in HEADS { if left == "" && a.ends_with(" $h") {
+            left = h.clone()
+            a = a[0..a.len() - h.len()].trim()
+        } }
+        for h in ["|>", "*", "o", ">"] { if right == "" && b.starts_with(h) && (h != "o" || b.starts_with("o ")) {
+            right = h.clone()
+            b = b[h.len()..b.len()].trim()
+        } }
+        let many: Vec<str> = []
+        if a.ends_with("\"") {
+            let (x, n) = parted(a, "\"")
+            a = x
+            many.push(n.replace("\"", ""))
+        }
+        if name != "" { many.push(name.clone()) }
+        if b.starts_with("\"") {
+            let (n, x) = parted(b[1..b.len()].clone(), "\"")
+            b = x
+            many.push(n)
+        }
+        for c in [a.clone(), b.clone()] { if !order.contains(c) { order.push(c.clone()) } }
+        let mark: str = match if left != "" { left.clone() } else { right.clone() } { "<|" | "|>" => "▷ ", "*" => "◆ ", "o" => "◇ ", _ => "" }
+        let text: str = "$mark${std.text.join(many, "  ")}".trim()
+        // Lines go to where the arrow points.
+        if left != "" { up += 1 } else { down += 1 }
+        let tip: str = if left == "" && right == "" { "---" } else if left == "*" || left == "o" || right == "*" || right == "o" { "--o" } else { "-->" }
+        if left != "" { links.push((b, a, "$tip\t$text", dots)) } else { links.push((a, b, "$tip\t$text", dots)) }
+    }
+    if way == "" { way = if up > down { "BT" } else { "TB" } }
+    for x in links {
+        let (tip, text) = parted(x.2, "\t")
+        let shape: str = if x.3 { match tip { "---" => "-.-", "--o" => "-.-o", _ => "-.->" } } else { tip }
+        out.push("${ident(x.0)} $shape${if text == "" { "" } else { "|${label(text)}|" }} ${ident(x.1)}")
+    }
+    for name in order {
+        let all: Vec<str> = []
+        if kinds.lookup(name) is .Some(k) { all.push(k.replace("<<", "«").replace(">>", "»")) }
+        all.push(titles.lookup(name) ?? generic(name))
+        let inner: Vec<str> = members.lookup(name) ?? []
+        if !inner.is_empty() { all.push("──────") }
+        for m in inner { all.push(m.clone()) }
+        out.push("${ident(name)}[${label(std.text.join(all, "\n"))}]")
+    }
+    "graph $way\n${std.text.join(out, "\n")}\n"
+}
+
+/// How many, from the marks at one end of a line between entities.
+fn how_many(marks: str) -> str {
+    let many: bool = marks.contains("{") || marks.contains("}")
+    let none: bool = marks.contains("o")
+    if many { if none { "0..n" } else { "1..n" } } else if none { "0..1" } else { "1" }
+}
+
+fn entities(lines: Vec<str>) -> str {
+    let way: str = "TB"
+    let out: Vec<str> = []
+    let order: Vec<str> = []
+    let titles: Map<str, str> = Map.new()
+    let fields: Map<str, Vec<str>> = Map.new()
+    let inside: str = ""
+    for l in lines {
+        if inside != "" {
+            if l == "}" { inside = "" } else {
+                let all: Vec<str> = fields.lookup(inside) ?? []
+                all.push(parted(l, "\"").0.clone())
+                fields.insert(inside.clone(), all)
+            }
+            continue
+        }
+        if l.starts_with("direction ") {
+            way = l[10..l.len()].trim()
+            continue
+        }
+        let w: Vec<str> = l.split(" ")
+        w.retain { x => x != "" }
+        let mark: str = if w.len() >= 3 { w[1].clone() } else { "" }
+        if mark.contains("--") || mark.contains("..") {
+            let dots: bool = mark.contains("..")
+            let (a, b) = parted(mark, if dots { ".." } else { "--" })
+            let (_, text) = parted(l, ":")
+            for x in [w[0].clone(), w[2].clone()] { if !order.contains(x) { order.push(x.clone()) } }
+            out.push("${ident(w[0])} ${if dots { "-.-" } else { "---" }}|${label("${how_many(a)}  ${bare_text(text)}  ${how_many(b)}")}| ${ident(w[2])}")
+            continue
+        }
+        let opens: bool = l.ends_with("{")
+        let (name, title) = parted(if opens { l[0..l.len() - 1].trim() } else { l.clone() }, "[")
+        if name == "" || name.contains(" ") { continue }
+        if title.ends_with("]") { titles.insert(name.clone(), bare_text(title[0..title.len() - 1].clone())) }
+        if !order.contains(name) { order.push(name.clone()) }
+        if opens { inside = name }
+    }
+    for name in order {
+        let all: Vec<str> = [bare_text(titles.lookup(name) ?? name)]
+        let inner: Vec<str> = fields.lookup(name) ?? []
+        if !inner.is_empty() { all.push("──────") }
+        for f in inner { all.push(f.clone()) }
+        out.push("${ident(name)}[${label(std.text.join(all, "\n"))}]")
+    }
+    "graph $way\n${std.text.join(out, "\n")}\n"
+}
+
+/// The text of a node, without the brackets that give it a shape.
+fn node_text(s: str) -> str {
+    for (a, b) in [("((", "))"), ("))", "(("), ("{{", "}}"), ("(", ")"), (")", "("), ("[", "]")] {
+        let at: u64 = s.find(a) catch { NotFound { .. } => continue }
+        if s.ends_with(b) && s.len() >= at + a.len() + b.len() { return bare_text(s[at + a.len()..s.len() - b.len()].clone()) }
+    }
+    s.clone()
+}
+
+fn mindmap(source: str) -> str {
+    let out: Vec<str> = ["graph LR"]
+    // The nodes above the current line, with how far each is indented.
+    let above: Vec<(u64, u64)> = []
+    let n: u64 = 0
+    let begun: bool = false
+    for l in source.split("\n") {
+        let s: str = l.trim()
+        if s == "mindmap" {
+            begun = true
+            continue
+        }
+        if !begun || s == "" || s.starts_with("%%") || s.starts_with("::") || s.starts_with(":::") { continue }
+        let deep: u64 = 0
+        while deep < l.len() && (l.byte(deep) == ' ' || l.byte(deep) == '\t') { deep += 1 }
+        while !above.is_empty() && above[above.len() - 1].0 >= deep { let _ = above.pop() ?? (0, 0) }
+        n += 1
+        out.push("m$n${if above.is_empty() { "((" } else { "(" }}${label(node_text(s))}${if above.is_empty() { "))" } else { ")" }}")
+        if !above.is_empty() { out.push("m${above[above.len() - 1].1} --- m$n") }
+        above.push((deep, n))
+    }
+    "${std.text.join(out, "\n")}\n"
+}
+
+fn timeline(lines: Vec<str>) -> str {
+    let out: Vec<str> = ["graph LR"]
+    let title: str = ""
+    let n: u64 = 0
+    let part: u64 = 0
+    let last: str = ""
+    for l in lines {
+        if l.starts_with("title ") {
+            title = l[6..l.len()].trim()
+            continue
+        }
+        if l.starts_with("section ") {
+            if part > 0 { out.push("end") }
+            part += 1
+            out.push("subgraph s$part[${label(l[8..l.len()].trim())}]")
+            continue
+        }
+        let w: Vec<str> = l.split(" : ")
+        let from: u64 = 0
+        if !l.starts_with(":") {
+            n += 1
+            out.push("t$n[${label(w[0].trim())}]")
+            if last != "" { out.push("$last --> t$n") }
+            last = "t$n"
+            from = 1
+        }
+        if n == 0 { continue }
+        for i in from..w.len() { out.push("t$n --- e${n}_${out.len()}(${label(w[i].replace(": ", "").trim())})") }
+    }
+    if part > 0 { out.push("end") }
+    if title != "" { "---\ntitle: $title\n---\n${std.text.join(out, "\n")}\n" } else { "${std.text.join(out, "\n")}\n" }
+}
+
+/// A diagram drawn by itself, when it is one of these kinds and holds something.
+fn charted(source: str, width: u64, t: Theme) -> Option<Board> {
+    let (head, lines) = said_in(source)
+    match head {
+        "sequenceDiagram" => sequence(lines, width, t),
+        "pie" => pie(lines, t),
+        "gantt" => gantt(lines, width, t),
+        _ => .None,
+    }
+}
+
+const SLICES: [u32; 8] = [0x4e79a7, 0xf28e2b, 0x59a14f, 0xe15759, 0xb07aa1, 0x76b7b2, 0xedc948, 0x9c755f]
+
+fn pie(lines: Vec<str>, t: Theme) -> Option<Board> {
+    let b: Board = board(t)
+    let title: str = ""
+    let data: bool = false
+    let parts: Vec<(str, f64, str)> = []
+    for l in lines {
+        let s: str = l.clone()
+        if s.starts_with("showData") {
+            data = true
+            s = s[8..s.len()].trim()
+        }
+        if s.starts_with("title ") {
+            title = s[6..s.len()].trim()
+            continue
+        }
+        let (name, n) = parted(s, "\" :")
+        if n == "" {
+            let two: (str, str) = parted(s, "\":")
+            name = two.0
+            n = two.1
+        }
+        let x: f64 = std.num.parse_f64(n) catch { _ => continue }
+        if x > 0.0 { parts.push((name.replace("\"", ""), x, n.clone())) }
+    }
+    if parts.is_empty() || parts.len() > 64 { return .None }
+    let sum: f64 = 0.0
+    for p in parts { sum += p.1 }
+    let top: f64 = if title == "" { 0.0 } else { 2.0 }
+    let (r, cx, cy) = (78.0f64, 88.0f64, top * UNIT_H.to_f64() + 86.0)
+    let at: f64 = 0.0
+    let widest: u64 = breadth(title)
+    for i in 0..parts.len() {
+        let share: f64 = parts[i].1 / sum
+        let color: str = svg_color(SLICES[i % 8])
+        let end: f64 = at + share
+        if share > 0.9999 { b.shapes.push("<circle cx=\"$cx\" cy=\"$cy\" r=\"$r\" fill=\"$color\"/>") } else {
+            let (x1, y1) = on_circle(cx, cy, r, at)
+            let (x2, y2) = on_circle(cx, cy, r, end)
+            b.shapes.push("<path d=\"M $cx $cy L $x1 $y1 A $r $r 0 ${if share > 0.5 { "1" } else { "0" }} 1 $x2 $y2 Z\" fill=\"$color\" stroke=\"${svg_color(t.back)}\" stroke-width=\"1.5\"/>")
+        }
+        at = end
+        let y: f64 = top + 1.0 + i.to_f64()
+        b.shapes.push("<rect x=\"${px(26.0, UNIT_W)}\" y=\"${px(y + 0.2, UNIT_H)}\" width=\"12\" height=\"10\" fill=\"$color\"/>")
+        let words: str = "${parts[i].0}  ${(share * 100.0).round().to_u64()}%${if data { "  (${parts[i].2})" } else { "" }}"
+        b.say(28.5, y + 0.5, words, true)
+        widest = std.num.max(widest, 29 + breadth(words))
+    }
+    b.w = widest + 1
+    b.h = std.num.max(top.to_u64() + 12, top.to_u64() + parts.len() + 2)
+    b.say(b.w.to_f64() / 2.0, 0.5, title, false)
+    .Some(b)
+}
+
+/// A point on a circle, `part` of the way around from the top.
+fn on_circle(cx: f64, cy: f64, r: f64, part: f64) -> (f64, f64) {
+    let a: f64 = part * 6.283185307179586
+    (((cx + r * std.f64.sin(a)) * 100.0).round() / 100.0, ((cy - r * std.f64.cos(a)) * 100.0).round() / 100.0)
+}
+
+/// `2026-01-31` as days since 1970.
+pub fn day_of(s: str) -> Option<i64> {
+    let w: Vec<str> = s.trim().split("-")
+    if w.len() != 3 { return .None }
+    let y: i64 = std.num.parse_i64(w[0]) catch { _ => return .None }
+    let m: i64 = std.num.parse_i64(w[1]) catch { _ => return .None }
+    let d: i64 = std.num.parse_i64(w[2].split(" ")[0]) catch { _ => return .None }
+    if y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    let yy: i64 = if m <= 2 { y - 1 } else { y }
+    let era: i64 = yy / 400
+    let yoe: i64 = yy - era * 400
+    let doy: i64 = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    .Some(era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468)
+}
+
+fn day_text(n: i64) -> str {
+    let z: i64 = n + 719468
+    let era: i64 = z / 146097
+    let doe: i64 = z - era * 146097
+    let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp: i64 = (5 * doy + 2) / 153
+    let d: i64 = doy - (153 * mp + 2) / 5 + 1
+    let m: i64 = if mp < 10 { mp + 3 } else { mp - 9 }
+    "${if m < 10 { "0" } else { "" }}$m-${if d < 10 { "0" } else { "" }}$d"
+}
+
+/// `3d`, `2w`, `12h` in days.
+fn days_in(s: str) -> Option<f64> {
+    if s.len() < 2 { return .None }
+    let n: f64 = std.num.parse_f64(s[0..s.len() - 1]) catch { _ => return .None }
+    match s[s.len() - 1..s.len()].clone() { "d" => .Some(n), "w" => .Some(n * 7.0), "h" => .Some(n / 24.0), "M" => .Some(n * 30.0), _ => .None }
+}
+
+struct Task {
+    name: str
+    id: str = ""
+    from: f64
+    to: f64
+    look: str = ""
+    section: str
+}
+
+fn gantt(lines: Vec<str>, width: u64, t: Theme) -> Option<Board> {
+    let title: str = ""
+    let section: str = ""
+    let all: Vec<Task> = []
+    for l in lines {
+        let set_up: bool = false
+        for k in ["dateFormat", "axisFormat", "tickInterval", "excludes", "includes", "todayMarker", "weekday", "weekend", "click", "displayMode", "topAxis", "inclusiveEndDates"] { if l.starts_with(k) { set_up = true } }
+        if set_up { continue }
+        if l.starts_with("title ") {
+            title = l[6..l.len()].trim()
+            continue
+        }
+        if l.starts_with("section ") {
+            section = l[8..l.len()].trim()
+            continue
+        }
+        let (name, rest) = parted(l, ":")
+        if rest == "" { continue }
+        let look: str = ""
+        let id: str = ""
+        let from: Option<f64> = .None
+        let to: Option<f64> = .None
+        for x in rest.split(",") {
+            let w: str = x.trim()
+            if w == "done" || w == "active" || w == "crit" || w == "milestone" { look = if look == "crit" { "crit" } else { w } } else if w.starts_with("after ") {
+                let latest: f64 = 0.0
+                for one in w[6..w.len()].clone().split(" ") { for k in all { if k.id == one { latest = std.f64.max(latest, k.to) } } }
+                if latest > 0.0 { from = .Some(latest) }
+            } else if day_of(w) is .Some(d) { if from.is_none() { from = .Some(d.to_f64()) } else { to = .Some(d.to_f64()) } } else if days_in(w) is .Some(n) {
+                let start: f64 = from ?? (if all.is_empty() { 0.0 } else { all[all.len() - 1].to })
+                from = .Some(start)
+                to = .Some(start + n)
+            } else { id = w }
+        }
+        let start: f64 = from ?? (if all.is_empty() { return .None } else { all[all.len() - 1].to })
+        all.push(Task { name, id, from: start, to: std.f64.max(to ?? (start + 1.0), start), look, section: section.clone() })
+    }
+    if all.is_empty() || all.len() > 200 { return .None }
+    let b: Board = board(t)
+    let first: f64 = all[0].from
+    let last: f64 = all[0].to
+    let names: u64 = 0
+    for k in all {
+        first = std.f64.min(first, k.from)
+        last = std.f64.max(last, k.to)
+        names = std.num.max(names, breadth(k.name) + 2)
+    }
+    names = std.num.min(names, width / 2)
+    let span: f64 = std.f64.max(last - first, 1.0)
+    b.w = std.num.max(width, names + 24)
+    let room: f64 = (b.w - names - 3).to_f64()
+    let y: f64 = 0.0
+    if title != "" {
+        b.say(b.w.to_f64() / 2.0, 0.5, title, false)
+        y = 2.0
+    }
+    let top: f64 = y + 1.0
+    let was: str = ""
+    let place: f64 = top
+    let bars: Vec<(f64, u64)> = []
+    for i in 0..all.len() {
+        if all[i].section != was {
+            was = all[i].section.clone()
+            b.tags.push(Tag { x: 0.0, y: (place + 0.5).to_f32(), text: was.clone(), left: true })
+            place += 1.0
+        }
+        bars.push((place, i))
+        place += 1.0
+    }
+    let ticks: u64 = std.num.clamp((room / 9.0).to_u64(), 1, 10)
+    let step: f64 = std.f64.max((span / ticks.to_f64()).ceil(), 1.0)
+    let d: f64 = 0.0
+    while d <= span {
+        let x: f64 = names.to_f64() + 0.5 + room * d / span
+        b.run(x, top, x, place, true, b.soft.clone())
+        if x + 3.0 < b.w.to_f64() { b.say(x, y + 0.5, day_text((first + d).to_i64()), false) }
+        d += step
+    }
+    for (at, i) in bars {
+        let k: Task = all[i].clone()
+        let x: f64 = names.to_f64() + 0.5 + room * (k.from - first) / span
+        let w: f64 = std.f64.max(room * (k.to - k.from) / span, 0.6)
+        let color: str = match k.look { "crit" => svg_color(0xd05050), "done" => b.soft.clone(), "active" => svg_color(0x4e79a7), "milestone" => svg_color(0xf28e2b), _ => svg_color(0x59a14f) }
+        b.rect(x, at + 0.15, w, 0.7, color, color)
+        b.say(1.0, at + 0.5, k.name, true)
+    }
+    b.h = place.ceil().to_u64() + 1
+    .Some(b)
+}
+
+/// Text in lines of at most `most` columns.
+fn in_lines(s: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in s.replace("<br/>", "\n").replace("<br>", "\n").replace("<br />", "\n").split("\n") {
+        let l: str = ""
+        for w in part.trim().split(" ") {
+            if l != "" && breadth(l) + 1 + breadth(w) > most {
+                out.push(l.clone())
+                l = ""
+            }
+            l = if l == "" { w.clone() } else { "$l $w" }
+        }
+        out.push(l.clone())
+    }
+    out
+}
+
+/// One thing that happens in a sequence.
+struct Step {
+    /// "message", "note", "open", "else" or "close".
+    kind: str
+    from: u64 = 0
+    to: u64 = 0
+    text: Vec<str> = []
+    dashed: bool = false
+    /// ">" an arrow, "x" lost, ")" sent without waiting, "" a plain line, "<" an arrow at each end.
+    tip: str = ""
+}
+
+const ARROWS: [str; 10] = ["<<-->>", "<<->>", "-->>", "->>", "--x", "-x", "--)", "-)", "-->", "->"]
+
+fn who(mut people: Vec<(str, str)>, name: str) -> u64 {
+    for i in 0..people.len() { if people[i].0 == name { return i } }
+    people.push((name.clone(), name.clone()))
+    people.len() - 1
+}
+
+fn sequence(lines: Vec<str>, width: u64, t: Theme) -> Option<Board> {
+    let people: Vec<(str, str)> = []
+    let steps: Vec<Step> = []
+    let title: str = ""
+    let numbers: bool = false
+    let n: u64 = 0
+    // What each `end` closes; a box around participants draws nothing.
+    let open: Vec<str> = []
+    let most: u64 = std.num.clamp(width / 4, 16, 32)
+    for l in lines {
+        let (word, rest) = parted(l, " ")
+        if word == "participant" || word == "actor" || word == "create" {
+            let r: str = if word == "create" { parted(rest, " ").1 } else { rest }
+            let (id, name) = parted(r, " as ")
+            let i: u64 = who(mut people, id)
+            if name != "" { people[i].1 = bare_text(name) }
+            continue
+        }
+        if word == "title" || word == "title:" {
+            title = rest
+            continue
+        }
+        if word == "autonumber" {
+            numbers = rest != "off"
+            continue
+        }
+        if word == "activate" || word == "deactivate" || word == "destroy" || word == "links" || word == "link" || word.starts_with("acc") { continue }
+        if word == "box" || word == "rect" {
+            open.push("")
+            continue
+        }
+        if word == "loop" || word == "alt" || word == "opt" || word == "par" || word == "critical" || word == "break" {
+            open.push(word.clone())
+            steps.push(Step { kind: "open", text: ["$word${if rest == "" { "" } else { " [$rest]" }}"] })
+            continue
+        }
+        if word == "else" || word == "and" || word == "option" {
+            steps.push(Step { kind: "else", text: ["[${if rest == "" { word.clone() } else { rest }}]"] })
+            continue
+        }
+        if word == "end" {
+            if (open.pop() ?? "") != "" { steps.push(Step { kind: "close" }) }
+            continue
+        }
+        let (place, text) = parted(l, ":")
+        if word == "Note" || word == "note" {
+            let near: str = place[4..place.len()].trim()
+            let over: bool = near.starts_with("over ")
+            let names: str = if over { near[5..near.len()].trim() } else if near.contains(" of ") { parted(near, " of ").1 } else { continue }
+            let two: Vec<str> = names.split(",")
+            let a: u64 = who(mut people, two[0].trim())
+            let b: u64 = who(mut people, two[two.len() - 1].trim())
+            steps.push(Step { kind: "note", from: std.num.min(a, b), to: std.num.max(a, b), text: in_lines(text, most), tip: if over { "over" } else if near.starts_with("left") { "left" } else { "right" } })
+            continue
+        }
+        for a in ARROWS {
+            let at: u64 = place.find(a) catch { NotFound { .. } => continue }
+            let to: str = place[at + a.len()..place.len()].trim()
+            if to.starts_with("+") || to.starts_with("-") { to = to[1..to.len()].trim() }
+            let from: str = place[0..at].trim()
+            if from == "" || to == "" { break }
+            n += 1
+            let i: u64 = who(mut people, from)
+            let k: u64 = who(mut people, to)
+            steps.push(Step { kind: "message", from: i, to: k, text: in_lines(if numbers { "$n. $text" } else { text.clone() }, most), dashed: a.contains("--"), tip: if a.starts_with("<<") { "<" } else if a.ends_with(">>") { ">" } else if a.ends_with("x") { "x" } else if a.ends_with(")") { ")" } else { "" } })
+            break
+        }
+    }
+    if people.is_empty() || people.len() > 40 || steps.len() > 400 { return .None }
+    for _ in open { steps.push(Step { kind: "close" }) }
+    let b: Board = board(t)
+    // Where the line of each one stands, far enough apart for what is said between them.
+    let names: Vec<Vec<str>> = []
+    let half: Vec<u64> = []
+    let tall: u64 = 1
+    for p in people {
+        let f: Vec<str> = in_lines(p.1, 20)
+        half.push(widest(f) / 2 + 2)
+        tall = std.num.max(tall, f.len())
+        names.push(f)
+    }
+    let gap: Vec<u64> = []
+    for i in 1..people.len() { gap.push(half[i - 1] + half[i] + 2) }
+    let before: u64 = half[0] + 2
+    let after: u64 = half[people.len() - 1] + 2
+    for s in steps {
+        let w: u64 = widest(s.text)
+        if s.kind == "message" && s.from != s.to || s.kind == "note" && s.tip == "over" && s.from != s.to {
+            let (a, z) = (std.num.min(s.from, s.to), std.num.max(s.from, s.to))
+            let have: u64 = 0
+            for i in a..z { have += gap[i] }
+            let short: u64 = (w + 4).saturating_sub(have)
+            for i in a..z { gap[i] += (short + z - a - 1) / (z - a) }
+        } else if s.kind == "message" || (s.kind == "note" && s.tip == "right") {
+            if s.from + 1 < people.len() { gap[s.from] = std.num.max(gap[s.from], w + 7) } else { after = std.num.max(after, w + 7) }
+        } else if s.kind == "note" && s.tip == "left" {
+            if s.from > 0 { gap[s.from - 1] = std.num.max(gap[s.from - 1], w + 7) } else { before = std.num.max(before, w + 7) }
+        } else if s.kind == "note" {
+            if s.from > 0 { gap[s.from - 1] = std.num.max(gap[s.from - 1], w / 2 + 5) } else { before = std.num.max(before, w / 2 + 4) }
+            if s.from + 1 < people.len() { gap[s.from] = std.num.max(gap[s.from], w / 2 + 5) } else { after = std.num.max(after, w / 2 + 4) }
+        }
+    }
+    let xs: Vec<f64> = [before.to_f64()]
+    for g in gap { xs.push(xs[xs.len() - 1] + g.to_f64()) }
+    let right: f64 = xs[xs.len() - 1] + after.to_f64()
+    let y: f64 = if title == "" { 0.0 } else { 2.0 }
+    let head: f64 = y
+    y += tall.to_f64() + 3.0
+    let line: str = b.line.clone()
+    // The frames that are open: where they began.
+    let frames: Vec<f64> = []
+    let later: str = ""
+    for s in steps {
+        let high: f64 = s.text.len().to_f64()
+        let deep: f64 = frames.len().to_f64() * 0.8
+        match s.kind {
+            "open" => {
+                frames.push(y + 0.4)
+                b.say(1.5 + deep, y + 1.5, s.text[0], true)
+                y += 2.0
+            },
+            "else" => {
+                let d: f64 = std.f64.max(deep - 0.8, 0.0)
+                b.run(0.3 + d, y + 0.4, right - 0.3 - d, y + 0.4, true, b.soft.clone())
+                b.say(1.5 + d, y + 1.5, s.text[0], true)
+                y += 2.0
+            },
+            "close" => {
+                let at: f64 = frames.pop() ?? y
+                let d: f64 = frames.len().to_f64() * 0.8
+                b.rect(0.3 + d, at, right - 0.6 - d * 2.0, y + 0.3 - at, "none", b.soft.clone())
+                y += 1.0
+            },
+            "note" => {
+                let w: f64 = std.f64.max(widest(s.text).to_f64() + 2.0, if s.from != s.to { xs[s.to] - xs[s.from] + 4.0 } else { 0.0 })
+                let x: f64 = if s.tip == "left" { xs[s.from] - w - 1.0 } else if s.tip == "right" { xs[s.from] + 1.0 } else { (xs[s.from] + xs[s.to] - w) / 2.0 }
+                later.push("$x ${y - 0.2} $w ${high + 0.4}\n")
+                for i in 0..s.text.len() { b.say(x + w / 2.0, y + 0.5 + i.to_f64(), s.text[i], false) }
+                y += high + 1.0
+            },
+            _ => {
+                let (a, z) = (xs[s.from], xs[s.to])
+                if s.from == s.to {
+                    for i in 0..s.text.len() { b.say(a + 5.0, y + 0.5 + i.to_f64(), s.text[i], true) }
+                    let down: f64 = std.f64.max(high, 1.0)
+                    b.run(a, y + 0.2, a + 4.0, y + 0.2, s.dashed, line)
+                    b.run(a + 4.0, y + 0.2, a + 4.0, y + 0.1 + down, s.dashed, line)
+                    b.run(a + 4.0, y + 0.1 + down, a, y + 0.1 + down, s.dashed, line)
+                    b.tip(a, y + 0.1 + down, false, s.tip)
+                    y += down + 1.0
+                } else {
+                    for i in 0..s.text.len() { b.say((a + z) / 2.0, y + 0.5 + i.to_f64(), s.text[i], false) }
+                    let at: f64 = y + high + 0.35
+                    b.run(a, at, z, at, s.dashed, line)
+                    b.tip(z, at, z > a, s.tip)
+                    if s.tip == "<" { b.tip(a, at, a > z, s.tip) }
+                    y += high + 1.0
+                }
+            },
+        }
+    }
+    // The lines of life go under everything else.
+    let over: str = std.mem.replace(mut b.shapes, "")
+    for x in xs { b.run(x, head + tall.to_f64() + 1.8, x, y + 0.2, true, b.soft.clone()) }
+    for l in later.lines() {
+        let v: Vec<f64> = []
+        for w in l.split(" ") { v.push(std.num.parse_f64(w) catch { _ => 0.0 }) }
+        b.rect(v[0], v[1], v[2], v[3], svg_color(mixed(t.back, 0xd0b040, 0.30)), b.soft.clone())
+    }
+    b.shapes.push(over)
+    for end in [head, y] { for i in 0..people.len() {
+        b.rect(xs[i] - half[i].to_f64(), end + 0.2, half[i].to_f64() * 2.0, tall.to_f64() + 1.6, b.fill.clone(), line)
+        for k in 0..names[i].len() { b.say(xs[i], end + 1.5 + ((tall - names[i].len()) / 2).to_f64() + k.to_f64(), names[i][k], false) }
+    } }
+    b.w = right.ceil().to_u64()
+    b.h = (y + tall.to_f64() + 2.0).ceil().to_u64()
+    b.say(right / 2.0, 0.5, title, false)
+    .Some(b)
+}
+
+fn widest(all: Vec<str>) -> u64 {
+    let n: u64 = 0
+    for x in all { n = std.num.max(n, breadth(x)) }
+    n
+}
+
+/// The end of an arrow at `x`, coming from the left or not.
+fn Board.tip(mut b: Board, x: f64, y: f64, from_left: bool, kind: str) {
+    let d: f64 = if from_left { -1.0 } else { 1.0 }
+    let line: str = b.line.clone()
+    match kind {
+        "" => {},
+        "x" => {
+            b.stroke(x + d * 1.2, y - 0.25, x + d * 0.2, y + 0.25, line)
+            b.stroke(x + d * 1.2, y + 0.25, x + d * 0.2, y - 0.25, line)
+        },
+        ")" => {
+            b.stroke(x + d, y - 0.25, x, y, line)
+            b.stroke(x + d, y + 0.25, x, y, line)
+        },
+        _ => b.shapes.push("<polygon points=\"${px(x, UNIT_W)},${px(y, UNIT_H)} ${px(x + d * 1.1, UNIT_W)},${px(y - 0.28, UNIT_H)} ${px(x + d * 1.1, UNIT_W)},${px(y + 0.28, UNIT_H)}\" fill=\"$line\"/>"),
+    }
+}

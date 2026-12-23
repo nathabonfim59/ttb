@@ -60,7 +60,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 | Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past Claude Code and Codex sessions, ssh hosts | Sessions of other agents |
 | Sidebar by repository or in pinned groups, with branch and agent status, or only the agents; find in the scrollback | |
 | Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests through `gh` | |
-| A small editor with undo and find, diffs in one or two columns, rendered Markdown with Mermaid flowcharts, pictures, and any file byte by byte | |
+| A small editor with undo and find, diffs in one or two columns, rendered Markdown with Mermaid diagrams, pictures, and any file byte by byte | |
 | At the prompt (bash, zsh, PowerShell): lines of several lines, suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish and nushell bring their own | |
 | Themes (13, your own YAML with gradients and pictures, or `.itermcolors`), `config.json`, settings and shortcut pages; English, Chinese, Japanese and Russian | |
 | Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, a tray icon with the agents, input methods (not yet tried with a real one) | |

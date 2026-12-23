@@ -36,7 +36,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) documen
 
 ## Files
 
-- [ ] Mermaid diagrams other than flowcharts
+- [x] Mermaid diagrams: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines
 
 ## Other machines
 

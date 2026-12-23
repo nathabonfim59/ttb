@@ -87,7 +87,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 
 - **Files:** `.` shows hidden files. A file opens in a small editor: Ctrl-S saves, Ctrl-Z and Ctrl-Y undo and
   redo, Ctrl-F finds, Alt-Z wraps long lines. Ctrl-O renders Markdown and Mermaid files, and goes back.
-  Mermaid flowcharts inside Markdown are drawn; other kinds of diagram stay code. Pictures (PNG, JPEG, GIF, WebP,
+  Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind maps and timelines. Other kinds stay code. Pictures (PNG, JPEG, GIF, WebP,
   BMP, SVG) open as pictures, in a terminal as colored blocks.
   Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or
   press Tab to type over the text beside them. There, Ctrl-F takes text, `x1f 8b` for bytes and `@1f0` for an

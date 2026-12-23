@@ -18,7 +18,8 @@ for sh in bash zsh fish nu pwsh; do
   where=$(command -v $sh) || { echo "     $sh isn't here"; continue; }
   export SHELL=$where TTB59_SOCKET="$dir/$sh/s.sock"; mkdir -m 700 "$dir/$sh"
   r new "$HOME" >/dev/null; p=%$(first); r wait $p --until free --timeout 20 >/dev/null
-  r send $p "cd $dir/work" --enter; sleep 0.8; r wait $p --until free --timeout 10 >/dev/null
+  # PowerShell takes its time to start on a busy machine.
+  r send $p "cd $dir/work" --enter; for _ in $(seq 60); do sleep 0.25; r pane ls | grep -qF "$dir/work" && break; done; r wait $p --until free --timeout 10 >/dev/null
   check "$sh says its folder" "$(r pane ls)" "$dir/work"
   r send $p "sh -c 'exit 3'" --enter; sleep 0.8; r wait $p --until free --timeout 10 >/dev/null
   check "$sh says how a command ended" "$(r pane state $p)" '"last_exit":3'

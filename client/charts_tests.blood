@@ -1,0 +1,49 @@
+namespace ttb59.client
+
+fn drawn_words(source: str) -> str {
+    if diagram(source, 90, 1, built_in()[0]) is .Some(got) {
+        let out: Vec<str> = []
+        for r in got.0 { out.push(r.text().replace(std.text.from_scalar(PIECE), " ")) }
+        return std.text.join(out, "\n")
+    }
+    ""
+}
+
+test "a sequence has its people at both ends and its messages between" {
+    let s: str = drawn_words("sequenceDiagram\n participant A as Browser\n A->>+B: ask<br/>twice\n alt yes\n B-->>-A: 200\n else no\n B-xA: 401\n end\n Note over A,B: done\n")
+    assert s.split("Browser").len() == 3 && s.contains("ask") && s.contains("twice") && s.contains("alt [yes]") && s.contains("[no]") && s.contains("done")
+}
+
+test "states become boxes, also inside each other" {
+    let f: str = as_flowchart("stateDiagram-v2\n[*] --> A\nA --> B : go\nstate B {\n[*] --> C\n}\nB --> [*]\n") ?? ""
+    assert f.contains("n_A -->|\"go\"| n_B") && f.contains("subgraph n_B[\"B\"]") && f.contains("((\"●\"))")
+    assert drawn_words("stateDiagram-v2\n[*] --> A\nA --> B : go\n").contains("go")
+}
+
+test "classes with their members, parents on top" {
+    let f: str = as_flowchart("classDiagram\nAnimal <|-- Duck\nAnimal : +int age\nclass Duck {\n<<bird>>\n+swim()\n}\nDuck \"1\" *-- \"2\" Wing : has\nclass Box~T~\n") ?? ""
+    assert f.starts_with("graph BT") && f.contains("n_Duck -->|\"▷\"| n_Animal") && f.contains("◆ 1  has  2")
+    assert drawn_words("classDiagram\nAnimal : +int age\nclass Box~T~\n").contains("Box<T>")
+}
+
+test "entities say how many" {
+    let s: str = drawn_words("erDiagram\nCUSTOMER ||--o{ ORDER : places\nORDER {\nint id PK\n}\n")
+    assert s.contains("1  places  0..n") && s.contains("int id PK")
+}
+
+test "pies, charts of time and maps of ideas" {
+    assert drawn_words("pie title Pets\n\"Dogs\" : 3\n\"Cats\" : 1\n").contains("Dogs  75%")
+    let g: str = drawn_words("gantt\ntitle Plan\nsection One\nDesign :d1, 2026-02-26, 5d\nWrite :after d1, 1w\n")
+    assert g.contains("Design") && g.contains("02-26") && g.contains("03-0")
+    assert drawn_words("mindmap\n  root((Top))\n    Left\n    Right\n").contains("Right")
+    assert drawn_words("timeline\n title Past\n 2024 : Idea : Plan\n 2025 : Work\n").contains("Plan")
+}
+
+test "days" {
+    assert day_of("1970-01-02") == Option.Some(1) && day_of("2026-03-01") == Option.Some(20513) && day_of("soon").is_none()
+    assert day_text(20513) == "03-01" && day_text(20512) == "02-28"
+}
+
+test "odd input draws nothing or something, and never stops the program" {
+    for s in ["sequenceDiagram", "sequenceDiagram\n->>\n: \nend\nend", "pie\n\"a\" : x", "gantt\nx : after y", "stateDiagram\n}\n}\n-->", "classDiagram\n--\n..\n}\nclass", "erDiagram\n--\n{", "mindmap", "timeline\n: a", "gitGraph\ncommit"] { let _ = drawn_words(s) }
+}
