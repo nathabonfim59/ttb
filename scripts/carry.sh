@@ -12,7 +12,7 @@ x= wm= win= other= sway=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $other $wm $x $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 mkdir -p "$dir/conf" "$dir/w/sub" "$dir/from"; echo inside > "$dir/w/sub/in.txt"; echo here > "$dir/w/b c.txt"; echo new > "$dir/from/it's.txt"; chmod 750 "$dir/from/it's.txt"
-start() { python3 -I "$here/carry.py" "$dir/from/it's.txt" "$dir/got" >"$dir/other.log" 2>&1 & other=$!; for _ in $(seq 60); do grep -q ready "$dir/other.log" && break; sleep 0.1; done; sleep 0.4; }
+start() { python3 -I "$here/carry.py" "$dir/from/it's.txt" "$dir/got" >"$dir/other.log" 2>&1 & other=$!; for _ in $(seq 200); do grep -q ready "$dir/other.log" && break; sleep 0.1; done; sleep 0.4; }
 pane() { echo %$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); }
 # Runs the same things on both; the other program is at the left, 300 wide, and ours next to it.
 things() {
@@ -26,12 +26,12 @@ in.txt it's.txt "
 }
 if [ "$2" = x11 ]; then
 Xvfb -displayfd 3 -screen 0 1300x700x24 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
-for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done; export DISPLAY=:$(cat "$dir/number")
+for _ in $(seq 200); do [ -s "$dir/number" ] && break; sleep 0.1; done; export DISPLAY=:$(cat "$dir/number")
 openbox >/dev/null 2>&1 & wm=$!; sleep 0.4; export GDK_BACKEND=x11; start
 kill -0 $other 2>/dev/null || { echo "FAIL the other program: $(cat "$dir/other.log")"; exit 1; }
 o=$(xdotool search --name '^other$' | tail -1)
 "$t" new "$dir/w" --name w >/dev/null; p=$(pane); "$t" window w >"$dir/win.log" 2>&1 & win=$!
-for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
+for _ in $(seq 200); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 xdotool windowsize --sync "$id" 980 620; xdotool windowmove "$id" 310 30; xdotool windowmove "$o" 0 30; xdotool windowsize "$o" 300 600; sleep 0.8
 # xdotool counts the frame twice.
 corner() { xwininfo -id "$1" | awk '/Absolute/ { printf "%s ", $NF }'; }
@@ -61,7 +61,7 @@ fi
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 GDK_BACKEND=wayland
 printf 'output HEADLESS-1 resolution 1300x620\ndefault_border none\nworkspace_layout default\nfor_window [title="other"] floating enable, resize set 300 600, move position 0 0\nfor_window [title="ttb59"] floating enable, resize set 980 600, move position 310 0\n' > "$dir/cfg"
 sway -c "$dir/cfg" >"$dir/sway.log" 2>&1 & sway=$!
-for _ in $(seq 50); do s=$(ls "$dir" | grep -m1 -E '^wayland-[0-9]+$') && break; sleep 0.1; done; export WAYLAND_DISPLAY=$s
+for _ in $(seq 200); do s=$(ls "$dir" | grep -m1 -E '^wayland-[0-9]+$') && break; sleep 0.1; done; export WAYLAND_DISPLAY=$s
 start; "$t" new "$dir/w" --name w >/dev/null; p=$(pane); "$t" window w >"$dir/win.log" 2>&1 & win=$!; sleep 1.8
 drag() { { echo "sleep 0.2"; echo "to $1 $2"; echo down; for i in 1 2 3 4 5 6 7 8; do echo "to $(($1 + ($3 - $1) * i / 8)) $(($2 + ($4 - $2) * i / 8))"; done; echo "to $(($3 + 1)) $(($4 + 1))"; echo "sleep 0.2"; echo up; echo "sleep 0.2"; } | timeout 20 python3 -I "$here/pointer.py" 1300 620; }
 keys() { wtype -s 200 -M ctrl -M shift e -m shift -m ctrl; }

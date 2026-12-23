@@ -52,6 +52,8 @@ pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty n
         }
     }
     let p: Pty = Pty { fd, pid: -1 }
+    // On macOS a terminal has no size before its other end is open.
+    let far: i32 = if std.os.linux() { -1 } else { Sys.open(name, O_RDWR | O_NOCTTY | O_CLOEXEC, 0) catch { std.os.Errno { .. } => -1 } }
     p.resize(size)
     let actions: Actions = Actions { words: [0; 12] }
     let attrs: Attrs = Attrs { words: [0; 48] }
@@ -71,6 +73,7 @@ pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty n
     let vars: CArray = c_array(env)
     let pid: IntOut = IntOut { value: -1 }
     let rc: i32 = Sys.spawn(mut pid, cstr(argv[0]), actions, attrs, args.words, vars.words)
+    close(far)
     let _ = Sys.actions_destroy(mut actions)
     let _ = Sys.attrs_destroy(mut attrs)
     // The arrays point into these buffers, so they live until the child has started.
