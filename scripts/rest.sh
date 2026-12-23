@@ -10,7 +10,7 @@ printf 'echo alpha-one\n#1700000000\necho beta\necho alpha-two\nls\n' > "$HOME/.
 pre c; sleep 1; key "echo alpha"; sleep 0.8; key $'\e[A'; soon "up takes the last one that begins like this" "> echo alpha-two"
 key $'\e[A'; soon "up again goes further back" "> echo alpha-one"
 key $'\e[B'; sleep 0.4; check "down comes back" "$(line)" "alpha-two"; key $'\e[B'; sleep 0.4; check "to what was typed" "$(line)" "echo alpha"; key $'\x10'; sleep 0.4; check "ctrl-p does the same" "$(line)" "alpha-two"
-key --enter; soon "and it runs" $'\nalpha-two' >/dev/null; sleep 0.6; key $'\e[A'; sleep 0.4; check "with nothing typed the shell goes back" "$(line)" "> echo alpha-two"; key $'\e[A'; sleep 0.4; check "and further" "$(line)" "> ls"; key $'\x15'
+key --enter; sleep 0.8; check "and it runs" "$(screen | grep -c '│alpha-two')" 1; key $'\e[A'; sleep 0.4; check "with nothing typed the shell goes back" "$(line)" "> echo alpha-two"; key $'\e[A'; sleep 0.4; check "and further" "$(line)" "> ls"; key $'\x15'
 key $'\x12'; soon "ages come from the shell's file" "echo beta"; check "with how long ago" "$(screen | grep 'echo beta')" " mo"; key $'\e'; sleep 0.5
 inner tab new w --cwd /usr >/dev/null; inner tab new w --cwd /var >/dev/null; sleep 0.8; ids=($(inner tab ls w --json | grep -o '"id":[0-9]*,"name"' | grep -o '[0-9]*'))
 inner tab rename "@${ids[-1]}" shut-me >/dev/null; inner tab close "@${ids[-1]}" >/dev/null; inner tab close "@${ids[-2]}" >/dev/null; sleep 0.8
