@@ -105,6 +105,11 @@ if [ -n "$dist" ]; then
     # A notification of a tab that isn't in front, and a click on it.
     first=$(panes | head -1); "$t" send "%$first" "printf '\\033]777;notify;ttb59;look here\\007'" --enter; sleep 2.5; shot notice
     osascript -e 'tell application "System Events" to tell process "NotificationCenter" to get entire contents of windows' 2>&1 | cut -c1-900
+    # Closed, it stays in the Dock and the menu bar, and opens again.
+    shown() { "$t" ls --json | grep -o '"clients":\["window"\]' || echo none; }
+    osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$app"') to true' 2>&1; sleep 0.6
+    events 'keystroke "w" using {command down, shift down}'; sleep 2; check "closed, the app stays without a window" "$(shown) $(kill -0 $app 2>/dev/null && echo up)" "none up"
+    open -a "$there/ttb59.app"; sleep 5; check "and opens one again" "$(shown)" window; was=$app; app=$(pgrep -f "$there/ttb59.app/Contents/MacOS/ttb59 window" | tail -1); check "as a new program" "$(kill -0 $was 2>/dev/null || echo gone)" gone
     cat "$dir/app.log"; ps -axo pid,ppid,stat,command | grep '[t]tb59' | cut -c1-200
     [ -n "$app" ] || { timeout 8 "$there/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
 fi

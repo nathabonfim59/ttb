@@ -99,8 +99,12 @@ try {
   Click 218 24; Start-Sleep 5; Shot note; Click 28 24; Shot notes; Keys 27
   Stop-Process $e; "events: $((Get-Content "$dir\events" | Select-Object -Last 12) -join "`n")"
   $n = @(Panes).Count; [U]::PostMessageW($w, 0x10, 0, 0) | Out-Null; Start-Sleep 2
-  Check "closing the window ends it" $p.HasExited True
+  Check "closing the window leaves its icon" "$($p.HasExited) $((T ls --json) -match '"clients":\["window"')" "False False"
   Check "the shells stay" (@(Panes).Count -eq $n) True
+  # A click on the icon, as the system tells it.
+  $w = [U]::FindWindowW("ttb59", [NullString]::Value); [U]::PostMessageW($w, 0x8001, 1, 0x202) | Out-Null; Start-Sleep 4
+  Check "a click on it opens a window again" "$($p.HasExited) $((T ls --json) -match '"clients":\["window"')" "True True"
+  Get-Process ttb59 | Where-Object { $_.CommandLine -match ' window' } | Stop-Process; Start-Sleep 1
   # As from the Start menu, and seen through.
   Set-Content "$dir\conf\config.json" '{"theme_preset": "nord", "window_opacity": 0.6, "window_backdrop": "acrylic"}'
   $q = Start-Process (Join-Path (Split-Path $t) ttb59w.exe) -PassThru; Start-Sleep 4; $w = [U]::FindWindowW("ttb59", [NullString]::Value)

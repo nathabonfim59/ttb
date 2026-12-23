@@ -50,6 +50,8 @@ in the terminal instead.
 
 - Shells are login shells, as in other terminals here, so `~/.zprofile` and `~/.bash_profile` count.
 - The tray icon is an entry in the menu bar, and a waiting agent also puts a mark on the icon in the Dock.
+- Closing the window (Cmd-Shift-W, or its red button) leaves ttb59 in the Dock and the menu bar, and a click there opens it
+  again. Cmd-Q ends it; the shells go on either way.
 - Passwords go to the login keychain.
 - Without a font in the settings it uses Menlo. Characters no font has, and emoji, are drawn by the system.
 

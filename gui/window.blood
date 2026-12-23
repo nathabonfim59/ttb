@@ -369,6 +369,7 @@ fn Window.zooms(w: Window, u: ttb59.client.Ui) -> bool { match u.conf.zoom_key {
 /// Runs an action, the window's own ones here; false when it means closing.
 fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     match name {
+        "CloseWindow" => w.open = false,
         "CopyText" => w.give(u.copied())?,
         "CopyRaw" => w.give(u.selected())?,
         // A full-screen program gets the key itself.
@@ -604,7 +605,7 @@ fn Window.open_wayland(mut w: Window, startup: str) needs { ttb59.sys.Sys, std.s
 
 /// Shows workspace `ws` in a window until it is closed or the last shell ends.
 /// It writes the file `shown` once it can be seen.
-pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+pub fn run(mut l: ttb59.client.Link, ws: str, shown: str, then: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     ttb59.sys.ignore_sigpipe()
     let conf: ttb59.client.Settings = ttb59.client.load_settings()
     let fonts: Vec<Font> = load(conf.font_family)
@@ -641,6 +642,12 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys,
     f.complete(conf)
     let cv: Canvas = Canvas { p: picture(1, 1, u.theme.back), painted: u.theme.id.clone(), family: conf.faces(), clicks: (0, 0, 0, 0) }
     cv.dress(conf)
+    // What was picked while only the icon was there.
+    if then != "" {
+        let at: u64 = then.find(" ") catch { NotFound { .. } => then.len() }
+        let arg: str = then[at..then.len()].trim()
+        if arg == "" { w.todo.push(then[0..at].clone()) } else { w.desk.wanted.push((then[0..at].clone(), arg)) }
+    }
     let fresh: bool = true
     while w.open {
         let why: ttb59.client.Fail = try {
@@ -670,9 +677,17 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str) needs { ttb59.sys.Sys,
         }
     }
     if u.conf.keep_size && !w.full { let _ = ttb59.server.write_private(size_file(), "${w.w} ${w.h}\n") }
+    // Closed, not left: then the icon stays.
+    let shut: bool = !w.open && !u.leaving && u.conf.tray && !l.far
     if w.on_win() { w.close_win() }
-    w.desk.bus.close()
     w.conn.close()
+    if shut {
+        // Whoever looks from here on sees no window.
+        ttb59.sys.close(l.fd)
+        l.fd = -1
+        w.linger()
+    }
+    w.desk.bus.close()
 }
 
 /// Brings the window to the front with the token the desktop gave for it.
@@ -952,6 +967,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             if ttb59.client.start_again(u.ws) { break }
             u.note = "The new version didn't open its window, so the old one is back"
         }
+        w.desk.bus.send()
         let fds: Vec<ttb59.sys.PollFd> = [
             ttb59.sys.PollFd { fd: w.conn.fd, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
@@ -1014,9 +1030,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         for n in std.mem.replace(mut u.asked, []) { w.todo.push(n.clone()) }
         for v in std.mem.replace(mut u.notice_panes, []) {
             let n: str = u.notices.remove(0) catch { _ => break }
-            // The time makes each one new; the same name would replace the last.
-            if w.on_mac() && bundled() && ttb59.sys.tell_user(n, "$v $now") { continue }
-            if w.on_mac() { let _ = ttb59.sys.finish(["osascript", "-e", "on run a", "-e", "display notification (item 1 of a) with title \"ttb59\"", "-e", "end run", n.clone()], "/", [], 3000) } else if w.on_win() { w.note_win(n, v) } else if !w.desk.notify(n, v) { let _ = ttb59.sys.finish(["/bin/sh", "-c", "command -v notify-send >/dev/null && exec notify-send -a ttb59 -- ttb59 \"$$1\" >/dev/null 2>&1 &", "sh", n.clone()], "/", [], 1000) }
+            w.tell(n, v)
         }
         if std.mem.replace(mut u.to_front, false) { w.raise()? }
         if w.desk.wants_agents(now) {

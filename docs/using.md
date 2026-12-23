@@ -3,6 +3,9 @@
 `ttb59` opens the workspace in this terminal, `ttb59 window` in a window of its own. A server in the
 background owns the shells: closing either leaves them running.
 
+With the tray icon on, closing the window by its frame leaves the icon: it still says which agents need you, and a click
+opens the window again. *Close Window (shells keep running)*, Ctrl-Shift-Q, closes both.
+
 A **workspace** has **tabs**, a tab has one or more **panes**, and each pane is a shell.
 
 ## Keys
