@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `-m HOST attach` and `-m HOST window` keep their place when the connection is lost, and connect again.
+- `hooks install all` says so when it finds no agents.
+
 ## 0.1.0 (2026-12-23)
 
 The first release, for Linux.

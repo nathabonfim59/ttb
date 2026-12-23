@@ -31,4 +31,8 @@ check "gone once it exits" "$(r agents --json)" '"agents":[]'
 mkdir -p "$dir/claude"; echo '{"model":"m"}' > "$dir/claude/settings.json"
 r hooks install >/dev/null; check "hooks install keeps settings" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m","hooks":{"SessionStart"'
 r hooks remove >/dev/null; check "hooks come out again" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m"}'
+mkdir -p "$dir/h1" "$dir/h2/.codex" "$dir/h2/.gemini"; hooks() { env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$1" "$t" hooks install all 2>&1; echo "code $?"; }
+check "hooks for all says when there are no agents" "$(hooks "$dir/h1")" "found none"
+check "and works when there are" "$(hooks "$dir/h2"; ls "$dir/h2/.codex" "$dir/h2/.gemini")" "code 0"
+check "for each of them" "$(cat "$dir/h2/.codex/hooks.json" "$dir/h2/.gemini/settings.json")" BeforeAgent
 exit $bad

@@ -95,7 +95,7 @@ fn write_tty(s: str) needs { ttb59.sys.Sys } {
 pub fn attach(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } fails { Fail } {
     let .Some(old) = ttb59.sys.raw_mode(0) else { fail Fail { msg: "attach needs a terminal" } }
     write_tty("\x1b[?1049h\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[2J")
-    let why: Fail = try { session(mut l, ws)?; Fail { msg: "" } } catch { Fail { msg, code } => Fail { msg, code } }
+    let why: Fail = try { session(mut l, ws)?; Fail { msg: "" } } catch { Fail { msg, code, lost } => Fail { msg, code, lost } }
     write_tty("\x1b[0 q\x1b[0m\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?25h\x1b[?1049l")
     ttb59.sys.restore(0, old)
     if why.msg != "" { fail why }
@@ -105,8 +105,31 @@ fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
     let first: std.json.Value = l.call("attach", "{\"ws\":${std.json.encode(ws)}}")?
     let (rows, cols) = ttb59.sys.tty_size(1)
     let u: Ui = ui(first, rows, cols)
+    let fresh: bool = true
+    loop {
+        let why: Fail = try {
+            if fresh { arrange(mut u, mut l)? } else { u.resume(mut l)? }
+            steps(mut l, mut u)?
+            return
+        } catch { Fail { msg, code, lost } => Fail { msg, code, lost } }
+        if !why.lost || !l.far { fail why }
+        fresh = false
+        u.note = "Lost the connection (${why.msg.replace("\n", " ")}). Trying again; Ctrl-C leaves."
+        draw(mut u)
+        while !l.again() {
+            let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: 0, events: ttb59.sys.POLLIN, revents: 0 }]
+            let _ = ttb59.sys.wait(mut fds, 200)
+            if fds[0].revents == 0 { continue }
+            let got: std.bytes.Bytes = std.bytes.Bytes.new()
+            if ttb59.sys.read_some(0, mut got, 65536) is .Closed { return }
+            for b in got.view_of() { if b == 3 { return } }
+        }
+    }
+}
+
+/// Runs until the user leaves or the last shell ends.
+fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } fails { Fail } {
     let clicks: (u64, u64, u64, u32) = (0, 0, 0, 0)
-    arrange(mut u, mut l)?
     loop {
         let (r, c) = ttb59.sys.tty_size(1)
         if r != u.rows || c != u.cols {

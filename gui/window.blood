@@ -341,42 +341,115 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
     let u: ttb59.client.Ui = ttb59.client.ui(first, 24, 80)
     u.prefixed = conf.preset == "tmux"
     let f: Face = face(move fonts, conf.font_size)
-    let p: Picture = picture(1, 1, u.theme.back)
-    let painted: str = u.theme.id.clone()
-    let scale: u64 = 1
-    let seen: u64 = 0
-    let family: str = conf.font_family.clone()
-    let shape_was: str = ""
-    let shown: Vec<ttb59.vt.Row> = []
-    let cursor_was: Option<(u64, u64)> = .None
-    let clicks: (u64, u64, u64, u32) = (0, 0, 0, 0)
+    let cv: Canvas = Canvas { p: picture(1, 1, u.theme.back), painted: u.theme.id.clone(), family: conf.font_family.clone(), clicks: (0, 0, 0, 0) }
+    let fresh: bool = true
     while w.open {
-        if u.conf_seen != seen {
-            seen = u.conf_seen
-            if u.conf.font_family != family {
-                family = u.conf.font_family.clone()
-                let again: Vec<Font> = load(family)
+        let why: ttb59.client.Fail = try {
+            if !fresh { u.resume(mut l)? }
+            w.steps(mut l, mut u, mut f, mut cv)?
+            break
+        } catch { ttb59.client.Fail { msg, code, lost } => ttb59.client.Fail { msg, code, lost } }
+        if !why.lost || !l.far { fail why }
+        fresh = false
+        u.note = "Lost the connection (${why.msg.replace("\n", " ")}). Trying again."
+        while w.open && !l.again() {
+            w.paint(mut u, mut f, mut cv)?
+            w.conn.flush()?
+            let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: w.conn.fd, events: ttb59.sys.POLLIN, revents: 0 }]
+            let _ = ttb59.sys.wait(mut fds, 200)
+            let _ = w.conn.fill(0)
+            while w.conn.next() is .Some(m) {
+                let e: Msg = m.clone()
+                w.event(mut e, std.sys.Clock.now())
+            }
+            w.conn.check()?
+            // Nothing takes keys now; only leaving works.
+            for name in std.mem.replace(mut w.todo, []) { if name == "Leave" { w.open = false } }
+            w.typed = ""
+            w.presses.clear()
+            w.held = .None
+        }
+    }
+    w.conn.close()
+}
+
+
+/// What is on the window, and what it was painted with.
+struct Canvas {
+    p: Picture
+    painted: str
+    family: str
+    scale: u64 = 1
+    seen: u64 = 0
+    shape_was: str = ""
+    shown: Vec<ttb59.vt.Row> = []
+    cursor_was: Option<(u64, u64)> = .None
+    clicks: (u64, u64, u64, u32)
+}
+
+/// Draws the rows that changed.
+fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canvas) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    // A compositor that has not given buffers back is not showing us; wait for it.
+    if w.buffers.len() < 3 {
+        let (rows, cursor) = ttb59.client.compose(mut u)
+        if cursor is .Some(c) {
+            if c.0 < rows.len() && w.ime.text != "" { cursor = .Some((c.0, draw_composed(w.ime.text, mut rows[c.0], c.1))) }
+            w.ime.place(mut w.conn, (PAD + c.1 * f.cell_w) / cv.scale, (PAD + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale)
+        }
+        let from: u64 = cv.p.h
+        let to: u64 = 0
+        for r in 0..rows.len() {
+            let here: Option<u64> = if cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
+            let was: Option<u64> = if cv.cursor_was is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
+            if r < cv.shown.len() && here == was && (here.is_none() || cv.shape_was == u.cursor_shape()) && cv.shown[r].cells == rows[r].cells { continue }
+            let y: u64 = PAD + r * f.cell_h
+            cv.p.row(mut f, rows[r], PAD, y, here, u.cursor_shape(), u.theme)
+            cv.p.pieces(f, mut u, rows[r], PAD, y)
+            from = std.num.min(from, y)
+            to = std.num.min(y + f.cell_h, cv.p.h)
+        }
+        if from < to {
+            if cv.shown.is_empty() { w.present(cv.p, cv.scale, 0, cv.p.h)? } else { w.present(cv.p, cv.scale, from, to)? }
+        }
+        cv.shown = rows
+        cv.cursor_was = cursor
+        cv.shape_was = u.cursor_shape()
+        if !f.missing.is_empty() {
+            f.fill_gaps()
+            cv.shown.clear()
+        }
+    }
+}
+
+/// Runs until the window closes or the last shell ends.
+fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canvas) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    while w.open {
+        if u.conf_seen != cv.seen {
+            cv.seen = u.conf_seen
+            if u.conf.font_family != cv.family {
+                cv.family = u.conf.font_family.clone()
+                let again: Vec<Font> = load(cv.family)
                 if !again.is_empty() { f = face(move again, u.conf.font_size) }
             }
             u.prefixed = u.conf.preset == "tmux"
             w.bound = ttb59.client.bindings(u.conf.keys)
-            shown.clear()
+            cv.shown.clear()
             w.resized = true
         }
-        if u.theme.id != painted {
-            painted = u.theme.id.clone()
-            shown.clear()
+        if u.theme.id != cv.painted {
+            cv.painted = u.theme.id.clone()
+            cv.shown.clear()
             w.resized = true
         }
         if w.resized {
             w.resized = false
-            scale = w.scale()
-            f.resize(u.conf.font_size * scale.to_f64())
-            let rows: u64 = std.num.max((w.h * scale - 2 * PAD) / f.cell_h, 2)
-            let cols: u64 = std.num.max((w.w * scale - 2 * PAD) / f.cell_w, 4)
-            if p.w != w.w * scale || p.h != w.h * scale || rows != u.rows || cols != u.cols || shown.is_empty() {
-                p = picture(w.w * scale, w.h * scale, u.theme.back)
-                shown.clear()
+            cv.scale = w.scale()
+            f.resize(u.conf.font_size * cv.scale.to_f64())
+            let rows: u64 = std.num.max((w.h * cv.scale - 2 * PAD) / f.cell_h, 2)
+            let cols: u64 = std.num.max((w.w * cv.scale - 2 * PAD) / f.cell_w, 4)
+            if cv.p.w != w.w * cv.scale || cv.p.h != w.h * cv.scale || rows != u.rows || cols != u.cols || cv.shown.is_empty() {
+                cv.p = picture(w.w * cv.scale, w.h * cv.scale, u.theme.back)
+                cv.shown.clear()
                 u.rows = rows
                 u.cols = cols
                 ttb59.client.arrange(mut u, mut l)?
@@ -387,36 +460,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         if relayout && !ttb59.client.refresh(mut u, mut l)? { break }
         u.focused = w.focused
         u.tick(mut l)?
-        // A compositor that has not given buffers back is not showing us; wait for it.
-        if w.buffers.len() < 3 {
-            let (rows, cursor) = ttb59.client.compose(mut u)
-            if cursor is .Some(c) {
-                if c.0 < rows.len() && w.ime.text != "" { cursor = .Some((c.0, draw_composed(w.ime.text, mut rows[c.0], c.1))) }
-                w.ime.place(mut w.conn, (PAD + c.1 * f.cell_w) / scale, (PAD + c.0 * f.cell_h) / scale, f.cell_w / scale, f.cell_h / scale)
-            }
-            let from: u64 = p.h
-            let to: u64 = 0
-            for r in 0..rows.len() {
-                let here: Option<u64> = if cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
-                let was: Option<u64> = if cursor_was is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
-                if r < shown.len() && here == was && (here.is_none() || shape_was == u.cursor_shape()) && shown[r].cells == rows[r].cells { continue }
-                let y: u64 = PAD + r * f.cell_h
-                p.row(mut f, rows[r], PAD, y, here, u.cursor_shape(), u.theme)
-                p.pieces(f, mut u, rows[r], PAD, y)
-                from = std.num.min(from, y)
-                to = std.num.min(y + f.cell_h, p.h)
-            }
-            if from < to {
-                if shown.is_empty() { w.present(p, scale, 0, p.h)? } else { w.present(p, scale, from, to)? }
-            }
-            shown = rows
-            cursor_was = cursor
-            shape_was = u.cursor_shape()
-            if !f.missing.is_empty() {
-                f.fill_gaps()
-                shown.clear()
-            }
-        }
+        w.paint(mut u, mut f, mut cv)?
         w.conn.flush()?
         let fds: Vec<ttb59.sys.PollFd> = [
             ttb59.sys.PollFd { fd: w.conn.fd, events: ttb59.sys.POLLIN, revents: 0 },
@@ -438,7 +482,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
             w.again = now + 33000000
             if w.fancy { w.presses.push((code, .Repeat)) } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
         }
-        w.act(mut u, mut l, f, scale, mut clicks)?
+        w.act(mut u, mut l, f, cv.scale, mut cv.clicks)?
         let stay: bool = true
         for name in std.mem.replace(mut w.todo, []) { if stay { stay = w.do(mut u, mut l, name)? } }
         if !stay { break }
@@ -453,5 +497,4 @@ pub fn run(mut l: ttb59.client.Link, ws: str) needs { ttb59.sys.Sys, std.sys.Hos
         }
         while l.next(0)? is .Some(v) { l.events.push(v) }
     }
-    w.conn.close()
 }

@@ -5,7 +5,8 @@
 set -uo pipefail
 t=$(realpath "$1"); pic=${2:-/dev/null}; dir=$(mktemp -d); chmod 700 "$dir"
 export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
+far() { TTB59_SOCKET="$dir/far/s.sock" "$t" "$@"; }
+trap '"$t" server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 win= sway=
 echo 'output HEADLESS-1 resolution 1000x640' > "$dir/cfg"
 sway -c "$dir/cfg" >"$dir/sway.log" 2>&1 & sway=$!
@@ -41,4 +42,15 @@ cd "$dir" && git init -q -b main shown && printf 'fn main() {\n    let x = "text
 keys -M ctrl -M shift p -m shift -m ctrl; keys 'switch workspace'; keys -k Return; keys 'shown'; keys -k Return; sleep 0.4; keys -M ctrl -M shift e -m shift -m ctrl; sleep 0.3; keys -k Return; sleep 0.4
 grim "$dir/shot.png" && [ "$pic" != /dev/null ] && cp "$dir/shot.png" "$pic"
 check "it draws something" "$(stat -c %s "$dir/shot.png" 2>/dev/null | awk '$1>6000{print "big"}')" big
+kill $win; mkdir -m 700 "$dir/far" "$dir/bin"; far new "$dir" --name there >/dev/null
+cat > "$dir/bin/ssh" <<S
+#!/bin/bash
+[ -e "$dir/down" ] && { echo "ssh: no route to box" >&2; exit 255; }
+echo \$\$ > "$dir/ssh.pid"; TTB59_SOCKET="$dir/far/s.sock" exec "$t" server bridge
+S
+chmod +x "$dir/bin/ssh"; PATH="$dir/bin:$PATH" "$t" -m box window there >"$dir/win.log" 2>&1 & win=$!
+sleep 1.2; touch "$dir/down"; kill "$(cat "$dir/ssh.pid")"; sleep 0.8
+check "the window outlives a lost connection" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
+rm "$dir/down"; sleep 2.5; keys 'echo found-again'; keys -k Return; sleep 0.4
+check "and connects again" "$(far capture %$(far pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2))" found-again
 exit $bad

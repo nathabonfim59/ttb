@@ -41,3 +41,6 @@ ttb59 machine install devbox     # copies this binary; both must be the same kin
 ttb59 -m devbox attach           # any command works with -m
 ttb59 machine forward devbox 3000 8080:80
 ```
+
+When the connection is lost, `attach` and `window` keep showing what was there and try again until the
+machine answers. The shells on it were never interrupted.

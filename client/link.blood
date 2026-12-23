@@ -7,6 +7,8 @@ const MS: u64 = 1000000
 pub struct Fail {
     pub msg: str
     pub code: u8 = 1
+    /// The connection is gone, not just this request.
+    pub lost: bool = false
 }
 
 pub struct Link {
@@ -16,6 +18,13 @@ pub struct Link {
     err: i32 = -1
     /// The server is on another machine.
     pub far: bool = false
+    host: str = ""
+    /// The `ssh` that carries it.
+    pid: i32 = -1
+    /// Connecting again: until when this attempt may take, or when the next one starts.
+    trying: bool = false
+    until: u64 = 0
+    tries: u64 = 0
     pub io: ttb59.sys.Lines
     seq: u64 = 0
     /// Events that arrived while an answer was awaited.
@@ -47,23 +56,85 @@ pub fn open(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { F
 fn far_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" { env.push("$k=$v") } }
-    let argv: Vec<str> = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ClearAllForwardings=yes"]
+    let argv: Vec<str> = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
     for a in ssh_args(host) { argv.push(a.clone()) }
     argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 server bridge")
     let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
     ttb59.sys.ignore_sigpipe()
-    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, io: ttb59.sys.lines(MAX_LINE) }
+    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), pid: c.pid, io: ttb59.sys.lines(MAX_LINE) }
 }
 
 /// Why the link ended, in the words of `ssh` when it had any.
 fn Link.lost(l: Link) -> Fail needs { ttb59.sys.Sys } {
-    if !l.far { return Fail { msg: "the server went away" } }
+    if !l.far { return Fail { msg: "the server went away", lost: true } }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let _ = ttb59.sys.wait_one(l.err, ttb59.sys.POLLIN, 500)
     let _ = ttb59.sys.read_some(l.err, mut b, 4096)
     let why: str = std.text.from_utf8_lossy(b.view_of()).trim()
     if why.contains("not found") { why = "$why (`ttb59 machine install` puts it there)" }
-    Fail { msg: if why == "" { "the connection ended" } else { why } }
+    Fail { msg: if why == "" { "the connection ended" } else { why }, lost: true }
+}
+
+/// Lets go of a connection to another machine, whatever state it is in.
+fn Link.drop(mut l: Link) needs { ttb59.sys.Sys } {
+    for fd in [l.fd, l.out, l.err] { if fd >= 0 { ttb59.sys.close(fd) } }
+    l.fd = -1
+    l.out = -1
+    l.err = -1
+    if l.pid > 0 { ttb59.sys.end_child(l.pid) }
+    l.pid = -1
+    l.events.clear()
+}
+
+/// One step of connecting again after the link was lost; true once the server there answers.
+/// Never waits for long, so the caller can keep its window alive.
+pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let now: u64 = std.sys.Clock.now()
+    if !l.trying {
+        if now < l.until { return false }
+        l.drop()
+        let made: Result<Link, str> = try { Result.Ok(far_link(l.host)?) } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
+        if made.ok() is .Some(n) {
+            l.fd = n.fd
+            l.out = n.out
+            l.err = n.err
+            l.pid = n.pid
+            l.io = ttb59.sys.lines(MAX_LINE)
+            l.trying = true
+            l.until = now + 30000 * MS
+            l.seq += 1
+            l.io.put("{\"id\":${l.seq},\"method\":\"status\",\"params\":{}}")
+        } else { l.later(now) }
+        return false
+    }
+    let got: Option<std.json.Value> = l.next(0) catch { Fail { .. } => {
+        l.later(now)
+        return false
+    } }
+    if got is .Some(v) && ttb59.server.num(v, "id") == Option.Some(l.seq) {
+        l.trying = false
+        l.tries = 0
+        l.until = 0
+        return true
+    }
+    if now > l.until { l.later(now) }
+    false
+}
+
+/// Waits a little longer after each attempt, up to fifteen seconds.
+fn Link.later(mut l: Link, now: u64) needs { ttb59.sys.Sys } {
+    l.drop()
+    l.trying = false
+    l.tries += 1
+    l.until = now + (match l.tries { 1 => 1000, 2 => 2000, 3 => 5000, _ => 15000 }) * MS
+}
+
+/// Takes up the workspace where it was, on a connection that works again.
+pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    u.space = l.call("attach", "{\"ws\":${std.json.encode(u.ws)}}")?
+    u.note = "Connected again"
+    u.began = Map.new()
+    arrange(mut u, mut l)?
 }
 
 /// Asks one thing and waits for the answer. `params` is JSON.
