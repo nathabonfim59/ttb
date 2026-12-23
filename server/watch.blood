@@ -4,6 +4,8 @@ namespace ttb59.server
 const LOOK_EVERY: u64 = 300
 /// How long nothing has to show before a turn counts as over: screens are redrawn in steps.
 const QUIET_FOR: u64 = 1200
+/// After how long without a word an agent whose screen shows nothing of work isn't at it any more.
+const FORGET_AFTER: u64 = 1800000
 
 pub enum Look {
     Working
@@ -71,10 +73,33 @@ pub fn look(lines: Vec<str>, title: str) -> Look {
     .Quiet
 }
 
+/// A turn that was stopped is over, without anything to tell about it.
+fn call_off(mut d: Daemon, i: u64, now: u64) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+    d.panes[i].stopped_at = 0
+    let .Some(a) = d.panes[i].agent.clone() else { return }
+    a.status = .Idle
+    a.message = ""
+    a.since = now
+    broadcast(mut d, "{\"event\":\"agent\",\"pane\":${d.panes[i].id},\"agent\":${std.json.encode(a.name)},\"status\":\"idle\",\"message\":\"\"}")
+    d.panes[i].agent = .Some(a)
+}
+
+/// Notes that Escape or Ctrl-C was typed at an agent that works or asks.
+fn stopping(mut p: Pane, typed: [u8]) needs { std.sys.Clock } {
+    let .Some(a) = p.agent else { return }
+    if a.status != Status.Working && a.status != Status.Waiting { return }
+    if typed.len() == 1 && (typed[0] == 0x1b || typed[0] == 0x03) || std.text.from_utf8_lossy(typed) == "\x1b[27u" || std.text.from_utf8_lossy(typed) == "\x1b[99;5u" {
+        p.stopped_at = std.sys.Clock.now()
+        p.look_due = true
+    }
+}
+
 /// Looks at the panes that printed something.
 fn watch(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
     let now: u64 = std.sys.Clock.now()
     for i in 0..d.panes.len() {
+        // One that hangs prints nothing either.
+        if d.panes[i].agent is .Some(a) && a.status == Status.Working && now > a.since + FORGET_AFTER * MS && now > d.panes[i].looked_at + 60000 * MS { d.panes[i].look_due = true }
         if !d.panes[i].look_due || d.panes[i].ended || now < d.panes[i].looked_at + LOOK_EVERY * MS { continue }
         d.panes[i].looked_at = now
         d.panes[i].look_due = false
@@ -92,8 +117,27 @@ fn watch(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } 
         if name == "" { continue }
         let was: Status = Status.Idle
         if d.panes[i].agent is .Some(a) && a.name == name {
-            // It says so itself, except that this one has no way to say that it asks.
-            if !a.seen && name != "antigravity" { continue }
+            // It says so itself, except that this one has no way to say that it asks, and that few tell
+            // when someone stops them in the middle.
+            if !a.seen && name != "antigravity" {
+                if a.status != Status.Working && a.status != Status.Waiting { continue }
+                if d.panes[i].stopped_at == 0 {
+                    if now > a.since + FORGET_AFTER * MS && look(d.panes[i].term.screen_text().split("\n"), d.panes[i].term.title) is .Quiet { call_off(mut d, i, now) }
+                    continue
+                }
+                if now < d.panes[i].stopped_at + 1000 * MS {
+                    d.panes[i].look_due = true
+                    continue
+                }
+                let on: bool = !(look(d.panes[i].term.screen_text().split("\n"), d.panes[i].term.title) is .Quiet)
+                // It said something since, so it does tell; or it goes on.
+                if a.since > d.panes[i].stopped_at || (on && now > d.panes[i].stopped_at + 5000 * MS) {
+                    d.panes[i].stopped_at = 0
+                    continue
+                }
+                if on { d.panes[i].look_due = true } else { call_off(mut d, i, now) }
+                continue
+            }
             was = a.status
         }
         let shown: Look = look(d.panes[i].term.screen_text().split("\n"), d.panes[i].term.title)

@@ -23,7 +23,7 @@ new server restart; check "it restarts" "code $?" "code 0"
 check "the process is the same" "$(pid)" "$srv"; check "but runs the other file" "$(if [ -d /proc ]; then readlink "/proc/$srv/exe"; else ps -o command= -p "$srv"; fi)" "$dir/new/ttb59"
 check "the window is still there" "$(screen)" kept-name; check "the tabs are as they were" "$(inner tab ls --json | sed 's/"attached":[a-z]*//')" "$(echo "$before" | sed 's/"attached":[a-z]*//')"
 key 'echo from-the-$((40+2))' --enter; sleep 0.5; check "and takes keys" "$(screen)" from-the-42
-new server restart; sleep 4; out=$(inner capture "$c" --scrollback)
+new server restart; for _ in $(seq 60); do out=$(inner capture "$c" --scrollback); [[ "$out" == *counted* ]] && break; sleep 0.5; done; sleep 1
 check "what prints goes on through two of them" "$out" counted; check "without losing a line" "$(echo "$out" | grep -o 'n[0-9]*\.' | awk '{ if ($0 != "n" NR ".") { print "wrong at " NR ": " $0; exit } } END { print NR }')" 400
 check "a full screen stays" "$(inner capture "$f")" in-the-middle; check "without what is under it" "$(inner capture "$f" | grep -c under-it)" 0
 inner send "$f" well --enter; sleep 0.5; s=$(inner capture "$f"); check "it ends on the screen from before" "$(echo "$s" | grep -A2 under-it)" $'under-it\n\nleft-with-well'

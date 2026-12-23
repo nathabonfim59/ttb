@@ -28,6 +28,22 @@ check "waiting, with its question" "$(r wait $p --until waiting,done --timeout 5
 check "done" "$(r wait $p --until done --timeout 5 --json)" '"session_id":"s-1"'
 r send $p --key C-c; r wait $p --until free --timeout 5
 check "gone once it exits" "$(r agents --json)" '"agents":[]'
+# Stopped in the middle it tells nobody; and one that only clears its line with Escape goes on.
+cat > "$dir/bin/stuck" <<A
+#!$(command -v python3)
+import json, os, subprocess, sys, termios, tty
+subprocess.run(["$t", "hook", "claude"], input=json.dumps(dict(hook_event_name="UserPromptSubmit", session_id="s-2")).encode())
+old = termios.tcgetattr(0); tty.setraw(0)
+print("\r\n* Thinking (esc to interrupt)", end="", flush=True)
+while (c := os.read(0, 9)) != b"q":
+    if c == b"\x1b" and sys.argv[1] == "stops": print("\r\x1b[KInterrupted\r\n> ", end="", flush=True)
+termios.tcsetattr(0, termios.TCSADRAIN, old)
+A
+chmod +x "$dir/bin/stuck"; for k in stops goes; do
+  r send $p "clear; (exec -a claude $(command -v python3) $dir/bin/stuck $k)" --enter; r wait $p --until working --timeout 5 >/dev/null; sleep 0.5; r send $p --key escape; sleep 3
+  if [ $k = stops ]; then check "an interrupted turn is over" "$(r agents --json)" '"status":"idle"'; else check "one that goes on isn't" "$(r agents --json)" '"status":"working"'; fi
+  r send $p q; r wait $p --until free --timeout 5 >/dev/null
+done
 mkdir -p "$dir/claude"; echo '{"model":"m"}' > "$dir/claude/settings.json"
 r hooks install >/dev/null; check "hooks install keeps settings" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m","hooks":{"SessionStart"'
 r hooks remove >/dev/null; check "hooks come out again" "$(tr -d ' \n' < "$dir/claude/settings.json")" '{"model":"m"}'
