@@ -4,8 +4,8 @@ A terminal workbench whose shells outlive its windows, written in [Blood](https:
 with nothing but the standard library and libc.
 
 > [!WARNING]
-> **Early.** Linux only. The daemon, terminal engine and command line work. The interactive client,
-> the window, agents, git and remote machines are still being written.
+> **Early.** Linux only. The daemon, the command line and the interactive terminal client work. The
+> window, agents, git and remote machines are still being written.
 
 A background daemon owns every shell. Close the client and they keep running; scripts and agents can
 open panes, type into them, wait for commands and read the result.
@@ -16,12 +16,14 @@ Needs Blood 0.0.19 and Clang 19.
 
 ```sh
 BLOOD_CC=clang-19 blood build -o bin/ttb59
-scripts/smoke.sh bin/ttb59      # end-to-end check, on its own socket
+scripts/smoke.sh bin/ttb59      # end-to-end checks, on their own sockets
+scripts/attach.sh bin/ttb59
 ```
 
 ## Use
 
 ```sh
+ttb59                           # open the workspace here; Ctrl-B d leaves it running
 ttb59 new ~/code --name demo    # a workspace with a shell in it; starts the daemon
 ttb59 pane ls
 ttb59 split %3 --h              # a second pane to the right
@@ -37,10 +39,10 @@ ttb59 run -- make lint          # streams the output, exits with its code
 
 | Works | Not yet |
 |---|---|
-| Persistent shells, workspaces, tabs, split panes | Interactive client and window |
+| Persistent shells, workspaces, tabs, split panes | A window of its own |
 | VT engine: colors, wide characters, alternate screen, scroll regions, scrollback | Text reflow on resize, images |
 | `run`, `split`, `send`, `capture`, `wait`, `events`, JSON output | Agent status, shell integration scripts, search |
-| | Restore after a reboot, git panels, SSH and remote workspaces, settings and themes |
+| Interactive client: tabs, splits, live redraw | Restore after a reboot, git panels, SSH and remote workspaces, settings and themes |
 
 ## Credits
 

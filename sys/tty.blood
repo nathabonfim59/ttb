@@ -1,0 +1,50 @@
+/// The terminal a client runs in.
+namespace ttb59.sys
+
+const TIOCGWINSZ: u64 = 0x5413
+
+/// `struct termios` on 64-bit Linux is 60 bytes.
+@derive(Copy)
+@repr(C)
+pub struct Termios {
+    pub iflag: u32 = 0
+    pub oflag: u32 = 0
+    pub cflag: u32 = 0
+    pub lflag: u32 = 0
+    line: u8 = 0
+    cc: [u8; 32] = [0; 32]
+    ispeed: u32 = 0
+    ospeed: u32 = 0
+}
+
+pub extern service TtySys {
+    fn getattr(fd: i32, mut t: Termios) -> i32 fails { std.os.Errno } = "tcgetattr";
+    fn setattr(fd: i32, how: i32, t: Termios) -> i32 fails { std.os.Errno } = "tcsetattr";
+    fn get_size(fd: i32, request: u64, ...@ptr mut size: [u16]) -> i32 fails { std.os.Errno } = "ioctl";
+}
+
+/// Rows and columns of a terminal, 24 by 80 when it won't say.
+pub fn tty_size(fd: i32) -> (u64, u64) needs { TtySys } {
+    let s: Vec<u16> = [0, 0, 0, 0]
+    let rc: i32 = TtySys.get_size(fd, TIOCGWINSZ, mut s.items.slice_mut(0, 4)) catch { std.os.Errno { .. } => -1 }
+    if rc != 0 || s[0] == 0 || s[1] == 0 { return (24, 80) }
+    (s[0].to_u64(), s[1].to_u64())
+}
+
+/// Turns echo, line editing and signals off. Answers what to give `restore`, or nothing when `fd`
+/// is no terminal.
+pub fn raw_mode(fd: i32) -> Option<Termios> needs { TtySys } {
+    let old: Termios = Termios {}
+    let _ = TtySys.getattr(fd, mut old) catch { std.os.Errno { .. } => return .None }
+    let raw: Termios = old
+    raw.iflag &= ~0x5ebu32
+    raw.oflag &= ~1u32
+    raw.cflag = (raw.cflag & ~0x130u32) | 0x30
+    raw.lflag &= ~0x804bu32
+    raw.cc[5] = 0
+    raw.cc[6] = 1
+    let _ = TtySys.setattr(fd, 0, raw) catch { std.os.Errno { .. } => return .None }
+    .Some(old)
+}
+
+pub fn restore(fd: i32, old: Termios) needs { TtySys } { let _ = TtySys.setattr(fd, 2, old) catch { std.os.Errno { .. } => -1 } }

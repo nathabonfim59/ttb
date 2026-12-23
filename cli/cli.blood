@@ -3,6 +3,7 @@ namespace ttb59.cli
 
 const USAGE: str = """
 usage: ttb59 [--json] <command>
+  attach [WS]                           show a workspace here (the default); Ctrl-B d leaves it running
   ls                                    list workspaces
   new [PATH] [--name NAME]              make a workspace with a shell in it
   run [--cwd DIR] -- CMD...             run a command on its own terminal, exit with its code
@@ -94,7 +95,7 @@ fn tab_of(s: str) -> u64 fails { ttb59.client.Fail } {
 fn q(s: str) -> str { std.json.encode(s) }
 fn say(s: str) needs { std.sys.Host } { std.sys.Stdio.write_out("$s\n") catch { std.sys.IoError { .. } => {} } }
 
-pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { ttb59.client.Fail } {
+pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, ttb59.sys.TtySys, std.sys.Host } fails { ttb59.client.Fail } {
     let w: Words = words(args)?
     let json: bool = w.has("--json")
     let verb: str = w.word(0)
@@ -108,14 +109,23 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, st
             return 0
         },
         "server" => return server(w, json)?,
-        "" => fail usage("no command given"),
-        "ls" | "new" | "run" | "split" | "send" | "capture" | "wait" | "events" | "ws" | "tab" | "pane" => {},
+        "" | "attach" | "ls" | "new" | "run" | "split" | "send" | "capture" | "wait" | "events" | "ws" | "tab" | "pane" => {},
         _ => fail usage("unknown command $verb"),
     }
-    let l: ttb59.client.Link = ttb59.client.open(verb == "new" || verb == "run" || verb == "ls")?
+    let l: ttb59.client.Link = ttb59.client.open(verb == "new" || verb == "run" || verb == "ls" || verb == "" || verb == "attach")?
     defer ttb59.sys.close(l.fd)
     let ws: str = if w.value("--ws") != "" { w.value("--ws") } else { std.sys.Env.var("TTB59_WS") ?? "" }
     match verb {
+        "" | "attach" => {
+            if std.sys.Env.var("TTB59_PANE") is .Some(_) { fail usage("already inside a ttb59 pane") }
+            let all: std.json.Value = l.call("ws.list", "{}")?
+            let count: u64 = if all.get_view("workspaces") is .Some(xs) { xs.len() } else { 0 }
+            if count == 0 && w.word(1) == "" {
+                let cwd: str = std.path.resolve(".") catch { _ => "" }
+                let _ = l.call("ws.new", "{\"name\":\"main\",\"cwd\":${q(cwd)}}")?
+            }
+            ttb59.client.attach(mut l, w.word(1))?
+        },
         "ls" => {
             let r: std.json.Value = l.call("ws.list", "{}")?
             if json { say(r.encode()) } else { list_spaces(r) }
@@ -293,7 +303,7 @@ fn wait(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.
     }
 }
 
-fn server(w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { ttb59.client.Fail } {
+fn server(w: Words, json: bool) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, ttb59.sys.TtySys, std.sys.Host } fails { ttb59.client.Fail } {
     match w.word(1) {
         "run" => ttb59.server.run() catch { ttb59.server.Fail { msg } => fail ttb59.client.Fail { msg } },
         "start" => {
