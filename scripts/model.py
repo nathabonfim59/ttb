@@ -1,4 +1,5 @@
-"""Stands in for a model: answers every chat over the OpenAI protocols (chat and responses), slowly enough to be seen.
+"""Stands in for a model: answers every chat over the OpenAI protocols (chat and responses),
+Anthropic's and Gemini's, slowly enough to be seen.
 Usage: model.py PORT"""
 import http.server, json, sys, time
 
@@ -13,13 +14,35 @@ class H(http.server.BaseHTTPRequestHandler):
         base = {"id": "c1", "created": 1, "model": "m"}
         use = {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}
         time.sleep(1.5)
-        if self.path.endswith("/responses"): return self.respond(q)
+        path = self.path.split("?")[0]
+        if path.endswith("/responses"): return self.respond(q)
+        if path.endswith("/messages/count_tokens"): return self.send("application/json", b'{"input_tokens":5}')
+        if path.endswith("/messages"): return self.message(q)
+        if ":" in path: return self.generate(path.rsplit(":", 1)[1])
         if not q.get("stream"):
             return self.send("application/json", json.dumps({**base, "object": "chat.completion", "usage": use, "choices": [{"index": 0, "message": {"role": "assistant", "content": "all good"}, "finish_reason": "stop"}]}).encode())
         out = b""
         for d, end in (({"role": "assistant", "content": "all good"}, None), ({}, "stop")):
             out += b"data: " + json.dumps({**base, "object": "chat.completion.chunk", "usage": use if end else None, "choices": [{"index": 0, "delta": d, "finish_reason": end}]}).encode() + b"\n\n"
         self.send("text/event-stream", out + b"data: [DONE]\n\n")
+    def message(self, q):
+        whole = {"id": "msg_1", "type": "message", "role": "assistant", "model": q.get("model", "m"), "content": [{"type": "text", "text": "all good"}], "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 5, "output_tokens": 3}}
+        if not q.get("stream"): return self.send("application/json", json.dumps(whole).encode())
+        out = b""
+        for kind, more in (
+            ("message_start", {"message": {**whole, "content": [], "stop_reason": None}}),
+            ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
+            ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": "all good"}}),
+            ("content_block_stop", {"index": 0}),
+            ("message_delta", {"delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 3}}),
+            ("message_stop", {})):
+            out += f"event: {kind}\ndata: ".encode() + json.dumps({"type": kind, **more}).encode() + b"\n\n"
+        self.send("text/event-stream", out)
+    def generate(self, how):
+        if how == "countTokens": return self.send("application/json", b'{"totalTokens":5}')
+        whole = json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": "all good"}]}, "finishReason": "STOP", "index": 0}], "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 3, "totalTokenCount": 8}, "modelVersion": "m"}).encode()
+        if how == "streamGenerateContent": return self.send("text/event-stream", b"data: " + whole + b"\n\n")
+        self.send("application/json", whole)
     def respond(self, q):
         part = {"type": "output_text", "text": "all good", "annotations": []}
         item = {"id": "i1", "type": "message", "role": "assistant", "status": "completed", "content": [part]}
@@ -40,4 +63,9 @@ class H(http.server.BaseHTTPRequestHandler):
             out += f"event: {kind}\ndata: ".encode() + json.dumps({"type": kind, "sequence_number": n, **more}).encode() + b"\n\n"
         self.send("text/event-stream", out)
 
-http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+class Server(http.server.ThreadingHTTPServer):
+    # Agents drop what they no longer want to hear.
+    def handle_error(self, *a):
+        if not isinstance(sys.exc_info()[1], ConnectionError): super().handle_error(*a)
+
+Server(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
