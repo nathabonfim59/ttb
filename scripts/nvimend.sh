@@ -28,6 +28,9 @@ far new "$dir/there" --name there >/dev/null
 outer send $p "env -u TTB59_PANE -u TTB59_WS BRIDGE=$dir/far/s.sock PROGRAM=$t TTB59_SOCKET=$dir/in/s.sock $t -m box attach there" --enter; sleep 2.5
 open t.txt; soon "a file of another workspace opens in it" "over there"; soon "in the Neovim of here" ":q close"; key 'Aand back'; key --key escape; key ':w' --enter; gone "it saves" "●"; check "there" "$(cat "$dir/there/t.txt")" "over thereand back"
 sleep 1; printf 'changed there\n' > "$dir/there/t.txt"; soon "a change made there shows" "changed there"; key 'x'; soon "a change of ours" "●"; key ':q' --enter; soon "isn't lost by q" "E37"; key ':q!' --enter
+# A mistake in the user's settings.
+leave; cp "$dir/home/.config/nvim/init.lua" "$dir/init.old"; echo 'error("my mistake")' >> "$dir/home/.config/nvim/init.lua"
+start; open a.txt; soon "a mistake in the settings is shown by Neovim" "my mistake"; for _ in 1 2 3; do key --key enter; done; key ':echo "goes " . "on"' --enter; soon "and it goes on after that" "goes on"; cp "$dir/init.old" "$dir/home/.config/nvim/init.lua"
 # One that is too old, and one that doesn't start.
 leave; rm "$dir/bin/nvim"; printf '#!/usr/bin/env python3\nimport os, time\nd = os.read(0, 4096)\nos.write(1, bytes([0x94, 1, d[2], 0xc0, 0x92, 1, 0x81, 0xa7]) + b"version" + bytes([0x83, 0xa5]) + b"major" + bytes([0, 0xa5]) + b"minor" + bytes([9, 0xa5]) + b"patch" + bytes([5]))\nos.read(0, 4096)\n' > "$dir/bin/nvim"; chmod +x "$dir/bin/nvim"
 start; soon "one that is too old is named" "Neovim 0.9 is too old"; open a.txt; check "and our own editor opens it" "$(top)" "^F find"
