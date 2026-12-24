@@ -7,7 +7,7 @@ ttb59 aims at everything [tty59](https://github.com/nathabonfim59/tty59) does. T
 
 The lists below come from tty59's documentation. Its changelog names more; this is what is missing of that:
 
-- [ ] Windows: a restart of the server ends the programs in the panes
+- [x] Windows: a restart of the server ends the programs in the panes, as it does with tty59; on Linux and macOS they go on
 - [x] Editor: language servers, a split, GB18030
 - [x] Files of up to 4 GiB as bytes; copying and saving pictures that are shown
 - [x] macOS: a click on a notification, being the default terminal
@@ -18,8 +18,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 
 - [x] X11, except for input methods
 - [x] macOS on Apple silicon, Linux on arm64
-- [x] Windows on x86-64
-- [ ] Windows on arm64 as a build of its own: Blood has none; the other one runs there in emulation where that knows AVX2
+- [x] Windows on x86-64 and arm64
 - [x] Packages (tarball, Debian, Arch, `ttb59.app`, AppImage, a zip and a setup program for Windows) and updates
 
 ## Window
@@ -41,7 +40,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [x] Inbox and Kanban
 - [x] Status read from the screen for agents without hooks
 - [x] Hooks for the agents that document theirs
-- [ ] Hooks for TraeCode, Prime Agent, Empryo, Muse and jcode: I found no description of theirs
+- [x] Hooks for TraeCode, Prime Agent, Empryo, Muse and jcode, written from descriptions and not tried with the real programs
 - [x] Resuming sessions
 
 ## Files

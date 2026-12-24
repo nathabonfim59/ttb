@@ -3,7 +3,7 @@
 # over ssh. Changes this user's registry and adds a distribution, so it is for a throwaway machine.
 # Run from Git's bash. Usage: scripts/win-install.sh FOLDER-WITH-THE-ZIP [root file system for WSL]
 set -uo pipefail
-dir=$(mktemp -d); w=$(cygpath -m "$dir"); zip=$(ls "$1"/ttb59-*-windows-x86_64.zip); rootfs=${2:-}
+dir=$(mktemp -d); w=$(cygpath -m "$dir"); zip=$(ls "$1"/ttb59-*-windows-*.zip); cpu=${zip##*-windows-}; cpu=${cpu%.zip}; rootfs=${2:-}
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' TTB59_CONFIG_DIR="$w/conf" TTB59_SOCKET="$w/s.sock" TTB59_UPDATE_URL="file:///$w/feed"
 mkdir -p "$dir/conf" "$dir/feed" "$dir/work"; wtar="$SYSTEMROOT/System32/tar.exe"
 trap 'timeout 10 "$t" server stop >/dev/null 2>&1; [ -z "$rootfs" ] || wsl.exe --unregister ttb >/dev/null 2>&1; rm -rf "$dir"' EXIT
@@ -41,7 +41,7 @@ r server stop >/dev/null
 # The same program under another version, one of the same length.
 other=9${v:1}; mkdir -p "$dir/make/ttb59-$other/linux"
 for f in ttb59.exe ttb59w.exe; do LC_ALL=C sed -b "s/${v//./\\.}/$other/g" "$home/$f" > "$dir/make/ttb59-$other/$f"; done
-f=ttb59-$other-windows-x86_64.zip; "$wtar" -a -cf "$w/feed/$f" -C "$w/make" "ttb59-$other"; (cd "$dir/feed" && sha256sum "$f" | sed 's/ \*/  /' > SHA256SUMS)
+f=ttb59-$other-windows-$cpu.zip; "$wtar" -a -cf "$w/feed/$f" -C "$w/make" "ttb59-$other"; (cd "$dir/feed" && sha256sum "$f" | sed 's/ \*/  /' > SHA256SUMS)
 printf '{"assets":[{"name":"%s","browser_download_url":"file:///%s"},{"name":"SHA256SUMS","browser_download_url":"file:///%s"}]}' "$f" "$w/feed/$f" "$w/feed/SHA256SUMS" > "$dir/feed/latest"
 r new "$w/work" --name before >/dev/null
 check "a new version is out" "$(r update --check)" "$other is out"

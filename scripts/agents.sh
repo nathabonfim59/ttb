@@ -53,9 +53,17 @@ r send $p "$dir/bin/claude" --enter; r wait $p --until working --timeout 5 >/dev
 check "hooks install answers in JSON" "$(r hooks install claude --json)" '{"installed":["claude"]}'; check "and brings them up to date" "$(r hooks ls)" $'claude\tinstalled'; r hooks remove >/dev/null
 printf '#!/bin/bash\nprintf "\\033]9;4;3;0\\007busy\\n"; read -r; printf "\\033]9;4;0;0\\007over\\n"; exec -a goose sleep 20\n' > "$dir/bin/goose"; chmod +x "$dir/bin/goose"
 r send $p "bash -c 'exec -a goose bash $dir/bin/goose'" --enter; check "a progress bar means work" "$(r wait $p --until working --timeout 5 --json || { r capture $p | tail -6; r procs $p; r pane ls --json; })" '"matched":true'; sleep 0.6; r send $p --enter; check "and its end that it is done" "$(r wait $p --until done --timeout 6 --json)" '"matched":true'; r send $p --key C-c; r wait $p --until free --timeout 5
-mkdir -p "$dir/h1" "$dir/h2/.codex" "$dir/h2/.gemini" "$dir/h2/.copilot" "$dir/h2/.kimi-code"; echo "model = 1" > "$dir/h2/.kimi-code/config.toml"; hooks() { env -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$1" "$t" hooks install all 2>&1; echo "code $?"; }
+# Muse empties the environment of its hooks; jcode runs those of every session from one server.
+printf '#!%s\nimport subprocess, time\nsubprocess.run(["%s", "hook", "muse"], input=b"{\\"hook_event_name\\":\\"UserPromptSubmit\\",\\"session_id\\":\\"m-1\\"}", env={"PATH": "/usr/bin"})\ntime.sleep(20)\n' "$(command -v python3)" "$t" > "$dir/bin/muse"; chmod +x "$dir/bin/muse"
+r send $p "$dir/bin/muse" --enter; check "a hook without variables finds its pane" "$(r wait $p --until working --timeout 5 --json; r agents --json)" '"session_id":"m-1"'; r send $p --key C-c; r wait $p --until free --timeout 5
+check "and is quiet elsewhere" "$(echo '{"hook_event_name":"Stop"}' | env -i "$t" hook muse 2>&1; echo "code $?")" "code 0"
+r send $p "bash -c 'exec -a jcode sleep 20'" --enter; sleep 0.5; J() { env TTB59_PANE=999 JCODE_HOOK_EVENT=$1 JCODE_HOOK_SESSION_ID=j-1 JCODE_HOOK_CWD="$dir/home" "$t" hook jcode; }
+J turn_start; check "a hook from a shared server finds the pane" "$(r agents --json)" '"session_id":"j-1"'; J turn_end; check "and tells that it is done" "$(r agents --json)" '"status":"done"'; J session_end; r send $p --key C-c; r wait $p --until free --timeout 5
+check "Empryo is told to pass our variables on" "$(r send $p 'echo "[$EMPRYO_HOOK_ENV]"' --enter; sleep 0.4; r capture $p)" '[TTB59_*]'
+mkdir -p "$dir/h1" "$dir/h2/.codex" "$dir/h2/.gemini" "$dir/h2/.copilot" "$dir/h2/.kimi-code" "$dir/h2/.trae/cli" "$dir/h2/.empryo" "$dir/h2/.config/muse" "$dir/h2/.jcode" "$dir/h2/.prime/agent"; echo "model = 1" > "$dir/h2/.kimi-code/config.toml"; hooks() { env -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$1" "$t" hooks install all 2>&1; echo "code $?"; }
 check "hooks for all says when there are no agents" "$(hooks "$dir/h1")" "found none"
 check "and works when there are" "$(hooks "$dir/h2"; ls "$dir/h2/.codex" "$dir/h2/.gemini")" "code 0"
+check "the newer ones too" "$(cd "$dir/h2" && grep -l "ttb59.*hook" .trae/cli/hooks.json .empryo/hooks.json .config/muse/settings.json .jcode/config.toml .prime/agent/extensions/ttb59.ts | wc -l)" 5
 check "for each of them" "$(cat "$dir/h2/.codex/hooks.json" "$dir/h2/.gemini/settings.json")" BeforeAgent
 python3 -I - "$dir/h2" > "$dir/parsed" 2>&1 <<'P'
 import json, sys, tomllib

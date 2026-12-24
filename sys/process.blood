@@ -72,6 +72,49 @@ pub fn command_line(pid: i32) -> Vec<str> needs { Sys, std.sys.Fs } {
     out
 }
 
+/// A variable of the nearest program above this one that has it, "" when none does. Not on Windows.
+pub fn var_above(name: str) -> str needs { Sys, std.sys.Fs } {
+    if std.os.windows() { return "" }
+    let all: Vec<Proc> = processes()
+    let at: i32 = Sys.getpid()
+    for _ in 0..64 {
+        let up: i32 = 0
+        for p in all { if p.pid == at { up = p.parent } }
+        if up <= 1 { return "" }
+        for v in environment(up) { if v.starts_with("$name=") { return v[name.len() + 1..v.len()].clone() } }
+        at = up
+    }
+    ""
+}
+
+/// The variables a process was started with, as far as they are ours to see.
+fn environment(pid: i32) -> Vec<str> needs { Sys, std.sys.Fs } {
+    if std.os.target() is .MacOs {
+        let buf: std.bytes.Bytes = std.bytes.Bytes.zeroed(1048576)
+        let len: Vec<u64> = [1048576]
+        if Sys.sysctl([1, 49, pid], 3, mut buf.slice_mut(0, 1048576), mut len.items.slice_mut(0, 1), 0, 0) != 0 { return [] }
+        return after_words(buf.view_of()[0..std.num.min(len[0], 1048576u64)])
+    }
+    let raw: Vec<u8> = std.sys.Fs.read("/proc/$pid/environ") catch { std.sys.IoError { .. } => return [] }
+    std.text.from_utf8_lossy(raw).split("\0")
+}
+
+/// The variables behind the words of a command line in what `KERN_PROCARGS2` gives.
+pub fn after_words(b: [u8]) -> Vec<str> {
+    let out: Vec<str> = []
+    if b.len() < 5 { return out }
+    let left: u32 = std.bytes.load_u32_le(b, 0)
+    let at: u64 = 4
+    while at < b.len() && b[at] != 0 { at += 1 }
+    while at < b.len() && b[at] == 0 { at += 1 }
+    while at < b.len() {
+        let one: str = until_nul(b, at)
+        at += one.len() + 1
+        if left > 0 { left -= 1 } else if one == "" { break } else { out.push(one) }
+    }
+    out
+}
+
 /// The words of a command line as `KERN_PROCARGS2` gives them.
 pub fn words_in(b: [u8]) -> Vec<str> {
     let out: Vec<str> = []

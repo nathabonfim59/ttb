@@ -27,9 +27,10 @@ test "each agent gets the shape it reads" {
             assert a.source().contains(a.mark())
             continue
         }
+        if a.keyed { continue }
         let s: str = a.settings(empty, true).encode()
         assert s.contains(a.mark()) && s.contains("\"version\":1") == (a.bare || a.shell)
-        assert a.settings(a.settings(empty, true), false).encode().len() < 14
+        assert a.settings(a.settings(empty, true), false).encode().len() < 21
     }
     assert report("cursor", 1, "{\"hook_event_name\":\"stop\",\"conversation_id\":\"c-1\"}").contains("c-1")
     assert report("gemini", 1, "{\"hook_event_name\":\"AfterAgent\",\"session_id\":\"g\"}").contains("done")
@@ -56,4 +57,33 @@ test "what an agent asks is told" {
     assert report("claude", 1, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{\"questions\":[{\"question\":\"Which one?\"}]}}").contains("\"prompt\":\"Which one?\"")
     assert report("claude", 1, "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"}}").contains("\"prompt\":\"\"")
     assert report("codex", 1, "{\"hook_event_name\":\"PermissionRequest\",\"tool_name\":\"x\"}").contains("\"prompt\":\"x?\"")
+}
+
+test "a table of hooks keeps the user's own" {
+    let j: Hooked = Hooked { name: "jcode", env: "", home: "", file: "", events: "turn_start turn_end", keyed: true }
+    let ours: str = "\"ttb59 hook jcode\""
+    let plain: str = "model = \"x\"\n"
+    let one: str = j.table_with(plain, true) ?? ""
+    assert one == "model = \"x\"\n\n[hooks]\nturn_start = $ours\nturn_end = $ours\n"
+    assert (j.table_with(one, true) ?? "") == one && (j.table_with(one, false) ?? "") == plain
+    assert j.standing(one) == "installed" && j.standing(plain) == "missing" && j.standing("[hooks]\nturn_end = $ours\n") == "outdated"
+    let own: str = "[hooks]\nturn_end = \"a \\\"b\\\"\" # mine\npre_tool = \"p\"\n\n[ui]\nturn_start = 1\n"
+    let two: str = j.table_with(own, true) ?? ""
+    assert two == "[hooks]\nturn_start = $ours\nturn_end = [\"a \\\"b\\\"\", $ours]  # mine\npre_tool = \"p\"\n\n[ui]\nturn_start = 1\n"
+    assert (j.table_with(two, false) ?? "").contains("turn_end = \"a \\\"b\\\"\"  # mine\npre_tool")
+    assert j.table_with("[hooks]\nturn_end = [\n\"a\"]\n", true) is .None && j.table_with("hooks = {}\n", true) is .None
+    assert (j.table_with("[hooks]\nturn_end = \"\"\n", true) ?? "").contains("turn_end = $ours\n")
+    assert (j.table_with("[hooks]\nturn_end = ['x', \"y\"]\n", true) ?? "").contains("turn_end = ['x', \"y\", $ours]\n")
+}
+
+test "Empryo runs the hooks of others under its own name" {
+    assert report("claude", 2, "{\"hook_event_name\":\"Stop\",\"transcript_path\":\"/p/.empryo/sessions/a/session.jsonl\"}").contains("\"agent\":\"empryo\"")
+    assert report("muse", 2, "{\"hook_event_name\":\"StopFailure\",\"session_id\":\"m\"}").contains("\"done\"")
+}
+
+test "Muse gets the version it insists on" {
+    for a in hooked_agents() { if a.name == "muse" {
+        assert a.settings(std.json.Value.parse("{}")?, true).encode().contains("\"schema_version\":1")
+        assert !a.settings(std.json.Value.parse("{\"schema_version\":2}")?, true).encode().contains(":1")
+    } }
 }
