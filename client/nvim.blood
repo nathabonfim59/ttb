@@ -179,8 +179,8 @@ fn nv_program() -> str needs { std.sys.Host } {
 }
 
 /// Neovim can't be used: says why, and our own editor goes on with the text.
-fn Ui.nv_give_up(mut u: Ui, why: str) needs { ttb59.sys.Sys } {
-    if u.nvim.on { u.nvim.kill() }
+fn Ui.nv_give_up(mut u: Ui, why: str) needs { ttb59.sys.Sys, std.sys.Clock } {
+    if u.nvim.on { u.nvim.kill(0) }
     let fresh: Nvim = Nvim { broken: true }
     u.nvim = move fresh
     u.note = why.clone()
@@ -196,10 +196,19 @@ fn Doc.nv_settle(mut d: Doc) {
     d.mark = .None
 }
 
-fn Nvim.kill(mut n: Nvim) needs { ttb59.sys.Sys } {
-    let _ = n.child.kill_group()
+/// Ends it. One that said goodbye still has its recovery files to remove, so it gets up to `wait`
+/// milliseconds to be gone by itself.
+fn Nvim.kill(mut n: Nvim, wait: u64) needs { ttb59.sys.Sys, std.sys.Clock } {
+    let until: u64 = std.sys.Clock.now() + wait * MS
+    let gone: bool = false
+    while !gone && std.sys.Clock.now() < until {
+        gone = !(n.child.try_wait() is .Running)
+        if !gone { ttb59.sys.pause(5) }
+    }
+    // What it started may still be there. On Windows that ended with it.
+    if !gone || !std.os.windows() { let _ = n.child.kill_group() }
     n.child.close_pipes()
-    ttb59.sys.end_child(n.child.pid)
+    if !gone { ttb59.sys.end_child(n.child.pid) }
     n.on = false
 }
 
@@ -209,20 +218,22 @@ pub fn Ui.hush_nvim(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
     u.nvim.queue.clear()
     if u.nvim.ready { u.nvim.call("", "", "leave", []) }
     u.nvim.flush()
-    let until: u64 = std.sys.Clock.now() + 600 * MS
+    let begun: u64 = std.sys.Clock.now()
     let shut: bool = false
-    while std.sys.Clock.now() < until {
+    // It leaves by itself in a moment. On a busy machine it may take long to put unsaved text away,
+    // and only one that hangs is killed.
+    while std.sys.Clock.now() < begun + 3000 * MS {
         let _ = ttb59.sys.wait_one(u.nvim.child.stdout, ttb59.sys.POLLIN, 20)
         u.nvim.got.clear()
         if ttb59.sys.read_some(u.nvim.child.stdout, mut u.nvim.got, 262144) is .Closed { break }
         // What was asked is done by then; without its other end Neovim goes too.
-        if !shut && std.sys.Clock.now() + 350 * MS > until {
+        if !shut && std.sys.Clock.now() > begun + 250 * MS {
             ttb59.sys.close(u.nvim.child.stdin)
             u.nvim.child.stdin = -1
             shut = true
         }
     }
-    u.nvim.kill()
+    u.nvim.kill(3000)
     let fresh: Nvim = Nvim {}
     u.nvim = move fresh
     u.doc.nv_settle()
@@ -770,7 +781,7 @@ fn Ui.nv_ended(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
     // Those it didn't have yet too, unless something would be lost.
     if u.doc.nv_fits() && !u.doc.dirty { all.push(u.doc.nv_key()) }
     for d in u.files { if d.nv_fits() && !d.dirty && !all.contains(d.nv_key()) { all.push(d.nv_key()) } }
-    u.nvim.kill()
+    u.nvim.kill(3000)
     let fresh: Nvim = Nvim {}
     u.nvim = move fresh
     for key in all { u.nv_forget(key) }
