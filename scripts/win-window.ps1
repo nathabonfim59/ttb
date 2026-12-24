@@ -60,7 +60,11 @@ function Ours {
     "putting away $o"; [U]::ShowWindow([U]::GetForegroundWindow(), 6) | Out-Null; Start-Sleep 1; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
   }
 }
-function Line($s, $ms = 700) { Ours; [U]::Type($s); [U]::Chord(@(13)); Start-Sleep -Milliseconds $ms }
+# Another window may come up in the middle of a line. Then it is typed anew; Esc takes back what arrived.
+function Line($s, $ms = 700) {
+  foreach ($n in 1..3) { Ours; $was = [U]::GetForegroundWindow(); [U]::Type($s); if ([U]::GetForegroundWindow() -eq $was) { break }; "another window took a part of a line, $n"; Ours; [U]::Chord(@(27)); Start-Sleep -Milliseconds 300 }
+  [U]::Chord(@(13)); Start-Sleep -Milliseconds $ms
+}
 function Keys { Ours; [U]::Chord($args); Start-Sleep -Milliseconds 700 }
 # A place inside the window.
 function At($x, $y) { $p = [long]0; [U]::ClientToScreen($w, [ref]$p) | Out-Null; [U]::SetCursorPos(($p -band 4294967295L) + $x, ($p -shr 32) + $y) | Out-Null; Start-Sleep -Milliseconds 80 }
