@@ -542,15 +542,33 @@ fn run(mut l: ttb59.client.Link, w: Words, json: bool) -> u8 needs { ttb59.sys.S
 }
 
 fn hook(agent: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let .Some(own) = std.sys.Env.var("TTB59_PANE") else { return }
-    let .Some(pane) = number(own) else { return }
-    let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 { if b.len() > 16777216 { return } }
+    let pane: u64 = number(std.sys.Env.var("TTB59_PANE") ?? "") ?? 0
+    let socket: str = ""
+    let above: bool = false
+    if pane == 0 {
+        // Muse and Empryo keep most variables from their hooks, so the agent itself is asked.
+        if agent != "muse" && agent != "empryo" { return }
+        if std.os.windows() { above = true } else {
+            let .Some(p) = number(ttb59.sys.var_above("TTB59_PANE")) else { return }
+            pane = p
+            socket = ttb59.sys.var_above("TTB59_SOCKET")
+        }
+    }
+    let said: str = ""
+    if agent == "jcode" {
+        // It says it in variables.
+        said = "{\"hook_event_name\":${q(std.sys.Env.var("JCODE_HOOK_EVENT") ?? "")},\"session_id\":${q(std.sys.Env.var("JCODE_HOOK_SESSION_ID") ?? "")},\"cwd\":${q(std.sys.Env.var("JCODE_HOOK_CWD") ?? "")}}"
+    } else {
+        let b: std.bytes.Bytes = std.bytes.Bytes.new()
+        while (std.sys.Stdio.read_in(mut b) ?? 0) > 0 { if b.len() > 16777216 { return } }
+        said = std.text.from_utf8_lossy(b.view_of())
+    }
     // Grok also runs the hooks of Claude Code.
     let who: str = if std.sys.Env.var_non_empty("GROK_HOOK_EVENT").is_some() { "grok" } else { agent.clone() }
-    let params: str = report(who, pane, std.text.from_utf8_lossy(b.view_of()))
+    let params: str = report(who, pane, said)
     if params == "" { return }
-    let l: ttb59.client.Link = ttb59.client.open(false)?
+    if above { params = params.replace("{\"pane\":0,", "{\"below\":${ttb59.sys.me()},") }
+    let l: ttb59.client.Link = if socket != "" { ttb59.client.link_at(socket)? } else if above { ttb59.client.open(false) catch { ttb59.client.Fail { .. } => return } } else { ttb59.client.open(false)? }
     let _ = l.call("agent.report", params)?
     ttb59.sys.close(l.fd)
 }

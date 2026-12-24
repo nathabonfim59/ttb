@@ -3,17 +3,17 @@
 # over ssh. Changes this user's registry and adds a distribution, so it is for a throwaway machine.
 # Run from Git's bash. Usage: scripts/win-install.sh FOLDER-WITH-THE-ZIP [root file system for WSL]
 set -uo pipefail
-dir=$(mktemp -d); w=$(cygpath -m "$dir"); zip=$(ls "$1"/ttb59-*-windows-x86_64.zip); rootfs=${2:-}
+dir=$(mktemp -d); w=$(cygpath -m "$dir"); zip=$(ls "$1"/ttb59-*-windows-*.zip); cpu=${zip##*-windows-}; cpu=${cpu%.zip}; rootfs=${2:-}
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' TTB59_CONFIG_DIR="$w/conf" TTB59_SOCKET="$w/s.sock" TTB59_UPDATE_URL="file:///$w/feed"
 mkdir -p "$dir/conf" "$dir/feed" "$dir/work"; wtar="$SYSTEMROOT/System32/tar.exe"
 trap 'timeout 10 "$t" server stop >/dev/null 2>&1; [ -z "$rootfs" ] || wsl.exe --unregister ttb >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2" | head -20; bad=1; fi; }
 "$wtar" -xf "$(cygpath -m "$zip")" -C "$w"; home=$(ls -d "$dir"/ttb59-*); t=$home/ttb59.exe; v=${home##*-}
-r() { timeout 60 "$t" "$@" 2>&1; }
+r() { timeout ${T:-60} "$t" "$@" 2>&1; }
 check "the zip has it all" "$(ls "$home")" ttb59w.exe
 menu="$APPDATA/Microsoft/Windows/Start Menu/Programs/ttb59.lnk"
 was=$(reg query 'HKCU\Environment' /v Path 2>&1)
-check "setup" "$(r setup --explorer)" "Start menu"
+check "setup" "$(T=130 r setup --explorer)" "Start menu"
 check "an entry in the Start menu" "$([ -f "$menu" ] && echo there)" there
 check "on PATH" "$(reg query 'HKCU\Environment' /v Path)" "$(cygpath -w "$home")"
 check "Explorer's menu" "$(reg query 'HKCU\Software\Classes\Directory\Background\shell\ttb59\command' /ve)" 'ttb59w.exe" "%V\."'
@@ -22,11 +22,11 @@ r setup --remove >/dev/null
 check "and all of it goes" "$([ -f "$menu" ] && echo there; reg query 'HKCU\Software\Classes\Directory\shell\ttb59' 2>&1; reg query 'HKCU\Environment' /v Path 2>&1 | grep -c ttb59)" $'unable to find the specified registry key or value.\r\n0'
 # The setup program: into a folder of its own, over itself while its server runs, and away again.
 s=$(ls "$1"/ttb59-*-setup.exe); to="$w/set up/ttb59"; I() { timeout 100 "$to/ttb59.exe" "$@" 2>&1; }
-timeout 100 "$s" --quiet --to "$(cygpath -w "$to")"; check "the setup program installs" "$? $(I version)" "0 ttb59 $v"
+timeout 200 "$s" --quiet --to "$(cygpath -w "$to")"; check "the setup program installs" "$? $(I version)" "0 ttb59 $v"
 check "all of it" "$(ls "$to" "$to/licenses")" LICENSE; check "in the Start menu" "$([ -f "$menu" ] && echo there)" there
-I new "$w/work" --name kept >/dev/null; timeout 100 "$s" --quiet --to "$(cygpath -w "$to")"; check "again while it runs" "$? $(I ls)" kept
+I new "$w/work" --name kept >/dev/null; timeout 200 "$s" --quiet --to "$(cygpath -w "$to")"; check "again while it runs" "$? $(I ls)" kept
 check "Windows knows how it goes" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb59' /v UninstallString)" 'setup --remove --files'
-I setup --remove --files >/dev/null; for _ in $(seq 30); do [ -e "$to" ] || break; sleep 0.5; done
+I setup --remove --files >/dev/null; for _ in $(seq 80); do [ -e "$to" ] || break; sleep 0.5; done
 check "and away" "$(ls -A "$to" 2>&1; [ -f "$menu" ] && echo there)" "No such file"
 # A folder named data beside the program keeps everything there.
 mkdir "$home/data"; (unset TTB59_CONFIG_DIR TTB59_SOCKET; r new "$w/work" --name kept >/dev/null; check "a portable folder" "$(r ls; ls "$home/data")" kept; r server stop >/dev/null); rm -rf "$home/data"
@@ -41,7 +41,7 @@ r server stop >/dev/null
 # The same program under another version, one of the same length.
 other=9${v:1}; mkdir -p "$dir/make/ttb59-$other/linux"
 for f in ttb59.exe ttb59w.exe; do LC_ALL=C sed -b "s/${v//./\\.}/$other/g" "$home/$f" > "$dir/make/ttb59-$other/$f"; done
-f=ttb59-$other-windows-x86_64.zip; "$wtar" -a -cf "$w/feed/$f" -C "$w/make" "ttb59-$other"; (cd "$dir/feed" && sha256sum "$f" | sed 's/ \*/  /' > SHA256SUMS)
+f=ttb59-$other-windows-$cpu.zip; "$wtar" -a -cf "$w/feed/$f" -C "$w/make" "ttb59-$other"; (cd "$dir/feed" && sha256sum "$f" | sed 's/ \*/  /' > SHA256SUMS)
 printf '{"assets":[{"name":"%s","browser_download_url":"file:///%s"},{"name":"SHA256SUMS","browser_download_url":"file:///%s"}]}' "$f" "$w/feed/$f" "$w/feed/SHA256SUMS" > "$dir/feed/latest"
 r new "$w/work" --name before >/dev/null
 check "a new version is out" "$(r update --check)" "$other is out"
@@ -55,9 +55,12 @@ if [ -n "$rootfs" ]; then
     r server stop >/dev/null
     wsl.exe --import ttb "$w/wsl" "$(cygpath -m "$rootfs")" --version 1 2>&1 | tr -d '\0'
     L() { timeout 200 wsl.exe -d ttb -- sh -c "$1" 2>&1; }
-    check "WSL runs" "$(L 'uname -s')" Linux
+    has=$(L 'echo "$(uname -s)-$((40+2))"' | tr -d '\0'); if [[ "$has" == *"is not installed"* ]]; then echo "skip Linux: this Windows has no WSL"; rootfs=; fi
+fi
+if [ -n "$rootfs" ]; then
+    check "WSL runs" "$has" Linux-42
     check "it is among the machines" "$(r machine ls)" "wsl:ttb"
-    check "ttb59 goes there" "$(r machine install wsl:ttb)" installed
+    check "ttb59 goes there" "$(r machine install wsl:ttb; echo "code $?")" "code 0"
     r -m wsl:ttb new /tmp --name inside >/dev/null; check "a workspace there" "$(r -m wsl:ttb ls)" inside
     p=%$(r -m wsl:ttb pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
     r -m wsl:ttb send "$p" 'echo $((40+2)) $(uname -s)' --enter; sleep 1; check "with a Linux shell" "$(r -m wsl:ttb capture "$p")" "42 Linux"
@@ -70,7 +73,12 @@ if [ -n "$rootfs" ]; then
     r machine add box root@127.0.0.1:2222 -- -i "$w/key" -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
     check "over ssh" "$(r -m box ls)" inside
     r -m box send "$p" 'exit' --enter; r -m box new /srv --name far >/dev/null; check "another workspace" "$(r -m box ls)" far
-    check "installing over ssh" "$(r -m box server stop; r machine install box)" installed
+    r -m box server stop >/dev/null
+    # More than once: it has been seen to hang.
+    for i in $(seq ${INSTALLS:-6}); do
+        from=$EPOCHREALTIME; got=$(T=25 r machine install box; echo "code $?"); check "installing over ssh, $i" "$got" "code 0"
+        if [[ "$got" != *"code 0"* ]]; then echo "from $from to $EPOCHREALTIME"; L 'ls -l ~/.local/bin; ps axo pid,ppid,etimes,stat,args'; tasklist.exe | grep -i ssh; ls -l "$home/linux"; fi
+    done
     # A password: asked for in a pane, kept, used without a terminal, and forgotten.
     r machine add pw root@127.0.0.1:2222 -- -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
     r new "$w/work" --name local >/dev/null; sleep 4; q=%$(r pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)

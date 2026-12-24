@@ -5,9 +5,9 @@ namespace ttb59.cli
 fn event_status(event: str) -> str {
     match event {
         "SessionStart" | "sessionStart" | "session_start" => "idle",
-        "UserPromptSubmit" | "PromptSubmit" | "TurnStart" | "PreInvocation" | "agent_start" | "tool_call" | "PreToolUse" | "PostToolUse" | "BeforeAgent" | "BeforeTool" | "AfterTool" | "beforeSubmitPrompt" | "preToolUse" | "PermissionResult" | "pre_agent" | "pre_tool" | "post_tool" => "working",
+        "UserPromptSubmit" | "PromptSubmit" | "TurnStart" | "PreInvocation" | "agent_start" | "tool_call" | "PreToolUse" | "PostToolUse" | "turn_start" | "BeforeAgent" | "BeforeTool" | "AfterTool" | "beforeSubmitPrompt" | "preToolUse" | "PermissionResult" | "pre_agent" | "pre_tool" | "post_tool" => "working",
         "Notification" | "PermissionRequest" | "notification" => "waiting",
-        "Stop" | "TurnEnd" | "agent_end" | "AfterAgent" | "stop" | "Interrupt" | "StopFailure" | "post_agent" => "done",
+        "Stop" | "TurnEnd" | "turn_end" | "agent_end" | "AfterAgent" | "stop" | "Interrupt" | "StopFailure" | "post_agent" => "done",
         "SessionEnd" | "sessionEnd" | "session_end" | "session_shutdown" => "gone",
         _ => "",
     }
@@ -31,6 +31,8 @@ struct Hooked {
     flat: bool = false
     /// Hooks are under a name of ours instead of under `hooks`.
     named: bool = false
+    /// The file is TOML with a table of hooks: a command, or a list of them, for each event.
+    keyed: bool = false
     /// The whole file is ours: a module the agent loads.
     module: bool = false
 }
@@ -54,10 +56,17 @@ fn hooked_agents() -> Vec<Hooked> {
         Hooked { name: "crush", env: "", home: ".config/crush", file: "crush.json", events: "SessionStart TurnStart PreToolUse PostToolUse PermissionRequest PermissionResult TurnEnd Interrupt StopFailure SessionEnd", flat: true },
         Hooked { name: "antigravity", env: "", home: ".gemini/antigravity-cli", file: "../config/hooks.json", events: "SessionStart PreInvocation Stop", flat: true, named: true },
         Hooked { name: "pi", env: "", home: ".pi/agent", file: "extensions/ttb59.ts", events: "session_start agent_start tool_call agent_end session_shutdown", module: true },
+        Hooked { name: "prime-agent", env: "PRIME_AGENT_CODING_AGENT_DIR", home: ".prime/agent", file: "extensions/ttb59.ts", events: "session_start agent_start tool_call agent_end session_shutdown", module: true },
         Hooked { name: "omp", env: "", home: ".omp/agent", file: "extensions/ttb59.ts", events: "session_start agent_start tool_call agent_end session_shutdown", module: true },
         // These are the names it is told by the module, which knows the agent's own.
         Hooked { name: "opencode", env: "", home: ".config/opencode", file: "plugins/ttb59.js", events: "SessionStart UserPromptSubmit PermissionRequest Stop", module: true },
         Hooked { name: "grok", env: "", home: ".grok", file: "hooks/ttb59.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop StopFailure SessionEnd" },
+        Hooked { name: "traecli", env: "TRAECLI_HOME", home: ".trae/cli", file: "hooks.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest Stop" },
+        // It writes its config.json anew when it starts, so the hooks have a file of their own.
+        Hooked { name: "empryo", env: "", home: ".empryo", file: "hooks.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Notification Stop StopFailure SessionEnd" },
+        Hooked { name: "muse", env: "", home: ".config/muse", file: "settings.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse PermissionRequest Notification Stop StopFailure SessionEnd" },
+        // It doesn't wait for these, so one after each tool could come later than the end of the turn.
+        Hooked { name: "jcode", env: "JCODE_HOME", home: ".jcode", file: "config.toml", events: "session_start turn_start turn_end session_end", keyed: true },
         Hooked { name: "goose", env: "", home: ".config/goose", file: "../../.agents/plugins/ttb59/hooks/hooks.json", events: "SessionStart UserPromptSubmit PreToolUse PostToolUse Stop SessionEnd" },
     ]
 }
@@ -135,8 +144,10 @@ fn question_in(v: std.json.Value) -> str {
 }
 
 /// The report a hook's input stands for, as request parameters, or "" when there is nothing to say.
-pub fn report(agent: str, pane: u64, input: str) -> str {
+pub fn report(told: str, pane: u64, input: str) -> str {
     let v: std.json.Value = std.json.Value.parse(input) catch { std.json.Bad { .. } => return "" }
+    // Empryo also runs the hooks of Claude Code, Codex and Copilot.
+    let agent: str = if ttb59.sys.slashes(ttb59.server.text(v, "transcript_path")).contains("/.empryo/") { "empryo" } else { told.clone() }
     let status: str = event_status(first_of(v, ["hook_event_name", "hookEventName", "event"]))
     // An idle reminder after a finished turn is not a question.
     if ttb59.server.text(v, "notification_type") == "idle_prompt" { return "" }
@@ -144,7 +155,7 @@ pub fn report(agent: str, pane: u64, input: str) -> str {
     let asked: str = first_of(v, ["prompt", "user_prompt", "userPrompt"]).trim().replace("\n", " ")
     if asked.len() > 80 { asked = "${asked[0..asked.floor_char_boundary(80)]}…" }
     let question: str = if status == "waiting" { question_in(v) } else { "" }
-    "{\"pane\":$pane,\"title\":${q(asked)},\"prompt\":${q(question)},\"agent\":${q(agent)},\"status\":\"$status\",\"message\":${q(ttb59.server.text(v, "message"))},\"session\":${q(first_of(v, ["session_id", "conversation_id", "conversationId", "sessionId"]))}}"
+    "{\"pane\":$pane,\"cwd\":${q(ttb59.server.text(v, "cwd"))},\"title\":${q(asked)},\"prompt\":${q(question)},\"agent\":${q(agent)},\"status\":\"$status\",\"message\":${q(ttb59.server.text(v, "message"))},\"session\":${q(first_of(v, ["session_id", "conversation_id", "conversationId", "sessionId"]))}}"
 }
 
 fn Hooked.mark(a: Hooked) -> str { "ttb59 hook ${a.name}" }
@@ -187,6 +198,8 @@ pub fn Hooked.settings(a: Hooked, old: std.json.Value, add: bool) -> std.json.Va
         }
     }
     if add && (a.bare || a.shell) && old.get_view("version").is_none() { out.push("version", std.json.Value.parse("1") ?? .Null) }
+    // Without this Muse refuses the whole file.
+    if add && a.name == "muse" && old.get_view("schema_version").is_none() { out.push("schema_version", std.json.Value.parse("1") ?? .Null) }
     if !placed && done.len() > 0 { out.push(a.key(), done) }
     std.json.ObjectBuilder.finish(move out)
 }
@@ -217,8 +230,104 @@ pub fn Hooked.toml_with(a: Hooked, old: str, add: bool) -> str {
     out
 }
 
+/// The commands of a TOML value, each still in its quotes, and the comment behind it. None when it is
+/// something else, or goes on in the next line.
+fn commands_in(value: str) -> Option<(Vec<str>, str)> {
+    let out: Vec<str> = []
+    let list: bool = value.starts_with("[")
+    let i: u64 = if list { 1u64 } else { 0u64 }
+    while i < value.len() {
+        let c: u8 = value.byte(i)
+        if c == ' ' || c == '\t' || (list && c == ',') {
+            i += 1
+            continue
+        }
+        if list && c == ']' { return .Some((out, value[i + 1..value.len()].trim())) }
+        if c != '"' && c != '\'' { return .None }
+        let from: u64 = i
+        i += 1
+        while i < value.len() && value.byte(i) != c { i += if c == '"' && value.byte(i) == 92 { 2u64 } else { 1u64 } }
+        if i >= value.len() { return .None }
+        i += 1
+        out.push(value[from..i].clone())
+        if !list {
+            let rest: str = value[i..value.len()].trim()
+            return if rest == "" || rest.starts_with("#") { .Some((out, rest)) } else { .None }
+        }
+    }
+    .None
+}
+
+/// The TOML file `old` with our command at each event of its table `[hooks]`, beside the user's own, or
+/// without it. None when the table is written in a way that this can't change safely.
+pub fn Hooked.table_with(a: Hooked, old: str, add: bool) -> Option<str> {
+    let ours: str = "\"${a.mark()}\""
+    let events: Vec<str> = a.events.split(" ")
+    let missing: Vec<str> = events.clone()
+    let lines: Vec<str> = []
+    let head: Option<u64> = .None
+    let inside: bool = false
+    for l in old.lines() {
+        let t: str = l.trim()
+        if t.starts_with("[") {
+            let name: str = t.replace(" ", "")
+            inside = name == "[hooks]" || name.starts_with("[hooks]#")
+            if inside { head = .Some(lines.len()) }
+        }
+        let bare: str = t.replace(" ", "")
+        if !inside && (bare.starts_with("hooks=") || bare.starts_with("hooks.")) { return .None }
+        let eq: u64 = t.find("=") catch { _ => 0 }
+        let key: str = if inside && eq > 0 { t[0..eq].trim().replace("\"", "") } else { "" }
+        if !events.contains(key) {
+            lines.push(l.clone())
+            continue
+        }
+        let .Some(found) = commands_in(t[eq + 1..t.len()].trim()) else { return .None }
+        missing.retain { m => m != key }
+        let had: bool = found.0.contains(ours)
+        if had == add {
+            lines.push(l.clone())
+            continue
+        }
+        let all: Vec<str> = found.0.clone()
+        all.retain { c => c != ours && c != "\"\"" }
+        if add { all.push(ours.clone()) }
+        if all.is_empty() { continue }
+        let value: str = if all.len() == 1 { all[0].clone() } else { "[${std.text.join(all, ", ")}]" }
+        lines.push("$key = $value${if found.1 == "" { "" } else { "  ${found.1}" }}")
+    }
+    let out: str = ""
+    let new: str = ""
+    if add { for e in missing { new.push("$e = $ours\n") } }
+    if head is .None && new != "" {
+        for l in lines { out.push("$l\n") }
+        if out != "" && !out.ends_with("\n\n") { out.push("\n") }
+        out.push("[hooks]\n$new")
+        return .Some(out)
+    }
+    // A table that has nothing left goes too.
+    let empty: bool = !add
+    if head is .Some(h) {
+        let i: u64 = h + 1
+        while empty && i < lines.len() && !lines[i].trim().starts_with("[") {
+            if lines[i].trim() != "" { empty = false }
+            i += 1
+        }
+    }
+    for i in 0..lines.len() {
+        let at: bool = if head is .Some(h) { h == i } else { false }
+        if at && empty { continue }
+        out.push("${lines[i]}\n")
+        if at { out.push(new) }
+    }
+    while empty && out.ends_with("\n\n") { out = out[0..out.len() - 1].clone() }
+    .Some(out)
+}
+
 fn Hooked.dir(a: Hooked) -> str needs { std.sys.Host } {
-    if a.env != "" { if std.sys.Env.var_non_empty(a.env) is .Some(d) { return d } }
+    if a.env != "" { if std.sys.Env.var_non_empty(a.env) is .Some(d) { return if d.starts_with("~/") { "${std.sys.Env.var("HOME") ?? ""}${d[1..d.len()]}" } else { d } } }
+    if a.name == "traecli" { if std.sys.Env.var_non_empty("TRAE_HOME") is .Some(d) { return "$d/cli" } }
+    if a.name == "muse" { if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(d) && d.starts_with("/") { return "$d/muse" } }
     "${std.sys.Env.var("HOME") ?? ""}/${a.home}"
 }
 
@@ -249,7 +358,7 @@ fn change_hooks(a: Hooked, add: bool, json: bool) needs { ttb59.sys.Sys, std.sys
     if !there && !add { return }
     // Droid reads this file instead when it is there.
     if a.name == "droid" && present("${a.dir()}/hooks.json") { fail ttb59.client.Fail { msg: "droid keeps its hooks in ${a.dir()}/hooks.json here: add `${a.mark()}` with its /hooks command" } }
-    let raw: str = if there { std.sys.Fs.read_text(path) catch { _ => fail ttb59.client.Fail { msg: "can't read $path" } } } else { if a.toml || a.module { "" } else { "{}" } }
+    let raw: str = if there { std.sys.Fs.read_text(path) catch { _ => fail ttb59.client.Fail { msg: "can't read $path" } } } else { if a.toml || a.keyed || a.module { "" } else { "{}" } }
     // A file of our own goes as a whole.
     if !add && !a.module && a.file.contains("ttb59") {
         std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't remove $path" } }
@@ -264,6 +373,11 @@ fn change_hooks(a: Hooked, add: bool, json: bool) needs { ttb59.sys.Sys, std.sys
             std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't remove $path" } }
             if !json { say("removed $path") }
         }
+        return
+    }
+    if a.keyed {
+        let .Some(next) = a.table_with(raw, add) else { fail ttb59.client.Fail { msg: "$path has hooks written in a way I can't add to, so I left it alone; add `${a.mark()}` to ${a.events.replace(" ", ", ")} by hand" } }
+        write_hooks(a, add, json, path, there, raw, next)?
         return
     }
     if a.toml {
@@ -282,6 +396,7 @@ fn write_hooks(a: Hooked, add: bool, json: bool, path: str, there: bool, raw: st
     if !ttb59.server.write_private(path, next) { fail ttb59.client.Fail { msg: "can't write $path" } }
     if json { return }
     say("${if add { "added to" } else { "removed from" }} $path${if there { " (the old one is $path.before-ttb59)" } else { "" }}")
+    if add && a.name == "traecli" { say("TraeCode runs new hooks once you accept them: it asks when it starts") }
     if add && a.name == "codex" { say("codex runs new hooks once you accept them with its /hooks command") }
 }
 
@@ -292,6 +407,7 @@ fn present(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? 
 pub fn Hooked.standing(a: Hooked, raw: str) -> str {
     if !raw.contains(a.mark()) { return "missing" }
     if a.module { return if raw == a.source() { "installed" } else { "outdated" } }
+    if a.keyed { return if (a.table_with(raw, true) ?? "").trim() == raw.trim() { "installed" } else { "outdated" } }
     if a.toml { return if raw.contains(a.toml_with("", true)) { "installed" } else { "outdated" } }
     let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return "outdated" }
     let want: str = (std.json.Value.parse(a.entry()) ?? .Null).encode()

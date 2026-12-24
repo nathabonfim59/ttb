@@ -34,8 +34,8 @@ about the agents there. *Outdated* means that this version of ttb59 writes other
 
 | Agents | |
 | --- | --- |
-| Claude Code, Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi, Vibe, Grok, Goose, Qoder, Qoder CN, CodeBuddy, Auggie, Crush, Antigravity, Pi, Oh My Pi, OpenCode 1 | have hooks |
-| Aider, Amp, Hermes, TraeCode, Prime Agent, Empryo, Muse, jcode | status from the screen |
+| Claude Code, Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi, Vibe, Grok, Goose, Qoder, Qoder CN, CodeBuddy, Auggie, Crush, Antigravity, Pi, Oh My Pi, OpenCode 1, TraeCode, Empryo, Muse, jcode, Prime Agent up to 0.9 | have hooks |
+| Aider, Amp, Hermes, Prime Agent from 0.10 | status from the screen |
 
 The hooks of Crush, Pi and OpenCode were tried with the real programs; most others are written from their
 documentation. OpenCode installs a package of its own the first time it has a plugin, so its next start is slow.
@@ -47,8 +47,16 @@ in another form shows none. For every other agent with hooks, sessions show once
 Agents that reported a session go on with it after a restart of the server or the computer.
 
 This adds entries to the agent's own settings file and leaves what is already there. Pi, Oh My Pi and OpenCode get a
-small extension file instead. Codex asks you to
-trust new hooks before it runs them.
+small extension file instead. Codex and TraeCode ask you to
+trust new hooks before they run them.
+
+- **jcode** gets a line for each event in the `[hooks]` table of its `config.toml`, beside the commands you have there.
+  It runs the hooks of all its sessions from one server that doesn't say which terminal they are in. ttb59 finds the pane
+  by its session and folder. When two new ones in the same folder can't be told apart, their status is read from the screen.
+- **Muse** clears the environment of its hooks, so they look for their pane in that of Muse itself.
+- **Empryo** is told by `EMPRYO_HOOK_ENV` to pass on ttb59's variables. It also runs the hooks of Claude Code, Codex and
+  Copilot; what they report counts as Empryo's.
+- **Prime Agent** documents extensions for 0.9. I found nothing about them in 0.10, which was written anew.
 
 ## Writing a longer message
 

@@ -426,6 +426,44 @@ fn find_pane(d: Daemon, id: u64) -> u64 fails { Fail } {
     fail Fail { msg: "no pane %$id" }
 }
 
+/// The pane a report is about. Most say it.
+fn whose_report(d: Daemon, v: std.json.Value, name: str) -> Option<u64> needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+    // This one is below the pane's program.
+    if num(v, "below") is .Some(pid) {
+        let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
+        let at: i32 = pid.to_i32()
+        for _ in 0..64 {
+            for i in 0..d.panes.len() { if !d.panes[i].ended && d.panes[i].pty.pid == at { return .Some(i) } }
+            let up: i32 = 0
+            for p in all { if p.pid == at { up = p.parent } }
+            if up <= 1 { return .None }
+            at = up
+        }
+        return .None
+    }
+    if name != "jcode" { return .Some(find_pane(d, num(v, "pane") ?? 0)?) }
+    // One server works for all of them and runs the hooks, so its own pane says nothing.
+    let session: str = text(v, "session")
+    let with: Vec<(u64, bool, bool)> = []
+    for i in 0..d.panes.len() {
+        if d.panes[i].ended { continue }
+        let known: str = if d.panes[i].agent is .Some(a) && a.name == name { a.session.clone() } else { "" }
+        if known != "" && known == session { return .Some(i) }
+        let front: i32 = d.panes[i].pty.foreground()
+        if front > 0 && agent_behind(ttb59.sys.command_line(front)) == name { with.push((i, d.panes[i].cwd == text(v, "cwd"), known == "")) }
+    }
+    the_one(with)
+}
+
+/// The only pane that can be meant, of those with the program: (pane, in the same folder, has no
+/// session yet). None when it could be several.
+pub fn the_one(with: Vec<(u64, bool, bool)>) -> Option<u64> {
+    let left: Vec<(u64, bool, bool)> = with.clone()
+    if left.any({ p => p.1 }) { left.retain { p => p.1 } }
+    if left.any({ p => p.2 }) { left.retain { p => p.2 } }
+    if left.len() == 1 { .Some(left[0].0) } else { .None }
+}
+
 /// A workspace by name, id, or nothing: then the first one.
 fn find_space(d: Daemon, key: str) -> u64 fails { Fail } {
     for i in 0..d.spaces.len() { if d.spaces[i].name == key || "${d.spaces[i].id}" == key { return i } }
@@ -518,6 +556,10 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     env.push("TTB59_PANE=$id")
     env.push("TTB59_WS=$ws")
     env.push("TTB59_SOCKET=${d.path}")
+    // Empryo gives its hooks only the variables named here.
+    let passes: str = "${std.sys.Env.var("EMPRYO_HOOK_ENV") ?? ""} TTB59_*".trim()
+    env.retain { x => !x.starts_with("EMPRYO_HOOK_ENV=") }
+    env.push("EMPRYO_HOOK_ENV=$passes")
     let conf: std.json.Value = read_config() ?? .Null
     if conf.get_view("env") is .Some(e) && e is .Object { keys, .. } {
         for i in 0..keys.len() {
@@ -1039,8 +1081,8 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             cells_json(d.panes[at], num(v, "back") ?? 0, d.look)
         },
         "agent.report" => {
-            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let name: str = text(v, "agent")
+            let .Some(at) = whose_report(d, v, name)? else { return "false" }
             let status: Option<Status> = status_named(text(v, "status"))
             match status {
                 .Some(s) => {
