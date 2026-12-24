@@ -30,6 +30,8 @@ wtype -s 200 -k Down; sleep 0.5; wtype -s 200 -k Escape; sleep 0.6
 wtype -s 200 -M ctrl -M shift -s 50 e -m shift -m ctrl; sleep 1; wait $ear; ear=
 check "it hears each row that is picked" "$(grep -c "focus list item" "$dir/heard" | grep -vx '[01]' >/dev/null && echo several; cat "$dir/heard")" several; check "what a program writes is told" "$(cat "$dir/heard")" "heard-7"; check "and the terminal again" "$(cat "$dir/heard")" "focus terminal"
 check "the terminal has its text" "$(read_it tree)" "heard-7"; check "files are told by name" "$(read_it tree)" "app.txt"
+n=$("$t" pane ls --all --json | grep -o '"pane":' | wc -l); wtype -s 200 -M ctrl -M shift -s 50 p -m shift -m ctrl; sleep 0.5; wtype -s 200 'new tab'; sleep 0.8; read_it press "New Tab"; sleep 1
+check "a press in the search takes the row" "$(($("$t" pane ls --all --json | grep -o '"pane":' | wc -l) - n))" 1; wtype -s 200 -M ctrl -s 50 d -m ctrl; sleep 1
 read_it press "app.txt"; sleep 1; check "a press opens a file" "$(read_it tree)" "document frame 'app.txt"
 check "nothing went wrong" "$(cat "$dir/win.log"; kill -0 $win && echo up)" up
 exit $bad
