@@ -6,6 +6,10 @@
 - The pointer says what a click does: a hand over tabs, rows and buttons, arrows over an edge that can be pulled, a beam over text. Boxes have a small, faint shadow, and going through a long list in one takes less work.
 - Rows of the sidebar and the panel have a tint while the pointer is over them.
 - A mistake in `config.json` is told in the status line, at the start and when it is made; until it is gone, what was set before stays.
+- The Info page says what is what: names beside their values, numbers below each other. *Add a Forward…* there forwards any port by hand.
+- Forms show which field is typed into and which button is the main one. Headings stand out from what is below them, and the lines between panes are quieter.
+- Corners are less round. Fixed: the letter of an agent stuck out of its row with narrow fonts.
+- A forward for a saved machine needs only a port; it leads to the same one unless told otherwise.
 - Fixed: a long name in the sidebar ran into the letter of its agent. It ends with `…` where its room does.
 - Fixed: sessions on another machine weren't found for a minute when `opencode` there was slow to answer.
 - The settings in the window have pages, a line about each setting, and switches. Search Everywhere shows what it found by kind, and shortcuts as keys.

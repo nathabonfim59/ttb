@@ -51,7 +51,7 @@ Xvfb -displayfd 3 -screen 0 "${size}x24" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=
 for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
 n=$(cat "$dir/number"); xauth -q add ":$n" . "$key"; export DISPLAY=:$n
 xsetroot -solid '#777777' 2>/dev/null; Z=${Z:-1}; [ "$Z" = 1 ] || xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi: $((96 * Z))"
-cd "$a"; "$t" new "$a" --name shop >/dev/null; "$t" window shop >"$dir/win.log" 2>&1 & win=$!
+"$t" machine add build sam@build.example >/dev/null; cd "$a"; "$t" new "$a" --name shop >/dev/null; "$t" window shop >"$dir/win.log" 2>&1 & win=$!
 id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }
 xdotool windowmove "$id" 0 0; xdotool windowsize --sync "$id" "${size%x*}" "${size#*x}"; xdotool windowfocus "$id"; sleep 1
@@ -78,7 +78,7 @@ k ctrl+shift+p; shot search; w 'pane'; shot search-typed; k Escape; k ctrl+shift
 k ctrl+comma; shot settings; w 'sidebar'; shot settings-typed; k Escape
 k ctrl+shift+e; sleep 1; k Down; k Down; shot files; k ctrl+shift+g; sleep 1; k Down; shot changes; at $((W - 230)) 218 1; sleep 0.8; shot diff; k Escape; k ctrl+w; sleep 0.3
 # The tabs of the panel, as far from the right edge as they are with its usual width.
-at $((W - 322)) 20 1; sleep 0.8; shot info; at $((W - 44)) 20 1; sleep 2; shot github; at $((W - 196)) 20 1; sleep 0.6; w 'coupon'; sleep 1; shot find; k Escape
+at $((W - 322)) 20 1; sleep 0.8; shot info; k plus; sleep 0.5; k Return; sleep 0.4; w 3000; shot forward; k Escape; k Escape; at $((W - 44)) 20 1; sleep 2; shot github; at $((W - 196)) 20 1; sleep 0.6; w 'coupon'; sleep 1; shot find; k Escape
 k ctrl+shift+e; sleep 0.4; find 'go to file'; w 'total.ts'; sleep 0.6; k Return; sleep 1; shot editor
 find 'go to file'; w 'README'; sleep 0.6; k Return; sleep 1; shot markdown
 find 'close all'; k Escape; k Escape; k ctrl+shift+e; sleep 0.3; k ctrl+shift+y; sleep 0.8; shot inbox; k ctrl+shift+y; k ctrl+alt+shift+y; sleep 0.8; shot board; k ctrl+alt+shift+y; k Escape

@@ -348,9 +348,55 @@ fn Ui.port_rows(u: Ui, mut l: Link, procs: std.json.Value, mut rows: Vec<PanelRo
         known.push(to.clone())
         shown.push(PanelRow { label: "${x.0}", detail: "${if x.2 == "" { "" } else { "${x.2} on " }}${x.1}", depth: 1, act: if via == "" { "port" } else { "port-there" }, arg: if via == "" { "${x.0}" } else { "${x.0} $to" } })
     }
-    if shown.is_empty() && via == "" { return }
-    rows.push(header(if via == "" { "Ports" } else { "Ports (f forward, + other, space on/off, s keep, x remove)" }))
+    rows.push(header(if via == "" || u.paints() { "Ports" } else { "Ports (f forward, + other, space on/off, s keep, x remove)" }))
     for r in shown { rows.push(r.clone()) }
+    rows.push(PanelRow { label: u.say("Add a Forward…"), depth: 1, act: "forward-add" })
+}
+
+/// Asks for a forward: through this pane's connection, or for a saved machine when it has none.
+fn Ui.forward_new(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.via(mut l, u.active)? != "" {
+        u.forward_form(["", "", "localhost:", ""])
+        return
+    }
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+    if st.get_view("remote") is .Some(x) && !x.is_null() {
+        u.note = "this pane's connection can't be shared"
+        return
+    }
+    let all: Vec<Host> = saved_hosts()
+    if all.is_empty() {
+        u.host_page()
+        return
+    }
+    let to: Vec<(str, str, str)> = []
+    for h in all { to.push((h.name.clone(), "HostPortAdd", h.name.clone())) }
+    u.menu("Forward a port of which machine?", to)
+}
+
+const WAYS: [str; 3] = ["a port there, used here", "a port here, used there", "a SOCKS proxy here"]
+
+/// A port alone is enough.
+fn Ui.forward_form(mut u: Ui, had: Vec<str>) {
+    let ways: Vec<str> = []
+    for w in WAYS { ways.push(w.clone()) }
+    u.form("Port Forward", "PortForward", "", [Field { label: "What", value: if had[0] == "" { WAYS[0].clone() } else { had[0].clone() }, choices: ways }, Field { label: "On Port", value: had[1].clone() }, Field { label: "To", value: had[2].clone() }, Field { label: "Note", value: had[3].clone() }])
+    u.finder.at = 1
+}
+
+/// Where a forward leads when only some of it was said: the same port, on the machine itself.
+pub fn whole_target(to: str, port: str) -> str {
+    let s: str = to.trim()
+    if s == "" { "localhost:$port" } else if s.ends_with(":") { "$s$port" } else if ttb59.server.whole_number(s).is_some() { "localhost:$s" } else if s.contains(":") { s } else { "$s:$port" }
+}
+
+/// What the form says, written as one would type it.
+pub fn form_forward(f: Vec<str>) -> str {
+    let port: str = f[1].trim()
+    let note: str = if f[3].trim() == "" { "" } else { " # ${f[3].trim()}" }
+    // All of it can be in the field for the port.
+    if ttb59.server.whole_number(port).is_none() { return "$port$note" }
+    if f[0].contains("SOCKS") { "D $port$note" } else { "${if f[0].starts_with("a port there") { "" } else { "R " }}$port:${whole_target(f[2], port)}$note" }
 }
 
 fn Ui.port_open(mut u: Ui, at: u64) needs { ttb59.sys.Sys, std.sys.Host } {
@@ -361,7 +407,7 @@ fn Ui.port_open(mut u: Ui, at: u64) needs { ttb59.sys.Sys, std.sys.Host } {
 /// Keys on the Info page.
 fn Ui.port_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if s == "+" {
-        if u.via(mut l, u.active)? == "" { u.note = "this pane's connection can't be shared" } else { u.ask("Forward 3000, 8080:3000, 8080:db:5432, R 9000:3000 or D 1080. A note may follow: 3000 # the site", "PortForward") }
+        u.forward_new(mut l)?
         return
     }
     if act == "port-there" && s == "f" {
@@ -395,8 +441,12 @@ fn Ui.port_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { tt
 }
 
 /// The answer to `+`.
-fn Ui.forward_asked(mut u: Ui, mut l: Link, spec: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.forward_asked(mut u: Ui, mut l: Link, said: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    let form: Vec<str> = said.split("\t")
+    let spec: str = if form.len() >= 4 { form_forward(form) } else { said.clone() }
     let .Some(f) = forward_of(spec) else {
+        // What was typed stays.
+        if form.len() >= 4 { u.forward_form(form) }
         u.note = "$spec is not a port, or here:there"
         return
     }
