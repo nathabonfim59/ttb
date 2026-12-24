@@ -9,8 +9,8 @@ cat > "$fake/bin/ssh" <<S
 [ "\$1" = -S ] && exit 1
 [ -e "$fake/off" ] && { echo "ssh: connect to host box port 22: No route to host" >&2; exit 255; }
 case "\${@: -1}" in
-  *bridge) TTB_SOCKET="$fake/far/s.sock" exec "$real" server bridge;;
-  *"ls --json") TTB_SOCKET="$fake/far/s.sock" exec "$real" ls --json;;
+  *bridge*) TTB_SOCKET="$fake/far/s.sock" exec "$real" server bridge;;
+  *"ls --json"*) TTB_SOCKET="$fake/far/s.sock" exec "$real" ls --json;;
   *) echo "a shell on box"; exec sleep 30;;
 esac
 S

@@ -68,8 +68,8 @@ if [ -e "$dir/locked" ]; then
 fi
 echo in >> "$dir/logins"
 case "\${@: -1}" in
-  *bridge) [ -e "$dir/empty" ] && { echo "sh: exec: ttb: not found" >&2; exit 127; }; TTB_SOCKET="$dir/far/s.sock" exec "$t" server bridge;;
-  *"ls --json") TTB_SOCKET="$dir/far/s.sock" exec "$t" ls --json;;
+  *bridge*) [ -e "$dir/empty" ] && { echo "sh: exec: ttb: not found" >&2; exit 127; }; TTB_SOCKET="$dir/far/s.sock" exec "$t" server bridge;;
+  *"ls --json"*) TTB_SOCKET="$dir/far/s.sock" exec "$t" ls --json;;
   "echo ttb-signed-in") echo ttb-signed-in;;
   *) echo "a shell on box"; exec sleep 30;;
 esac
