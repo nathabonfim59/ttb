@@ -228,7 +228,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
     }
     let c: u64 = from
     while c < to {
-        if r.cells[c].attr & ttb59.vt.INVERSE == 0 {
+        if r.cells[c].attr & ttb59.vt.INVERSE == 0 || r.cells[c].bg == ttb59.client.TAG_TAB {
             c += 1
             continue
         }
@@ -272,6 +272,8 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
         }
         let end: u64 = c
         while end < to && r.cells[end].bg == what {
+            // Between two tabs there are two spaces.
+            if what == ttb59.client.TAG_TAB && end > c + 1 && plain(r.cells[end - 1]) && plain(r.cells[end]) { break }
             done[end - from] = true
             end += 1
         }
@@ -306,19 +308,34 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
             },
             ttb59.client.TAG_BUTTON | ttb59.client.TAG_MAIN => {
                 let high: u64 = std.num.min(a.px(ttb59.client.BUTTON_HIGH), ch)
-                let bold: u32 = if what == ttb59.client.TAG_MAIN { 1 } else { 0 }
-                let color: u32 = if bold == 1 { t.back } else { t.front }
+                let main: bool = what == ttb59.client.TAG_MAIN
+                let color: u32 = if main { t.back } else { t.front }
                 let text: Vec<u32> = []
                 for i in 0..words.len() {
                     if i > 0 { text.push(32) }
                     for one in words[i] { text.push(one) }
                 }
-                p.round(left + (c * cw).to_i64(), mid - (high / 2).to_i64(), (end - c) * cw, high, ttb59.client.CORNER_ROW * a.unit, if bold == 1 { t.accent } else { fill }, 255)
+                p.round(left + (c * cw).to_i64(), mid - (high / 2).to_i64(), (end - c) * cw, high, ttb59.client.CORNER_ROW * a.unit, if main { t.accent } else { fill }, 255)
                 let x: f64 = (PAD + c * cw).to_f64() + ((end - c) * cw).to_f64() / 2.0
                 if text.len() == 1 && ttb59.client.sign_lines(text[0]) != "" { p.sign(text[0], x, mid.to_f64(), ttb59.client.ICON_SIZE * a.unit, ttb59.client.ICON_LINE * a.unit, color) } else {
-                    let w: f64 = ui[0].long(text, bold)
-                    p.word(mut ui[0], text, x - w / 2.0, mid + (ui[0].size * 0.36).round().to_i64(), color, bold)
+                    let size: u64 = if ui[0].long(text, 0) > ((end - c) * cw).to_f64() - 6.0 * a.unit { 1 } else { 0 }
+                    let w: f64 = ui[size].long(text, 0)
+                    p.word(mut ui[size], text, x - w / 2.0, mid + (ui[size].size * 0.36).round().to_i64(), color, 0)
                 }
+            },
+            ttb59.client.TAG_TAB => {
+                let high: u64 = std.num.min(a.px(ttb59.client.BUTTON_HIGH), ch)
+                let text: Vec<u32> = []
+                for i in 0..words.len() {
+                    if i > 0 { text.push(32) }
+                    for one in words[i] { text.push(one) }
+                }
+                let long: u64 = (end - c) * cw
+                if on { p.round(left + (c * cw).to_i64(), mid - (high / 2).to_i64(), long, high, ttb59.client.CORNER_ROW * a.unit, look.held, 255) }
+                // The middle of its cells, smaller if that is what it takes.
+                let size: u64 = if ui[0].long(text, 0) > long.to_f64() - 6.0 * a.unit { 1 } else { 0 }
+                let w: f64 = ui[size].long(text, 0)
+                p.word(mut ui[size], text, (PAD + c * cw).to_f64() + (long.to_f64() - w) / 2.0, mid + (ui[size].size * 0.36).round().to_i64(), if on { t.front } else { look.muted }, 0)
             },
             ttb59.client.TAG_LETTER => {
                 let side: u64 = a.px(ttb59.client.LETTER_SIZE)
@@ -375,9 +392,15 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
         }
         // It may go on up to what comes next.
         let next: u64 = end
-        while next < to && next < end + 3 && plain(r.cells[next]) && !done[next - from] { next += 1 }
+        while next < to && (large || next < end + 3) && plain(r.cells[next]) && !done[next - from] { next += 1 }
         let room: f64 = ((next - c) * cw).to_f64() - (if next > end { cw.to_f64() * 0.5 } else { 0.0 })
-        let close: f64 = if wide > room { room / wide } else { 1.0 }
+        // The letter of an agent is wider than its cell.
+        if next < to && done[next - from] && r.cells[next].bg == ttb59.client.TAG_LETTER { room -= ((ttb59.client.LETTER_SIZE * a.unit - cw.to_f64()) / 2.0).max(0.0) + ttb59.client.ROW_INSET * a.unit - cw.to_f64() * 0.5 }
+        // Much too wide it ends with dots; where something is typed all of it has to be there.
+        let typed: bool = one.attr & ttb59.vt.UNDERLINE != 0 || (if cursor is .Some(k) { k >= c && k <= end } else { false })
+        let dots: f64 = ui[which[c - from]].wide(0x2026, style_of(one) & 1)
+        let most: f64 = if wide > room * 1.03 && !ends && !large && !typed && room > dots * 3.0 { at + room - dots } else { 1000000.0 }
+        let close: f64 = if wide > room && most == 1000000.0 { room / wide } else { 1.0 }
         pen = at
         if ends { pen = (PAD + end * cw).to_f64() - wide * close }
         for k in c..end {
@@ -392,6 +415,11 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
             if x.bg == ttb59.client.TAG_QUIET { color = look.muted }
             if x.attr & ttb59.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.muted } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb59.client.LINE_HEAD && x.fg == 0 { color = look.muted }
             let w: f64 = ui[face].wide(x.base(), style)
+            if pen + w > most {
+                p.word(mut ui[face], [0x2026], pen, base, color, style)
+                pen += dots
+                break
+            }
             // Marks are shapes of their own.
             if x.base() == 0x2502 || x.base() == 0x2500 {
                 let cx: i64 = left + (k * cw).to_i64()
@@ -517,8 +545,8 @@ fn card_span(u: ttb59.client.Ui, k: Card) -> (u64, u64) {
     (PAD + top, last + high - top)
 }
 
-/// Paints a card with its edge; its shadow is there already.
-fn Picture.card(mut p: Picture, mut ui: Vec<Face>, g: Face, u: ttb59.client.Ui, rows: Vec<ttb59.vt.Row>, k: Card, cursor: Option<(u64, u64)>, t: ttb59.client.Theme) {
+/// Paints a card with its edge; its shadow is there already. With `only`, just those rows of the one that is there.
+fn Picture.card(mut p: Picture, mut ui: Vec<Face>, g: Face, u: ttb59.client.Ui, rows: Vec<ttb59.vt.Row>, k: Card, cursor: Option<(u64, u64)>, t: ttb59.client.Theme, only: Vec<bool> = []) {
     let look: Tint = tint(t)
     let cw: u64 = g.cell_w
     let unit: u64 = std.num.max(u.px(1.0), 1)
@@ -526,9 +554,12 @@ fn Picture.card(mut p: Picture, mut ui: Vec<Face>, g: Face, u: ttb59.client.Ui, 
     let x: i64 = (PAD + k.col * cw).to_i64()
     let (top, high) = card_span(u, k)
     let y: i64 = top.to_i64()
-    p.round(x - unit.to_i64(), y - unit.to_i64(), k.cols * cw + unit * 2, high + unit * 2, corner + unit.to_f64(), look.edge, 255)
-    p.round(x, y, k.cols * cw, high, corner, look.card, 255)
+    if only.is_empty() {
+        p.round(x - unit.to_i64(), y - unit.to_i64(), k.cols * cw + unit * 2, high + unit * 2, corner + unit.to_f64(), look.edge, 255)
+        p.round(x, y, k.cols * cw, high, corner, look.card, 255)
+    }
     for r in k.row..k.row + k.rows {
+        if !only.is_empty() && !only[r] { continue }
         let line: ttb59.vt.Row = rows[r].clone()
         // Its frame is the edge.
         for c in k.col..k.col + k.cols { if line.cells[c].ch >= 0x2500 && line.cells[c].ch < 0x2580 && (r == k.row || r + 1 == k.row + k.rows || c == k.col || c + 1 == k.col + k.cols) { line.cells[c] = ttb59.vt.Cell { attr: line.cells[c].attr & ttb59.vt.INVERSE } } }
@@ -539,6 +570,7 @@ fn Picture.card(mut p: Picture, mut ui: Vec<Face>, g: Face, u: ttb59.client.Ui, 
             let stop: u64 = k.col + k.cols
             if place(u, r, c).kind != ttb59.client.LINE_FIELD { for l in u.lanes { if l.over && c >= l.col && c < l.col + l.cols && r >= l.row && r < l.row + l.kinds.len() { stop = std.num.min(stop, l.col + l.cols) } } }
             let a: Place = place(u, r, c)
+            if !only.is_empty() { p.block(PAD + c * cw, a.y.to_i64(), (stop - c) * cw, a.high, look.card) }
             p.strip(mut ui, line, c, stop, cw, a, look.card, t, here, true)
             if a.kind == ttb59.client.LINE_FIELD || a.kind == ttb59.client.LINE_TABS && u.finder.mode == "" { p.block(PAD + c * cw, (a.y + a.high - unit).to_i64(), (stop - c) * cw, unit, look.line) }
             if c > k.col { p.block(PAD + c * cw, a.y.to_i64(), unit, a.high, look.line) }
@@ -584,6 +616,21 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Fa
         if !stirred {
             if !turned.any({ x => x }) { return (0, 0) }
             let span: (u64, u64) = (cv.p.h, 0)
+            // Most often another row is picked: then only those that changed are painted, unless one has a corner.
+            if s.lanes == u.lanes && !cards.any({ k => turned[k.row] || turned[k.row + k.rows - 1] }) {
+                for k in cards {
+                    cv.p.card(mut s.text, g, u, rows, k, cursor, u.theme, turned)
+                    for r in k.row..k.row + k.rows { if turned[r] {
+                        for c in [k.col, k.col + k.cols - 1] {
+                            let a: Place = place(u, r, c)
+                            span = (std.num.min(span.0, a.y), std.num.max(span.1, std.num.min(a.y + a.high, cv.p.h)))
+                        }
+                    } }
+                }
+                s.shown = rows
+                s.cursor_was = cursor
+                return span
+            }
             for k in cards {
                 let (top, high) = card_span(u, k)
                 let from: u64 = top.saturating_sub(ch)
@@ -615,7 +662,8 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb59.client.Ui, mut f: Fa
     let bare: Vec<ttb59.vt.Row> = rows.clone()
     for k in cards { for r in k.row..k.row + k.rows { for c in k.col..k.col + k.cols {
         let inside: bool = some && r >= room.row && r < room.row + room.rows && c >= room.col && c < room.col + room.cols
-        bare[r].cells[c] = if inside { ttb59.vt.Cell { ch: ttb59.client.SEE } } else { ttb59.vt.Cell {} }
+        // The lines beside the lists go on below it.
+        bare[r].cells[c] = if inside { ttb59.vt.Cell { ch: ttb59.client.SEE } } else if r + 1 < rows.len() && (c + 1 == o.side || (o.panel > 0 && c + o.panel == rows[r].cells.len())) { ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } else { ttb59.vt.Cell {} }
     } } }
     for r in 0..rows.len() { if moved || turned[r] {
         let here: Option<u64> = if cursor is .Some(c) && c.0 == r && !cards.any({ k => r >= k.row && r < k.row + k.rows }) { .Some(c.1) } else { .None }

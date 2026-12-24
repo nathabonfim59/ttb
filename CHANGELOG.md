@@ -3,6 +3,9 @@
 ## Unreleased
 
 - The window has a new look: higher rows and more room between groups, one set of line icons, smaller quiet text for details, and color only for what has a state. Everything around the terminals follows it, on dark and light themes.
+- The pointer says what a click does: a hand over tabs, rows and buttons, arrows over an edge that can be pulled, a beam over text. Boxes have a small, faint shadow, and going through a long list in one takes less work.
+- Fixed: a long name in the sidebar ran into the letter of its agent. It ends with `…` where its room does.
+- Fixed: sessions on another machine weren't found for a minute when `opencode` there was slow to answer.
 - The settings in the window have pages, a line about each setting, and switches. Search Everywhere shows what it found by kind, and shortcuts as keys.
 - The status line of the window says the branch and who needs you; it lists the tabs only while the sidebar is hidden and they aren't on top.
 - The inbox groups agents by what they need. Fixed: without an agent it was full of vertical lines.

@@ -1,0 +1,109 @@
+/// What the pointer looks like where it is: a hand over what a click does something with, a beam over
+/// text, arrows over what can be pulled. It asks the same questions as `Ui.press`.
+namespace ttb59.client
+
+/// The names are those of CSS, as desktops use them.
+const HAND: str = "pointer"
+const BEAM: str = "text"
+const ARROW: str = "default"
+
+pub fn Ui.pointer_over(u: Ui, row: u64, col: u64, ctrl: bool) -> str {
+    if u.edge != 0 { return "ew-resize" }
+    if u.divider is .Some(x) { return if x.down { "ns-resize" } else { "ew-resize" } }
+    if u.lifted != 0 { return "grab" }
+    if u.bar_held { return ARROW }
+    if u.dragging || u.doc_held { return BEAM }
+    if u.button_at(row, col) != "" { return HAND }
+    if u.finder.open { return u.over_box(row, col) }
+    if u.edge_at(row, col) != 0 { return "ew-resize" }
+    if u.inbox.open && row + 1 < u.rows && col + 1 < std.num.max(u.side_width(), 1) + (if u.inbox.board { 1 } else { 0 }) { return u.over_inbox(row, col) }
+    if row + 1 < u.rows && col + 1 < u.side_width() { return u.over_side(row, col) }
+    let right: u64 = u.cols - u.panel_width()
+    if row < u.strip() && col < right - u.doc_room() {
+        let chips: Vec<(u64, u64, u64)> = u.chips()
+        return if u.chip_at(col) != 0 || (!chips.is_empty() && col > chips[chips.len() - 1].2 && col <= chips[chips.len() - 1].2 + 2) { HAND } else { ARROW }
+    }
+    if row + 1 < u.rows && col >= right { return u.over_panel(row, col - right) }
+    if u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols && row + 1 < u.rows {
+        if row == 0 { return if u.doc_chips.any({ x => col >= x.0 && col < x.1 }) { HAND } else { ARROW } }
+        return if u.over_picture(row, col) || u.close_up() { "grab" } else if u.doc.kind == "picture" { ARROW } else { BEAM }
+    }
+    if row + 1 >= u.rows && row < FAR {
+        let need: str = u.needy_text()
+        return if (need != "" && col + breadth(need) >= u.cols) || tab_at(u, col).is_some() { HAND } else { ARROW }
+    }
+    let (sign, wide) = u.badge_at()
+    if wide > 0 && row == u.pane_area().row && col >= sign && col < sign + wide { return HAND }
+    if u.on_bar(row, col) { return ARROW }
+    let .Some(at) = pane_at(u, row, col) else {
+        if !u.zoom && u.root_of(u.current()) is .Some(root) && ttb59.server.divider_at(root, u.pane_area(), row, col, "") is .Some(x) { return if x.down { "ns-resize" } else { "ew-resize" } }
+        return ARROW
+    }
+    if u.rects.len() > 1 && u.on_grip(row, col) { return "grab" }
+    if ctrl && u.marked_in == at.0 && u.marked.contains(spot(u, at.0, at.1, at.2)) { HAND } else { BEAM }
+}
+
+fn Ui.over_box(u: Ui, row: u64, col: u64) -> str {
+    if !u.in_finder(row, col) { return ARROW }
+    let (y, x, _, _) = u.finder_box()
+    let mode: str = u.finder.mode.clone()
+    if mode == "write" { return BEAM }
+    if mode == "form" {
+        let .Some(i) = u.finder_row(row, col) else { return ARROW }
+        return if u.finder.fields[i].choices.is_empty() { BEAM } else { HAND }
+    }
+    if u.finder_row(row, col).is_some() { return HAND }
+    if u.finder.heads() > 0 && row == y + (if u.paints() { u.box_heads().len() - 1 } else { 2 }) { return if u.place_chips().any({ c => col >= c.1 && col < c.2 }) { HAND } else { ARROW } }
+    if !u.paints() {
+        let c: u64 = x + 2
+        for i in 0..5 { c += breadth(" ${u.say(TABS[i])} ") }
+        return if mode == "" && row == y && col >= x + 2 && col < c { HAND } else { ARROW }
+    }
+    if u.finder.paged && u.box_row(row, col) is .Some(p) && p.0 { return HAND }
+    if mode == "" && row == y + 1 { return if u.box_tabs().any({ c => col >= c.1 && col < c.2 }) { HAND } else { ARROW } }
+    if row == y + (if mode == "" || u.finder.paged { 0 } else { 1 }) { BEAM } else { ARROW }
+}
+
+fn Ui.over_side(u: Ui, row: u64, col: u64) -> str {
+    if u.conf.agent_switch && row + 2 >= u.rows { return if col < breadth(u.say("Terminal")) + breadth(u.say("Agents")) + 5 { HAND } else { ARROW } }
+    if u.side_row(row).is_some() { HAND } else { ARROW }
+}
+
+fn Ui.over_inbox(u: Ui, row: u64, col: u64) -> str {
+    let (left, _) = u.inbox_columns()
+    if row == 0 { return if col >= left { HAND } else { ARROW } }
+    if col < left { return if row <= u.inbox.projects.len() + 1 { HAND } else { ARROW } }
+    if u.inbox.board {
+        let n: u64 = 0
+        for e in u.inbox.fitting() { if column_of(e.status) == col / std.num.max(u.cols / 5, 1) { n += 1 } }
+        return if row >= 4 && (row - 4) / 3 < n { HAND } else { ARROW }
+    }
+    let (all, more) = u.inbox.listed()
+    if !u.paints() { return if (row - 1) / 2 < all.len() || more > 0 { HAND } else { ARROW } }
+    let lines: Vec<(u8, u64)> = u.agent_lines(all)
+    if row - 1 < lines.len() { return if lines[row - 1].0 == LINE_GAP || lines[row - 1].0 == LINE_HEAD { ARROW } else { HAND } }
+    if more > 0 && row <= lines.len() + 2 { HAND } else { ARROW }
+}
+
+/// The tabs of the panel with the columns they take, from its edge.
+fn Ui.panel_tabs(u: Ui) -> Vec<(u64, u64, u64)> {
+    let wide: u64 = 0
+    for i in 0..5 { wide += breadth(u.say(PANELS[i])) + 2 }
+    // Apart, where there is room for it.
+    let gap: u64 = if u.paints() && wide + 6 <= u.panel_width() { 1 } else { 0 }
+    let out: Vec<(u64, u64, u64)> = []
+    let c: u64 = 1 + gap
+    for i in 0..5u64 {
+        let n: u64 = breadth(u.say(PANELS[i])) + 2
+        out.push((i, c, c + n))
+        c += n + gap
+    }
+    out
+}
+
+fn Ui.over_panel(u: Ui, row: u64, col: u64) -> str {
+    if row == 0 { return if u.panel_tabs().any({ t => col >= t.1 && col < t.2 }) { HAND } else { ARROW } }
+    if row == 1 { return if u.panel.tab != 2 { ARROW } else if u.panel_width().saturating_sub(col) <= 9 { HAND } else { BEAM } }
+    let .Some(at) = u.panel_row(row) else { return ARROW }
+    if u.panel.rows[at].act == "" { ARROW } else { HAND }
+}

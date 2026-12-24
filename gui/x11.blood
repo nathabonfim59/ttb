@@ -39,7 +39,8 @@ struct X11 {
     /// The code of the events of the keyboard extension, 0 without it.
     board: u8 = 0
     time: u32 = 0
-    beam: u32 = 0
+    /// The pointers of the server's own font, by name.
+    pointers: Vec<(str, u32)> = []
     blank: u32 = 0
     /// Something of the window has to be sent again.
     exposed: bool = false
@@ -306,8 +307,8 @@ fn X11.open(mut x: X11, mut c: Conn, mut k: Keyboard, w: u64, h: u64, see_throug
         _ => [],
     }
     if !states.is_empty() { x.set(mut c, x.win, looks, 4, 32, packed(states)) }
-    x.pointers(mut c)
-    x.show_pointer(mut c, true)
+    x.make_pointers(mut c)
+    x.show_pointer(mut c, "text")
     // Held keys as one press, which the window repeats itself.
     let q: std.bytes.Bytes = ask_x(98, 0)
     q.push_u16_le(9)
@@ -334,18 +335,22 @@ pub fn scale_in(resources: str) -> u64 {
     1
 }
 
-/// The text cursor, and an empty one.
-fn X11.pointers(mut x: X11, mut c: Conn) {
+/// The pointers, and an empty one.
+fn X11.make_pointers(mut x: X11, mut c: Conn) {
     let font: u32 = x.id()
     let f: std.bytes.Bytes = words(45, 0, [font])
     f.push_u16_le(6)
     f.push_u16_le(0)
     f.push_str("cursor")
     x.send(mut c, f)
-    x.beam = x.id()
-    let g: std.bytes.Bytes = words(94, 0, [x.beam, font, font])
-    for n in [152u16, 153, 0, 0, 0, 65535, 65535, 65535u16] { g.push_u16_le(n) }
-    x.send(mut c, g)
+    for one in [("text", 152u16), ("default", 68), ("pointer", 60), ("grab", 52), ("ew-resize", 108), ("ns-resize", 116)] {
+        let it: u32 = x.id()
+        let g: std.bytes.Bytes = words(94, 0, [it, font, font])
+        // The one after each is its outline.
+        for n in [one.1, one.1 + 1, 0u16, 0, 0, 65535, 65535, 65535u16] { g.push_u16_le(n) }
+        x.send(mut c, g)
+        x.pointers.push((one.0.clone(), it))
+    }
     let dot: u32 = x.id()
     let p: std.bytes.Bytes = words(53, 1, [dot, x.root])
     p.push_u16_le(1)
@@ -361,7 +366,12 @@ fn X11.pointers(mut x: X11, mut c: Conn) {
     x.send(mut c, words(93, 0, [x.blank, dot, dot, 0, 0, 0, 0]))
 }
 
-fn X11.show_pointer(mut x: X11, mut c: Conn, seen: bool) { x.send(mut c, words(2, 0, [x.win, 0x4000, if seen { x.beam } else { x.blank }])) }
+/// Shows the pointer of that name, or none.
+fn X11.show_pointer(mut x: X11, mut c: Conn, name: str) {
+    let it: u32 = x.blank
+    for one in x.pointers { if one.0 == name { it = one.1 } }
+    x.send(mut c, words(2, 0, [x.win, 0x4000, it]))
+}
 
 fn X11.read_keys(mut x: X11, mut c: Conn, mut k: Keyboard) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
     let b: std.bytes.Bytes = ask_x(101, 0)
