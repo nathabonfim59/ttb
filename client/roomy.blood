@@ -70,6 +70,14 @@ fn Ui.counts_at(u: Ui, row: u64) -> u64 {
     if x.counts == "" { 0 } else { u.tab_end(x) - breadth(x.counts) }
 }
 
+/// Tints a row of the sidebar while the pointer is over it; answers how its text is written then.
+fn Ui.tint_side(u: Ui, mut rows: Vec<ttb59.vt.Row>, row: u64, w: u64) -> u16 {
+    if u.side_on != .Some(row) || u.finder.open { return 0 }
+    for c in 0..w - 1 { rows[row].cells[c].attr = ttb59.vt.INVERSE }
+    rows[row].cells[0].bg = TAG_OVER
+    ttb59.vt.INVERSE
+}
+
 fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     let w: u64 = u.side_width()
     let height: u64 = u.rows - 1
@@ -113,13 +121,15 @@ fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
             continue
         }
         if x.add {
-            put(mut rows, i, 1, 1, std.text.from_scalar(SIGN_PLUS), 0, ttb59.vt.DIM)
-            put(mut rows, i, 4, w - 6, u.say("New Tab"), 0, ttb59.vt.DIM)
+            let under: u16 = u.tint_side(mut rows, i, w)
+            put(mut rows, i, 1, 1, std.text.from_scalar(SIGN_PLUS), 0, under | ttb59.vt.DIM)
+            put(mut rows, i, 4, w - 6, u.say("New Tab"), 0, under | ttb59.vt.DIM)
             continue
         }
         let on: bool = x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
         let attr: u16 = if on { ttb59.vt.INVERSE } else if u.picked.contains(x.tab) { ttb59.vt.INVERSE | ttb59.vt.DIM } else { 0 }
         for c in 0..w - 1 { rows[i].cells[c].attr = attr }
+        if attr == 0 { attr = u.tint_side(mut rows, i, w) }
         let news: bool = u.unread.contains(x.tab)
         if x.status != "" { put(mut rows, i, 1, 1, "●", status_color(x.status), if u.paler && x.status == "working" { attr | ttb59.vt.DIM } else { attr }) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) } else if x.asleep { put(mut rows, i, 1, 1, "z", 0, attr | ttb59.vt.DIM) }
         let end: u64 = w - 2
@@ -214,6 +224,9 @@ fn Ui.show_picked(mut u: Ui) {
     }
 }
 
+/// Rows that are drawn as a button.
+fn is_button(x: PanelRow) -> bool { x.arg == "ScmPush" || x.act == "again" || x.act == "more" || x.arg == "ScmInit" }
+
 fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
     let h: u64 = u.rows - 1
     u.show_picked()
@@ -230,6 +243,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
     }
     u.lay_lane(0, x - 1, w, kinds, false)
     let end: u64 = u.cols - 2
+    let over: Option<u64> = if u.panel_on is .Some(line) && !u.finder.open { u.panel_row(line) } else { .None }
     for r in 0..all.len() {
         let (kind, i) = all[r]
         if kind == LINE_GAP { continue }
@@ -238,7 +252,11 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
         // The lines about one issue are one row.
         if (kind == LINE_UPPER || kind == LINE_LOWER) && u.panel.focus && u.panel.at < u.panel.rows.len() && u.panel.rows[u.panel.at].arg == row.arg && u.panel.rows[u.panel.at].act != "patch" { on = true }
         let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
-        if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
+        if over is .Some(o) && !on && kind != LINE_HEAD && row.act != "" && (i == o || ((kind == LINE_UPPER || kind == LINE_LOWER) && u.panel.rows[o].arg == row.arg)) && !is_button(row) {
+            attr = ttb59.vt.INVERSE
+            rows[r + 2].cells[x].bg = TAG_OVER
+        }
+        if attr != 0 { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
         if kind == LINE_HEAD {
             put(mut rows, r + 2, x + 2, w - 9, u.words.exact(row.label), 0, attr | ttb59.vt.BOLD)
             if row.detail != "" { put_end(mut rows, r + 2, end, row.detail, 0, attr) }
@@ -277,7 +295,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
         if row.arg == "ScmCheckoutBranch" || row.act == "remotes" { drawn = "${std.text.from_scalar(SIGN_BRANCH)}  $drawn" }
         if row.act == "info-folder" { drawn = homely(drawn, u.home) }
         // A button that stands in the list.
-        if row.arg == "ScmPush" || row.act == "again" || row.act == "more" || row.arg == "ScmInit" {
+        if is_button(row) {
             let n: u64 = put(mut rows, r + 2, x + 1, w - 3, " $drawn ", 0, attr)
             tag(mut rows, r + 2, x + 1, x + 1 + n, TAG_BUTTON)
             continue

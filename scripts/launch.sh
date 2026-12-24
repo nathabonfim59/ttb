@@ -34,4 +34,6 @@ mkdir "$dir/conf2"; echo '{"restore_session": false}' > "$dir/conf2/config.json"
 check "settings in another folder, and no old tabs" "$(inner --config-dir "$dir/conf2" ls --json)" '"workspaces":[]'
 echo '{"theme_preset": "x"' > "$dir/conf/config.json"; outer send $p --key C-c; outer send $p "clear; env -u TTB59_PANE -u TTB59_WS SHELL=/bin/bash TTB59_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.5
 check "settings that can't be read are kept" "$(cat "$dir/conf/config.json.corrupt" 2>&1)" theme_preset; check "and it starts without them" "$(screen)" "Terminal  Agents"
+check "and says so" "$(screen)" "isn't valid JSON"; echo '{"theme_preset": "light"}' > "$dir/conf/config.json"; sleep 2.2; check "until the file is in order" "$(screen | grep -c "valid JSON")" 0
+echo '{"theme_preset": ' > "$dir/conf/config.json"; sleep 2.2; check "a mistake made later is told too" "$(screen)" "isn't valid JSON"
 exit $bad

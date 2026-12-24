@@ -90,7 +90,7 @@ Closing the last tab in such a checkout offers to remove it. What wasn't committ
 Tabs are listed under the repository they are in, and `ssh` tabs under their machine. Tabs outside any repository come
 last. A `•` marks a tab where something happened while you were elsewhere.
 Where a row had to shorten a name, a card beside the pointer says it in full. The
-pointer itself is a hand where a click does something and arrows over an edge that can be pulled.
+row under the pointer has a faint tint, and the pointer itself is a hand where a click does something and arrows over an edge that can be pulled.
 Ctrl and a click pick more tabs, Shift and a click all up to there; a right click on them moves or closes them together.
 A tab with an agent has the first letter of its name: in the window in gray at the end, in a terminal in front, always in the
 same color for the same agent.
