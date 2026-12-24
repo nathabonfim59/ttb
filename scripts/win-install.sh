@@ -75,7 +75,7 @@ if [ -n "$rootfs" ]; then
     r -m box send "$p" 'exit' --enter; r -m box new /srv --name far >/dev/null; check "another workspace" "$(r -m box ls)" far
     r -m box server stop >/dev/null
     # More than once: it has been seen to hang.
-    for i in 1 2 3 4 5 6; do
+    for i in $(seq ${INSTALLS:-6}); do
         from=$EPOCHREALTIME; got=$(T=25 r machine install box; echo "code $?"); check "installing over ssh, $i" "$got" "code 0"
         if [[ "$got" != *"code 0"* ]]; then echo "from $from to $EPOCHREALTIME"; L 'ls -l ~/.local/bin; ps axo pid,ppid,etimes,stat,args'; tasklist.exe | grep -i ssh; ls -l "$home/linux"; fi
     done

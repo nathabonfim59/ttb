@@ -61,7 +61,8 @@ try {
   # Whatever else opened meanwhile goes away.
   foreach ($n in 1..5) {
     if ([U]::GetForegroundWindow() -eq $w) { break }
-    (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2; [U]::ShowWindow($w, 9) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
+    $hi = [U]::FindWindowW([NullString]::Value, "Get Started"); if ($hi -ne 0) { [U]::PostMessageW($hi, 0x10, 0, 0) | Out-Null; Start-Sleep 1 }
+    (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2; [U]::Chord(@($A)); [U]::ShowWindow($w, 9) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
   }
   if ([U]::GetForegroundWindow() -ne $w) { At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep -Milliseconds 500 }
   Check "it is in front" ([U]::GetForegroundWindow() -eq $w) True
