@@ -37,7 +37,11 @@ try:
     # What reaches the page is written down: a driver that loses a tap is not the page's fault, and only then is it tapped again.
     LISTEN = "if (!window.came) { window.came = []; for (const k of ['pointerdown', 'touchstart', 'pointerup', 'pointercancel', 'touchend', 'touchcancel', 'click', 'submit', 'input']) addEventListener(k, (e) => came.push(k + ' ' + e.target.tagName), true) } came.length = 0"
     def tap(xpath):
-        run(LISTEN); one = find(xpath); ask("POST", f"{session}/element/{one}/click", {}); time.sleep(0.4)
+        run(LISTEN); one = find(xpath); ask("POST", f"{session}/element/{one}/click", {})
+        # It holds the finger down until it is told to let go.
+        try: ask("DELETE", session + "/actions")
+        except Exception as e: print("     letting go:", e)
+        time.sleep(0.4)
         came = run("return window.came ? came.join(', ') : 'another page'"); print("     came:", came, "of", xpath, flush=True)
         if "click" in came or came == "another page": return
         lost.append(xpath); run("arguments[0].click()", {"element-6066-11e4-a52e-4f735466cecf": one})

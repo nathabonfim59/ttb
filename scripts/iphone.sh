@@ -29,7 +29,9 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 P
 python3 -I "$dir/plain.py" $((port + 1)) > "$dir/plain" & plain=$!
 touch_blue() {
-timeout 60 xcrun simctl openurl "$phone" "$1"; sleep 8; xcrun simctl io "$phone" screenshot "$pics/iphone-touch-$2.png" >/dev/null 2>&1
+timeout 60 xcrun simctl openurl "$phone" "$1"
+for _ in $(seq 25); do
+sleep 3; xcrun simctl io "$phone" screenshot "$pics/iphone-touch-$2.png" >/dev/null 2>&1
 sips -s format bmp "$pics/iphone-touch-$2.png" --out "$dir/touch.bmp" >/dev/null
 at=$(python3 -I - "$dir/touch.bmp" <<'P'
 import struct, sys
@@ -45,6 +47,9 @@ for y in range(0, h, 4):
 print((min(xs) + max(xs)) / 2 / w, (min(ys) + max(ys)) / 2 / h) if xs else print("none")
 P
 )
+[ "$at" = none ] || break
+done
+[ "$at" = none ] && { echo "no button came for $2"; return; }
 echo "the button is at $at"; screencapture -x "$pics/iphone-window-$2.png"
 timeout 60 osascript -l JavaScript - $at <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
