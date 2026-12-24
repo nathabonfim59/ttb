@@ -70,11 +70,11 @@ if [ -n "$rootfs" ]; then
     icacls "$(cygpath -w "$dir/key")" /inheritance:r /grant:r "$USERNAME:F" >/dev/null
     wsl.exe -d ttb -- sh -c '/usr/sbin/sshd -D -p 2222 -o UsePAM=no -o PermitRootLogin=yes' >"$dir/sshd" 2>&1 & sshd=$!
     sleep 2
-    r machine add box root@127.0.0.1:2222 -- -i "$w/key" -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
+    r machine add box root@127.0.0.1:2222 -- -v -i "$w/key" -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
     check "over ssh" "$(r -m box ls)" inside
     r -m box send "$p" 'exit' --enter; r -m box new /srv --name far >/dev/null; check "another workspace" "$(r -m box ls)" far
     r -m box server stop >/dev/null
-    # More than once: it has been seen to hang.
+    # More than once: with the ssh of Git it now and then hung.
     for i in $(seq ${INSTALLS:-6}); do
         from=$EPOCHREALTIME; got=$(T=25 r machine install box; echo "code $?"); check "installing over ssh, $i" "$got" "code 0"
         if [[ "$got" != *"code 0"* ]]; then echo "from $from to $EPOCHREALTIME"; L 'ls -l ~/.local/bin; ps axo pid,ppid,etimes,stat,args'; tasklist.exe | grep -i ssh; ls -l "$home/linux"; fi

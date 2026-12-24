@@ -4,6 +4,8 @@
 set -uo pipefail
 t=$(realpath "$1"); here=$(realpath "$(dirname "$0")"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/demo"
 export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/bus"
+# The accessibility bus leaves its address on the X display, where one of another run would be found.
+unset DISPLAY XAUTHORITY
 win= sway= daemon= ear=; trap '"$t" server stop >/dev/null 2>&1; kill $ear $win $sway $daemon 2>/dev/null; wait 2>/dev/null; for m in doc gvfs; do fusermount3 -u "$dir/$m" 2>/dev/null; done; rm -rf "$dir"' EXIT
 dbus-daemon --session --nofork --nopidfile --address="unix:path=$dir/bus" >"$dir/bus.log" 2>&1 & daemon=$!
 printf 'output HEADLESS-1 resolution 1100x640\ndefault_border none\n' > "$dir/cfg"; echo '{"show_tray_icon": false}' > "$dir/conf/config.json"

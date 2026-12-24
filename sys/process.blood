@@ -72,6 +72,32 @@ pub fn command_line(pid: i32) -> Vec<str> needs { Sys, std.sys.Fs } {
     out
 }
 
+/// Whether a process is stopped, None when it is gone.
+pub fn frozen(pid: i32) -> Option<bool> needs { Sys, std.sys.Fs } {
+    if std.os.windows() { return .None }
+    if std.os.target() is .MacOs {
+        // PROC_PIDTBSDINFO: the state is at 4, 4 meaning stopped and 5 that only its exit is left.
+        let info: std.bytes.Bytes = std.bytes.Bytes.zeroed(136)
+        if Sys.pid_info(pid, 3, 0, mut info.slice_mut(0, 136), 136) != 136 { return .None }
+        let state: u32 = std.bytes.load_u32_le(info.view_of(), 4)
+        return if state == 5 { .None } else { .Some(state == 4) }
+    }
+    let stat: str = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => return .None }
+    let close: u64 = 0
+    for i in 0..stat.len() { if stat.byte(i) == ')' { close = i } }
+    if close + 2 >= stat.len() { return .None }
+    let state: u8 = stat.byte(close + 2)
+    if state == 'Z' || state == 'X' { .None } else { .Some(state == 'T') }
+}
+
+/// Tells a process group again that its terminal is gone and wakes it, or ends it for good.
+pub fn send_off(group: i32, for_good: bool) needs { Sys } {
+    if std.os.windows() || group <= 1 { return }
+    // SIGCONT has another number on macOS, where 18 suspends.
+    let sigs: Vec<i32> = if for_good { [9] } else if std.os.target() is .MacOs { [1, 19] } else { [1, 18] }
+    for sig in sigs { let _ = Sys.kill(-group, sig) catch { std.os.Errno { .. } => -1 } }
+}
+
 /// A variable of the nearest program above this one that has it, "" when none does. Not on Windows.
 pub fn var_above(name: str) -> str needs { Sys, std.sys.Fs } {
     if std.os.windows() { return "" }

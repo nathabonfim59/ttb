@@ -26,6 +26,7 @@ public static class U {
   [DllImport("user32")] static extern IntPtr WindowFromPoint(long at);
   [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr w, uint how);
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr w, out int id);
+  public static int FrontOwner() { int id; GetWindowThreadProcessId(GetForegroundWindow(), out id); return id; }
   public static int OwnerAt(int x, int y) { int id; GetWindowThreadProcessId(GetAncestor(WindowFromPoint(((long)y << 32) | (uint)x), 2), out id); return id; }
   [DllImport("user32")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr w);
@@ -50,8 +51,16 @@ function Shot($name) {
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = [Drawing.Bitmap]::new($b.Width, $b.Height)
   $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$Pics\$name.png"); $g.Dispose(); $i.Dispose()
 }
-function Line($s, $ms = 700) { [U]::Type($s); [U]::Chord(@(13)); Start-Sleep -Milliseconds $ms }
-function Keys { [U]::Chord($args); Start-Sleep -Milliseconds 700 }
+# The machine's own offer to install WSL opens at any time and takes the keys: any key accepts it.
+function Ours {
+  foreach ($n in 1..5) {
+    $o = (Get-Process -Id ([U]::FrontOwner()) -ErrorAction Ignore).Name
+    if ($o -notin 'WindowsTerminal', 'OpenConsole', 'conhost', 'wsl') { return }
+    "putting away $o"; [U]::ShowWindow([U]::GetForegroundWindow(), 6) | Out-Null; Start-Sleep 1; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
+  }
+}
+function Line($s, $ms = 700) { Ours; [U]::Type($s); [U]::Chord(@(13)); Start-Sleep -Milliseconds $ms }
+function Keys { Ours; [U]::Chord($args); Start-Sleep -Milliseconds 700 }
 # A place inside the window.
 function At($x, $y) { $p = [long]0; [U]::ClientToScreen($w, [ref]$p) | Out-Null; [U]::SetCursorPos(($p -band 4294967295L) + $x, ($p -shr 32) + $y) | Out-Null; Start-Sleep -Milliseconds 80 }
 $C = 0x11; $S = 0x10; $A = 0x12
@@ -69,11 +78,17 @@ try {
     foreach ($at in @(300, 300), @(700, 600)) {
       $id = [U]::OwnerAt($at[0], $at[1]); $q = Get-Process -Id $id -ErrorAction Ignore
       "over it: $($q.Name) $($q.MainWindowTitle)"
-      if ($env:CI -and $q -and $id -ne $p.Id -and $q.Name -ne 'explorer') { Stop-Process -Id $id -Force -ErrorAction Continue; Start-Sleep 1 }
+      # The Start menu ended by force leaves the keys to nobody; Escape closes it.
+      if ($q.Name -in 'StartMenuExperienceHost', 'SearchHost') { [U]::Chord(@(27)); Start-Sleep 1 }
+      elseif ($env:CI -and $q -and $id -ne $p.Id -and $q.Name -ne 'explorer') { Stop-Process -Id $id -Force -ErrorAction Continue; Start-Sleep 1 }
     }
     (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2; [U]::Chord(@($A)); [U]::ShowWindow($w, 9) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
   }
-  if ([U]::GetForegroundWindow() -ne $w) { At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep -Milliseconds 500 }
+  # With the Start menu ended, Windows takes a while to give anything the keys.
+  foreach ($n in 1..10) {
+    if ([U]::GetForegroundWindow() -eq $w) { break }
+    "click $n to get in front of $([U]::GetForegroundWindow()) $((Get-Process -Id ([U]::FrontOwner()) -ErrorAction Ignore).Name)"; At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep 1
+  }
   Check "it is in front" ([U]::GetForegroundWindow() -eq $w) True
   Shot first
   Line 'echo "typed-$(40+2) @{} é"'
@@ -82,10 +97,14 @@ try {
   Shot text
   Set-Clipboard "echo pasted-x"; Keys $C $S 0x56; Check "ctrl-shift-v pastes" (All) 'echo pasted-x'; Keys 13
   # A copied screen, to an agent that a program reading one line stands in for.
-  Line "cmd /v:on /c 'set /p x=&echo !x!>%TTB59_CONFIG_DIR%\said'"
-  $env:TTB59_PANE = @(Panes)[0]; '{"hook_event_name":"UserPromptSubmit","session_id":"m1"}' | & $t hook claude
-  $i = [Drawing.Bitmap]::new(40, 30); $g = [Drawing.Graphics]::FromImage($i); $g.Clear([Drawing.Color]::Red); $g.Dispose(); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()
-  "before: $(T agents --json)"; Keys $C $S 0x56; Start-Sleep 1; Shot picture; Keys 13; $f = "$(Get-Content -Raw "$dir\conf\said")".Trim().Trim("'")
+  # Again when something of Windows' own took the keys in between.
+  foreach ($try in 1..3) {
+    Line "cmd /v:on /c 'set /p x=&echo !x!>%TTB59_CONFIG_DIR%\said'"
+    $env:TTB59_PANE = @(Panes)[0]; '{"hook_event_name":"UserPromptSubmit","session_id":"m1"}' | & $t hook claude
+    $i = [Drawing.Bitmap]::new(40, 30); $g = [Drawing.Graphics]::FromImage($i); $g.Clear([Drawing.Color]::Red); $g.Dispose(); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()
+    "before: $(T agents --json)"; Keys $C $S 0x56; Start-Sleep 1; Shot picture; Keys 13; foreach ($i in 1..20) { if (Test-Path "$dir\conf\said") { break }; Start-Sleep -Milliseconds 500 }; if (!(Test-Path "$dir\conf\said")) { "the keys went elsewhere, $try"; Keys $C 0x43; continue }; $f = "$(Get-Content -Raw "$dir\conf\said")".Trim().Trim("'")
+    break
+  }
   Check "a picture is pasted to an agent as a file" "$f $(try { $i = [Drawing.Bitmap]::new($f); "$($i.RawFormat) $($i.Width) $($i.GetPixel(5, 5).Name)"; $i.Dispose() } catch { $_ })" "Png 40 ffff0000"
   if (!(Test-Path $f)) { "agents: $(T agents --json)"; "has a picture: $([Windows.Forms.Clipboard]::ContainsImage()) $([Windows.Forms.Clipboard]::GetDataObject().GetFormats())"; All }
   '{"hook_event_name":"SessionEnd","session_id":"m1"}' | & $t hook claude; $env:TTB59_PANE = $null; Set-Clipboard none

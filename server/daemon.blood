@@ -91,6 +91,8 @@ pub struct Daemon {
     ran_new: bool = false
     /// Processes of panes that are gone, until they have ended.
     leaving: Vec<ttb59.sys.Child> = []
+    /// What was in front in panes that were ended, to see that it goes.
+    fronts: Vec<Front> = []
     listener: i32
     path: str
     conns: Vec<Conn> = []
@@ -173,7 +175,14 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
     }
     note(mut d, "stopped with ${d.panes.len()} panes")
     save(mut d)
-    for p in d.panes { hang_up(p) }
+    for p in d.panes { d.fronts.push(hang_up(p)) }
+    if !std.os.windows() { for p in d.panes { if !p.ended && !p.lost { p.pty.shut() } } }
+    // The next server may start the same programs again.
+    for _ in 0..40 {
+        see_off(mut d)
+        if d.fronts.is_empty() { break }
+        ttb59.sys.pause(50)
+    }
     // Hanging up tells whoever asked that a new server can start, so the socket has to be gone by then.
     std.sys.Fs.remove(d.path) catch { std.sys.IoError { .. } => {} }
     ttb59.sys.close(d.listener)
@@ -331,6 +340,7 @@ fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
     let still: Vec<ttb59.sys.Child> = []
     for c in d.leaving { if c.try_wait() is .Running { still.push(c) } }
     d.leaving = still
+    see_off(mut d)
     for id in gone {
         if lost(mut d, id) { continue }
         let code: i32 = 0
@@ -371,10 +381,40 @@ fn take_out(mut d: Daemon, pane: u64) {
     broadcast(mut d, "{\"event\":\"layout\"}")
 }
 
-fn hang_up(p: Pane) needs { ttb59.sys.Sys } {
+/// A process group that was told that its terminal is gone.
+struct Front {
+    group: i32
+    since: u64
+    /// It was found stopped and woken once.
+    woken: bool = false
+}
+
+fn hang_up(p: Pane) -> Front needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Clock } {
     // That number may be another program's by now.
-    if p.lost { return }
+    if p.lost { return Front { group: 0, since: 0 } }
+    let group: i32 = if std.os.windows() { 0 } else { p.pty.foreground() }
     p.pty.hang_up()
+    Front { group, since: std.sys.Clock.now() }
+}
+
+/// Some programs stop themselves for good when their terminal goes away, and would hold on to what they
+/// had open. Those are woken once and then ended. One that goes on running wants to.
+fn see_off(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Fs, std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    let left: Vec<Front> = []
+    for f in d.fronts {
+        let (group, since, woken) = (f.group, f.since, f.woken)
+        if group <= 1 || now > since + 10000 * MS { continue }
+        let .Some(stopped) = ttb59.sys.frozen(group) else { continue }
+        if stopped && woken && now > since + 200 * MS {
+            ttb59.sys.send_off(group, true)
+            note(mut d, "ended the programs of group $group, which froze without a terminal")
+            continue
+        }
+        if stopped && !woken { ttb59.sys.send_off(group, false) }
+        left.push(Front { group, since: if stopped && !woken { now } else { since }, woken: woken || stopped })
+    }
+    d.fronts = left
 }
 
 fn pump_conns(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
@@ -579,7 +619,7 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     // This very program, wherever it is on this machine.
     if cmd[0] == "@self" { cmd = std.mem.replace(mut cmd, []).slice(1, argv.len()); let _ = try cmd.insert(0, ttb59.client.own_program()) }
     let size: ttb59.sys.WinSize = win_size(rows, cols)
-    let pty: ttb59.sys.Pty = ttb59.sys.open_pty(cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
+    let pty: ttb59.sys.Pty = ttb59.sys.open_pty(if std.os.target() is .MacOs { ttb59.sys.own_program() } else { "" }, cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
     let kept: u64 = 10000
     if num(conf, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
     let term: ttb59.vt.Term = ttb59.vt.Term.keeping(rows, cols, kept)
@@ -771,7 +811,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let id: u64 = d.spaces[s].id
             let held: Vec<u64> = []
             for t in d.spaces[s].tabs { t.root.panes(mut held) }
-            for p in d.panes { if held.contains(p.id) { hang_up(p) } }
+            for p in d.panes { if held.contains(p.id) { d.fronts.push(hang_up(p)) } }
             d.sleepers.retain { p => p.ws != id }
             d.spaces.retain { w => w.id != id }
             broadcast(mut d, "{\"event\":\"layout\"}")
@@ -910,7 +950,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                 for o in old { remember(mut d, o.0, o.1) }
             }
             let over: Vec<u64> = []
-            for p in d.panes { if closing.contains(p.id) { if p.lost { over.push(p.id) } else { hang_up(p) } } }
+            for p in d.panes { if closing.contains(p.id) { if p.lost { over.push(p.id) } else { d.fronts.push(hang_up(p)) } } }
             d.panes.retain { p => !over.contains(p.id) }
             for id in over { take_out(mut d, id) }
             let _ = let_go(mut d, closing)
@@ -1044,7 +1084,8 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                 lost_keys(mut d, id, [4])?
                 return "{\"closed\":[$id]}"
             }
-            hang_up(d.panes[at])
+            let front: Front = hang_up(d.panes[at])
+            d.fronts.push(front)
             "{\"closed\":[${d.panes[at].id}]}"
         },
         "pane.send" => {

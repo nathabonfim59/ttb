@@ -40,7 +40,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [x] Inbox and Kanban
 - [x] Status read from the screen for agents without hooks
 - [x] Hooks for the agents that document theirs
-- [x] Hooks for TraeCode, Prime Agent, Empryo, Muse and jcode, written from descriptions and not tried with the real programs
+- [x] Hooks for TraeCode, Prime Agent, Empryo, Muse and jcode; all but TraeCode tried with the real programs
 - [x] Resuming sessions
 
 ## Files

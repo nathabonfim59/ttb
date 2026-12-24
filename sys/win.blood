@@ -370,6 +370,20 @@ const UNIX_TOOLS: str = " sh bash rm mv cp cat mktemp uname tar sort du env "
 
 /// Where a program is, by the folders of `PATH`, "" when nowhere. Those of Unix come with Git.
 pub fn w_which(name: str, path: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let found: str = w_find(name, path)
+    if name != "ssh" { return found }
+    // Git's shell finds the `ssh` that Git brings first, and that one now and then stops for good after
+    // it connected. Only its own agent is a reason to keep it: Windows' `ssh` can't ask that.
+    let own: str = "${slashes(std.sys.Env.var("SystemRoot") ?? "C:/Windows")}/System32/OpenSSH/ssh.exe"
+    if gits_ssh(found, std.sys.Env.var("SSH_AUTH_SOCK") ?? "") && (std.sys.Fs.exists(own) ?? false) { own } else { found }
+}
+
+/// Whether this `ssh` is the one of Git for Windows, without keys in an agent only it can ask.
+pub fn gits_ssh(found: str, agent: str) -> bool {
+    std.text.ascii_lower_str(found.replace("\\", "/")).ends_with("/usr/bin/ssh.exe") && (agent == "" || agent.replace("\\", "/").starts_with("//./pipe/"))
+}
+
+fn w_find(name: str, path: str) -> str needs { std.sys.Env, std.sys.Fs } {
     let one: str = name.clone()
     let tools: str = std.sys.Env.var("TTB59_TOOLS") ?? ""
     if one.starts_with("/bin/") || one.starts_with("/usr/bin/") {

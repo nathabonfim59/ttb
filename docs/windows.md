@@ -65,6 +65,8 @@ ttb59 machine install wsl:Ubuntu
 - `window_backdrop` says what shows through a window that is [not opaque](settings.md): `mica`, `mica-alt`, `acrylic`,
   `blur` or `off`. The first three need Windows 11.
 - Passwords go to the Credential Manager.
+- ttb59 uses Windows' own `ssh`, also when it is started from Git's shell, where the one Git brings comes first and now and
+  then hangs. Only when `SSH_AUTH_SOCK` names an agent of Git's does it keep that one.
 - Windows' `ssh` can't share a connection, so a tab, its files and each forwarded port sign in on their own. Keys, the
   agent and passwords that ttb59 keeps make that unnoticeable.
 - Setup scripts of worktrees run in Git's `sh`.

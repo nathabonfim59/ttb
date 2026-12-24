@@ -124,4 +124,16 @@ if [ -n "$dist" ]; then
     cat "$dir/app.log"; ps -axo pid,ppid,stat,command | grep '[t]tb59' | cut -c1-200
     [ -n "$app" ] || { timeout 8 "$there/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
 fi
+# A pane is a terminal of its own: the shell controls its jobs, and what is in front is known.
+"$t" new "$dir" >/dev/null; q=%$("$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2 | sort -n | tail -1); sleep 2
+"$t" send $q "sleep 77" --enter; sleep 1; check "a program has a group of its own, in front" "$(ps -axo pid,pgid,tpgid,command | awk '/[s]leep 77/{print ($1 == $2 && $2 == $3) ? "yes" : $0}')" yes
+"$t" wait $q --until free --timeout 1 >/dev/null; check "the pane is busy" "$?" 124; "$t" send $q --key C-c; "$t" wait $q --until free --timeout 5 >/dev/null; check "ctrl-c ends it" "$? $(ps -axo command | grep -c '^[s]leep 77')" "0 0"
+"$t" send $q "sleep 78" --enter; sleep 1; "$t" send $q --key C-z; sleep 1; "$t" send $q jobs --enter; sleep 1; check "ctrl-z suspends it" "$("$t" capture $q)" suspended; "$t" send $q "kill %1" --enter; sleep 1
+printf '#!/bin/bash\nprintf "\\033]9;4;3;0\\007busy\\n"; read -r; printf "\\033]9;4;0;0\\007over\\n"; exec -a goose sleep 20\n' > "$dir/goose"; chmod +x "$dir/goose"
+"$t" send $q "bash -c 'exec -a goose bash $dir/goose'" --enter; check "an agent is known without hooks" "$("$t" wait $q --until working --timeout 8 --json) $("$t" agents --json)" '"agent":"goose","status":"working"'; "$t" send $q --key C-c; sleep 1
+# A program that freezes when its terminal goes away doesn't stay behind.
+printf 'import os, signal, time\nsignal.signal(signal.SIGHUP, lambda *a: os.kill(os.getpid(), signal.SIGSTOP))\nprint("up", flush=True); time.sleep(60)\n' > "$dir/freezes"
+"$t" send $q "python3 $dir/freezes" --enter; sleep 3; check "a program is there" "$("$t" capture $q)" up
+"$t" pane close $q >/dev/null; sleep 3; check "and goes with its pane" "[$(ps -axo pid,ppid,pgid,tpgid,stat,command | grep "$dir/freezes" | grep -v grep)]" "[]"
+check "a program that isn't there is said" "$("$t" run -- nothing-like-this 2>&1)" "nothing-like-this"
 exit $bad
