@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.2.0 (2026-12-24)
+## 0.2.1 (2026-12-24)
+
+0.2.0 was tagged and never released: from Windows it couldn't open a workspace in WSL.
 
 - ttb59 is ttb now, for Bloody Terminal Teletype. What you have moves along: see [From ttb59](https://nathabonfim59.github.io/ttb/install.html#from-ttb59).
 - Files can be edited with your own Neovim, in the terminal and in the window: its modes, your configuration and plugins, for files on other machines too. *Edit files with your Neovim* in Settings, Editor. `editor_neovim`.
