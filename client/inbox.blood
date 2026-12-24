@@ -32,6 +32,7 @@ struct Inbox {
     /// Only this project, and only what matches this.
     project: str = ""
     query: str = ""
+    pen: Pen = Pen {}
     typing: bool = false
     /// The pane picked, and whether keys go to it.
     at: u64 = 0
@@ -229,12 +230,21 @@ fn Ui.inbox_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys,
     }
     let i: u64 = 0
     while i < b.len() {
+        if u.inbox.typing {
+            let q: str = u.inbox.query.clone()
+            let copied: str = ""
+            let did: u8 = u.inbox.pen.take(mut q, mut copied, b, mut i)
+            if copied != "" { u.to_copy = copied }
+            if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+            if did == PEN_CHANGED {
+                u.inbox.query = q
+                u.settle_inbox(mut l)?
+            }
+            if did != PEN_NOT { continue }
+        }
         let k: Key = next_key(b, mut i)
         if u.inbox.typing {
             match k {
-                .Text(s) => u.inbox.query.push(s),
-                .Backspace => if u.inbox.query != "" { u.inbox.query = u.inbox.query[0..u.inbox.query.floor_char_boundary(u.inbox.query.len() - 1)].clone() },
-                .Clear => u.inbox.query = "",
                 .Enter | .Down => u.inbox.typing = false,
                 .Escape => {
                     u.inbox.typing = false
@@ -393,8 +403,13 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
         c += if u.paints() { put(mut rows, 0, c - 1, 18, " ${u.say(name)} ", 0, if on { ttb59.vt.INVERSE } else { 0 }) } else { put(mut rows, 0, c, 16, u.say(name), 0, if on { ttb59.vt.BOLD | ttb59.vt.UNDERLINE } else { ttb59.vt.DIM }) + 2 }
         if u.paints() { tag(mut rows, 0, from, c - 1, TAG_TAB) }
     }
-    let hint: str = if u.inbox.typing { "/${u.inbox.query}█" } else if u.inbox.query != "" { "/${u.inbox.query}" } else { if u.paints() { "${std.text.from_scalar(SIGN_FIND)} ${u.say("Search")}" } else { u.say("/ search") } }
+    let hint: str = if u.inbox.typing { "/${u.inbox.query[0..u.inbox.pen.at(u.inbox.query)]}▏${u.inbox.query[u.inbox.pen.at(u.inbox.query)..u.inbox.query.len()]}" } else if u.inbox.query != "" { "/${u.inbox.query}" } else { if u.paints() { "${std.text.from_scalar(SIGN_FIND)} ${u.say("Search")}" } else { u.say("/ search") } }
     put(mut rows, 0, c + 1, end.saturating_sub(c + 3), hint, if u.inbox.typing { ACCENT } else { 0 }, if u.inbox.typing { 0 } else { ttb59.vt.DIM })
+    if u.inbox.typing {
+        let (from, to) = u.inbox.pen.ends(u.inbox.query)
+        let before: u64 = breadth(u.inbox.query[0..from]) + (if u.inbox.pen.at(u.inbox.query) == from { 1 } else { 0 })
+        if from != to { u.show_picked_text(mut rows, 0, c + 2 + before, Written { text: "", caret: 0, from: 0, to: breadth(u.inbox.query[from..to]) }) }
+    }
     if left > 0 {
         put(mut rows, 0, 1, left - 3, u.say("Projects"), 0, if u.paints() { ttb59.vt.BOLD | ttb59.vt.DIM } else { ttb59.vt.BOLD })
         for i in 0..u.inbox.projects.len() + 1 {

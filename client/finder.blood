@@ -51,6 +51,8 @@ pub struct Finder {
     /// Follows the typed text of an "ask".
     extra: str = ""
     pub query: str = ""
+    /// Edits the query, or the field of a form that is typed into.
+    pub pen: Pen = Pen {}
     /// The settings in a window: one of `PAGES` at a time, all of them once something is typed.
     paged: bool = false
     page: u64 = 0
@@ -394,6 +396,24 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             u.finder.bare = !u.finder.bare
             continue
         }
+        let copied: str = ""
+        let was: u64 = u.finder.query.len()
+        let did: u8 = u.finder.typed(b, mut i, mut copied)
+        if copied != "" { u.to_copy = copied.clone() }
+        if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+        if did != PEN_NOT && u.finder.mode == "form" {
+            // An answer was about what stood there then.
+            if did == PEN_CHANGED && u.finder.said != "" {
+                u.finder.said = ""
+                u.drop_trial()
+            }
+            continue
+        }
+        if did != PEN_NOT {
+            if did == PEN_CHANGED && !(u.finder.query.len() > was && u.named_place()) { u.filter_hits() }
+            u.after_finder_key(mut l)
+            continue
+        }
         let k: Key = next_key(b, mut i)
         if u.finder.mode == "form" {
             // An answer was about what stood there then.
@@ -446,10 +466,39 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             },
             _ => {},
         }
-        u.peek_name(mut l)
-        if u.finder.open && u.finder.mode == "theme" && u.finder.at < u.finder.hits.len() && u.finder.hits[u.finder.at].act == "ChangeTheme" { u.theme = theme_named(u.finder.hits[u.finder.at].arg) }
+        u.after_finder_key(mut l)
     }
     true
+}
+
+/// Shows what the row in front means: a name in the file, or a theme.
+fn Ui.after_finder_key(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+    u.peek_name(mut l)
+    if u.finder.open && u.finder.mode == "theme" && u.finder.at < u.finder.hits.len() && u.finder.hits[u.finder.at].act == "ChangeTheme" { u.theme = theme_named(u.finder.hits[u.finder.at].arg) }
+}
+
+/// Gives a key to what is typed into; `PEN_NOT` when it means something else here.
+fn Finder.typed(mut f: Finder, b: [u8], mut i: u64, mut copied: str) -> u8 {
+    if f.mode == "record" { return PEN_NOT }
+    let j: u64 = i
+    let k: Key = next_key(b, mut j)
+    let plain: bool = (k is .Left || k is .Right) && j == i + 3
+    let s: str = f.query.clone()
+    let hidden: bool = f.secret
+    let at: u64 = 0
+    if f.mode == "form" {
+        if f.fields.is_empty() { return PEN_NOT }
+        at = std.num.min(f.at, f.fields.len() - 1)
+        if !f.fields[at].choices.is_empty() { return PEN_NOT }
+        s = f.fields[at].value.clone()
+        hidden = f.fields[at].hidden
+        // Left and Right go through what is offered until something else is typed.
+        if plain && !f.fields[at].offers.is_empty() && (s == "" || f.fields[at].offers.contains(s)) { return PEN_NOT }
+    } else if s == "" && (plain || k is .Backspace) { return PEN_NOT }
+    let did: u8 = f.pen.take(mut s, mut copied, b, mut i)
+    if hidden { copied = "" }
+    if did == PEN_CHANGED { if f.mode == "form" { f.fields[at].value = s } else { f.query = s } }
+    did
 }
 
 /// An empty box with a title.
@@ -474,9 +523,10 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     if u.finder.mode == "form" { return u.draw_form(mut rows) }
     if u.finder.mode == "write" { return u.draw_writing(mut rows) }
     if u.paints() { return u.draw_box_roomy(mut rows) }
+    let (y, x, h, w) = u.finder_box()
+    let written: Written = u.finder.pen.show(u.finder.query, u.finder.secret, y + 1, x + 4, w.saturating_sub(6))
     let f: view Finder = u.finder
     let list: u64 = u.finder_list()
-    let (y, x, h, w) = u.finder_box()
     u.frame(mut rows, y, x, h, w, if f.mode == "" { "" } else { f.title.clone() })
     if f.mode == "" {
         let c: u64 = x + 2
@@ -487,13 +537,9 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
             if c + 12 > x + w { break }
         }
     }
-    // A long query shows its end.
-    let q: str = if f.secret { "•".repeat(std.text.char_count(f.query)) } else { f.query.clone() }
-    while std.text.char_count(q) + 6 > w && q != "" {
-        let first: u64 = std.text.decode_char(q, 0).len
-        q = q[first..q.len()].clone()
-    }
+    let q: str = written.text.clone()
     put(mut rows, y + 1, x + 2, w - 4, if f.mode == "record" && q == "" { u.say("Press the keys…") } else { "› $q" }, 0, 0)
+    u.show_picked_text(mut rows, y + 1, x + 4, written)
     if f.mode == "record" && h > 3 { put(mut rows, y + 2, x + 2, w - 4, u.say("Esc keeps the old ones, Backspace takes one back or leaves none"), 0, ttb59.vt.DIM) }
     let heads: u64 = f.heads()
     if heads > 0 { u.draw_places(mut rows, y + 2) }
@@ -517,5 +563,5 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         }
     }
     if list > 0 && f.hits.is_empty() { put(mut rows, y + 2 + heads, x + 2, w - 4, u.say("Nothing matches"), 0, ttb59.vt.DIM) }
-    (y + 1, std.num.min(x + 4 + std.text.char_count(q), x + w - 2))
+    (y + 1, std.num.min(x + 4 + written.caret, x + w - 2))
 }

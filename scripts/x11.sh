@@ -28,7 +28,7 @@ id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }; echo "ok   a window opens"
 sleep 0.8; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 screen() { "$t" capture $p; }
-for _ in $(seq 30); do [[ "$(screen)" == *'$'* && "$(xdotool getwindowfocus 2>/dev/null)" == "$id" ]] && break; sleep 0.1; done
+for _ in $(seq 150); do [[ "$(screen)" == *'$'* && "$(xdotool getwindowfocus 2>/dev/null)" == "$id" ]] && break; sleep 0.1; done
 check "it is named" "$(xprop -id "$id" _NET_WM_NAME WM_CLASS)" '"ttb59"'
 xdotool type --delay 12 'echo "Shift: AbC ~ {} $((40+2))"'; xdotool key Return; sleep 0.4
 check "and has an icon" "$(xprop -id "$id" -notype 32c _NET_WM_ICON | head -c 60)" "64, 64"

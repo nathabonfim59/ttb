@@ -21,6 +21,7 @@ pub fn Finder.form_key(mut f: Finder, k: Key) -> Option<str> {
     let at: u64 = std.num.min(f.at, n - 1)
     let v: str = f.fields[at].value.clone()
     let all: Vec<str> = f.fields[at].choices.clone()
+    if k is .Up || k is .BackTab || k is .Down || k is .Tab || k is .Left || k is .Right { f.pen = Pen {} }
     match k {
         .Escape => f.open = false,
         .Up | .BackTab => f.at = (at + n - 1) % n,
@@ -82,16 +83,21 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         put(mut rows, r, x + m, wide, u.say(f.fields[i].label), if i == f.at { ACCENT } else { 0 }, if i == f.at { ttb59.vt.BOLD } else if u.paints() { 0 } else { ttb59.vt.DIM })
         if u.paints() && i != f.at { tag(mut rows, r, x + m, x + m + wide, TAG_QUIET) }
         let room: u64 = w - wide - m * 2 - 2
-        let v: str = if f.fields[i].hidden && !f.bare { "•".repeat(std.text.char_count(f.fields[i].value)) } else { f.fields[i].value.clone() }
-        while breadth(v) + 1 > room && v != "" {
-            let first: u64 = std.text.decode_char(v, 0).len
-            v = v[first..v.len()].clone()
-        }
         let c: u64 = x + wide + m * 2
+        let dots: bool = f.fields[i].hidden && !f.bare
+        let typed: bool = f.fields[i].choices.is_empty()
+        // Only the one that is typed into has a cursor to keep in sight; the others show their end.
+        let pen: Pen = if i == f.at { u.finder.pen.clone() } else { Pen {} }
+        let written: Written = pen.show(if typed { f.fields[i].value } else { "" }, dots, r, c, room)
+        if i == f.at { u.finder.pen = pen }
+        let v: str = if typed { written.text.clone() } else { f.fields[i].value.clone() }
         for k in c..c + room { rows[r].cells[k].attr = ttb59.vt.UNDERLINE }
-        let used: u64 = put(mut rows, r, c, room, if f.fields[i].choices.is_empty() { v } else { "‹ ${u.say(v)} ›" }, 0, ttb59.vt.UNDERLINE)
+        put(mut rows, r, c, room, if typed { v } else { "‹ ${u.say(v)} ›" }, 0, ttb59.vt.UNDERLINE)
         if i == f.at && u.paints() { tag(mut rows, r, c, c + room, TAG_FIELD) }
-        if i == f.at { cursor = (r, std.num.min(c + (if f.fields[i].choices.is_empty() { used } else { 0 }), x + w - 2)) }
+        if i == f.at {
+            cursor = (r, std.num.min(c + written.caret, x + w - 2))
+            u.show_picked_text(mut rows, r, c, written)
+        }
     }
     let said: str = u.say("Tab next  ←→ choose  Enter go  Esc cancel").clone()
     if f.act == "PortForward" || f.act == "HostPortAdd" { said = u.say("Tab next  ←→ choose  Enter add  Esc cancel").clone() }

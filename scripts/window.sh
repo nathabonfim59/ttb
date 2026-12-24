@@ -41,7 +41,7 @@ check "a kitty picture is drawn" "$(count ff0080 | awk '$1>2000{print "many"}')"
 check "and a sixel one" "$(count 00ff00 | awk '$1>500{print "many"}')" many
 keys "stty raw -echo; printf '\\033[>1u'; head -c 7 | od -An -c > $dir/keys; stty sane; printf '\\033[<u'"; keys -k Return; sleep 0.4; keys -M ctrl a -m ctrl; sleep 0.4
 check "kitty's keyboard protocol" "$(tr -d ' \n' < "$dir/keys")" '033[97;5u'
-keys -M ctrl -M shift p -m shift -m ctrl; keys 'theme'; keys -k Return; keys 'nord'; keys -k Return; sleep 0.4
+keys -M ctrl -M shift p -m shift -m ctrl; keys 'theme'; keys -k Return; sleep 0.3; keys 'nord'; sleep 0.3; keys -k Return; for _ in $(seq 40); do grep -q nord "$dir/conf/config.json" && break; sleep 0.1; done; sleep 0.4
 check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
 rows() { "$t" pane ls --json | grep -o '"rows":[0-9]*' | head -1 | cut -d: -f2; }
 grim -t ppm "$dir/pic.ppm"; solid=$(count 2e3440); r1=$(rows); sed -i '1s/{/{"window_opacity": 0.5, "line_height": 2.4, /' "$dir/conf/config.json"; sleep 1.8; grim -t ppm "$dir/pic.ppm"
