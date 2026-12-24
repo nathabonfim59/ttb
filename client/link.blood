@@ -41,6 +41,10 @@ pub struct Link {
 /// What a shell on another machine starts: this program there, or the one from before while only that is there.
 pub const THERE: str = "exec sh -c 'PATH=\"$$HOME/.local/bin:$$PATH\"; export PATH; command -v ttb >/dev/null 2>&1 || ! command -v ttb59 >/dev/null 2>&1 || exec ttb59 \"$$@\"; exec ttb \"$$@\"' ttb"
 
+/// The same with plain words for it written out. `wsl.exe` has a shell of its own read the line first, for which
+/// the `$$@` above is nothing.
+pub fn far_line(words: str) -> str { "exec sh -c 'PATH=\"$$HOME/.local/bin:$$PATH\"; export PATH; command -v ttb >/dev/null 2>&1 || ! command -v ttb59 >/dev/null 2>&1 || exec ttb59 $words; exec ttb $words'" }
+
 /// Connects, starting the daemon first when none is running.
 pub fn open(start: bool) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if std.sys.Env.var_non_empty("TTB_MACHINE") is .Some(host) { return if in_wsl(host) == "" && ttb.sys.unsteady_ssh() { steady_link(host)? } else { far_link(host, "")? } }
@@ -117,7 +121,7 @@ fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb.sy
         argv.push("-oControlPath=$control")
     }
     for a in to { argv.push(a.clone()) }
-    argv.push("$THERE server bridge")
+    argv.push(far_line("server bridge"))
     let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
     ttb.sys.ignore_sigpipe()
     Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), ask: "quiet", pid: c.pid, control: if std.os.windows() { alone(host, to) } else { control }, control_ours: ours, io: ttb.sys.lines(MAX_LINE) }
