@@ -67,33 +67,33 @@ if (live) requestAnimationFrame(go); else if (view) { still(); addEventListener(
 }
 
 {
-  // Commands and what they do. The answers are those of the program.
+  // An agent that gives work to another one, as `NAME skill` tells it to.
   const box = at("player"), name = box.dataset.name
   const steps = [
-    ["split %3 --h", "%7", "a second pane"],
-    ["send %7 'make test' --enter", "", "types into it"],
-    ["wait %7 --until free", "", "until it is done"],
-    ["capture %7 --tail 2", "35 passed, 1 skipped\nshop $", "reads the end"],
+    [`worktree new fix-login --agent codex --task "Fix the login redirect"`, "gives it away", "The login redirect is a task\nof its own. Codex gets it."],
+    ["wait %7 --until waiting,done", "sleeps until it matters", "I'll go on with the cart\nuntil it needs me."],
+    ["capture %7 --tail 30", "reads its screen", "It asks which page to go to."],
+    ["send %7 'Back to where they came from' --enter", "answers", "They should land where they\nwere. I told it so."],
   ]
   const two = document.createElement("div"); two.className = "two"; const left = document.createElement("div"), right = document.createElement("div"); right.className = "none"; two.append(left, right)
   const list = document.createElement("ol"); box.append(two, list); box.hidden = false
-  let run = 0, told = ["shop $ ./check.sh"]
+  let run = 0
   const wait = ms => new Promise(done => setTimeout(done, calm ? 0 : ms))
   const write = (to, head, text) => { to.textContent = ""; const s = document.createElement("small"); s.textContent = head; to.append(s, text) }
-  const after = [["", false], ["shop $ ", true], ["shop $ make test", true], ["shop $ make test\n35 passed, 1 skipped\nshop $ ", true], ["shop $ make test\n35 passed, 1 skipped\nshop $ ", true]]
-  const state = n => { write(left, "%3, the script", steps.slice(0, n).map(s => s[1]).filter(Boolean).join("\n")); write(right, "%7", after[n][0]); right.classList.toggle("none", !after[n][1]) }
+  const asks = "> Fix the login redirect\n\nAfter signing in, go to the\nstart page or back to where\nthey came from?"
+  const after = ["", "> Fix the login redirect\n\nReading src/login.ts", asks, asks, "> Back to where they came from\n\nEdited src/login.ts  +4 -1\n12 tests passed. Done."]
+  const state = n => { write(left, "%3 claude", ["> Fix the login, then the cart", ...steps.slice(0, n).map(s => s[2])].slice(n > 2 ? -2 : 0).join("\n\n")); write(right, "%7 codex", after[n]); right.classList.toggle("none", !n) }
   const play = async from => {
     const me = ++run
     for (let n = from; n < steps.length; n++) {
       if (me != run) return
       state(n); [...list.children].forEach((li, i) => li.firstChild.classList.toggle("now", i == n)); await wait(450)
-      if (n == 1 && !calm) for (let i = 1; i <= 9; i++) { if (me != run) return; write(right, "%7", "shop $ " + "make test".slice(0, i)); await wait(55) }
-      if (n == 2) for (let i = 0; i < 4 && !calm; i++) { if (me != run) return; write(right, "%7", "shop $ make test\n" + ".".repeat(i % 3 + 1)); await wait(300) }
+      if (n == 1) for (let i = 0; i < 5 && !calm; i++) { if (me != run) return; write(right, "%7 codex", after[1] + ".".repeat(i % 3 + 1)); await wait(320) }
       if (me != run) return
-      state(n + 1); await wait(1500)
+      state(n + 1); await wait(2300)
     }
   }
-  steps.forEach((s, i) => { const li = document.createElement("li"), b = document.createElement("button"), w = document.createElement("i"); b.type = "button"; w.textContent = s[2]; b.append(`${name} ${s[0]}`, w); b.onclick = () => play(i); li.append(b); list.append(li) })
+  steps.forEach((s, i) => { const li = document.createElement("li"), b = document.createElement("button"), w = document.createElement("i"); b.type = "button"; w.textContent = s[1]; b.append(`${name} ${s[0]}`, w); b.onclick = () => play(i); li.append(b); list.append(li) })
   state(0)
   const once = new IntersectionObserver(e => { if (e[0].isIntersecting) { once.disconnect(); play(0) } }, { threshold: .6 }); once.observe(box)
 
