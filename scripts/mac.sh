@@ -88,6 +88,41 @@ size() { "$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1; }
 was=$(size); events 'tell process "ttb59" to set size of window 1 to {1200, 700}'; sleep 1.2
 check "a new size reaches the shell" "$([ "$(size)" != "$was" ] && echo "yes" || echo "$was $(size)")" yes
 shot end
+# A real input method: Pinyin, which every Mac has.
+cat > "$dir/source.swift" <<'W'
+import Carbon
+let want = CommandLine.arguments[1]
+let all = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
+func name(_ s: TISInputSource) -> String { Unmanaged<CFString>.fromOpaque(TISGetInputSourceProperty(s, kTISPropertyInputSourceID)!).takeUnretainedValue() as String }
+for s in all where want.hasPrefix(name(s)) { print(name(s), TISEnableInputSource(s), TISSelectInputSource(s)) }
+print("now", name(TISCopyCurrentKeyboardInputSource().takeRetainedValue()))
+W
+timeout 60 swiftc -o "$dir/source" "$dir/source.swift" 2>&1 | grep error; was=$("$dir/source" none | sed 's/now //')
+"$dir/source" com.apple.inputmethod.SCIM.ITABC; sleep 2
+# Chosen by a program without a window, it only counts once another application was in front.
+open -a Finder; sleep 2; timeout 20 osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+osascript -e 'tell application "System Events" to set frontmost of process "ttb59" to true' >/dev/null 2>&1; sleep 1.5
+events 'keystroke "u" using control down'; text nihao; sleep 1.5; shot pinyin; got=$(all); events 'key code 49'; sleep 1; shot pinyin-chosen
+[[ "$got" == *nihao* ]] && echo "typed before it was chosen"
+check "an input method gives Chinese" "$(all)" 你好
+"$dir/source" "$was"; events 'keystroke "u" using control down'; sleep 0.5
+# A file out of Finder.
+mkdir "$dir/drag"; echo x > "$dir/drag/dropped-file.txt"
+osascript -e 'tell application "System Events" to tell process "ttb59"' -e 'set position of window 1 to {0, 30}' -e 'set size of window 1 to {620, 420}' -e 'end tell' >/dev/null 2>&1
+timeout 30 osascript -e 'tell application "Finder"' -e 'activate' -e "open (POSIX file \"$dir/drag\" as alias)" -e 'delay 1' -e 'set w to front Finder window' -e 'set toolbar visible of w to false' -e 'set statusbar visible of w to false' -e 'set current view of w to icon view' -e 'set bounds of w to {640, 420, 1010, 720}' -e 'set position of item 1 of (POSIX file "'"$dir/drag"'" as alias) to {120, 90}' -e 'delay 1' -e 'get bounds of w' -e 'end tell' 2>&1
+sleep 1; shot drag-before
+timeout 30 osascript -l JavaScript - 760 540 420 200 <<'J' 2>&1
+ObjC.import('CoreGraphics'); ObjC.import('unistd')
+function run(a) {
+  const [x0, y0, x1, y1] = a.map(Number), go = (k, x, y) => { $.CGEventPost(0, $.CGEventCreateMouseEvent($(), k, { x, y }, 0)); $.usleep(40000) }
+  go(5, x0, y0); $.usleep(300000); go(1, x0, y0); $.usleep(400000)
+  for (let i = 1; i <= 30; i++) go(6, x0 + (x1 - x0) * i / 30, y0 + (y1 - y0) * i / 30)
+  $.usleep(600000); go(6, x1 + 2, y1); $.usleep(300000); go(2, x1 + 2, y1)
+}
+J
+sleep 1.5; shot drag-after
+check "a file dragged out of Finder leaves its path" "$(all)" dropped-file.txt
+osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; osascript -e 'tell application "System Events" to set frontmost of process "ttb59" to true' >/dev/null 2>&1; sleep 0.5; events 'keystroke "u" using control down'; sleep 0.3
 events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"

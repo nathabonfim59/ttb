@@ -40,8 +40,31 @@ pub struct Link {
 
 /// Connects, starting the daemon first when none is running.
 pub fn open(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if std.sys.Env.var_non_empty("TTB59_MACHINE") is .Some(host) { return far_link(host, "")? }
+    if std.sys.Env.var_non_empty("TTB59_MACHINE") is .Some(host) { return if in_wsl(host) == "" && ttb59.sys.unsteady_ssh() { steady_link(host)? } else { far_link(host, "")? } }
     near_link(start)?
+}
+
+/// A link through an `ssh` that may stop for good while it signs in: with keys alone, and again when the
+/// server there says nothing. Whatever else is wrong shows on the usual way.
+fn steady_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    for n in 0..3u64 {
+        let l: Link = far_link(host, "", true)?
+        l.seq += 1
+        l.io.put("{\"id\":${l.seq},\"method\":\"status\",\"params\":{}}")
+        let end: u64 = std.sys.Clock.now() + 20000 * MS
+        let lost: bool = false
+        while !lost && std.sys.Clock.now() < end {
+            let got: Option<std.json.Value> = l.next(200) catch { Fail { .. } => {
+                lost = true
+                .None
+            } }
+            if got is .Some(v) && ttb59.server.num(v, "id") == Option.Some(l.seq) { return l }
+        }
+        l.drop()
+        if lost { break }
+        if n < 2 { std.sys.Stdio.eprintln("ssh stopped answering, trying again") }
+    }
+    far_link(host, "")?
 }
 
 /// The server at a socket.
@@ -71,11 +94,12 @@ fn near_link(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { 
 }
 
 /// A link to the server of another machine, through `ssh`, which asks at `ask` (see `asking`).
-fn far_link(host: str, ask: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     let env: Vec<str> = asking(host, ask)
     if in_wsl(host) != "" { return wsl_link(host)? }
     for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB59_ASK") { env.push("$k=$v") } }
     let argv: Vec<str> = ["ssh", "-T", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
+    if keys_only { argv.push("-oBatchMode=yes") }
     let to: Vec<str> = ssh_args(host)
     // Another window of ours may be signed in there already.
     let via: str = std.sys.Env.var_non_empty("TTB59_VIA") ?? ""

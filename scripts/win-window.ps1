@@ -28,6 +28,7 @@ public static class U {
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr w, out int id);
   public static int FrontOwner() { int id; GetWindowThreadProcessId(GetForegroundWindow(), out id); return id; }
   public static int OwnerAt(int x, int y) { int id; GetWindowThreadProcessId(GetAncestor(WindowFromPoint(((long)y << 32) | (uint)x), 2), out id); return id; }
+  [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayoutW(string id, uint f);
   [DllImport("user32")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr w);
   [DllImport("user32")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
@@ -139,6 +140,31 @@ try {
   Keys 0x7a; Start-Sleep -Milliseconds 700; $r = [U+R]::new(); [U]::GetClientRect($w, [ref]$r) | Out-Null; Shot full
   Check "f11 fills the screen" $r.r ([Windows.Forms.Screen]::PrimaryScreen.Bounds.Width)
   Keys 0x7a; [U]::GetClientRect($w, [ref]$r) | Out-Null; Check "and goes back" ($r.r -lt 800) True
+  # A file out of Explorer.
+  New-Item -ItemType Directory "$dir\drag" | Out-Null; Set-Content "$dir\drag\dropped-file.txt" x
+  Start-Process explorer.exe "$dir\drag"; $x = $null
+  foreach ($i in 1..30) { Start-Sleep -Milliseconds 500; $x = @((New-Object -ComObject Shell.Application).Windows()) | Where-Object { $_.LocationURL -like '*/drag' } | Select-Object -First 1; if ($x) { break } }
+  if ($x) {
+    $h = [IntPtr]$x.HWND; [U]::MoveWindow($h, 500, 330, 520, 380, $true) | Out-Null; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2
+    $f = [Windows.Automation.AutomationElement]::FromHandle($h).FindAll($deep, $every) | Where-Object { $_.Current.Name -like 'dropped-file*' } | Select-Object -First 1
+    $q = $f.Current.BoundingRectangle; "the file is at $q"; $fx = [int]($q.X + [Math]::Min($q.Width / 2, 40)); $fy = [int]($q.Y + $q.Height / 2); Shot drag-before
+    [U]::SetCursorPos($fx, $fy) | Out-Null; Start-Sleep -Milliseconds 300; [U]::Mouse(2, 0); Start-Sleep -Milliseconds 300
+    foreach ($i in 1..30) { [U]::SetCursorPos($fx + (350 - $fx) * $i / 30, $fy + (200 - $fy) * $i / 30) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 20 }
+    Start-Sleep -Milliseconds 600; [U]::Mouse(4, 0); Start-Sleep 2; Shot drag-after
+    Check "a file dragged out of Explorer leaves its path" (All) 'dropped-file.txt'
+    $x.Quit()
+  } else { Check "Explorer opens" "" "a window" }
+  [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Keys 27
+  # A real input method, on a machine that may be changed.
+  if ($env:CI) {
+    $from = Get-Date; $j = Start-Job { powershell.exe -NoProfile -Command "Add-WindowsCapability -Online -Name 'Language.Basic~~~zh-CN~0.0.1.0' | Out-String; `$l = Get-WinUserLanguageList; `$l.Add('zh-Hans-CN'); Set-WinUserLanguageList `$l -Force; Get-WinUserLanguageList | Out-String" 2>&1 }
+    $came = Wait-Job $j -Timeout 840; if ($came) { Receive-Job $j } else { Stop-Job $j }; "took $((Get-Date) - $from)"
+    if (!$came) { "skip the input method: Windows didn't fetch it in time" } else {
+    $k = [U]::LoadKeyboardLayoutW('00000804', 1); "layout $k"; [U]::SetForegroundWindow($w) | Out-Null; [U]::PostMessageW($w, 0x50, 0, $k) | Out-Null; Start-Sleep 3
+    Keys 27; [U]::Type('nihao'); Start-Sleep 2; Shot pinyin; [U]::Chord(@(0x31)); Start-Sleep 1; Shot pinyin-chosen
+    Check "an input method gives Chinese" (All) '你好'
+    [U]::PostMessageW($w, 0x50, 0, [U]::LoadKeyboardLayoutW('00000409', 1)) | Out-Null; Start-Sleep 1; Keys 27 }
+  }
   # A notification while another window is in front. "Do not disturb" is on there at first.
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
   function Click($x, $y) { [U]::SetCursorPos($b.Width - $x, $b.Height - $y) | Out-Null; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep -Milliseconds 1500 }

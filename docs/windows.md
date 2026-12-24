@@ -67,7 +67,7 @@ ttb59 machine install wsl:Ubuntu
 - Passwords go to the Credential Manager.
 - ttb59 uses Windows' own `ssh`, also when it is started from Git's shell, where the one Git brings comes first and now and
   then hangs. Only when `SSH_AUTH_SOCK` names an agent of Git's does it keep that one, and
-  `machine install` starts it again when it stops answering.
+  ttb59 starts it again when it stops answering.
 - Windows' `ssh` can't share a connection, so a tab, its files and each forwarded port sign in on their own. Keys, the
   agent and passwords that ttb59 keeps make that unnoticeable.
 - Setup scripts of worktrees run in Git's `sh`.
