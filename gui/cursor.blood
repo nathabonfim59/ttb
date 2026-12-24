@@ -1,0 +1,140 @@
+/// The pointer's picture. A compositor that knows them by name shows it itself; for the others, GNOME
+/// among them, it comes from the desktop's icon theme.
+namespace ttb59.gui
+
+struct Shape { name: str, surface: u32, x: i32, y: i32 }
+
+/// One picture of an Xcursor file, 0xaarrggbb and premultiplied.
+pub struct Arrow { pub size: u64, pub w: u64, pub h: u64, pub x: u64, pub y: u64, pub px: Vec<u8> }
+
+/// The picture nearest to `size` in an Xcursor file.
+pub fn read_arrow(d: [u8], size: u64) -> Option<Arrow> {
+    if d.len() < 16 || size_at(d, 0) != 0x72756358 { return .None }
+    let best: u64 = 0
+    let off: u64 = std.u64.MAX
+    for i in 0..std.num.min(size_at(d, 12), 1000) {
+        let e: u64 = size_at(d, 4) + i * 12
+        if e + 12 > d.len() { break }
+        if size_at(d, e) != 0xfffd0002 { continue }
+        let s: u64 = size_at(d, e + 4)
+        let far: u64 = std.num.max(s, size) - std.num.min(s, size)
+        // The first of several is the first step of one that moves.
+        if far < off {
+            off = far
+            best = size_at(d, e + 8)
+        }
+    }
+    if best == 0 || best + 36 > d.len() { return .None }
+    let (w, h) = (size_at(d, best + 16), size_at(d, best + 20))
+    let from: u64 = best + size_at(d, best)
+    if w == 0 || h == 0 || w > 512 || h > 512 || from + w * h * 4 > d.len() { return .None }
+    .Some(Arrow { size: size_at(d, best + 8), w, h, x: size_at(d, best + 24), y: size_at(d, best + 28), px: d[from..from + w * h * 4].to_vec() })
+}
+
+fn size_at(d: [u8], at: u64) -> u64 { if at + 4 > d.len() { 0 } else { std.bytes.load_u32_le(d, at).to_u64() } }
+
+/// A plain arrow, for a system without any theme.
+pub fn plain_arrow() -> Arrow {
+    let px: Vec<u8> = std.Vec.filled(16 * 16 * 4, 0)
+    for y in 0..16u64 { for x in 0..16u64 {
+        if x * 4 > y * 3 { continue }
+        let edge: bool = x == 0 || y == 15 || (x + 1) * 4 > y * 3
+        for c in 0..4u64 { px[(y * 16 + x) * 4 + c] = if c == 3 || !edge { 255 } else { 0 } }
+    } }
+    Arrow { size: 16, w: 16, h: 16, x: 0, y: 0, px }
+}
+
+/// Other names themes have for a picture.
+fn other_name(name: str) -> str {
+    match name {
+        "default" => "left_ptr",
+        "text" => "xterm",
+        "n-resize" => "top_side",
+        "s-resize" => "bottom_side",
+        "w-resize" => "left_side",
+        "e-resize" => "right_side",
+        "nw-resize" => "top_left_corner",
+        "ne-resize" => "top_right_corner",
+        "sw-resize" => "bottom_left_corner",
+        _ => "bottom_right_corner",
+    }
+}
+
+/// Finds a picture in the theme that is set, those it builds on, and the usual ones.
+fn find_arrow(name: str, size: u64) -> Arrow needs { std.sys.Host } {
+    let home: str = std.sys.Env.var("HOME") ?? ""
+    let dirs: Vec<str> = ["$home/.local/share/icons", "$home/.icons"]
+    for d in (std.sys.Env.var_non_empty("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share").split(":") { dirs.push("$d/icons") }
+    dirs.push("/usr/share/icons")
+    let themes: Vec<str> = [std.sys.Env.var_non_empty("XCURSOR_THEME") ?? "default", "default", "Adwaita", "Yaru", "breeze_cursors", "DMZ-White"]
+    let i: u64 = 0
+    while i < themes.len() && i < 40 {
+        let theme: str = themes[i].clone()
+        for d in dirs {
+            for n in [name.clone(), other_name(name)] {
+                let raw: Vec<u8> = std.sys.Fs.read("$d/$theme/cursors/$n") catch { _ => continue }
+                if read_arrow(raw, size) is .Some(a) { return a }
+            }
+            let about: str = std.sys.Fs.read_text("$d/$theme/index.theme") catch { _ => continue }
+            let more: Vec<str> = []
+            for l in about.lines() { if l.starts_with("Inherits=") { for x in l.replace("Inherits=", "").replace(";", ",").split(",") {
+                let one: str = x.trim().clone()
+                if one != "" && !themes.slice(0, i + 1).contains(one) { more.push(one) }
+            } } }
+            // What a theme builds on comes before the usual ones.
+            let rest: Vec<str> = themes.slice(i + 1, themes.len())
+            themes = themes.slice(0, i + 1)
+            for x in more { themes.push(x.clone()) }
+            for x in rest { themes.push(x.clone()) }
+        }
+        i += 1
+    }
+    plain_arrow()
+}
+
+/// Gives the pointer the picture of that name.
+fn Window.point_as(mut w: Window, name: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if w.pointer == 0 || w.entry == 0 || w.pointed_as == name { return }
+    w.pointed_as = name.clone()
+    if w.shape != 0 {
+        let n: u32 = match name {
+            "text" => 9,
+            "e-resize" => 18,
+            "n-resize" => 19,
+            "ne-resize" => 20,
+            "nw-resize" => 21,
+            "s-resize" => 22,
+            "se-resize" => 23,
+            "sw-resize" => 24,
+            "w-resize" => 25,
+            _ => 1,
+        }
+        w.conn.send(w.shape, 1, args().u32(w.entry).u32(n))
+        return
+    }
+    let scale: u64 = w.scale()
+    if scale != w.shapes_for {
+        // Those made for another density are let go.
+        for s in w.made { w.conn.send(s.surface, 0, args()) }
+        w.made.clear()
+        w.shapes_for = scale
+    }
+    if !w.made.any({ s => s.name == name }) {
+        let size: u64 = std.num.clamp(std.num.parse_u64(std.sys.Env.var("XCURSOR_SIZE") ?? "") ?? 24, 8, 256)
+        let a: Arrow = find_arrow(name, size * scale)
+        // A theme without dense pictures gives one that is right as it is.
+        let dense: u64 = if a.size >= size * scale && a.w % scale == 0 && a.h % scale == 0 { scale } else { 1 }
+        let fd: i32 = ttb59.sys.memfd("ttb59", a.px.len()) catch { _ => return }
+        defer ttb59.sys.close(fd)
+        ttb59.sys.pwrite_all(fd, a.px, 0) catch { _ => return }
+        let buffer: u32 = w.new_buffer(fd, a.px.len(), a.w, a.h) catch { _ => return }
+        let on: u32 = w.conn.new_id()
+        w.conn.send(w.compositor, 0, args().u32(on))
+        w.conn.send(on, 8, args().i32(dense.to_i32()))
+        w.conn.send(on, 1, args().u32(buffer).i32(0).i32(0))
+        w.conn.send(on, 9, args().i32(0).i32(0).i32(a.w.to_i32()).i32(a.h.to_i32()))
+        w.conn.send(on, 6, args())
+        w.made.push(Shape { name: name.clone(), surface: on, x: (a.x / dense).to_i32(), y: (a.y / dense).to_i32() })
+    }
+    for s in w.made { if s.name == name { w.conn.send(w.pointer, 0, args().u32(w.entry).u32(s.surface).i32(s.x).i32(s.y)) } }
+}

@@ -41,4 +41,8 @@ new() { "$t" new "$dir" >/dev/null; q=%$("$t" pane ls --all --json | grep -o '"p
 left() { ps axo stat=,args= | grep "$dir/$1" | grep -v grep; }
 "$t" ls >/dev/null; new freezes; "$t" pane close $q >/dev/null; sleep 2.5; check "a program that freezes goes with its pane" "[$(left freezes)]" "[]"
 new freezes; new stays; "$t" server stop; check "and with the server" "[$(left freezes)]" "[]"; check "one that ignores it stays" "$(left stays)" python3; pkill -f "$dir/stays"; pkill -9 -f "$dir/freezes"
+# What was there stays readable: the new shell starts below all of it, also what is under the cursor.
+"$t" ls >/dev/null; "$t" new "$dir/work" >/dev/null; q=%$("$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2 | sort -n | tail -1); "$t" wait $q --until free --timeout 5 >/dev/null
+"$t" send $q 'clear; printf "row-%s\n" 1 2 3 4 5 6; printf "\033[4A"; sleep 60' --enter; sleep 1; "$t" server stop; sleep 0.5; "$t" ls >/dev/null; sleep 1.5; "$t" send $q 'echo new-$((40+2))' --enter; sleep 1
+check "a new shell leaves the old screen whole" "$("$t" capture $q | grep -o 'row-.$\|new-42' | tr '\n' ' ')" "row-1 row-2 row-3 row-4 row-5 row-6 new-42"
 exit $bad

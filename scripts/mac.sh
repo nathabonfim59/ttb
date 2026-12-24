@@ -59,7 +59,8 @@ events 'keystroke "u" using control down'; sleep 0.3
 line 'cat -v'; events 'key code 123'; events 'key code 122'; events 'key code 36'; sleep 0.4
 check "arrows and function keys" "$(all)" '^[[D^[OP'
 events 'keystroke "c" using control down'; sleep 0.3
-events 'keystroke "p" using command down'; sleep 0.5; text theme; sleep 0.4; shot search; events 'key code 36'; sleep 0.4; text nord; sleep 0.4; events 'key code 36'; sleep 0.8
+events 'keystroke "p" using command down'; sleep 0.5; text theme; sleep 0.4; shot search; events 'key code 36'; sleep 1; text nord; sleep 1; shot themes; events 'key code 36'
+for _ in $(seq 20); do grep -q '"nord"' "$dir/conf/config.json" 2>/dev/null && break; sleep 0.25; done
 check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
 events 'keystroke "," using command down'; sleep 0.8; shot settings; events 'key code 53'; sleep 0.3
 line 'echo copy-me'; events 'keystroke "a" using command down'; events 'keystroke "c" using command down'; sleep 0.5
