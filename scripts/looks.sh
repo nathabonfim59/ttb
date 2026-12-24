@@ -19,7 +19,7 @@ s = s.replace("Broken thing", "Payment form loses focus after an error").replace
 open(sys.argv[1], "w").write(s)
 P
 export PATH="$fake/bin:$PATH"; printf 'PS1="\\[\\e[34m\\]\\W\\[\\e[0m\\] \\$ "\n' > "$dir/work/.bashrc"
-printf '{"theme_preset": "%s", "window_opacity": 1.0%s}' "$theme" "${CONF:+, $CONF}" > "$dir/conf/config.json"
+printf '{"theme_preset": "%s"'"${MORE:-}"', "window_opacity": 1.0%s}' "$theme" "${CONF:+, $CONF}" > "$dir/conf/config.json"
 a="$dir/work/storefront"; b="$dir/work/payments-api"; mkdir -p "$a/src/checkout" "$a/docs" "$b/src"
 cd "$a"; git init -q -b main; git remote add origin https://github.com/acme/storefront
 cat > src/checkout/total.ts <<'T'
@@ -87,6 +87,6 @@ find 'theme'; shot themes; k Escape; find 'ssh machines'; shot machines; w 'add 
 k alt+6; k ctrl+shift+g; sleep 1; shot no-repository; k ctrl+shift+g; k alt+1; find 'go to file'; w 'steps.ts'; sleep 0.6; k Return; sleep 0.8; echo changed >> "$a/src/checkout/steps.ts"; k space; k ctrl+s; sleep 0.8; shot changed-elsewhere; k Escape; k Escape; k ctrl+w; k Escape
 cp "$dir/conf/config.json" "$dir/kept"; echo '{"theme_preset": dark' > "$dir/conf/config.json"; sleep 2.3; shot mistake; cp "$dir/kept" "$dir/conf/config.json"; sleep 2.3
 k alt+2; sleep 0.5; k ctrl+shift+i; w 'Please also check the empty cart'; shot message; k ctrl+shift+i
-printf '{"theme_preset": "%s", "tab_bar_position": "top"}' "$theme" > "$dir/conf/config.json"; sleep 2.3; shot tabs-top
+printf '{"theme_preset": "%s"'"${MORE:-}"', "tab_bar_position": "top"}' "$theme" > "$dir/conf/config.json"; sleep 2.3; shot tabs-top
 xdotool windowsize --sync "$id" $((720 * Z)) $((480 * Z)); sleep 1; shot small
 echo "$(ls "$pics" | grep -c "^$theme-") pictures"; cat "$dir/win.log" "$dir/hook.log" | tail -5
