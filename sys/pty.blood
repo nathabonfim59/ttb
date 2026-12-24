@@ -1,5 +1,7 @@
 /// Pseudo-terminals from plain libc calls. The child is started with `POSIX_SPAWN_SETSID` and opens
-/// the terminal by name afterwards, which on Linux makes it the child's controlling terminal.
+/// the terminal by name afterwards, which on Linux makes it the child's controlling terminal. macOS
+/// opens it before the session is there, so what starts first is this program, which opens it once
+/// more and then becomes the other one (`in_terminal`).
 namespace ttb59.sys
 
 const POSIX_SPAWN_SETSID: i16 = if std.os.linux() { 0x80 } else { 0x400 }
@@ -100,10 +102,23 @@ pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty n
     let defaults: Mask = Mask { words: [0; 16] }
     defaults.words[0] = SETTABLE
     let _ = Sys.attrs_sigdefault(mut attrs, defaults)
-    let args: CArray = c_array(argv)
+    let words: Vec<str> = argv.clone()
+    if std.os.target() is .MacOs {
+        if which(argv[0]) == "" {
+            close(far)
+            close(fd)
+            fail SysError { code: 2, what: "start ${argv[0]}" }
+        }
+        let own: str = own_program()
+        if own != "" && (std.sys.Fs.exists(own) ?? false) {
+            words = [own, IN_TERMINAL.clone(), std.text.from_utf8_lossy(name).replace("\0", "")]
+            for a in argv { words.push(a.clone()) }
+        }
+    }
+    let args: CArray = c_array(words)
     let vars: CArray = c_array(env)
     let pid: IntOut = IntOut { value: -1 }
-    let rc: i32 = Sys.spawn(mut pid, cstr(argv[0]), actions, attrs, args.words, vars.words)
+    let rc: i32 = Sys.spawn(mut pid, cstr(words[0]), actions, attrs, args.words, vars.words)
     close(far)
     let _ = Sys.actions_destroy(mut actions)
     let _ = Sys.attrs_destroy(mut attrs)
@@ -116,6 +131,37 @@ pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty n
     set_nonblocking(fd)
     p.pid = pid.value
     p
+}
+
+pub const IN_TERMINAL: str = "--in-terminal"
+
+/// Becomes the program `argv[1..]` with the terminal `argv[0]` as its own; returns only when it can't.
+pub fn in_terminal(argv: Vec<str>) needs { Sys, std.sys.Env, std.sys.Stdio } {
+    if argv.len() < 2 || std.os.windows() { return }
+    // The first one that a session's leader opens is its own.
+    let fd: i32 = Sys.open(cstr(argv[0]), O_RDWR, 0) catch { std.os.Errno { .. } => -1 }
+    close(fd)
+    let all: Vec<str> = []
+    for i in 1..argv.len() { all.push(argv[i].clone()) }
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    let actions: Actions = Actions { words: [0; 12] }
+    let attrs: Attrs = Attrs { words: [0; 48] }
+    let _ = Sys.actions_init(mut actions)
+    let _ = Sys.attrs_init(mut attrs)
+    // POSIX_SPAWN_SETEXEC of macOS: in the place of this program.
+    let _ = Sys.attrs_flags(mut attrs, 0x40 | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK)
+    let empty: Mask = Mask { words: [0; 16] }
+    let _ = Sys.attrs_sigmask(mut attrs, empty)
+    let defaults: Mask = Mask { words: [0; 16] }
+    defaults.words[0] = SETTABLE
+    let _ = Sys.attrs_sigdefault(mut attrs, defaults)
+    let args: CArray = c_array(all)
+    let vars: CArray = c_array(env)
+    let pid: IntOut = IntOut { value: -1 }
+    let rc: i32 = Sys.spawn(mut pid, cstr(all[0]), actions, attrs, args.words, vars.words)
+    let kept: u64 = args.text.len() + vars.text.len()
+    std.sys.Stdio.eprintln("ttb59: can't start ${all[0]} (error $rc${if kept == 0 { "," } else { "" }})")
 }
 
 fn pty_name(fd: i32) -> Vec<u8> needs { PtySys } fails { SysError } {
