@@ -28,6 +28,11 @@ I new "$w/work" --name kept >/dev/null; timeout 200 "$s" --quiet --to "$(cygpath
 check "Windows knows how it goes" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb' /v UninstallString)" 'setup --remove --files'
 I setup --remove --files >/dev/null; for _ in $(seq 80); do [ -e "$to" ] || break; sleep 0.5; done
 check "and away" "$(ls -A "$to" 2>&1; [ -f "$menu" ] && echo there)" "No such file"
+# Passwords of many lengths and numbers, of before too, are all forgotten, and nothing past them is read.
+said=; for n in $(seq 12); do
+    for i in $(seq $n); do x=$(printf '%*s' $((i * 13 + n)) '' | tr ' ' x); for name in ttb ttb59; do MSYS2_ARG_CONV_EXCL='*' cmdkey.exe "/generic:$name: many: $x" /user:many /pass:none >/dev/null; done; done
+    said="$said$(r machine forget many | head -2) "
+done; check "many passwords are forgotten" "$said" "$(for n in $(seq 12); do printf 'forgot %s for many ' $((n * 2)); done)"
 # A folder named data beside the program keeps everything there.
 mkdir "$home/data"; (unset TTB_CONFIG_DIR TTB_SOCKET; r new "$w/work" --name kept >/dev/null; check "a portable folder" "$(r ls; ls "$home/data")" kept; r server stop >/dev/null); rm -rf "$home/data"
 # A worktree with a script and a task, at PowerShell.
