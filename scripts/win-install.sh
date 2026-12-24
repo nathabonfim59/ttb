@@ -13,7 +13,7 @@ r() { timeout ${T:-60} "$t" "$@" 2>&1; }
 check "the zip has it all" "$(ls "$home")" ttbw.exe
 menu="$APPDATA/Microsoft/Windows/Start Menu/Programs/ttb.lnk"
 was=$(reg query 'HKCU\Environment' /v Path 2>&1)
-check "setup" "$(T=130 r setup --explorer)" "Start menu"
+said=$(T=130 r setup --explorer); check "setup" "$? $said" "0 "
 check "an entry in the Start menu" "$([ -f "$menu" ] && echo there)" there
 check "on PATH" "$(reg query 'HKCU\Environment' /v Path)" "$(cygpath -w "$home")"
 check "Explorer's menu" "$(reg query 'HKCU\Software\Classes\Directory\Background\shell\ttb\command' /ve)" 'ttbw.exe" "%V\."'

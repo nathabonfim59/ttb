@@ -24,6 +24,14 @@ k alt+2; sleep 0.5; k ctrl+shift+i; w 'Please also check the empty cart, see @to
 "$t" machine add devbox sam@devbox.example >/dev/null; "$t" machine add shop-server deploy@shop.example >/dev/null
 k alt+1; find 'ssh machines'; shot machines; k Return; sleep 0.5; k Down; k Down; k Return; sleep 0.6; shot form; k Escape; k Escape; k Escape
 k alt+1; sleep 0.4; find 'go to file'; w 'total.ts'; sleep 0.8; k Return; sleep 1.2; k Down; k Down; k Down; shot editor
+# The same place with a Neovim, where one is installed.
+if command -v nvim >/dev/null; then
+    k Escape; k ctrl+w; k Escape; mkdir -p "$dir/work/.config/nvim"
+    printf 'vim.o.number = true\nvim.o.relativenumber = true\nvim.o.cursorline = true\nvim.o.signcolumn = "yes"\n' > "$dir/work/.config/nvim/init.lua"
+    sed -i 's/^{/{"editor_neovim": true, /' "$dir/conf/config.json"; sleep 2.3
+    find 'go to file'; w 'total.ts'; sleep 0.8; k Return; sleep 2.5; w ':vsplit src/checkout/types.ts'; k Return; sleep 0.6; k ctrl+w; w 'l'; w '3GVjj'; sleep 0.8; shot neovim; k Escape
+    sed -i 's/"editor_neovim": true, //' "$dir/conf/config.json"
+fi
 # The page for the phone, in a browser as wide as one; node has to find puppeteer-core.
 port=$((20000 + $$ % 20000)); mkfifo "$dir/keys"; sleep 60 > "$dir/keys" & held=$!
 "$t" phone --port $port < "$dir/keys" > "$dir/said" 2>&1 & phone=$!

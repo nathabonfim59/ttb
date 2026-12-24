@@ -302,6 +302,8 @@ your `init.lua`, plugins and keys, in the terminal and in the window. It needs N
 shows ttb. It is looked for in `PATH`, then where package managers put it: Homebrew, MacPorts, Nix, Snap, `bob` and
 `~/.local/bin`; on Windows `Program Files\Neovim`, `AppData\Local\Programs\Neovim`, Scoop and Chocolatey.
 
+![Neovim in the window with two files side by side, three lines selected in one of them.](assets/manual/neovim-light.webp "Your own Neovim where the editor is, here with two files side by side.")
+
 - **Files:** the names at the top stay, and `●` marks unsaved ones. A file opened from anywhere in ttb opens there at its
   line; `:e` adds a name and `:q`, `:wq` and `:bd` take one away. `:qa` closes all. `:q` won't lose unsaved text; `:q!` does.
 - **Keys:** all of them are Neovim's, except the shortcuts of the window (*Shortcuts* in the settings shows and changes
