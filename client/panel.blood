@@ -343,8 +343,8 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
         return
     }
     u.seek.field = false
-    if row >= 2 && u.panel.top + row - 2 < u.panel.rows.len() {
-        u.panel.at = u.panel.top + row - 2
+    if u.panel_row(row) is .Some(at) {
+        u.panel.at = at
         if button == 2 {
             if u.panel.tab == 1 && !u.panel.far.args.is_empty() { u.far_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) } else if u.panel.tab == 1 { u.file_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) }
             if u.panel.tab == 3 { u.change_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) }
@@ -365,19 +365,32 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
         for c in x..u.cols { rows[r].cells[c] = ttb59.vt.Cell {} }
     }
     let c: u64 = x
-    for i in 0..5 { c += put(mut rows, 0, c, u.cols - c, " ${u.say(PANELS[i])} ", if i == u.panel.tab { ACCENT } else { 0 }, if i == u.panel.tab { ttb59.vt.INVERSE } else { ttb59.vt.DIM }) }
+    for i in 0..5 { c += put(mut rows, 0, c, u.cols - c, " ${u.say(PANELS[i])} ", if i == u.panel.tab { ACCENT } else { 0 }, if i == u.panel.tab { ttb59.vt.INVERSE } else if u.paints() { 0 } else { ttb59.vt.DIM }) }
+    if u.paints() { for k in x..u.cols { if rows[0].cells[k].attr == 0 { rows[0].cells[k].bg = TAG_QUIET } } }
     let hint: str = match u.panel.tab {
         1 => if u.panel.far.args.is_empty() { "Enter open  / find  m more  . hidden files" } else { "d get  u put  m name  x delete  , more" },
         2 => "› ${u.panel.query}",
+        3 if u.paints() => "/ find  m more",
+        4 if u.paints() => "",
         3 => "s stage  x discard  c commit  p push  / find  m more",
         4 => "${if u.hub.closed { "Closed" } else { "Open" }} ${if u.hub.pulls { "pulls" } else { "issues" }}: i p o l u  b web${if u.hub.pulls { "  d diff" } else { "" }}",
-        _ => u.root(),
+        _ => if u.paints() { homely(u.root(), u.home) } else { u.root() },
     }
     if h > 1 && (u.panel.tab == 1 || u.panel.tab >= 3) {
         let said: str = u.words.exact(hint)
         u.hints(mut rows, 1, x + 1, w - 3, said, 0, ttb59.vt.DIM, false)
-    } else if h > 1 { put(mut rows, 1, x + 1, if u.panel.tab == 2 { w - 12 } else { w - 3 }, u.words.exact(hint), 0, if u.panel.tab == 2 { 0 } else { ttb59.vt.DIM }) }
+    } else if h > 1 && !(u.panel.tab == 2 && u.paints()) { put(mut rows, 1, x + 1, if u.panel.tab == 2 { w - 12 } else { w - 3 }, u.words.exact(hint), 0, if u.panel.tab == 2 { 0 } else { ttb59.vt.DIM }) }
     if u.panel.tab == 2 && h > 1 { for t in [("Aa", 9u64, u.seek.cased), ("ab", 6, u.seek.word), (".*", 3, u.seek.regex)] { let _ = put(mut rows, 1, u.cols - t.1, 2, t.0, 0, if t.2 { ttb59.vt.INVERSE } else { ttb59.vt.DIM }) } }
+    if u.paints() {
+        if u.panel.tab == 4 && h > 1 && u.hub.slug() != "" { u.hub_head(mut rows, x + 1, w - 3) }
+        if u.panel.tab == 2 && h > 1 {
+            for c in x + 2..u.cols - 11 { rows[1].cells[c].attr = ttb59.vt.UNDERLINE }
+            if u.panel.query == "" { put(mut rows, 1, x + 3, w - 15, u.say("Search in files"), 0, ttb59.vt.DIM | ttb59.vt.UNDERLINE) } else { put(mut rows, 1, x + 3, w - 15, u.panel.query, 0, ttb59.vt.UNDERLINE) }
+        }
+        u.draw_panel_roomy(mut rows, x, w)
+        if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + std.text.char_count(u.panel.query), u.cols - 1))) }
+        return .None
+    }
     let room: u64 = h.saturating_sub(2)
     if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
     if room > 0 && u.panel.at >= u.panel.top + room { u.panel.top = u.panel.at - room + 1 }

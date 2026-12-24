@@ -134,7 +134,7 @@ fn rows_folded(view_of: std.json.Value, agents: bool, auto: bool, folded: Vec<st
 
 /// The branch and its changes that all tabs of a group are on, for its head; "" when they differ or
 /// there is only one. `i` is the head or any row below it.
-fn shared_branch(all: Vec<SideRow>, i: u64) -> str {
+fn shared_branch(all: Vec<SideRow>, i: u64, least: u64 = 2) -> str {
     let head: u64 = i
     while head > 0 && all[head].tab != 0 { head -= 1 }
     let (said, cwd, n) = ("", "", 0u64)
@@ -146,13 +146,16 @@ fn shared_branch(all: Vec<SideRow>, i: u64) -> str {
         said = it
         n += 1
     }
-    if n < 2 { "" } else { said }
+    if n < least { "" } else { said }
 }
 
 /// The row of the sidebar at a line of the screen; the last line is the switch between its lists.
 fn Ui.side_row(u: Ui, row: u64) -> Option<SideRow> {
     if u.conf.agent_switch && row + 2 >= u.rows { return .None }
-    u.side.get_cloned(row + u.side_top)
+    if !u.paints() { return u.side.get_cloned(row + u.side_top) }
+    let all: Vec<(u8, u64)> = u.side_lines()
+    let i: u64 = row + u.side_top
+    if i < all.len() && all[i].0 != LINE_GAP { u.side.get_cloned(all[i].1) } else { .None }
 }
 
 /// Columns the sidebar takes, its line included; none when the space is needed for panes.
@@ -164,9 +167,13 @@ fn Ui.side_width(u: Ui) -> u64 {
     if u.conf.sidebar && !u.conf.tabs_top && u.cols >= u.conf.side_cols + 40 { u.conf.side_cols } else { 0 }
 }
 
-fn Ui.draw_side(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+fn Ui.draw_side(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     let w: u64 = u.side_width()
     if w == 0 { return }
+    if u.paints() {
+        u.draw_side_roomy(mut rows)
+        return
+    }
     let height: u64 = u.rows - 1
     for r in 0..height { for c in 0..w - 1 { rows[r].cells[c] = ttb59.vt.Cell {} } }
     if u.conf.agent_switch && height > 2 {
@@ -308,7 +315,7 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
         u.mark_handled(mut l, e.pane)?
         break
     } } }
-    u.side_top = std.num.min(u.side_top, u.side.len().saturating_sub(1))
+    u.side_top = std.num.min(u.side_top, u.side_lines().len().saturating_sub(1))
     // One question per folder.
     let seen: Map<str, str> = Map.new()
     for i in 0..u.side.len() {

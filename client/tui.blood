@@ -98,6 +98,13 @@ struct Ui {
     pics: Vec<Shown> = []
     /// The size of a cell around the panes and in them, in pixels, when those differ.
     pub sizes: Option<(u64, u64, u64, u64)> = .None
+    /// One's own folder, which is shown as `~`.
+    home: str = ""
+    /// Pixels left over below the last whole row, a length of `look.blood` on this screen, and the
+    /// rows that have heights of their own.
+    pub slack: u64 = 0
+    pub unit: f64 = 0.0
+    pub lanes: Vec<Lane> = []
     /// Pixels between what is left of the terminals and them.
     pub inset: u64 = 0
     /// The height of a pane's cell in pixels, 0 in a terminal.
@@ -300,7 +307,7 @@ pub fn ui(space: std.json.Value, rows: u64, cols: u64) -> Ui needs { std.sys.Hos
     let words: Words = words(conf.language)
     let panel: Panel = Panel { open: conf.panel_open }
     for i in 0..5 { if std.text.ascii_lower_str(PANELS[i]) == conf.panel_tab { panel.tab = i } }
-    Ui { ws: "${ttb59.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words, panel }
+    Ui { ws: "${ttb59.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words, panel, home: std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? "" }
 }
 
 fn node_of(v: std.json.Value) -> ttb59.server.Node {
@@ -783,17 +790,34 @@ fn Ui.status_tabs(u: Ui) -> Vec<(u64, str)> {
     out
 }
 
+/// Whether the last row lists the tabs: not in a window that has them beside it.
+fn Ui.lists_below(u: Ui) -> bool { u.strip() == 0 && !(u.paints() && u.side_width() > 0) }
+
+/// The branch of the tab in front, for a status row without tabs.
+fn Ui.branch_here(u: Ui) -> str {
+    if !u.paints() || u.lists_below() { return "" }
+    for x in u.side { if x.tab == u.current() && x.tab != 0 { return x.branch.clone() } }
+    u.tab_row(u.current()).branch
+}
+
 fn status_row(u: Ui) -> ttb59.vt.Row {
     let s: str = " ${ttb59.server.text(u.space, "name")} ${if u.host == "" { "" } else { "· ${u.host} " }}"
     let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
-    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.doc.open && u.doc.focus && u.doc.kind == "hex" && u.note == "" { s = " ${u.doc.worth()}" } else if u.fault_text() != "" { s = " ${u.fault_text()}" } else if u.strip() == 0 { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
+    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.doc.open && u.doc.focus && u.doc.kind == "hex" && u.note == "" { s = " ${u.doc.worth()}" } else if u.fault_text() != "" { s = " ${u.fault_text()}" } else if u.lists_below() { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
     let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(1, u.cols)
     for c in mut rows[0].cells { c.attr = ttb59.vt.INVERSE }
     put(mut rows, 0, 0, u.cols, s, 0, ttb59.vt.INVERSE)
     let need: str = u.needy_text()
+    if u.paints() && !u.find.open && u.note == "" && !u.prefix && u.fault_text() == "" && !(u.doc.open && u.doc.focus && u.doc.kind == "hex") {
+        let name: str = ttb59.server.text(u.space, "name")
+        for c in 1..std.num.min(1 + breadth(name), u.cols) { rows[0].cells[c].attr |= ttb59.vt.BOLD }
+        let on: str = u.branch_here()
+        if on != "" { s = "$s  $on    " }
+        if on != "" { let _ = put(mut rows, 0, breadth(s) - breadth(on) - 4, u.cols - std.num.min(u.cols, breadth(s)), "${std.text.from_scalar(SIGN_BRANCH)}  $on", 0, ttb59.vt.INVERSE | ttb59.vt.DIM) }
+    }
     if u.doc.open && u.doc.focus && u.doc.kind == "file" {
         // How the file is written, before the agents that wait.
-        let how: str = "${if u.glass is .Some(_) { "${u.text_zoom()} %  " } else { "" }}${u.doc.manner_text()} "
+        let how: str = "${if u.text_zoom() != 100 { "${u.text_zoom()} %  " } else { "" }}${u.doc.manner_text()} "
         let end: u64 = u.cols - (if need == "" { 0 } else { std.num.min(breadth(need) + 1, u.cols) })
         if breadth(s) + breadth(how) + 2 < end { put(mut rows, 0, end - breadth(how), breadth(how), how, 0, ttb59.vt.INVERSE) }
     }
@@ -877,6 +901,16 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing
     for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }
     for x in u.rects { if x.row > 0 { for c in x.col..(x.col + x.cols) { rows[x.row - 1].cells[c] = ttb59.vt.Cell { ch: 0x2500, attr: ttb59.vt.DIM } } } }
     let cursor: Option<(u64, u64)> = .None
+    // Without an agent there is no terminal to show.
+    if u.rects.is_empty() && u.inbox.open && !u.inbox.board {
+        for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell {} } }
+        let (from, to) = if u.apart() { (0u64, if rows.is_empty() { 0 } else { rows[0].cells.len() }) } else { (u.side_width(), u.cols) }
+        for t in [("No agent chosen", 0u64, ttb59.vt.BOLD), ("Choose one on the left to see its terminal", 1, ttb59.vt.DIM)] {
+            let n: u64 = breadth(u.say(t.0))
+            if n < to - from { put(mut rows, rows.len() * 2 / 5 + t.1, from + (to - from - n) / 2, n, u.say(t.0), 0, t.2) }
+        }
+        return .None
+    }
     for x in u.rects {
         for w in u.views {
             if w.id != x.pane { continue }
@@ -915,6 +949,7 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing
 fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, at: Option<(u64, u64)>) -> Option<(u64, u64)> {
     let cursor: Option<(u64, u64)> = at
     u.buttons.clear()
+    u.lanes.clear()
     u.draw_strip(mut rows)
     if u.inbox.open {
         u.draw_inbox(mut rows)
@@ -940,6 +975,7 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, at: Option<(u64, u64)>
         u.draw_switcher(mut rows)
         cursor = .None
     }
+    u.settle_lanes()
     cursor
 }
 

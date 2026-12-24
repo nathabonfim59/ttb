@@ -24,7 +24,7 @@ fn Ui.chips(u: Ui) -> Vec<(u64, u64, u64)> {
     let used: u64 = 0
     let done: bool = false
     for t in u.tab_ids() {
-        let n: u64 = if u.tab_row(t).agent == "" { 0 } else { 2 }
+        let n: u64 = (if u.tab_row(t).agent == "" { 0 } else if u.paints() { 3 } else { 2 }) + (if u.paints() { 1 } else { 0 })
         for c in u.tab_row(t).label.chars() { n += ttb59.vt.char_width(c).to_u64() }
         let w: u64 = std.num.min(std.num.min(n + 4, CHIP), room)
         wide.push((t, w))
@@ -61,19 +61,22 @@ fn Ui.draw_strip(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     for c in all.col..all.col + all.cols { rows[0].cells[c] = ttb59.vt.Cell {} }
     let end: u64 = all.col
     let order: Vec<u64> = u.tab_ids()
+    // Painted, a tab has an edge around what it says.
+    let pad: u64 = if u.paints() { 1 } else { 0 }
     for x in u.chips() {
         let t: SideRow = u.tab_row(x.0)
         let news: bool = u.unread.contains(x.0)
         let attr: u16 = if x.0 == u.current() { ttb59.vt.INVERSE } else { 0 }
         if x.0 != u.current() && u.picked.contains(x.0) { attr = ttb59.vt.INVERSE | ttb59.vt.DIM }
         for c in x.1..x.2 { rows[0].cells[c].attr = attr }
-        if t.status != "" { put(mut rows, 0, x.1, 1, "●", status_color(t.status), if u.paler && t.status == "working" { attr | ttb59.vt.DIM } else { attr }) } else if news { put(mut rows, 0, x.1, 1, "•", ACCENT, attr) }
+        if t.status != "" { put(mut rows, 0, x.1 + pad, 1, "●", status_color(t.status), if u.paler && t.status == "working" { attr | ttb59.vt.DIM } else { attr }) } else if news { put(mut rows, 0, x.1 + pad, 1, "•", ACCENT, attr) }
         let mark: bool = t.agent != "" && x.2 - x.1 > 8
-        if mark { put(mut rows, 0, x.1 + 2, 1, agent_letter(t.agent), agent_color(t.agent), ttb59.vt.INVERSE | ttb59.vt.BOLD) }
-        let from: u64 = if mark { x.1 + 4 } else { x.1 + 2 }
-        put(mut rows, 0, from, x.2 - from - 1, t.label, 0, if news { attr | ttb59.vt.BOLD } else { attr })
+        if mark { put(mut rows, 0, x.1 + pad + 2, 1, agent_letter(t.agent), if u.paints() { 0 } else { agent_color(t.agent) }, if u.paints() { attr } else { ttb59.vt.INVERSE | ttb59.vt.BOLD }) }
+        if mark && u.paints() { tag(mut rows, 0, x.1 + pad + 2, x.1 + pad + 3, TAG_LETTER) }
+        let from: u64 = if mark { x.1 + (if u.paints() { 6 } else { 4 }) } else { x.1 + pad + 2 }
+        put(mut rows, 0, from, x.2 - from - 1, if u.paints() { clipped(t.label, x.2 - from - 1) } else { t.label.clone() }, 0, if news { attr | ttb59.vt.BOLD } else { attr })
         if u.hides(x.0) { put(mut rows, 0, x.2 - 1, 1, "▣", ACCENT, attr) }
-        if u.badges == 3 { for k in 0..std.num.min(order.len(), 9) { if order[k] == x.0 { put(mut rows, 0, x.1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } } }
+        if u.badges == 3 { for k in 0..std.num.min(order.len(), 9) { if order[k] == x.0 { put(mut rows, 0, x.1 + pad, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } } }
         end = x.2
     }
     let _ = put(mut rows, 0, end + 1, 1, "+", 0, ttb59.vt.DIM)
@@ -140,7 +143,7 @@ pub fn Ui.pick_recent(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Hos
 }
 
 /// An empty box with a border, in the middle of the screen.
-fn Ui.box(u: Ui, mut rows: Vec<ttb59.vt.Row>, w: u64, h: u64) -> (u64, u64) {
+fn Ui.box(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, w: u64, h: u64) -> (u64, u64) {
     let x: u64 = (u.cols - w) / 2
     let y: u64 = (u.rows - h) / 3
     let line: str = ""
@@ -152,13 +155,17 @@ fn Ui.box(u: Ui, mut rows: Vec<ttb59.vt.Row>, w: u64, h: u64) -> (u64, u64) {
         put(mut rows, y + r, x + w - 1, 1, ends.1, ACCENT, 0)
         if r == 0 || r + 1 == h { put(mut rows, y + r, x + 1, w - 2, line, ACCENT, 0) }
     }
+    let kinds: Vec<u8> = [LINE_TABS]
+    for _ in 2..h { kinds.push(LINE_ITEM) }
+    kinds.push(LINE_EDGE)
+    u.lay_lane(y, x, w, kinds, true)
     (x, y)
 }
 
-fn Ui.draw_switcher(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+fn Ui.draw_switcher(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     if u.switching.is_empty() || u.rows < 8 || u.cols < 20 { return }
     let w: u64 = std.num.min(u.cols - 2, 52)
-    let shown: u64 = std.num.min(u.switching.len(), u.rows - 5)
+    let shown: u64 = std.num.min(u.switching.len(), if u.paints() { std.num.max(u.high_from(2) / std.num.max(u.px(ITEM_HIGH), 1), 3) - 2 } else { u.rows - 5 })
     let first: u64 = (u.switch_at + 1).saturating_sub(shown)
     let (x, y) = u.box(mut rows, w, shown + 2)
     put(mut rows, y, x + 2, w - 4, " ${u.say("Recent Tabs")} ", ACCENT, ttb59.vt.BOLD)
