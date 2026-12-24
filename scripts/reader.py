@@ -1,4 +1,4 @@
-"""A screen reader's view of ttb59 on Linux: python3 reader.py tree|press NAME|focus SECONDS
+"""A screen reader's view of ttb on Linux: python3 reader.py tree|press NAME|focus SECONDS
 
 `tree` prints everything it finds, `press` does the action of the first thing of a name, and `focus`
 prints what gets the focus for a while."""
@@ -15,9 +15,9 @@ def app():
         desk = Atspi.get_desktop(0)
         for i in range(desk.get_child_count()):
             a = desk.get_child_at_index(i)
-            if a and a.get_name() == "ttb59": return a
+            if a and a.get_name() == "ttb": return a
         time.sleep(0.1)
-    sys.exit("ttb59 isn't there")
+    sys.exit("ttb isn't there")
 
 
 def walk(x, deep=0):

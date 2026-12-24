@@ -1,9 +1,9 @@
 /// New versions: finding, checking and putting them in place. `curl` fetches and `tar` unpacks.
-namespace ttb59.client
+namespace ttb.client
 
-const FEED: str = "https://api.github.com/repos/nathabonfim59/ttb59/releases"
+const FEED: str = "https://api.github.com/repos/nathabonfim59/ttb/releases"
 /// The end of the name of the build for this very system.
-fn own_build() -> str needs { ttb59.sys.Sys, std.sys.Host } { if std.os.windows() { windows_build(std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "") } else { build_for(ttb59.sys.output(["uname", "-sm"]).trim()) } }
+fn own_build() -> str needs { ttb.sys.Sys, std.sys.Host } { if std.os.windows() { windows_build(std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "") } else { build_for(ttb.sys.output(["uname", "-sm"]).trim()) } }
 const CHECK_EVERY: u64 = 21600000
 
 /// What a check or an update came to: "current", "found", "ready", "installed" or "failed".
@@ -13,9 +13,9 @@ pub struct Update {
     pub why: str = ""
 }
 
-/// A running `ttb59 update`.
+/// A running `ttb update`.
 struct Updating {
-    child: ttb59.sys.Child
+    child: ttb.sys.Child
     out: std.bytes.Bytes
     until: u64
     /// Someone asked, so also no news is worth telling.
@@ -65,10 +65,10 @@ pub fn release_in(json: str, build: str) -> Option<Release> {
     let v: std.json.Value = std.json.Value.parse(json) catch { std.json.Bad { .. } => return .None }
     let r: Release = Release { version: "", file: "", url: "", sums: "" }
     for a in list_in(v, "assets") {
-        let name: str = ttb59.server.text(a, "name")
-        let url: str = ttb59.server.text(a, "browser_download_url")
-        if name == "SHA256SUMS" { r.sums = url } else if name.starts_with("ttb59-") && name.ends_with(build) {
-            r.version = name[6..name.len() - build.len()].clone()
+        let name: str = ttb.server.text(a, "name")
+        let url: str = ttb.server.text(a, "browser_download_url")
+        if name == "SHA256SUMS" { r.sums = url } else if name.starts_with("ttb-") && name.ends_with(build) {
+            r.version = name["ttb-".len()..name.len() - build.len()].clone()
             r.file = name
             r.url = url
         }
@@ -89,12 +89,12 @@ pub fn hex_sum(data: [u8]) -> str {
     out
 }
 
-fn update_dir() -> str needs { ttb59.sys.Sys, std.sys.Host } { "${ttb59.server.state_dir(ttb59.server.socket_path())}/update" }
+fn update_dir() -> str needs { ttb.sys.Sys, std.sys.Host } { "${ttb.server.state_dir(ttb.server.socket_path())}/update" }
 
 /// Fetches an address, into a file when one is given.
-fn fetch(conf: Settings, url: str, to: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn fetch(conf: Settings, url: str, to: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     // Where releases come from can be changed for tests; otherwise nothing but https will do.
-    let only: str = if std.sys.Env.var_non_empty("TTB59_UPDATE_URL").is_some() { "=http,https,file" } else { "=https" }
+    let only: str = if std.sys.Env.var_non_empty("TTB_UPDATE_URL").is_some() { "=http,https,file" } else { "=https" }
     let argv: Vec<str> = ["curl", "-fsSL", "--proto", only.clone(), "--proto-redir", only, "--connect-timeout", "15", "--retry", "2"]
     if to != "" { for a in ["-o", to.clone()] { argv.push(a.clone()) } }
     argv.push("--")
@@ -103,20 +103,20 @@ fn fetch(conf: Settings, url: str, to: str) -> str needs { ttb59.sys.Sys, std.sy
     let more: Vec<str> = []
     let proxy: str = conf.way_out()
     if proxy != "" { for k in ["http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] { more.push("$k=$proxy") } }
-    let r: ttb59.sys.Done = ttb59.sys.finish(argv, "/", more, if to == "" { 60000 } else { 900000 })
+    let r: ttb.sys.Done = ttb.sys.finish(argv, "/", more, if to == "" { 60000 } else { 900000 })
     if r.code == 127 { fail Fail { msg: "updates need curl, which isn't here" } }
     if r.code != 0 { fail Fail { msg: if r.err.trim() == "" { "curl ended with ${r.code}" } else { r.err.trim().replace("\n", " ") } } }
     r.out
 }
 
 /// A program's own word for its version, "" when it doesn't run.
-fn version_said(program: str) -> str needs { ttb59.sys.Sys, std.sys.Host } {
-    let r: ttb59.sys.Done = ttb59.sys.finish([program.clone(), "version"], "/", [], 10000)
-    if r.code == 0 && r.out.starts_with("ttb59 ") { r.out[6..r.out.len()].trim() } else { "" }
+fn version_said(program: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let r: ttb.sys.Done = ttb.sys.finish([program.clone(), "version"], "/", [], 10000)
+    if r.code == 0 { ttb.sys.version_in(r.out) } else { "" }
 }
 
-fn must(argv: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let r: ttb59.sys.Done = ttb59.sys.finish(argv, "/", [], 60000)
+fn must(argv: Vec<str>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let r: ttb.sys.Done = ttb.sys.finish(argv, "/", [], 60000)
     if r.code != 0 { fail Fail { msg: if r.err.trim() == "" { "${argv[0]} ended with ${r.code}" } else { r.err.trim() } } }
 }
 
@@ -124,13 +124,13 @@ fn must(argv: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
 pub fn packaged(program: str) -> bool { program.starts_with("/nix/") || (program.starts_with("/usr/") && !program.starts_with("/usr/local/")) || program.contains("/Cellar/") }
 
 /// What a package for Windows brings.
-const PARTS: [str; 3] = ["ttb59.exe", "ttb59w.exe", "linux/ttb59"]
+const PARTS: [str; 3] = ["ttb.exe", "ttbw.exe", "linux/ttb"]
 
 /// Windows keeps a program that runs from being deleted, but it can get another name. The new ones are
 /// put in place, or with `back` the old ones again.
-fn swap_parts(from: str, dir: str, back: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn swap_parts(from: str, dir: str, back: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     for f in PARTS {
-        let (here, old) = ("$dir/$f", "$dir/.ttb59-old-${f.replace("/", "-")}")
+        let (here, old) = ("$dir/$f", "$dir/.ttb-old-${f.replace("/", "-")}")
         if back {
             if !(std.sys.Fs.exists(old) ?? false) { continue }
             std.sys.Fs.rename(here, "$old-${std.sys.Clock.now() / MS}") catch { std.sys.IoError { .. } => {} }
@@ -149,13 +149,13 @@ fn swap_parts(from: str, dir: str, back: bool) needs { ttb59.sys.Sys, std.sys.Ho
 }
 
 /// Puts a package that lies unpacked in `from` into a folder, over what was there; the programs of a
-/// ttb59 that runs get other names. When the new one doesn't run, the old one is back.
-pub fn settle_in(from: str, dir: str, version: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+/// ttb that runs get other names. When the new one doesn't run, the old one is back.
+pub fn settle_in(from: str, dir: str, version: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     std.sys.Fs.make_dir_all("$dir/linux") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } }
     let failed: str = try { swap_parts(from, dir, false)?
         ""
     } catch { Fail { msg, .. } => msg }
-    if failed == "" && version_said("$dir/ttb59.exe") != version { failed = "ttb59 $version doesn't run on this computer" }
+    if failed == "" && version_said("$dir/ttb.exe") != version { failed = "ttb $version doesn't run on this computer" }
     if failed != "" {
         swap_parts(from, dir, true) catch { Fail { .. } => {} }
         fail Fail { msg: failed }
@@ -171,13 +171,13 @@ fn copy_over(from: str, to: str) needs { std.sys.Host } {
 }
 
 /// Fetches a release, checks it and leaves the program in `update_dir`.
-fn stage(conf: Settings, r: Release) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn stage(conf: Settings, r: Release) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let dir: str = update_dir()
-    let work: str = "$dir/work-${ttb59.sys.me()}"
+    let work: str = "$dir/work-${ttb.sys.me()}"
     defer { clear_out(work) }
     let program: str = unpacked(conf, r, work)?
     let said: str = version_said(program)
-    if said != r.version { fail Fail { msg: if said == "" { "ttb59 ${r.version} doesn't run on this computer" } else { "the package for ${r.version} has version $said" } } }
+    if said != r.version { fail Fail { msg: if said == "" { "ttb ${r.version} doesn't run on this computer" } else { "the package for ${r.version} has version $said" } } }
     if std.os.windows() {
         let from: str = std.path.parent(program) ?? "."
         std.sys.Fs.make_dir_all("$dir/linux") catch { std.sys.IoError { .. } => {} }
@@ -185,23 +185,23 @@ fn stage(conf: Settings, r: Release) needs { ttb59.sys.Sys, std.sys.Host } fails
             std.sys.Fs.remove("$dir/$f") catch { std.sys.IoError { .. } => {} }
             std.sys.Fs.rename("$from/$f", "$dir/$f") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } }
         } }
-    } else { std.sys.Fs.rename(program, "$dir/ttb59") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } } }
-    let _ = ttb59.server.write_private("$dir/version", "${conf.channel} ${r.version}")
+    } else { std.sys.Fs.rename(program, "$dir/ttb") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } } }
+    let _ = ttb.server.write_private("$dir/version", "${conf.channel} ${r.version}")
 }
 
 /// This very version for another kind of machine, in a folder that the caller removes.
-pub fn program_for(system: str, work: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn program_for(system: str, work: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let build: str = build_for(system)
-    if build == "" { fail Fail { msg: "there is no ttb59 for $system" } }
+    if build == "" { fail Fail { msg: "there is no ttb for $system" } }
     let conf: Settings = load_settings()
-    let said: str = fetch(conf, "${std.sys.Env.var_non_empty("TTB59_UPDATE_URL") ?? FEED}/tags/v${ttb59.VERSION}", "")?
-    let .Some(r) = release_in(said, build) else { fail Fail { msg: "release ${ttb59.VERSION} has nothing for $system" } }
+    let said: str = fetch(conf, "${std.sys.Env.var_non_empty("TTB_UPDATE_URL") ?? FEED}/tags/v${ttb.VERSION}", "")?
+    let .Some(r) = release_in(said, build) else { fail Fail { msg: "release ${ttb.VERSION} has nothing for $system" } }
     unpacked(conf, r, work)?
 }
 
 /// Fetches a release into `work` and checks it; answers where the program is.
-fn unpacked(conf: Settings, r: Release, work: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if !ttb59.server.write_private("$work/for", r.version) { fail Fail { msg: "can't write $work" } }
+fn unpacked(conf: Settings, r: Release, work: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !ttb.server.write_private("$work/for", r.version) { fail Fail { msg: "can't write $work" } }
     let sum: str = sum_for(fetch(conf, r.sums, "")?, r.file)
     if sum == "" { fail Fail { msg: "the release has no checksum for ${r.file}" } }
     let pack: str = "$work/pack"
@@ -210,22 +210,22 @@ fn unpacked(conf: Settings, r: Release, work: str) -> str needs { ttb59.sys.Sys,
     if hex_sum(data) != sum { fail Fail { msg: "${r.file} doesn't match its checksum, so it was thrown away" } }
     // Windows' own tar also reads zip files.
     if r.file.ends_with(".zip") {
-        must(["${ttb59.sys.slashes(std.sys.Env.var("SystemRoot") ?? "C:/Windows")}/System32/tar.exe", "-xf", pack, "-C", work.clone()])?
-        return "$work/ttb59-${r.version}/ttb59.exe"
+        must(["${ttb.sys.slashes(std.sys.Env.var("SystemRoot") ?? "C:/Windows")}/System32/tar.exe", "-xf", pack, "-C", work.clone()])?
+        return "$work/ttb-${r.version}/ttb.exe"
     }
     must(["tar", "-xzf", pack, "-C", work.clone(), "--no-same-owner"])?
-    "$work/ttb59-${r.version}/ttb59"
+    "$work/ttb-${r.version}/ttb"
 }
 
-fn staged(conf: Settings) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+fn staged(conf: Settings) -> str needs { ttb.sys.Sys, std.sys.Host } {
     let f: Vec<str> = (std.sys.Fs.read_text("${update_dir()}/version") catch { _ => return "" }).trim().split(" ")
-    if f.len() == 2 && f[0] == conf.channel && (std.sys.Fs.exists("${update_dir()}/ttb59${if std.os.windows() { ".exe" } else { "" }}") catch { std.sys.IoError { .. } => false }) { f[1].clone() } else { "" }
+    if f.len() == 2 && f[0] == conf.channel && (std.sys.Fs.exists("${update_dir()}/ttb${if std.os.windows() { ".exe" } else { "" }}") catch { std.sys.IoError { .. } => false }) { f[1].clone() } else { "" }
 }
 
-fn beside(program: str, name: str) -> str { "${std.path.parent(program) ?? "."}/.ttb59-$name" }
+fn beside(program: str, name: str) -> str { "${std.path.parent(program) ?? "."}/.ttb-$name" }
 
-/// Puts the program that was fetched in place of this one. The old one stays beside it as `.ttb59-old`.
-fn install(version: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+/// Puts the program that was fetched in place of this one. The old one stays beside it as `.ttb-old`.
+fn install(version: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let program: str = own_program()
     if std.os.windows() {
         swap_parts(update_dir(), std.path.parent(own_program()) ?? ".", false) catch { Fail { msg, .. } => {
@@ -234,55 +234,55 @@ fn install(version: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
         } }
         if version_said(program) != version {
             put_back()
-            fail Fail { msg: "ttb59 $version didn't start, so the old version is back" }
+            fail Fail { msg: "ttb $version didn't start, so the old version is back" }
         }
         clear_out(update_dir())
         return
     }
     let fresh: str = beside(program, "new")
     must(["cp", "-p", "--", program.clone(), beside(program, "old")])?
-    must(["cp", "-p", "--", "${update_dir()}/ttb59", fresh.clone()])?
+    must(["cp", "-p", "--", "${update_dir()}/ttb", fresh.clone()])?
     std.sys.Fs.rename(fresh, program) catch { std.sys.IoError { .. } => fail Fail { msg: "can't replace $program" } }
     if version_said(program) != version {
         put_back()
-        fail Fail { msg: "ttb59 $version didn't start, so the old version is back" }
+        fail Fail { msg: "ttb $version didn't start, so the old version is back" }
     }
     clear_out(update_dir())
 }
 
 /// Removes a folder of ours.
-pub fn clear_out(dir: str) needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn clear_out(dir: str) needs { ttb.sys.Sys, std.sys.Host } {
     std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
 }
 
-fn put_back() needs { ttb59.sys.Sys, std.sys.Host } {
+fn put_back() needs { ttb.sys.Sys, std.sys.Host } {
     if std.os.windows() {
         swap_parts(update_dir(), std.path.parent(own_program()) ?? ".", true) catch { Fail { .. } => {} }
         return
     }
     std.sys.Fs.rename(beside(own_program(), "old"), own_program()) catch { std.sys.IoError { .. } => {} } }
 
-pub fn forget_old() needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn forget_old() needs { ttb.sys.Sys, std.sys.Host } {
     if std.os.windows() {
         let dir: str = std.path.parent(own_program()) ?? "."
-        for x in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] } { if x.name.starts_with(".ttb59-old-") { std.sys.Fs.remove("$dir/${x.name}") catch { std.sys.IoError { .. } => {} } } }
+        for x in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] } { if x.name.starts_with(".ttb-old-") { std.sys.Fs.remove("$dir/${x.name}") catch { std.sys.IoError { .. } => {} } } }
         return
     }
     std.sys.Fs.remove(beside(own_program(), "old")) catch { std.sys.IoError { .. } => {} } }
 
 /// Looks for a new version and goes as far as asked: 0 only looks, 1 fetches, 2 installs.
-pub fn update(far: u8) -> Update needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn update(far: u8) -> Update needs { ttb.sys.Sys, std.sys.Host } {
     let conf: Settings = load_settings()
     let found: Update = Update { state: "failed" }
     try {
-        let base: str = std.sys.Env.var_non_empty("TTB59_UPDATE_URL") ?? FEED
+        let base: str = std.sys.Env.var_non_empty("TTB_UPDATE_URL") ?? FEED
         let nightly: bool = conf.channel == "nightly"
         let said: str = fetch(conf, if nightly { "$base/tags/nightly" } else { "$base/latest" }, "")?
         let .Some(r) = release_in(said, own_build()) else { fail Fail { msg: "the latest release has nothing for this system" } }
         found.version = r.version.clone()
-        if !takes_over(r.version, ttb59.VERSION, nightly) {
+        if !takes_over(r.version, ttb.VERSION, nightly) {
             found.state = "current"
-            found.version = ttb59.VERSION
+            found.version = ttb.VERSION
             return found
         }
         found.state = "found"
@@ -309,38 +309,38 @@ pub fn Update.json(x: Update) -> str { "{\"state\":${std.json.encode(x.state)},\
 /// What there is to say about it.
 pub fn Update.line(x: Update) -> str {
     match x.state {
-        "current" => "ttb59 ${x.version} is the latest version",
-        "found" => if x.why == "packaged" { "ttb59 ${x.version} is out; it comes with your system's packages" } else { "ttb59 ${x.version} is out" },
-        "ready" => "ttb59 ${x.version} is ready to install",
-        "installed" => "ttb59 ${x.version} is installed",
+        "current" => "ttb ${x.version} is the latest version",
+        "found" => if x.why == "packaged" { "ttb ${x.version} is out; it comes with your system's packages" } else { "ttb ${x.version} is out" },
+        "ready" => "ttb ${x.version} is ready to install",
+        "installed" => "ttb ${x.version} is installed",
         _ => "No update: ${x.why}",
     }
 }
 
-fn Ui.start_update(mut u: Ui, how: str, asked: bool) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.start_update(mut u: Ui, how: str, asked: bool) needs { ttb.sys.Sys, std.sys.Host } {
     if !u.updating.is_empty() { return }
     let env: Vec<str> = []
-    for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" { env.push("$k=$v") } }
+    for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" { env.push("$k=$v") } }
     let argv: Vec<str> = [own_program(), "update", "--json", how.clone()]
-    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { ttb59.sys.SysError { .. } => return }
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/" }) catch { ttb.sys.SysError { .. } => return }
     u.updating.push(Updating { child: c, out: std.bytes.Bytes.new(), until: std.sys.Clock.now() + 1200000 * MS, asked })
 }
 
-fn Ui.end_update(mut u: Ui) needs { ttb59.sys.Sys } {
+fn Ui.end_update(mut u: Ui) needs { ttb.sys.Sys } {
     for j in mut u.updating {
         let _ = j.child.kill_group()
         j.child.close_pipes()
-        ttb59.sys.end_child(j.child.pid)
+        ttb.sys.end_child(j.child.pid)
     }
     u.updating.clear()
 }
 
 /// Looks for updates at the start and every six hours, and hears what came of it.
-fn Ui.watch_updates(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.watch_updates(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let now: u64 = std.sys.Clock.now()
     if u.server_version == "" && u.host == "" {
-        u.server_version = ttb59.server.text(l.call("status", "{}")?, "version")
-        if u.server_version != ttb59.VERSION { u.note = "The server still runs ttb59 ${u.server_version}: Restart the Server… when the panes are idle" }
+        u.server_version = ttb.server.text(l.call("status", "{}")?, "version")
+        if u.server_version != ttb.VERSION { u.note = "The server still runs ttb ${u.server_version}: Restart the Server… when the panes are idle" }
     }
     if u.channel_seen != u.conf.channel {
         // What the other channel had is nothing to install.
@@ -357,13 +357,13 @@ fn Ui.watch_updates(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host 
         u.start_update(if u.conf.download { "--stage" } else { "--check" }, false)
         return
     }
-    let ended: bool = ttb59.sys.read_some(u.updating[0].child.stdout, mut u.updating[0].out, 65536) is .Closed
+    let ended: bool = ttb.sys.read_some(u.updating[0].child.stdout, mut u.updating[0].out, 65536) is .Closed
     if !ended && now < u.updating[0].until { return }
     let v: std.json.Value = std.json.Value.parse(std.text.from_utf8_lossy(u.updating[0].out.view_of())) catch { std.json.Bad { .. } => .Null }
     let asked: bool = u.updating[0].asked
     u.end_update()
     let was: str = "${u.update.state} ${u.update.version}"
-    u.update = Update { state: ttb59.server.text(v, "state"), version: ttb59.server.text(v, "version"), why: ttb59.server.text(v, "why") }
+    u.update = Update { state: ttb.server.text(v, "state"), version: ttb.server.text(v, "version"), why: ttb.server.text(v, "why") }
     let news: bool = was != "${u.update.state} ${u.update.version}" && (u.update.state == "ready" || u.update.state == "found")
     if asked || news { u.note = "${u.update.line()}${if u.update.state == "ready" { ": Install Update and Restart Window. Shells keep running" } else { "" }}" }
     if u.update.state == "installed" { if u.windowed { u.relaunch = true } else { u.note = "${u.update.line()} and runs from the next start on" } }
@@ -373,8 +373,8 @@ fn Ui.watch_updates(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host 
 fn Ui.version_rows(u: Ui, mut all: Vec<Hit>) {
     let what: str = if !u.updating.is_empty() { "…" } else { match u.update.state { "found" | "ready" => u.update.line(), "current" => u.say("up to date"), "failed" => u.update.why.clone(), _ => "" } }
     let can: bool = u.update.state == "ready" || (u.update.state == "found" && u.update.why == "")
-    all.push(Hit { label: "Version", detail: "${ttb59.VERSION}${if what == "" { "" } else { " · $what" }}", act: if can { "InstallUpdate" } else { "CheckUpdate" } })
-    if u.host == "" && u.server_version != "" && u.server_version != ttb59.VERSION { all.push(Hit { label: "Restart the Server…", detail: "ttb59 ${u.server_version}", act: "RestartServer" }) }
+    all.push(Hit { label: "Version", detail: "${ttb.VERSION}${if what == "" { "" } else { " · $what" }}", act: if can { "InstallUpdate" } else { "CheckUpdate" } })
+    if u.host == "" && u.server_version != "" && u.server_version != ttb.VERSION { all.push(Hit { label: "Restart the Server…", detail: "ttb ${u.server_version}", act: "RestartServer" }) }
 }
 
 /// Forgets what the server said about itself and its panes, which another version of it says again.
@@ -384,8 +384,8 @@ pub fn Ui.anew(mut u: Ui) {
 }
 
 /// Has the server start anew, as this version, and comes back to the workspace.
-fn Ui.restart_server(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let r: ttb59.sys.Done = ttb59.sys.finish([own_program(), "server", "restart"], "/", [], 20000)
+fn Ui.restart_server(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let r: ttb.sys.Done = ttb.sys.finish([own_program(), "server", "restart"], "/", [], 20000)
     if r.code != 0 { fail Fail { msg: r.err.trim(), lost: true } }
     if !l.renewed() { fail Fail { msg: "the server didn't come back", lost: true } }
     u.anew()
@@ -394,22 +394,22 @@ fn Ui.restart_server(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host
 
 /// Opens this window again as the version just installed. When that one doesn't get as far as
 /// showing itself, the old version comes back and this window stays.
-pub fn start_again(ws: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn start_again(ws: str) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     let sign: str = "${update_dir()}/shown"
-    let _ = ttb59.server.write_private("$sign.not", "")
+    let _ = ttb.server.write_private("$sign.not", "")
     std.sys.Fs.remove(sign) catch { std.sys.IoError { .. } => {} }
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
     let up: bool = false
     try {
-        let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv: [own_program(), "window", ws.clone(), "--shown", sign.clone()], env, cwd: "/", capture: false })?
+        let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv: [own_program(), "window", ws.clone(), "--shown", sign.clone()], env, cwd: "/", capture: false })?
         for _ in 0..200 {
-            ttb59.sys.pause(50)
+            ttb.sys.pause(50)
             up = std.sys.Fs.exists(sign) catch { std.sys.IoError { .. } => false }
             if up || c.try_wait() != .Running { break }
         }
         if !up { let _ = c.kill_group() }
-    } catch { ttb59.sys.SysError { .. } => {} }
+    } catch { ttb.sys.SysError { .. } => {} }
     if up { forget_old() } else { put_back() }
     clear_out(update_dir())
     up

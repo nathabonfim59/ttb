@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- ttb59 is ttb now, for Bloody Terminal Teletype. What you have moves along: see [From ttb59](docs/install.md#from-ttb59).
+
 - Files can be edited with your own Neovim, in the terminal and in the window: its modes, your configuration and plugins, for files on other machines too. *Edit files with your Neovim* in Settings, Editor. `editor_neovim`.
 - Fixed: in the window a program with kitty's keyboard protocol could miss Shift, or a letter, of keys typed quickly.
 - The window has a new look: higher rows and more room between groups, one set of line icons, smaller quiet text for details, and color only for what has a state. Everything around the terminals follows it, on dark and light themes.
@@ -29,18 +31,18 @@
 - *New Tab With…* and *Recently Closed Tabs…*. New workspaces get a name. A card says in full what the sidebar shortened.
 - Up at the prompt goes through the commands that begin with what you typed.
 - A path or address that leads somewhere has faint dots below it when the pointer rests on it.
-- `ttb59` can be called by name in every pane (`install_cli_on_path`). `ttb59 scope` says where one is.
+- `ttb` can be called by name in every pane (`install_cli_on_path`). `ttb scope` says where one is.
 - `editor_git_gutter` switches off the marks for changed lines.
 - The tray icon stays when the window is closed by its frame, goes on telling of agents, and opens the window again.
 - `ansi_colors` changes single colors of any theme.
 - An AppImage for Linux and a setup program for Windows.
-- `ttb59 phone` lets a phone or tablet work in your panes from its browser: pair it with a code, see which agents need you, type, read files and changes. It listens on this computer alone unless you say otherwise.
+- `ttb phone` lets a phone or tablet work in your panes from its browser: pair it with a code, see which agents need you, type, read files and changes. It listens on this computer alone unless you say otherwise.
 - Screen readers are told what is in the window: tabs, panels, menus, forms, buttons, the open file and the text of the terminal, on Linux, macOS and Windows. They can press what can be clicked.
 - Hooks for TraeCode, Empryo, Muse, jcode and Prime Agent (up to 0.9), and going on with their sessions.
-- `ttb59 send --key` knows F1 to F12.
+- `ttb send --key` knows F1 to F12.
 - Fixed: the agent inbox was full of stripes while no agent was picked.
-- Fixed: in `ttb59 phone`, a tap was lost when the list of panes changed under the finger.
-- On Windows with Git's `ssh`, which now and then stops while it signs in, `ttb59 machine install` and commands with `-m` start it again.
+- Fixed: in `ttb phone`, a tap was lost when the list of panes changed under the finger.
+- On Windows with Git's `ssh`, which now and then stops while it signs in, `ttb machine install` and commands with `-m` start it again.
 - Fixed: a keychain that is locked and doesn't answer held up the question for a password again and again. It is waited for once.
 - Fixed: on a KDE that has no wallet yet, keeping a password in the keychain did nothing. Now KDE offers to make one.
 - Input methods work on X11 too, through IBus or Fcitx.
@@ -48,11 +50,11 @@
 - Fixed: a notification with a title and a text (OSC 777) showed the `;` between them.
 - Fixed: after a restart of the server, a new shell wrote over the old screen instead of below it.
 - Fixed: a program that stops itself when its terminal goes away, as Muse can, stayed behind for good when its pane or the server ended.
-- Fixed: started from Git's shell on Windows, ttb59 used the `ssh` that Git brings, which now and then hung. It prefers Windows' own.
-- Fixed: on macOS a pane was no controlling terminal, so shells had no job control in it (Ctrl-Z, `fg`) and ttb59 didn't know which program was in front.
+- Fixed: started from Git's shell on Windows, ttb used the `ssh` that Git brings, which now and then hung. It prefers Windows' own.
+- Fixed: on macOS a pane was no controlling terminal, so shells had no job control in it (Ctrl-Z, `fg`) and ttb didn't know which program was in front.
 - Fixed: on macOS, ending a pane told its programs to suspend instead of to wake up and leave.
 - Windows on arm64 has a build of its own.
-- macOS: ttb59.app can be the default terminal, and a click on a notification goes to its pane.
+- macOS: ttb.app can be the default terminal, and a click on a notification goes to its pane.
 - The window has a graphical interface: the sidebar, tabs, panels, menus, forms and Search Everywhere are painted with your system's interface font, on surfaces of their own, with rounded selections, input fields and shadows. `"ui_style": "cells"` brings the old look back.
 - What panels, open files and forms do with a key can be clicked as well: buttons in the window, the hints themselves in a terminal.
 - Right-click menus open at the pointer and are as big as they need to be.
@@ -69,14 +71,14 @@
 - Fixed: a quick press and drag missed a thin edge, as the place counted where the pointer was a moment later.
 - A box to write agents longer messages in, with files by `@` and commands by `/`: Ctrl-Shift-I.
 - GitHub: checks, reviews and conflicts of pull requests in the list and on their page, the one of this branch on top, and several accounts of the GitHub CLI.
-- What an agent waits for is shown with it: the command, the file or the question; `prompt` in `ttb59 agents --json`.
+- What an agent waits for is shown with it: the command, the file or the question; `prompt` in `ttb agents --json`.
 - Double, curly, dotted and dashed underlines, in their own colors.
 - The editor marks the lines that differ from git, goes from one change to the next with F7, and puts back what was there.
 - UTF-16, UTF-8 with BOM and Windows-1252 files can be edited and stay as they are. `.editorconfig` is followed.
 - *Give to Agent* types the file and the selected lines for the agent in the tab.
 - *Info* shows the processor and memory of each process.
 - Tab completes files and folders in `ssh` panes whose shell says where it is.
-- The form of a machine can be tried before it is saved, and stays open when something is wrong. Its menu shows its workspaces and updates ttb59 there; *Info* says how far away it is.
+- The form of a machine can be tried before it is saved, and stays open when something is wrong. Its menu shows its workspaces and updates ttb there; *Info* says how far away it is.
 - Addresses that a table broke over several rows open whole.
 - Fixed: on a busy machine the first command of a new tab could stay unsent in PowerShell.
 - Fixed: `clear` left pictures on the screen.
@@ -85,15 +87,15 @@
 - Forking a conversation while its agent is in the middle of a turn warns first.
 - Fixed: an agent counted as working for as long as an earlier one's "esc to interrupt" was still on the screen.
 - Ctrl-G in an open file goes to a line; F3 finds the next one.
-- Windows: the window, the server and the command line, with PowerShell, Command Prompt, Git Bash and WSL, the tray, the Credential Manager, Mica and Acrylic, and a zip to install from. [What is different there](https://nathabonfim59.github.io/ttb59/windows.html).
-- A window on macOS 15 and newer (Apple silicon), with its menu bar, Cmd shortcuts, input methods, the login keychain and `ttb59.app`. [What is different there](https://nathabonfim59.github.io/ttb59/macos.html).
+- Windows: the window, the server and the command line, with PowerShell, Command Prompt, Git Bash and WSL, the tray, the Credential Manager, Mica and Acrylic, and a zip to install from. [What is different there](https://nathabonfim59.github.io/ttb/windows.html).
+- A window on macOS 15 and newer (Apple silicon), with its menu bar, Cmd shortcuts, input methods, the login keychain and `ttb.app`. [What is different there](https://nathabonfim59.github.io/ttb/macos.html).
 - Builds and packages for Linux on arm64.
 - Tabs with an agent show its letter in its color.
 - Pictures in rendered Markdown files, and in issues and pull requests when GitHub hosts them.
 - Paths that an agent prints from another folder than the pane's are found and open.
 - Ctrl-Shift-Enter in an open file lets it fill the window, and docks it again.
 - `font_thicken` draws heavier letters. On macOS a window that isn't opaque blurs what is behind it.
-- `ttb59 server restart` keeps every program in the panes running, on Linux and macOS: the server becomes the new version in place.
+- `ttb server restart` keeps every program in the panes running, on Linux and macOS: the server becomes the new version in place.
 - Fixed: after a full-screen program ended, the cursor of a window that was opened meanwhile was on the wrong line.
 - Paths are also found in quotes with spaces in them, behind `--option=` or `note:`, with `(10,2)`, `#L10` or `", line 10` after them, and with what `ls -F` adds.
 - A click with Ctrl on a path in an `ssh` pane opens it from that machine, or shows the folder there.
@@ -111,7 +113,7 @@
 - Fixed: the settings opened at their last line.
 - *Keyboard Shortcuts…* records a shortcut by pressing it, asks before taking it from another action, and gives back one default or all.
 - *Settings…* marks what you changed, can show only that, finds settings by their key and shortcuts too, resets one with Ctrl-E, and lists the fonts.
-- *Agent Hooks…* in the settings installs, updates and removes the hooks, also on another machine. `ttb59 hooks ls` shows which are outdated.
+- *Agent Hooks…* in the settings installs, updates and removes the hooks, also on another machine. `ttb hooks ls` shows which are outdated.
 - `LaunchAgent:claude` and the like can have a shortcut. *New Agent Tab* knows every agent. A progress bar (OSC 9;4) counts as work.
 - Emoji in color, from any of the usual kinds of font. Families, flags, skin tones and letters with several accents stay whole, also when copied.
 - Tab completes the values of flags, and branches, `make` targets, `npm` scripts, `cargo` packages, containers, units and hosts.
@@ -119,12 +121,12 @@
 - Files over `ssh` begins in the folder the shell there is in, and has a menu.
 - Port forwards take an address to listen on and a note, and can be kept for a saved machine.
 - Remote workspaces open in a window of their own. Past sessions show age and branch, and those of the other machine are found.
-- `ttb59 machine install` fetches the right build for another kind of machine.
-- `ttb59 PATH` opens a tab there in the window, or starts one. `ttb59 new --open`.
+- `ttb machine install` fetches the right build for another kind of machine.
+- `ttb PATH` opens a tab there in the window, or starts one. `ttb new --open`.
 - `--group` for `tab new` and `worktree new`; `tab ls` shows the group. Every command that changes something answers with `--json`.
-- `ttb59 ls` says who shows a workspace, `ttb59 agents` when an agent's hooks are missing, and `pane close` goes on after one that fails.
-- `hooks`, `skill` and `server logs` work with `-m`. The skill has two more files, `ttb59 skill show commands` and `tasks`.
-- The log has times, levels (`TTB59_LOG`) and three older files.
+- `ttb ls` says who shows a workspace, `ttb agents` when an agent's hooks are missing, and `pane close` goes on after one that fails.
+- `hooks`, `skill` and `server logs` work with `-m`. The skill has two more files, `ttb skill show commands` and `tasks`.
+- The log has times, levels (`TTB_LOG`) and three older files.
 - Fixed: an agent started after another one in the same pane showed the status of the first.
 - The editor selects, copies and cuts, shows line and column, and notices when another program changes the file. Each tab has its own open file.
 - The edges of the sidebar, the panel and an open file can be dragged. Widths, and whether the panel is open, are kept.
@@ -148,7 +150,7 @@
 - Search Everywhere finds the past sessions of every agent with hooks.
 - *SSH Machines…*: saved machines with a form, defaults, port forwards, and an import from `~/.ssh/config`. `verify_host_keys`.
 - *New Worktree Tab…* asks for name, branch and agent. Closing the last tab in a worktree offers to remove it.
-- Tabs can hibernate and workspaces stop: their programs end, the rest stays. `ttb59 tab sleep`, `ttb59 ws stop`.
+- Tabs can hibernate and workspaces stop: their programs end, the rest stays. `ttb tab sleep`, `ttb ws stop`.
 - *New Agent Tab*, and forks of an agent's session beside, above or below its pane.
 - Search Everywhere puts first what you use most, lists other shells, and has a menu for workspaces and sessions (Ctrl-E).
 - An `ssh` tab whose connection failed stays and connects again on Enter; Ctrl-Shift-R does it at any time.
@@ -159,20 +161,20 @@
 - Files shows what git says of each file, goes to a file by name, and makes, renames and deletes files. `files_show_hidden` keeps hidden files shown.
 - Search looks as you type, with case, whole words and regular expressions, and folds by file.
 - The window runs on X11 too.
-- ttb59 updates itself: it finds, fetches and checks a new version, and installs it when you say so. Shells keep running. `ttb59 update` does it in a terminal.
+- ttb updates itself: it finds, fetches and checks a new version, and installs it when you say so. Shells keep running. `ttb update` does it in a terminal.
 - *Restart the Server…* in the palette, for the server to follow an update.
 - Packages for Debian and Arch, and an entry in the desktop's menu.
 - Fixed: a server couldn't be started from a window whose program had been replaced.
 - Fixed: the window ended when the pointer was on the very first row while scrolling by pixels.
 - The switcher shows the workspaces of other machines and goes there in the same window.
-- Passwords for `ssh` can be kept in the keychain of the desktop; `ttb59 machine forget NAME` takes them out.
+- Passwords for `ssh` can be kept in the keychain of the desktop; `ttb machine forget NAME` takes them out.
 - `machine install` and `-m` work with a password too.
 - Ligatures and other features of the font: `font_ligatures`, `font_features`.
 - Everything around the terminals can have its own font and size: `ui_font_family`, `ui_font_size`.
 - A touchpad scrolls by pixels, and a wheel glides.
 - Fixed: turning the wheel back while it still glided lost some rows.
 - Kitty pictures show in Unicode placeholder cells (as in tmux), beside other pictures, and as animations.
-- Programs may copy text (OSC 52) and text or pictures (OSC 5522) once allowed: `program_clipboard` for this machine, `ttb59 machine clipboard NAME on` for another.
+- Programs may copy text (OSC 52) and text or pictures (OSC 5522) once allowed: `program_clipboard` for this machine, `ttb machine clipboard NAME on` for another.
 - Shift-Enter or Alt-Enter breaks the line at the prompt, and Enter runs all of it.
 - `per_pane_history` gives each pane a history of its own, which goes back to the real one when the pane closes.
 - Nushell and PowerShell report their folder, prompt and exit codes.
@@ -224,7 +226,7 @@
 - A picture that is shown can be copied, and a file in front saved to the downloads.
 - Links that programs write have a faint dotted line before the pointer is there.
 - A branch that all tabs of a repository are on is said once, in its head. Workspaces in the switcher have numbers, and Alt-1 to Alt-9 take them.
-- `ttb59 DIR DIR…` opens a tab for each folder. Updates and the GitHub page go through the proxy that macOS or Windows is set to.
+- `ttb DIR DIR…` opens a tab for each folder. Updates and the GitHub page go through the proxy that macOS or Windows is set to.
 - Info says when a shell's integration didn't start. Pi started with `--no-session` isn't resumed.
 
 ## 0.1.0 (2026-12-23)

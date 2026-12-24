@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Selecting and copying in the editor, files that change on disk, one document for each tab, edges
 # that are dragged, pictures looked at closely, and all changes in one diff, through the terminal
-# client. Usage: scripts/editor.sh bin/ttb59
+# client. Usage: scripts/editor.sh bin/ttb
 set -uo pipefail
-t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/w"; export SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
-outer() { TTB59_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
-inner() { TTB59_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/w"; export SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
+outer() { TTB_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
+inner() { TTB_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 # Waits for something to show, at most three seconds.
@@ -32,7 +32,7 @@ pre() { outer send $p --key C-b; key "$1"; }
 m() { outer send $p $'\e[<'"$1;$2;$3$4"; sleep 0.08; }
 drag() { m 0 "$1" "$2" M; m 32 "$3" "$4" M; m 0 "$3" "$4" m; sleep 0.3; }
 pick() { outer send $p --key C-b; key ' '; key "$1"; key --key enter; }
-key "cd $dir/w; env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.2
+key "cd $dir/w; env -u TTB_PANE -u TTB_WS TTB_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.2
 pre e; key --key enter; pre e; pre e; soon "a file beside the terminal, with line and column" "a.txt  1:1"
 # The document's text starts in column 82, its line is column 77.
 key $'\e[1;2C\e[1;2C\e[1;2C'; key --key C-x; check "shift and arrows select, ctrl-x cuts" "$(screen)" "1  ▎ two"

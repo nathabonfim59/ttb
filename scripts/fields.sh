@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Everything that takes one line of text is edited in the same way: moving by letters and words,
-# selecting, deleting, taking back, and pasting. Usage: scripts/fields.sh bin/ttb59
+# selecting, deleting, taking back, and pasting. Usage: scripts/fields.sh bin/ttb
 set -uo pipefail
-t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/one"; export SHELL=/bin/bash HOME="$dir" TTB59_CONFIG_DIR="$dir/conf"
-outer() { TTB59_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
-inner() { TTB59_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/one"; export SHELL=/bin/bash HOME="$dir" TTB_CONFIG_DIR="$dir/conf"
+outer() { TTB_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
+inner() { TTB_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 printf 'PS1="> "\n' > "$dir/.bashrc"; git init -q "$dir/one"; printf 'red fox\nblue fox\n' > "$dir/one/a.txt"
@@ -17,7 +17,7 @@ P
 k() { for x in "$@"; do outer send $p "$x" >/dev/null; sleep 0.12; done; }
 screen() { outer capture $p; }
 L=$'\e[D' R=$'\e[C' CL=$'\e[1;5D' CR=$'\e[1;5C' SL=$'\e[1;2D' SCL=$'\e[1;6D' HOME_=$'\e[H' END_=$'\e[F' SH=$'\e[1;2H' DEL=$'\e[3~' CDEL=$'\e[3;5~' BS=$'\x7f' CBS=$'\x08' ABS=$'\e\x7f' ALL=$'\x01' UNDO=$'\x1a' REDO=$'\x19' CUT=$'\x18' KILL=$'\x0b'
-inner new "$dir/one" --name shop >/dev/null; outer send $p "clear; env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$dir/in/s.sock $t attach shop" --enter; sleep 1.5
+inner new "$dir/one" --name shop >/dev/null; outer send $p "clear; env -u TTB_PANE -u TTB_WS TTB_SOCKET=$dir/in/s.sock $t attach shop" --enter; sleep 1.5
 name() { inner tab ls --json | grep -o '"name":"[^"]*"' | head -1; }
 # What the keys make of a new name for the tab.
 named() { local what="$1" want="$2"; shift 2; k $'\x02' ,; sleep 0.2; k $'\x15' "$@"; k $'\r'; sleep 0.4; check "$what" "$(name)" "\"name\":\"$want\""; }

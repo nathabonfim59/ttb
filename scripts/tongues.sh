@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Language servers in the editor, with a stand-in for one. Usage: scripts/tongues.sh bin/ttb59
+# Language servers in the editor, with a stand-in for one. Usage: scripts/tongues.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); fake=$(mktemp -d); cp "$here/speaker.py" "$fake/pyright-langserver"; chmod +x "$fake/pyright-langserver"; export PATH="$fake:$PATH"
 . "$here/inside.sh"

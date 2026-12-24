@@ -1,5 +1,5 @@
 /// The shell's own history, searched with Ctrl-R.
-namespace ttb59.client
+namespace ttb.client
 
 /// The commands in a history file, newest first, each once.
 pub fn past_commands(shell: str, text: str) -> Vec<str> {
@@ -83,28 +83,28 @@ pub fn ago(secs: u64) -> str {
 }
 
 /// The shell in the pane waits at a prompt, what its history file holds, when that ran, and which file.
-fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>, Map<str, u64>, str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>, Map<str, u64>, str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => return (false, [], Map.new(), "") }
-    let shell: str = ttb59.server.leaf(ttb59.server.text(st, "shell"))
+    let shell: str = ttb.server.leaf(ttb.server.text(st, "shell"))
     let path: str = match shell {
         "bash" => "~/.bash_history",
         "zsh" => "~/.zsh_history",
         "fish" => "~/.local/share/fish/fish_history",
         "nu" => "~/.config/nushell/history.txt",
-        "pwsh" | "powershell" if std.os.windows() => "${ttb59.sys.slashes(std.sys.Env.var("APPDATA") ?? "")}/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
+        "pwsh" | "powershell" if std.os.windows() => "${ttb.sys.slashes(std.sys.Env.var("APPDATA") ?? "")}/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
         "pwsh" => "~/.local/share/powershell/PSReadLine/ConsoleHost_history.txt",
         _ => return (false, [], Map.new(), ""),
     }
-    if ttb59.server.text(st, "history") != "" { path = ttb59.server.text(st, "history") }
-    let ready: bool = ttb59.server.flag(st, "at_prompt") && ttb59.server.flag(st, "free")
+    if ttb.server.text(st, "history") != "" { path = ttb.server.text(st, "history") }
+    let ready: bool = ttb.server.flag(st, "at_prompt") && ttb.server.flag(st, "free")
     let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return (ready, [], Map.new(), path) }
-    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
+    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(r, "data")), .Standard) catch { _ => [] }
     let said: str = std.text.from_utf8_lossy(raw)
     (ready, past_commands(if shell == "powershell" { "pwsh" } else { shell }, said), past_times(shell, said), path)
 }
 
 /// Opens the search when the pane waits at a prompt; false hands the key to the program.
-fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.conf.history_search { return false }
     let (ready, lines, times, file) = u.past_of(mut l)?
     if !ready { return false }
@@ -112,20 +112,20 @@ fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host }
     let cwd: str = ""
     for x in u.side { if x.tab == u.current() { cwd = x.cwd.clone() } }
     let r: std.json.Value = l.call("ran.list", "{\"cwd\":${std.json.encode(cwd)}}") catch { Fail { .. } => std.json.Value.Null }
-    let now: u64 = ttb59.server.num(r, "now") ?? 0
+    let now: u64 = ttb.server.num(r, "now") ?? 0
     let known: Map<str, u64> = Map.new()
     let went: Vec<std.json.Value> = list_in(r, "ran")
-    for i in 0..went.len() { known.insert(ttb59.server.text(went[i], "cmd"), i) }
+    for i in 0..went.len() { known.insert(ttb.server.text(went[i], "cmd"), i) }
     for i in 0..lines.len() {
         let c: str = lines[i].clone()
         let h: Hit = Hit { label: c.replace("\n", " "), act: "RunPast", arg: "$c\t", often: 1.0 / (1.0 + i.to_f64() / 20.0) }
         if known.lookup(c) is .Some(k) {
             let x: view std.json.Value = went[k]
             let code: i64 = if x.get_view("code") is .Some(n) { n.as_i64() ?? 0 } else { 0 }
-            h.detail = "${if code == 0 { "" } else { "✗ $code  " }}${ago(now.saturating_sub(ttb59.server.num(x, "at") ?? now))}"
+            h.detail = "${if code == 0 { "" } else { "✗ $code  " }}${ago(now.saturating_sub(ttb.server.num(x, "at") ?? now))}"
             // What runs often counts, and more what runs here.
-            h.often += std.num.min(ttb59.server.num(x, "count") ?? 1, 20).to_f64() / 20.0
-            if ttb59.server.flag(x, "here") { h.often += 1.0 }
+            h.often += std.num.min(ttb.server.num(x, "count") ?? 1, 20).to_f64() / 20.0
+            if ttb.server.flag(x, "here") { h.often += 1.0 }
         } else if times.lookup(c) is .Some(at) && now >= at { h.detail = ago(now - at) }
         all.push(h)
     }

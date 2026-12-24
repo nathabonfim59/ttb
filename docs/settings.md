@@ -2,12 +2,16 @@
 
 *Settings…* (Ctrl-, in the window, Ctrl-B `s` in a terminal) changes most of these. In the window they are on pages at
 the left: a click or Tab and Shift-Tab goes to another, and typing searches all of them. They are kept in
-`~/.config/ttb59/config.json`; every key is optional, and edits apply
+`~/.config/ttb/config.json`; every key is optional, and edits apply
 at once.
 
 A dot marks what you changed. *Show Only What Was Changed* hides the rest, and Ctrl-E on a row resets it. Typing finds
 settings by what they do or by their key, and keyboard shortcuts as well. *Font* lists the fonts of this machine that
 suit a terminal; *Another Name…* takes any other.
+
+![The settings: pages at the left, and the page Appearance with theme, language and font.](assets/manual/settings-light.webp "Ctrl-, opens the settings.")
+
+![The settings with the word font typed: all that has to do with fonts, keyboard shortcuts too.](assets/manual/settings-typed-light.webp "Typing searches all pages.")
 
 | Key | Default | |
 |---|---|---|
@@ -65,7 +69,7 @@ suit a terminal; *Another Name…* takes any other.
 | `editor_neovim` | `false` | edit files with the Neovim installed here, 0.10 or newer, with its modes and your configuration; see [Neovim](using.md#neovim) |
 | `editor_zoom` | `100` | size of the editor's text in percent of the terminal's, 50 to 300, in the window |
 | `editor_git_gutter` | `true` | mark lines that differ from git |
-| `install_cli_on_path` | `true` | programs in a pane find `ttb59` by name; it goes last in `PATH`, so one you installed comes first |
+| `install_cli_on_path` | `true` | programs in a pane find `ttb` by name; it goes last in `PATH`, so one you installed comes first |
 | `editor_soft_wrap` | `false` | wrap long lines in the editor; Alt-Z switches it |
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |
@@ -104,7 +108,9 @@ instead of a list adds keys to the usual ones. Keys to press one after the other
 
 ## Your own theme
 
-Put a file like this in `~/.config/ttb59/themes/mine.yaml` and pick it with *Change Theme…*:
+Put a file like this in `~/.config/ttb/themes/mine.yaml` and pick it with *Change Theme…*:
+
+![The list of themes: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark and more.](assets/manual/themes-light.webp "Change Theme… lists the built-in ones, and yours with them.")
 
 ```yaml
 name: "Mine"
@@ -136,7 +142,7 @@ the reason. Gradients, pictures and the selection color show in the window, not 
 
 | | |
 |---|---|
-| `TTB59_CONFIG_DIR` | another folder for the settings |
-| `TTB59_SOCKET` | another server; its saved state goes beside the socket |
-| `TTB59_UPDATE_URL` | another place for releases, laid out like GitHub's API |
-| `TTB59_STATE` | another folder for layout and saved screens |
+| `TTB_CONFIG_DIR` | another folder for the settings |
+| `TTB_SOCKET` | another server; its saved state goes beside the socket |
+| `TTB_UPDATE_URL` | another place for releases, laid out like GitHub's API |
+| `TTB_STATE` | another folder for layout and saved screens |

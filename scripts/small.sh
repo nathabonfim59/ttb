@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The heads of the sidebar, the numbers of the switcher, and a shell that never says when it waits.
-# Usage: scripts/small.sh bin/ttb59
+# Usage: scripts/small.sh bin/ttb
 set -uo pipefail
 . "$(dirname "$(realpath "$0")")/inside.sh"
 soon() { for _ in $(seq 40); do s=$(screen); [[ "$s" == *"$2"* ]] && break; sleep 0.2; done; check "$1" "$s" "$2"; }

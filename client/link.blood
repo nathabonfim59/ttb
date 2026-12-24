@@ -1,5 +1,5 @@
 /// A client's connection to the daemon.
-namespace ttb59.client
+namespace ttb.client
 
 const MAX_LINE: u64 = 134217728
 const MS: u64 = 1000000
@@ -32,21 +32,24 @@ pub struct Link {
     trying: bool = false
     until: u64 = 0
     tries: u64 = 0
-    pub io: ttb59.sys.Lines
+    pub io: ttb.sys.Lines
     seq: u64 = 0
     /// Events that arrived while an answer was awaited.
     pub events: Vec<std.json.Value> = []
 }
 
+/// What a shell on another machine starts: this program there, or the one from before while only that is there.
+pub const THERE: str = "exec sh -c 'PATH=\"$$HOME/.local/bin:$$PATH\"; export PATH; command -v ttb >/dev/null 2>&1 || ! command -v ttb59 >/dev/null 2>&1 || exec ttb59 \"$$@\"; exec ttb \"$$@\"' ttb"
+
 /// Connects, starting the daemon first when none is running.
-pub fn open(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    if std.sys.Env.var_non_empty("TTB59_MACHINE") is .Some(host) { return if in_wsl(host) == "" && ttb59.sys.unsteady_ssh() { steady_link(host)? } else { far_link(host, "")? } }
+pub fn open(start: bool) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if std.sys.Env.var_non_empty("TTB_MACHINE") is .Some(host) { return if in_wsl(host) == "" && ttb.sys.unsteady_ssh() { steady_link(host)? } else { far_link(host, "")? } }
     near_link(start)?
 }
 
 /// A link through an `ssh` that may stop for good while it signs in: with keys alone, and again when the
 /// server there says nothing. Whatever else is wrong shows on the usual way.
-fn steady_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn steady_link(host: str) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     for n in 0..3u64 {
         let l: Link = far_link(host, "", true)?
         l.seq += 1
@@ -58,7 +61,7 @@ fn steady_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { 
                 lost = true
                 .None
             } }
-            if got is .Some(v) && ttb59.server.num(v, "id") == Option.Some(l.seq) { return l }
+            if got is .Some(v) && ttb.server.num(v, "id") == Option.Some(l.seq) { return l }
         }
         l.drop()
         if lost { break }
@@ -68,41 +71,41 @@ fn steady_link(host: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { 
 }
 
 /// The server at a socket.
-pub fn link_at(path: str) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let fd: i32 = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => fail Fail { msg: "no server at $path" } }
-    Link { fd, io: ttb59.sys.lines(MAX_LINE) }
+pub fn link_at(path: str) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let fd: i32 = ttb.sys.unix_connect(path) catch { ttb.sys.SysError { .. } => fail Fail { msg: "no server at $path" } }
+    Link { fd, io: ttb.sys.lines(MAX_LINE) }
 }
 
 /// The server of this computer.
-fn near_link(start: bool) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let path: str = ttb59.server.socket_path()
-    let fd: i32 = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => -1 }
+fn near_link(start: bool) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let path: str = ttb.server.socket_path()
+    let fd: i32 = ttb.sys.unix_connect(path) catch { ttb.sys.SysError { .. } => -1 }
     if fd < 0 && start {
         let env: Vec<str> = []
-        for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" { env.push("$k=$v") } }
+        for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" { env.push("$k=$v") } }
         let exe: str = own_program()
         if exe == "" { fail Fail { msg: "can't find my own program" } }
-        let _ = ttb59.sys.spawn(ttb59.sys.Spawn { argv: [exe, "server", "run", "--detached"], env, cwd: "/", capture: false }) catch { e => fail Fail { msg: e.text() } }
+        let _ = ttb.sys.spawn(ttb.sys.Spawn { argv: [exe, "server", "run", "--detached"], env, cwd: "/", capture: false }) catch { e => fail Fail { msg: e.text() } }
         for _ in 0..100 {
-            ttb59.sys.pause(20)
-            fd = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => -1 }
+            ttb.sys.pause(20)
+            fd = ttb.sys.unix_connect(path) catch { ttb.sys.SysError { .. } => -1 }
             if fd >= 0 { break }
         }
     }
-    if fd < 0 { fail Fail { msg: "no server is running (start one with `ttb59 server start`)" } }
-    Link { fd, io: ttb59.sys.lines(MAX_LINE) }
+    if fd < 0 { fail Fail { msg: "no server is running (start one with `ttb server start`)" } }
+    Link { fd, io: ttb.sys.lines(MAX_LINE) }
 }
 
 /// A link to the server of another machine, through `ssh`, which asks at `ask` (see `asking`).
-fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let env: Vec<str> = asking(host, ask)
     if in_wsl(host) != "" { return wsl_link(host)? }
-    for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB59_ASK") { env.push("$k=$v") } }
+    for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB_ASK") { env.push("$k=$v") } }
     let argv: Vec<str> = ["ssh", "-T", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
     if keys_only { argv.push("-oBatchMode=yes") }
     let to: Vec<str> = ssh_args(host)
     // Another window of ours may be signed in there already.
-    let via: str = std.sys.Env.var_non_empty("TTB59_VIA") ?? ""
+    let via: str = std.sys.Env.var_non_empty("TTB_VIA") ?? ""
     let (control, ours) = if via != "" && (std.sys.Fs.exists(via) ?? false) { (via.clone(), false) } else { control_for(to) }
     if !ours && control == via && via != "" {
         argv.push("-S")
@@ -114,35 +117,35 @@ fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb59.
         argv.push("-oControlPath=$control")
     }
     for a in to { argv.push(a.clone()) }
-    argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 server bridge")
-    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
-    ttb59.sys.ignore_sigpipe()
-    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), ask: "quiet", pid: c.pid, control: if std.os.windows() { alone(host, to) } else { control }, control_ours: ours, io: ttb59.sys.lines(MAX_LINE) }
+    argv.push("$THERE server bridge")
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { e => fail Fail { msg: e.text() } }
+    ttb.sys.ignore_sigpipe()
+    Link { fd: c.stdout, out: c.stdin, err: c.stderr, far: true, host: host.clone(), ask: "quiet", pid: c.pid, control: if std.os.windows() { alone(host, to) } else { control }, control_ours: ours, io: ttb.sys.lines(MAX_LINE) }
 }
 
 /// Why the link ended, in the words of `ssh` when it had any.
-fn Link.lost(l: Link) -> Fail needs { ttb59.sys.Sys } {
+fn Link.lost(l: Link) -> Fail needs { ttb.sys.Sys } {
     if !l.far { return Fail { msg: "the server went away", lost: true } }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
-    let _ = ttb59.sys.wait_one(l.err, ttb59.sys.POLLIN, 500)
-    let _ = ttb59.sys.read_some(l.err, mut b, 4096)
+    let _ = ttb.sys.wait_one(l.err, ttb.sys.POLLIN, 500)
+    let _ = ttb.sys.read_some(l.err, mut b, 4096)
     let why: str = std.text.from_utf8_lossy(b.view_of()).trim()
     // Warnings come first, the reason last.
     let said: Vec<str> = why.lines()
     if !said.is_empty() { why = said[said.len() - 1].trim() }
     // "Disconnected" after that says less.
     for x in said { if x.contains("ermission denied") { why = x.trim() } }
-    if why.contains("not found") { why = "$why (`ttb59 machine install` puts it there)" }
+    if why.contains("not found") { why = "$why (`ttb machine install` puts it there)" }
     Fail { msg: if why == "" { "the connection ended" } else { why }, lost: true }
 }
 
 /// Lets go of a connection to another machine, whatever state it is in.
-fn Link.drop(mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
-    for fd in [l.fd, l.out, l.err] { if fd >= 0 { ttb59.sys.close(fd) } }
+fn Link.drop(mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    for fd in [l.fd, l.out, l.err] { if fd >= 0 { ttb.sys.close(fd) } }
     l.fd = -1
     l.out = -1
     l.err = -1
-    if l.pid > 0 { ttb59.sys.end_child(l.pid) }
+    if l.pid > 0 { ttb.sys.end_child(l.pid) }
     l.pid = -1
     // A killed ssh leaves its socket behind.
     if l.control_ours { std.sys.Fs.remove(l.control) catch { std.sys.IoError { .. } => {} } }
@@ -151,19 +154,19 @@ fn Link.drop(mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
 
 /// Whether the server of this computer is still there after it hung up, as another version of itself;
 /// then this is a link to that. One that was stopped has taken its socket away.
-pub fn Link.renewed(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn Link.renewed(mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     if l.far { return false }
     let n: Link = near_link(false) catch { Fail { .. } => return false }
-    ttb59.sys.close(l.fd)
+    ttb.sys.close(l.fd)
     l.fd = n.fd
-    l.io = ttb59.sys.lines(MAX_LINE)
+    l.io = ttb.sys.lines(MAX_LINE)
     l.events.clear()
     true
 }
 
 /// One step of connecting again after the link was lost; true once the server there answers.
 /// Never waits for long, so the caller can keep its window alive.
-pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn Link.again(mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     let now: u64 = std.sys.Clock.now()
     if !l.trying {
         if now < l.until { return false }
@@ -179,7 +182,7 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
             l.pid = n.pid
             l.control = n.control
             l.control_ours = n.control_ours
-            l.io = ttb59.sys.lines(MAX_LINE)
+            l.io = ttb.sys.lines(MAX_LINE)
             l.trying = true
             // Someone may have to find a password first.
             l.until = now + (if l.ask == "quiet" { 30000 } else { 180000 }) * MS
@@ -193,7 +196,7 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
         l.later(now)
         return false
     } }
-    if got is .Some(v) && ttb59.server.num(v, "id") == Option.Some(l.seq) {
+    if got is .Some(v) && ttb.server.num(v, "id") == Option.Some(l.seq) {
         l.trying = false
         l.tries = 0
         l.until = 0
@@ -207,7 +210,7 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
 }
 
 /// Waits a little longer after each attempt, up to fifteen seconds.
-fn Link.later(mut l: Link, now: u64) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Link.later(mut l: Link, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
     l.drop()
     l.trying = false
     l.tries += 1
@@ -226,7 +229,7 @@ pub fn Link.showing(l: Link, ws: str, windowed: bool) -> str needs { std.sys.Hos
 }
 
 /// Takes up the workspace where it was, on a connection that works again.
-pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.space = l.call("attach", l.showing(u.ws, u.windowed))?
     u.note = "Connected again"
     u.began = Map.new()
@@ -235,15 +238,15 @@ pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
 }
 
 /// Asks one thing and waits for the answer. `params` is JSON.
-pub fn Link.call(mut l: Link, method: str, params: str) -> std.json.Value needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Link.call(mut l: Link, method: str, params: str) -> std.json.Value needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     l.seq += 1
     let id: u64 = l.seq
     l.io.put("{\"id\":$id,\"method\":\"$method\",\"params\":$params}")
     let end: u64 = std.sys.Clock.now() + 30000 * MS
     while std.sys.Clock.now() < end {
         let .Some(v) = l.next(200)? else { continue }
-        if ttb59.server.num(v, "id") is .Some(got) && got == id {
-            let e: str = ttb59.server.text(v, "error")
+        if ttb.server.num(v, "id") is .Some(got) && got == id {
+            let e: str = ttb.server.text(v, "error")
             if e != "" { fail Fail { msg: e } }
             if v.get_view("result") is .Some(r) { return r.to_owned() }
             return .Null
@@ -254,14 +257,14 @@ pub fn Link.call(mut l: Link, method: str, params: str) -> std.json.Value needs 
 }
 
 /// The next message, waiting at most `ms`.
-pub fn Link.next(mut l: Link, ms: i32) -> Option<std.json.Value> needs { ttb59.sys.Sys } fails { Fail } {
+pub fn Link.next(mut l: Link, ms: i32) -> Option<std.json.Value> needs { ttb.sys.Sys } fails { Fail } {
     let fd: i32 = l.fd
     let out: i32 = if l.out >= 0 { l.out } else { fd }
     if !l.io.flush(out) { fail l.lost() }
     if l.io.next() is .Some(line) { return parse(line) }
     if l.io.ended { fail l.lost() }
-    if l.out >= 0 && l.io.pending() { let _ = ttb59.sys.wait_one(out, ttb59.sys.POLLOUT, ms) }
-    let _ = ttb59.sys.wait_one(fd, if l.out < 0 && l.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, ms)
+    if l.out >= 0 && l.io.pending() { let _ = ttb.sys.wait_one(out, ttb.sys.POLLOUT, ms) }
+    let _ = ttb.sys.wait_one(fd, if l.out < 0 && l.io.pending() { ttb.sys.POLLIN | ttb.sys.POLLOUT } else { ttb.sys.POLLIN }, ms)
     l.io.fill(fd)
     if l.io.next() is .Some(line) { return parse(line) }
     .None

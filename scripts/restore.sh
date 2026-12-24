@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Shell integration, and coming back after the daemon died. Usage: scripts/restore.sh bin/ttb59
+# Shell integration, and coming back after the daemon died. Usage: scripts/restore.sh bin/ttb
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home" "$dir/work"
-export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home"
+export TTB_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home"
 trap '"$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
@@ -16,7 +16,7 @@ check "a command sent and waited for has ended" "$(r pane state $p --json)" '"la
 # A stand-in agent: the program a session id belongs to.
 mkdir "$dir/bin"; printf '#!/bin/bash\necho "agent $*"; exec -a claude sleep 30\n' > "$dir/bin/claude"; chmod +x "$dir/bin/claude"
 a=$(r split $p --h); r send $a "export PATH=$dir/bin:\$PATH; claude --model x" --enter; sleep 0.5
-echo '{"hook_event_name":"UserPromptSubmit","session_id":"abc-9"}' | TTB59_PANE=${a#%} "$t" hook claude
+echo '{"hook_event_name":"UserPromptSubmit","session_id":"abc-9"}' | TTB_PANE=${a#%} "$t" hook claude
 export PATH="$dir/bin:$PATH"
 q=$(r split $p --v); before=$(r ls --json)
 sleep 6; own=$(r status --json | grep -o '"pid":[0-9]*' | cut -d: -f2); [ -n "$own" ] && kill -9 "$own"; sleep 0.5

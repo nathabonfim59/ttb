@@ -1,6 +1,6 @@
 /// Programs that copy: text with OSC 52, and pictures or text in pieces with OSC 5522. Anything that
 /// prints could do it, so it has to be allowed: for programs here, or for one machine.
-namespace ttb59.client
+namespace ttb.client
 
 const MAX_COPY: u64 = 16777216
 
@@ -30,10 +30,10 @@ fn unbase(s: str) -> Option<Vec<u8>> { .Some(std.enc.base64_decode_vec(std.bytes
 /// Whether the bytes are what they say they are.
 pub fn is_kind(kind: str, b: [u8]) -> bool {
     match kind {
-        "image/png" => b.len() > 8 && b[0] == 0x89 && ttb59.server.starts(b[1..b.len()], "PNG\r\n"),
+        "image/png" => b.len() > 8 && b[0] == 0x89 && ttb.server.starts(b[1..b.len()], "PNG\r\n"),
         "image/jpeg" => b.len() > 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff,
-        "image/gif" => ttb59.server.starts(b, "GIF8"),
-        "image/webp" => b.len() > 12 && ttb59.server.starts(b, "RIFF") && ttb59.server.starts(b[8..b.len()], "WEBP"),
+        "image/gif" => ttb.server.starts(b, "GIF8"),
+        "image/webp" => b.len() > 12 && ttb.server.starts(b, "RIFF") && ttb.server.starts(b[8..b.len()], "WEBP"),
         "text/plain" => (try std.bytes.validate_utf8(b)).is_ok(),
         _ => false,
     }
@@ -90,18 +90,18 @@ fn without_user(s: str) -> str {
 }
 
 /// Copies what is complete and allowed, and tells the program.
-fn Ui.settle_copies(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.settle_copies(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     for t in std.mem.replace(mut u.taken, []) {
         let st: std.json.Value = l.call("pane.state", "{\"pane\":${t.pane}}") catch { Fail { lost, msg, code } => {
             if lost { fail Fail { msg, code, lost } }
             continue
         } }
-        let near: str = if st.get_view("remote") is .Some(x) { ttb59.server.text(x, "target") } else { "" }
+        let near: str = if st.get_view("remote") is .Some(x) { ttb.server.text(x, "target") } else { "" }
         let host: str = if near == "" { l.host.clone() } else { near }
         let text: bool = t.kind == "text/plain"
         let how: str = if !u.may_copy(host) { "EPERM" } else if t.bad || !is_kind(t.kind, t.data.view_of()) { "EINVAL" } else if !text && !u.windowed { "ENOSYS" } else { "DONE" }
         if how == "DONE" { if text { u.to_copy = std.text.from_utf8_lossy(t.data.view_of()) } else { u.image_to_copy = .Some((t.kind.clone(), t.data.clone())) } }
-        if how == "EPERM" { u.note = "A program ${if host == "" { "here" } else { "on $host" }} wanted to copy something. ${if host == "" { "The setting “Programs may copy”" } else { "`ttb59 machine clipboard`" }} allows it." }
+        if how == "EPERM" { u.note = "A program ${if host == "" { "here" } else { "on $host" }} wanted to copy something. ${if host == "" { "The setting “Programs may copy”" } else { "`ttb machine clipboard`" }} allows it." }
         if t.asks { let _ = l.call("pane.clipped", "{\"pane\":${t.pane},\"status\":\"$how\"}") catch { Fail { lost, msg, code } => {
             if lost { fail Fail { msg, code, lost } }
             continue

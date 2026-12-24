@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The window under a headless sway: it opens, takes keys and shows them. Needs sway, grim, wtype
 # and wl-clipboard.
-# Usage: scripts/window.sh bin/ttb59 [picture.png]
+# Usage: scripts/window.sh bin/ttb [picture.png]
 set -uo pipefail
 t=$(realpath "$1"); pic=${2:-/dev/null}; dir=$(mktemp -d); chmod 700 "$dir"
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 # The cells are counted here; scripts/x11.sh has the painted interface.
 mkdir -p "$dir/conf"; echo '{"ui_style": "cells"}' > "$dir/conf/config.json"
-far() { TTB59_SOCKET="$dir/far/s.sock" "$t" "$@"; }
+far() { TTB_SOCKET="$dir/far/s.sock" "$t" "$@"; }
 trap '"$t" server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; sleep 0.3; far server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 win= sway=
 echo 'output HEADLESS-1 resolution 1000x640' > "$dir/cfg"
@@ -31,9 +31,9 @@ keys 'ls --color /'; keys -k Return; sleep 0.5
 printf 'echo pasted-%s' "$(printf 'x\nid')" | wl-copy; sleep 0.3
 keys -M ctrl -M shift v -m shift -m ctrl; sleep 0.6
 check "ctrl-shift-v pastes" "$(for q in $("$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2); do "$t" capture %$q; done)" pasted-x
-q=$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); keys -k Return; TTB59_PANE=$q "$t" hook claude <<<'{"hook_event_name":"UserPromptSubmit","session_id":"m1"}'
+q=$("$t" pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); keys -k Return; TTB_PANE=$q "$t" hook claude <<<'{"hook_event_name":"UserPromptSubmit","session_id":"m1"}'
 printf 'P6 2 1 255\n\377\0\0\0\0\377' | convert ppm:- "$dir/two.png"; wl-copy -t image/png < "$dir/two.png"; keys "cat > $dir/said"; keys -k Return; sleep 0.3; keys -M ctrl -M shift v -m shift -m ctrl; sleep 0.6; keys -k Return; keys -M ctrl d -m ctrl; sleep 0.3
-f=$(tr -d ' \n' < "$dir/said"); check "a picture is pasted to an agent as a file" "$(cmp "$f" "$dir/two.png" 2>&1 && echo same)" same; [ -n "$f" ] && rm -rf "$(dirname "$f")"; TTB59_PANE=$q "$t" hook claude <<<'{"hook_event_name":"SessionEnd","session_id":"m1"}'
+f=$(tr -d ' \n' < "$dir/said"); check "a picture is pasted to an agent as a file" "$(cmp "$f" "$dir/two.png" 2>&1 && echo same)" same; [ -n "$f" ] && rm -rf "$(dirname "$f")"; TTB_PANE=$q "$t" hook claude <<<'{"hook_event_name":"SessionEnd","session_id":"m1"}'
 printf 'top\n\033_Ga=T,f=24,s=1,v=1,c=10,r=3;/wCA\033\\\n\n\n\n\033P0;1q#1;2;0;100;0#1!60~-!60~-!60~\033\\end\n' > "$dir/pic"
 keys "clear; cat $dir/pic"; keys -k Return; sleep 0.6; grim -t ppm "$dir/pic.ppm"; cp "$dir/pic.ppm" /tmp/pic.ppm 2>/dev/null
 count() { python3 -I -c 'import sys; d=open(sys.argv[1],"rb").read(); h=len(d)%3; print(sum(1 for i in range(h,len(d),3) if d[i:i+3]==bytes.fromhex(sys.argv[2])))' "$dir/pic.ppm" "$1"; }
@@ -56,7 +56,7 @@ kill $win; mkdir -m 700 "$dir/far" "$dir/bin"; far new "$dir" --name there >/dev
 cat > "$dir/bin/ssh" <<S
 #!/bin/bash
 [ -e "$dir/down" ] && { echo "ssh: no route to box" >&2; exit 255; }
-echo \$\$ > "$dir/ssh.pid"; TTB59_SOCKET="$dir/far/s.sock" exec "$t" server bridge
+echo \$\$ > "$dir/ssh.pid"; TTB_SOCKET="$dir/far/s.sock" exec "$t" server bridge
 S
 chmod +x "$dir/bin/ssh"; PATH="$dir/bin:$PATH" "$t" -m box window there >"$dir/win.log" 2>&1 & win=$!
 sleep 1.2; touch "$dir/down"; kill "$(cat "$dir/ssh.pid")"; sleep 0.8

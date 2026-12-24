@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SSH machines in the window: adding, editing, defaults, port forwards, importing and saving the one
-# a tab is on. A stand-in shows what ssh would be given. Usage: scripts/hosts.sh bin/ttb59
+# a tab is on. A stand-in shows what ssh would be given. Usage: scripts/hosts.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); real=$(realpath "$1"); fake=$(mktemp -d); mkdir "$fake/bin"; own=$(command -v ssh)
-printf '#!/bin/bash\nfor a; do [ "$a" = -G ] && exec %s "$@"; done\ncase "$*" in *"echo ttb59-signed-in") case "$*" in *"@10.0.0.5 "*) sleep 0.3; echo ttb59-signed-in;; *) echo "me@x: Permission denied (publickey,password)." >&2; exit 255;; esac; exit;; esac\n[ -t 0 ] || exit 1\nfor a; do case "$a" in -oControl*|"exec sh -c"*|-t) ;; *) echo "[$a]";; esac; done | tr "\\n" " " | fold -w 100; exec -a "ssh ${*: -1}" sleep 30\n' "$own" > "$fake/bin/ssh"
-chmod +x "$fake/bin/ssh"; ln -s "$real" "$fake/bin/ttb59"; export PATH="$fake/bin:$PATH"
+printf '#!/bin/bash\nfor a; do [ "$a" = -G ] && exec %s "$@"; done\ncase "$*" in *"echo ttb-signed-in") case "$*" in *"@10.0.0.5 "*) sleep 0.3; echo ttb-signed-in;; *) echo "me@x: Permission denied (publickey,password)." >&2; exit 255;; esac; exit;; esac\n[ -t 0 ] || exit 1\nfor a; do case "$a" in -oControl*|"exec sh -c"*|-t) ;; *) echo "[$a]";; esac; done | tr "\\n" " " | fold -w 100; exec -a "ssh ${*: -1}" sleep 30\n' "$own" > "$fake/bin/ssh"
+chmod +x "$fake/bin/ssh"; ln -s "$real" "$fake/bin/ttb"; export PATH="$fake/bin:$PATH"
 . "$here/inside.sh"
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT
 act() { pre ' '; key "$1"; key --key enter; }

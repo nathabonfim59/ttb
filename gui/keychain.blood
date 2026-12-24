@@ -1,7 +1,7 @@
 /// Passwords in the desktop's keychain: the Secret Service that GNOME Keyring, KWallet and
 /// KeePassXC provide on the session bus. On macOS it is the login keychain, through `security`,
 /// and on Windows the Credential Manager.
-namespace ttb59.gui
+namespace ttb.gui
 
 const SECRETS: str = "org.freedesktop.secrets"
 const SECRET: str = "org.freedesktop.Secret"
@@ -14,7 +14,7 @@ pub struct Keychain {
     seen: Vec<BusMsg> = []
 }
 
-pub fn keychain() -> Keychain needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn keychain() -> Keychain needs { ttb.sys.Sys, std.sys.Host } {
     if std.os.macos() || std.os.windows() { return Keychain { bus: no_bus(), session: "login" } }
     let k: Keychain = Keychain { bus: session_bus() }
     if k.bus.fd < 0 { return k }
@@ -35,13 +35,13 @@ pub fn no_keychain() -> Keychain { Keychain { bus: no_bus() } }
 /// Whether passwords can be kept.
 pub fn Keychain.there(k: Keychain) -> bool { k.session != "" }
 
-pub fn Keychain.close(mut k: Keychain) needs { ttb59.sys.Sys } {
+pub fn Keychain.close(mut k: Keychain) needs { ttb.sys.Sys } {
     k.session = ""
     k.bus.close()
 }
 
 /// The message `is` accepts, waiting at most `ms`.
-fn Keychain.until(mut k: Keychain, ms: u64, serial: u32, path: str) -> Option<BusMsg> needs { ttb59.sys.Sys, std.sys.Host } {
+fn Keychain.until(mut k: Keychain, ms: u64, serial: u32, path: str) -> Option<BusMsg> needs { ttb.sys.Sys, std.sys.Host } {
     let end: u64 = std.sys.Clock.now() + ms * 1000000
     loop {
         for m in k.bus.pump() { k.seen.push(m.clone()) }
@@ -53,11 +53,11 @@ fn Keychain.until(mut k: Keychain, ms: u64, serial: u32, path: str) -> Option<Bu
             return if m.kind == 3 { .None } else { .Some(m) }
         }
         if k.bus.fd < 0 || std.sys.Clock.now() > end { return .None }
-        let _ = ttb59.sys.wait_one(k.bus.fd, ttb59.sys.POLLIN, 100)
+        let _ = ttb.sys.wait_one(k.bus.fd, ttb.sys.POLLIN, 100)
     }
 }
 
-fn Keychain.ask(mut k: Keychain, dest: str, path: str, member: str, sig: str, body: Pack) -> Option<BusMsg> needs { ttb59.sys.Sys, std.sys.Host } {
+fn Keychain.ask(mut k: Keychain, dest: str, path: str, member: str, sig: str, body: Pack) -> Option<BusMsg> needs { ttb.sys.Sys, std.sys.Host } {
     if k.bus.fd < 0 { return .None }
     k.seen.clear()
     let n: u32 = k.bus.call(dest, path, member, sig, body)
@@ -69,7 +69,7 @@ fn Keychain.ask(mut k: Keychain, dest: str, path: str, member: str, sig: str, bo
 }
 
 /// Has the desktop ask for what a request still needs, like the keychain's own password.
-fn Keychain.prompt(mut k: Keychain, path: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+fn Keychain.prompt(mut k: Keychain, path: str) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     if path == "" || path == "/" { return true }
     let p: Pack = pack()
     p.text("")
@@ -81,9 +81,9 @@ fn Keychain.prompt(mut k: Keychain, path: str) -> bool needs { ttb59.sys.Sys, st
 }
 
 /// How an entry is found again. `prompt` "" is for all of a machine.
-fn traits(mut p: Pack, machine: str, prompt: str) {
+fn traits(mut p: Pack, machine: str, prompt: str, name: str) {
     let a: (u64, u64) = p.open(8)
-    let all: Vec<(str, str)> = [("application", "ttb59"), ("machine", machine.clone())]
+    let all: Vec<(str, str)> = [("application", name.clone()), ("machine", machine.clone())]
     if prompt != "" { all.push(("prompt", prompt.clone())) }
     for x in all {
         p.align(8)
@@ -94,11 +94,11 @@ fn traits(mut p: Pack, machine: str, prompt: str) {
 }
 
 /// The entries for a machine; the locked ones only with `unlock`, which may ask the user.
-fn Keychain.entries(mut k: Keychain, machine: str, prompt: str, unlock: bool) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+fn Keychain.entries(mut k: Keychain, machine: str, prompt: str, unlock: bool, name: str) -> Vec<str> needs { ttb.sys.Sys, std.sys.Host } {
     let out: Vec<str> = []
     if !k.there() { return out }
     let p: Pack = pack()
-    traits(mut p, machine, prompt)
+    traits(mut p, machine, prompt, name)
     let .Some(m) = k.ask(SECRETS, SECRETS_AT, "$SECRET.Service.SearchItems", "a{ss}", p) else { return out }
     if m.arg(0) is .List(xs) { for x in xs { out.push(x.str()) } }
     let locked: Vec<str> = []
@@ -108,7 +108,7 @@ fn Keychain.entries(mut k: Keychain, machine: str, prompt: str, unlock: bool) ->
     out
 }
 
-fn Keychain.unlock(mut k: Keychain, paths: Vec<str>) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+fn Keychain.unlock(mut k: Keychain, paths: Vec<str>) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     let p: Pack = pack()
     let a: (u64, u64) = p.open(4)
     for x in paths { p.text(x) }
@@ -124,7 +124,7 @@ pub fn security_line(words: Vec<str>) -> str {
     "${std.text.join(out, " ")}\n"
 }
 
-fn security(words: Vec<str>) -> ttb59.sys.Done needs { ttb59.sys.Sys, std.sys.Host } { ttb59.sys.finish_with(["/usr/bin/security", "-i"], "/", [], 60000, security_line(words)) }
+fn security(words: Vec<str>) -> ttb.sys.Done needs { ttb.sys.Sys, std.sys.Host } { ttb.sys.finish_with(["/usr/bin/security", "-i"], "/", [], 60000, security_line(words)) }
 
 /// The password in what `security -g` says: as it is, or in hex when it has letters beyond ASCII.
 pub fn password_in(said: str) -> Option<str> {
@@ -147,10 +147,15 @@ pub fn password_in(said: str) -> Option<str> {
 
 fn hex_of(c: u8) -> u32 { (if c >= 'a' { c - 'a' + 10 } else if c >= 'A' { c - 'A' + 10 } else { c - '0' }).to_u32() }
 
-pub fn Keychain.find(mut k: Keychain, machine: str, prompt: str, unlock: bool) -> Option<str> needs { ttb59.sys.Sys, std.sys.Host } {
-    if std.os.windows() { return if k.there() { ttb59.sys.find_secret("ttb59: $machine: $prompt") } else { .None } }
-    if std.os.macos() { return if k.there() { password_in(security(["find-generic-password", "-g", "-s", "ttb59: $machine", "-a", prompt.clone()]).err) } else { .None } }
-    for x in k.entries(machine, prompt, unlock) {
+pub fn Keychain.find(mut k: Keychain, machine: str, prompt: str, unlock: bool) -> Option<str> needs { ttb.sys.Sys, std.sys.Host } {
+    for name in ["ttb", ttb.sys.BEFORE] { if k.find_as(name, machine, prompt, unlock) is .Some(x) { return .Some(x) } }
+    .None
+}
+
+fn Keychain.find_as(mut k: Keychain, name: str, machine: str, prompt: str, unlock: bool) -> Option<str> needs { ttb.sys.Sys, std.sys.Host } {
+    if std.os.windows() { return if k.there() { ttb.sys.find_secret("$name: $machine: $prompt") } else { .None } }
+    if std.os.macos() { return if k.there() { password_in(security(["find-generic-password", "-g", "-s", "$name: $machine", "-a", prompt.clone()]).err) } else { .None } }
+    for x in k.entries(machine, prompt, unlock, name) {
         let p: Pack = pack()
         p.text(k.session)
         let .Some(m) = k.ask(SECRETS, x, "$SECRET.Item.GetSecret", "o", p) else { continue }
@@ -164,7 +169,7 @@ pub fn Keychain.find(mut k: Keychain, machine: str, prompt: str, unlock: bool) -
 }
 
 /// Has the desktop make a keychain where there is none yet, as on a new KDE.
-fn Keychain.has_default(mut k: Keychain) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+fn Keychain.has_default(mut k: Keychain) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     let q: Pack = pack()
     q.text("default")
     let .Some(there) = k.ask(SECRETS, SECRETS_AT, "$SECRET.Service.ReadAlias", "s", q) else { return true }
@@ -178,11 +183,11 @@ fn Keychain.has_default(mut k: Keychain) -> bool needs { ttb59.sys.Sys, std.sys.
     k.prompt(m.arg(1).str())
 }
 
-pub fn Keychain.keep(mut k: Keychain, machine: str, prompt: str, value: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn Keychain.keep(mut k: Keychain, machine: str, prompt: str, value: str) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     if !k.there() { return false }
-    if std.os.windows() { return ttb59.sys.keep_secret("ttb59: $machine: $prompt", machine, value) }
+    if std.os.windows() { return ttb.sys.keep_secret("ttb: $machine: $prompt", machine, value) }
     if std.os.macos() {
-        let _ = security(["add-generic-password", "-U", "-s", "ttb59: $machine", "-a", prompt.clone(), "-w", value.clone()])
+        let _ = security(["add-generic-password", "-U", "-s", "ttb: $machine", "-a", prompt.clone(), "-w", value.clone()])
         return k.find(machine, prompt, false) == .Some(value.clone())
     }
     let home: str = "$SECRETS_AT/aliases/default"
@@ -190,9 +195,9 @@ pub fn Keychain.keep(mut k: Keychain, machine: str, prompt: str, value: str) -> 
     let _ = k.unlock([home.clone()])
     let p: Pack = pack()
     let a: (u64, u64) = p.open(8)
-    p.pair_text("$SECRET.Item.Label", "ttb59: $machine")
+    p.pair_text("$SECRET.Item.Label", "ttb: $machine")
     p.key("$SECRET.Item.Attributes", "a{ss}")
-    traits(mut p, machine, prompt)
+    traits(mut p, machine, prompt, "ttb")
     p.shut(a)
     p.align(8)
     p.text(k.session)
@@ -206,16 +211,16 @@ pub fn Keychain.keep(mut k: Keychain, machine: str, prompt: str, value: str) -> 
 }
 
 /// Takes out what was kept for a machine; how many there were.
-pub fn Keychain.forget(mut k: Keychain, machine: str) -> u64 needs { ttb59.sys.Sys, std.sys.Host } {
-    if std.os.windows() { return ttb59.sys.drop_secrets("ttb59: $machine: ") }
+pub fn Keychain.forget(mut k: Keychain, machine: str) -> u64 needs { ttb.sys.Sys, std.sys.Host } {
+    if std.os.windows() { return ttb.sys.drop_secrets("ttb: $machine: ") + ttb.sys.drop_secrets("ttb59: $machine: ") }
     let n: u64 = 0
     if std.os.macos() {
-        while n < 100 && ttb59.sys.finish(["/usr/bin/security", "delete-generic-password", "-s", "ttb59: $machine"], "/", [], 60000).code == 0 { n += 1 }
+        for name in ["ttb", ttb.sys.BEFORE] { while n < 100 && ttb.sys.finish(["/usr/bin/security", "delete-generic-password", "-s", "$name: $machine"], "/", [], 60000).code == 0 { n += 1 } }
         return n
     }
-    for x in k.entries(machine, "", true) {
+    for name in ["ttb", ttb.sys.BEFORE] { for x in k.entries(machine, "", true, name) {
         let .Some(m) = k.ask(SECRETS, x, "$SECRET.Item.Delete", "", pack()) else { continue }
         if k.prompt(m.arg(0).str()) { n += 1 }
-    }
+    } }
     n
 }

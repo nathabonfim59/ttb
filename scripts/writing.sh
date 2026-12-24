@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The editor: several files and several cursors, replacing, names, whole lines, encodings, an
-# .editorconfig and saving under another name. Usage: scripts/writing.sh bin/ttb59
+# .editorconfig and saving under another name. Usage: scripts/writing.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); . "$here/inside.sh"
 git init -q -b main .

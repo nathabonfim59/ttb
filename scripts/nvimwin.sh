@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Files edited by a real Neovim, in the window on an X server. Needs Xvfb, openbox, xdotool, xclip and
-# imagemagick. Usage: scripts/nvimwin.sh bin/ttb59 [folder for pictures]
+# imagemagick. Usage: scripts/nvimwin.sh bin/ttb [folder for pictures]
 set -uo pipefail
-for n in "${TTB59_TEST_NVIM:-}" "$(command -v nvim)" "$HOME/nvim/nvim-linux-x86_64/bin/nvim"; do [ -n "$n" ] && [ -x "$n" ] && real=$(realpath "$n") && break; done
+for n in "${TTB_TEST_NVIM:-}" "$(command -v nvim)" "$HOME/nvim/nvim-linux-x86_64/bin/nvim"; do [ -n "$n" ] && [ -x "$n" ] && real=$(realpath "$n") && break; done
 [ -n "${real:-}" ] || { echo "skip: Neovim isn't installed, so nothing was checked"; exit 0; }
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}; mkdir -p "$dir/conf" "$dir/bin" "$dir/home/.config/nvim" "$dir/repo" "$pics"
-unset WAYLAND_DISPLAY TTB59_PANE TTB59_WS
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" HOME="$dir/home" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none" PATH="$dir/bin:$PATH"
+unset WAYLAND_DISPLAY TTB_PANE TTB_WS
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" HOME="$dir/home" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none" PATH="$dir/bin:$PATH"
 ln -s "$real" "$dir/bin/nvim"; echo '{"editor_neovim":true,"editor_lsp":false}' > "$dir/conf/config.json"
 printf 'vim.o.number = true\nvim.keymap.set("n", "<C-S-x>", "<Cmd>call setline(1, \\"both keys\\")<CR>")\nvim.keymap.set("n", "<C-i>", "<Cmd>call setline(1, \\"not a tab\\")<CR>")\n' > "$dir/home/.config/nvim/init.lua"
 x= wm= win=
@@ -21,7 +21,7 @@ for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
 n=$(cat "$dir/number"); export DISPLAY=:$n; xauth -q add ":$n" . "$key"
 openbox >"$dir/wm.log" 2>&1 & wm=$!; sleep 0.5
 cd "$dir/repo"; git init -q; printf 'one two\nthree\n' > a.txt; printf 'aaa\nbbb\nccc\n' > b.txt
-up() { "$t" window >"$dir/win.log" 2>&1 & win=$!; id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done; [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }; for _ in $(seq 30); do [ "$(xdotool getwindowfocus 2>/dev/null)" = "$id" ] && break; sleep 0.1; done; sleep 0.8; }
+up() { "$t" window >"$dir/win.log" 2>&1 & win=$!; id=; for _ in $(seq 50); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done; [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }; for _ in $(seq 30); do [ "$(xdotool getwindowfocus 2>/dev/null)" = "$id" ] && break; sleep 0.1; done; sleep 0.8; }
 type() { xdotool type --delay 25 "$1"; sleep 0.3; }
 press() { xdotool key --delay 40 "$@"; sleep 0.3; }
 # What a file has, once it is as wanted.

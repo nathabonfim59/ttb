@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The window on an X server: keys, clipboard, pointer, size and closing. Needs Xvfb, openbox, xdotool,
-# xclip, x11-utils and imagemagick. Usage: scripts/x11.sh bin/ttb59 [folder for pictures]
+# xclip, x11-utils and imagemagick. Usage: scripts/x11.sh bin/ttb [folder for pictures]
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}; mkdir -p "$dir/conf" "$pics"
-unset WAYLAND_DISPLAY TTB59_PANE TTB59_WS
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+unset WAYLAND_DISPLAY TTB_PANE TTB_WS
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 x= wm= win= own=
 # Another machine: this one, through an ssh that starts the real sftp server, or reads one line.
 mkdir "$dir/bin"; export PATH="$dir/bin:$PATH"; cat > "$dir/bin/ssh" <<'S'
@@ -24,12 +24,12 @@ n=$(cat "$dir/number"); export DISPLAY=:$n
 xauth -q add ":$n" . "$key"
 openbox >"$dir/wm.log" 2>&1 & wm=$!; sleep 0.5
 cd "$dir"; "$t" window >"$dir/win.log" 2>&1 & win=$!
-id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
+id=; for _ in $(seq 50); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }; echo "ok   a window opens"
 sleep 0.8; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 screen() { "$t" capture $p; }
 for _ in $(seq 150); do [[ "$(screen)" == *'$'* && "$(xdotool getwindowfocus 2>/dev/null)" == "$id" ]] && break; sleep 0.1; done
-check "it is named" "$(xprop -id "$id" _NET_WM_NAME WM_CLASS)" '"ttb59"'
+check "it is named" "$(xprop -id "$id" _NET_WM_NAME WM_CLASS)" '"ttb"'
 xdotool type --delay 12 'echo "Shift: AbC ~ {} $((40+2))"'; xdotool key Return; sleep 0.4
 check "and has an icon" "$(xprop -id "$id" -notype 32c _NET_WM_ICON | head -c 60)" "64, 64"
 check "typed keys arrive" "$(screen)" 'Shift: AbC ~ {} 42'
@@ -80,7 +80,7 @@ xdotool key Escape; sleep 0.2; xdotool key ctrl+comma; sleep 0.4; xdotool type '
 xdotool key Return; sleep 0.3; xdotool key BackSpace; sleep 0.4; check "and taken away" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ClosePane":[]'; xdotool key Escape; sleep 0.2
 xdotool key F11; sleep 0.6; check "full screen" "$(xprop -id "$id" _NET_WM_STATE)" FULLSCREEN; xdotool key F11; sleep 0.5; check "and back" "$(xprop -id "$id" _NET_WM_STATE | grep -c FULLSCREEN)" 0
 # A message to an agent, which `cat` stands in for: Shift-Enter is a line of it and Enter sends it.
-"$t" send $p 'clear; cat > said' --enter; sleep 0.3; says() { TTB59_PANE=${p#%} "$t" hook claude <<<"{\"hook_event_name\":\"$1\",\"session_id\":\"m1\"}"; sleep 0.4; }
+"$t" send $p 'clear; cat > said' --enter; sleep 0.3; says() { TTB_PANE=${p#%} "$t" hook claude <<<"{\"hook_event_name\":\"$1\",\"session_id\":\"m1\"}"; sleep 0.4; }
 says UserPromptSubmit; xdotool key ctrl+shift+i; sleep 0.3; xdotool type 'one'; xdotool key shift+Return; xdotool type 'two'; sleep 0.2; import -window "$id" "$pics/message.png"
 xdotool key ctrl+shift+i; sleep 0.2; check "the message isn't sent before it is asked for" "$(wc -c < "$dir/said")" 0; xdotool key ctrl+shift+i; sleep 0.2; xdotool type ' three'; xdotool key Return; sleep 0.6; xdotool key ctrl+d; sleep 0.3
 # A picture on the clipboard becomes a file, and its path is what an agent gets.
@@ -88,7 +88,7 @@ convert -size 40x30 xc:red "$dir/red.png"; xclip -selection clipboard -t image/p
 xdotool key ctrl+shift+v; sleep 0.6; xdotool key ctrl+shift+i; sleep 0.3; xdotool type 'see '; xdotool key ctrl+shift+v; sleep 0.5; xdotool key Return; sleep 0.6; xdotool key ctrl+d; sleep 0.3
 read -r first _ second < "$dir/said2"; check "a picture is pasted as a file" "$(identify "$first" 2>&1)" "PNG 40x30"; check "also into a message" "$([ "$first" != "$second" ] && identify "$second" 2>&1)" "PNG 40x30"; rm -rf "$(dirname "${first:-/none/x}")" "$(dirname "${second:-/none/x}")" 2>/dev/null
 "$t" send $p 'clear; ssh me@box.test' --enter; sleep 0.6; xdotool key ctrl+shift+v; sleep 1.2; xdotool key Return; sleep 0.4; f=$(tr -d ' \n' < "$dir/over")
-check "over ssh it is copied there" "$f $(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "/tmp/ttb59-"; check "for its user alone" "$(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "sRGB"; check "in a folder of its own" "$(stat -c %a "$(dirname "$f")")" 700; case "$f" in /tmp/ttb59-*) rm -rf "$(dirname "$f")" ;; esac
+check "over ssh it is copied there" "$f $(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "/tmp/ttb-"; check "for its user alone" "$(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "sRGB"; check "in a folder of its own" "$(stat -c %a "$(dirname "$f")")" 700; case "$f" in /tmp/ttb-*) rm -rf "$(dirname "$f")" ;; esac
 check "a message of two lines, kept while the box was away" "$(tr '\n' '|' < "$dir/said")" "one|two three|"; says SessionEnd
 # The sidebar's edge stays under the pointer, also where that is over a terminal; programs hear of the new size once.
 xdotool windowsize --sync "$id" 1000 600; sleep 0.8; mkdir -p "$dir/bin"; "$t" send $p "clear; trap 'echo sized' WINCH" --enter; sleep 0.4
@@ -110,7 +110,7 @@ mkdir "$dir/w"; git init -q "$dir/w"; cp "$pics/menu.png" "$dir/w/pic.png"; "$t"
 palette 'copy the picture'; check "a picture that is shown is copied" "$(timeout 5 xclip -o -selection clipboard -t image/png | file -)" "PNG image data"
 mkdir "$dir/one" "$dir/two"; "$t" "$dir/one" "$dir/two" >/dev/null; check "several places at once" "$("$t" tab ls --json | grep -o '"label":"\(one\|two\)"' | sort -u | tr '\n' ' ')" '"label":"one" "label":"two"'
 xdotool windowclose "$id" 2>/dev/null || true; sleep 0.1; "$t" window >"$dir/win.log" 2>&1 & win=$!; sleep 1.5
-id=$(xdotool search --class ttb59 | tail -1); wmctl() { xprop -id "$id" WM_PROTOCOLS; }
+id=$(xdotool search --class ttb | tail -1); wmctl() { xprop -id "$id" WM_PROTOCOLS; }
 check "it can be asked to close" "$(wmctl)" WM_DELETE_WINDOW
 xdotool windowactivate --sync "$id" key --clearmodifiers alt+F4; for _ in $(seq 20); do kill -0 $win 2>/dev/null || break; sleep 0.1; done
 check "and closes" "$(kill -0 $win 2>/dev/null && echo still || echo closed; cat "$dir/win.log")" closed

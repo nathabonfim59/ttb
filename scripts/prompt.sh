@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The prompt as a text field: clicks, selections and undo, in each shell; prompts that take the whole
-# row; folders of shells that don't say them; and shells over a stand-in ssh. Usage: scripts/prompt.sh bin/ttb59
+# row; folders of shells that don't say them; and shells over a stand-in ssh. Usage: scripts/prompt.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); real=$(realpath "$1"); fake=$(mktemp -d); mkdir "$fake/bin" "$fake/far" "$fake/tmp" "$fake/far/there"
 # What sshd would do: the user's shell runs the line, with a home and a folder for temporary files of its own.
 printf '#!/bin/bash\ncase "$*" in *" sftp") cd %s; exec /usr/lib/openssh/sftp-server ;; esac\nfor a; do [ "$a" = -G ] && exit; done\n[ -t 0 ] || exit 1\ncd %s\nexec env HOME=%s TMPDIR=%s SHELL="$(cat %s/shell)" "$(cat %s/shell)" -c "${*: -1}"\n' "$fake/far" "$fake/far" "$fake/far" "$fake/tmp" "$fake" "$fake" > "$fake/bin/ssh"
-chmod +x "$fake/bin/ssh"; ln -s "$real" "$fake/bin/ttb59"; export PATH="$fake/bin:$PATH"
+chmod +x "$fake/bin/ssh"; ln -s "$real" "$fake/bin/ttb"; export PATH="$fake/bin:$PATH"
 . "$here/inside.sh"
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT
 for f in "$HOME" "$fake/far"; do echo 'PS1="> "' > "$f/.bashrc"; echo 'PS1="> "' > "$f/.zshrc"; echo skip_global_compinit=1 > "$f/.zshenv"; mkdir -p "$f/.config/fish"; echo 'function fish_prompt; echo -n "> "; end; set -g fish_greeting' > "$f/.config/fish/config.fish"; done

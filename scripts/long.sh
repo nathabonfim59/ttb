@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Files too long to be read whole, and taking files and pictures along. Usage: scripts/long.sh bin/ttb59
+# Files too long to be read whole, and taking files and pictures along. Usage: scripts/long.sh bin/ttb
 set -uo pipefail
 . "$(dirname "$(realpath "$0")")/inside.sh"
 soon() { for _ in $(seq 25); do s=$(screen); [[ "$s" == *"$2"* ]] && break; sleep 0.15; done; check "$1" "$s" "$2"; }

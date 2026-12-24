@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The fields of the window on an X server: keys, the clipboard, and the pointer between letters that
-# are as wide as they are. Needs what scripts/x11.sh needs. Usage: scripts/winfields.sh bin/ttb59 [folder for pictures]
+# are as wide as they are. Needs what scripts/x11.sh needs. Usage: scripts/winfields.sh bin/ttb [folder for pictures]
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}; mkdir -p "$dir/conf" "$pics"
-unset WAYLAND_DISPLAY TTB59_PANE TTB59_WS
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+unset WAYLAND_DISPLAY TTB_PANE TTB_WS
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 x= wm= win= own=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $own $wm $x 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
@@ -17,7 +17,7 @@ n=$(cat "$dir/number"); export DISPLAY=:$n
 xauth -q add ":$n" . "$key"
 openbox >"$dir/wm.log" 2>&1 & wm=$!; sleep 0.5
 cd "$dir"; "$t" window >"$dir/win.log" 2>&1 & win=$!
-id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
+id=; for _ in $(seq 50); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }; echo "ok   a window opens"
 sleep 0.8; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 screen() { "$t" capture $p; }

@@ -1,47 +1,47 @@
 #!/usr/bin/env bash
-# Setting ttb59 up on Windows, updating it, and Linux machines from there: one inside WSL, and the same
+# Setting ttb up on Windows, updating it, and Linux machines from there: one inside WSL, and the same
 # over ssh. Changes this user's registry and adds a distribution, so it is for a throwaway machine.
 # Run from Git's bash. Usage: scripts/win-install.sh FOLDER-WITH-THE-ZIP [root file system for WSL]
 set -uo pipefail
-dir=$(mktemp -d); w=$(cygpath -m "$dir"); zip=$(ls "$1"/ttb59-*-windows-*.zip); cpu=${zip##*-windows-}; cpu=${cpu%.zip}; rootfs=${2:-}
-export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' TTB59_CONFIG_DIR="$w/conf" TTB59_SOCKET="$w/s.sock" TTB59_UPDATE_URL="file:///$w/feed"
+dir=$(mktemp -d); w=$(cygpath -m "$dir"); zip=$(ls "$1"/ttb-*-windows-*.zip); cpu=${zip##*-windows-}; cpu=${cpu%.zip}; rootfs=${2:-}
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' TTB_CONFIG_DIR="$w/conf" TTB_SOCKET="$w/s.sock" TTB_UPDATE_URL="file:///$w/feed"
 mkdir -p "$dir/conf" "$dir/feed" "$dir/work"; wtar="$SYSTEMROOT/System32/tar.exe"
 trap 'timeout 10 "$t" server stop >/dev/null 2>&1; [ -z "$rootfs" ] || wsl.exe --unregister ttb >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2" | head -20; bad=1; fi; }
-"$wtar" -xf "$(cygpath -m "$zip")" -C "$w"; home=$(ls -d "$dir"/ttb59-*); t=$home/ttb59.exe; v=${home##*-}
+"$wtar" -xf "$(cygpath -m "$zip")" -C "$w"; home=$(ls -d "$dir"/ttb-*); t=$home/ttb.exe; v=${home##*-}
 r() { timeout ${T:-60} "$t" "$@" 2>&1; }
-check "the zip has it all" "$(ls "$home")" ttb59w.exe
-menu="$APPDATA/Microsoft/Windows/Start Menu/Programs/ttb59.lnk"
+check "the zip has it all" "$(ls "$home")" ttbw.exe
+menu="$APPDATA/Microsoft/Windows/Start Menu/Programs/ttb.lnk"
 was=$(reg query 'HKCU\Environment' /v Path 2>&1)
 check "setup" "$(T=130 r setup --explorer)" "Start menu"
 check "an entry in the Start menu" "$([ -f "$menu" ] && echo there)" there
 check "on PATH" "$(reg query 'HKCU\Environment' /v Path)" "$(cygpath -w "$home")"
-check "Explorer's menu" "$(reg query 'HKCU\Software\Classes\Directory\Background\shell\ttb59\command' /ve)" 'ttb59w.exe" "%V\."'
-check "among the apps" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb59' /v DisplayVersion)" "$v"
+check "Explorer's menu" "$(reg query 'HKCU\Software\Classes\Directory\Background\shell\ttb\command' /ve)" 'ttbw.exe" "%V\."'
+check "among the apps" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb' /v DisplayVersion)" "$v"
 r setup --remove >/dev/null
-check "and all of it goes" "$([ -f "$menu" ] && echo there; reg query 'HKCU\Software\Classes\Directory\shell\ttb59' 2>&1; reg query 'HKCU\Environment' /v Path 2>&1 | grep -c ttb59)" $'unable to find the specified registry key or value.\r\n0'
+check "and all of it goes" "$([ -f "$menu" ] && echo there; reg query 'HKCU\Software\Classes\Directory\shell\ttb' 2>&1; reg query 'HKCU\Environment' /v Path 2>&1 | grep -c ttb)" $'unable to find the specified registry key or value.\r\n0'
 # The setup program: into a folder of its own, over itself while its server runs, and away again.
-s=$(ls "$1"/ttb59-*-setup.exe); to="$w/set up/ttb59"; I() { timeout 100 "$to/ttb59.exe" "$@" 2>&1; }
-timeout 200 "$s" --quiet --to "$(cygpath -w "$to")"; check "the setup program installs" "$? $(I version)" "0 ttb59 $v"
+s=$(ls "$1"/ttb-*-setup.exe); to="$w/set up/ttb"; I() { timeout 100 "$to/ttb.exe" "$@" 2>&1; }
+timeout 200 "$s" --quiet --to "$(cygpath -w "$to")"; check "the setup program installs" "$? $(I version)" "0 ttb $v"
 check "all of it" "$(ls "$to" "$to/licenses")" LICENSE; check "in the Start menu" "$([ -f "$menu" ] && echo there)" there
 I new "$w/work" --name kept >/dev/null; timeout 200 "$s" --quiet --to "$(cygpath -w "$to")"; check "again while it runs" "$? $(I ls)" kept
-check "Windows knows how it goes" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb59' /v UninstallString)" 'setup --remove --files'
+check "Windows knows how it goes" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb' /v UninstallString)" 'setup --remove --files'
 I setup --remove --files >/dev/null; for _ in $(seq 80); do [ -e "$to" ] || break; sleep 0.5; done
 check "and away" "$(ls -A "$to" 2>&1; [ -f "$menu" ] && echo there)" "No such file"
 # A folder named data beside the program keeps everything there.
-mkdir "$home/data"; (unset TTB59_CONFIG_DIR TTB59_SOCKET; r new "$w/work" --name kept >/dev/null; check "a portable folder" "$(r ls; ls "$home/data")" kept; r server stop >/dev/null); rm -rf "$home/data"
+mkdir "$home/data"; (unset TTB_CONFIG_DIR TTB_SOCKET; r new "$w/work" --name kept >/dev/null; check "a portable folder" "$(r ls; ls "$home/data")" kept; r server stop >/dev/null); rm -rf "$home/data"
 # A worktree with a script and a task, at PowerShell.
 export GIT_AUTHOR_NAME=me GIT_AUTHOR_EMAIL=me@example.org GIT_COMMITTER_NAME=me GIT_COMMITTER_EMAIL=me@example.org
-(cd "$dir/work" && git init -q -b main . && mkdir .ttb59 && printf '#!/bin/sh\necho "set up $TTB59_WORKTREE_NAME in $(basename "$PWD")" | tee made\n' > .ttb59/setup && chmod +x .ttb59/setup && printf 'local.env\n' > .gitignore && cp .gitignore .worktreeinclude && echo x > local.env && git add -A && git commit -qm one)
+(cd "$dir/work" && git init -q -b main . && mkdir .ttb && printf '#!/bin/sh\necho "set up $TTB_WORKTREE_NAME in $(basename "$PWD")" | tee made\n' > .ttb/setup && chmod +x .ttb/setup && printf 'local.env\n' > .gitignore && cp .gitignore .worktreeinclude && echo x > local.env && git add -A && git commit -qm one)
 r new "$w/work" --name git >/dev/null
 check "a worktree" "$(cd "$dir/work" && r worktree new one --setup 'echo "then this"')" "branch"
-sleep 6; check "its script ran" "$(cat "$dir/work/.ttb59/worktrees/one/made")" "set up one in one"; check "ignored files come along" "$(cat "$dir/work/.ttb59/worktrees/one/local.env")" x
+sleep 6; check "its script ran" "$(cat "$dir/work/.ttb/worktrees/one/made")" "set up one in one"; check "ignored files come along" "$(cat "$dir/work/.ttb/worktrees/one/local.env")" x
 p=%$(r pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); check "and what was asked for after it" "$(r capture "$p")" $'\nthen this'
 r server stop >/dev/null
 # The same program under another version, one of the same length.
-other=9${v:1}; mkdir -p "$dir/make/ttb59-$other/linux"
-for f in ttb59.exe ttb59w.exe; do LC_ALL=C sed -b "s/${v//./\\.}/$other/g" "$home/$f" > "$dir/make/ttb59-$other/$f"; done
-f=ttb59-$other-windows-$cpu.zip; "$wtar" -a -cf "$w/feed/$f" -C "$w/make" "ttb59-$other"; (cd "$dir/feed" && sha256sum "$f" | sed 's/ \*/  /' > SHA256SUMS)
+other=9${v:1}; mkdir -p "$dir/make/ttb-$other/linux"
+for f in ttb.exe ttbw.exe; do LC_ALL=C sed -b "s/${v//./\\.}/$other/g" "$home/$f" > "$dir/make/ttb-$other/$f"; done
+f=ttb-$other-windows-$cpu.zip; "$wtar" -a -cf "$w/feed/$f" -C "$w/make" "ttb-$other"; (cd "$dir/feed" && sha256sum "$f" | sed 's/ \*/  /' > SHA256SUMS)
 printf '{"assets":[{"name":"%s","browser_download_url":"file:///%s"},{"name":"SHA256SUMS","browser_download_url":"file:///%s"}]}' "$f" "$w/feed/$f" "$w/feed/SHA256SUMS" > "$dir/feed/latest"
 r new "$w/work" --name before >/dev/null
 check "a new version is out" "$(r update --check)" "$other is out"
@@ -58,14 +58,14 @@ class P { static int Main() {
     File.AppendAllText(count, "call\n"); if (File.ReadAllLines(count).Length % 2 == 1) Thread.Sleep(90000);
     if (line.Contains("uname -sm")) { Console.Write(Environment.GetEnvironmentVariable("THERE") + "\n"); return 0; }
     if (line.Contains("cat >")) { Console.Write("go\n"); Console.Out.Flush(); using (var f = File.Create(count + ".got")) Console.OpenStandardInput().CopyTo(f); return 0; }
-    var i = new ProcessStartInfo(Environment.GetEnvironmentVariable("OURS"), "server bridge") { UseShellExecute = false }; i.EnvironmentVariables.Remove("TTB59_MACHINE");
+    var i = new ProcessStartInfo(Environment.GetEnvironmentVariable("OURS"), "server bridge") { UseShellExecute = false }; i.EnvironmentVariables.Remove("TTB_MACHINE");
     var p = Process.Start(i); p.WaitForExit(); return p.ExitCode; } }
 C
 powershell.exe -NoProfile -Command "Add-Type -Path '$w/hang.cs' -OutputAssembly '$w/usr/bin/ssh.exe' -OutputType ConsoleApplication" 2>&1
 r new "$w/work" --name here >/dev/null; r machine add stuck me@stuck.example >/dev/null
 hung() { (export CALLS="$w/calls" OURS="$(cygpath -m "$t")" THERE="Linux $([ "$cpu" = arm64 ] && echo aarch64 || echo x86_64)" SSH_AUTH_SOCK=/tmp/none PATH="$dir/usr/bin:$PATH"; T=150 r "$@"; echo "code $?"); }
 got=$(hung machine install stuck); check "an ssh that hangs is started again" "$(grep -c 'trying again' <<< "$got") $(tail -1 <<< "$got") $(wc -l < "$dir/calls" | tr -d ' ') calls" "2 code 0 4 calls"
-check "and the whole program goes there" "$(cmp "$dir/calls.got" "$home/linux/ttb59" && echo same)" same
+check "and the whole program goes there" "$(cmp "$dir/calls.got" "$home/linux/ttb" && echo same)" same
 got=$(hung -m stuck ls); check "commands get through too" "$got" here; check "after one that hung" "$got" "trying again"
 r machine rm stuck >/dev/null; r server stop >/dev/null
 # Linux, inside and over ssh.
@@ -78,7 +78,7 @@ fi
 if [ -n "$rootfs" ]; then
     check "WSL runs" "$has" Linux-42
     check "it is among the machines" "$(r machine ls)" "wsl:ttb"
-    check "ttb59 goes there" "$(r machine install wsl:ttb; echo "code $?")" "code 0"
+    check "ttb goes there" "$(r machine install wsl:ttb; echo "code $?")" "code 0"
     r -m wsl:ttb new /tmp --name inside >/dev/null; check "a workspace there" "$(r -m wsl:ttb ls)" inside
     p=%$(r -m wsl:ttb pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
     r -m wsl:ttb send "$p" 'echo $((40+2)) $(uname -s)' --enter; sleep 1; check "with a Linux shell" "$(r -m wsl:ttb capture "$p")" "42 Linux"

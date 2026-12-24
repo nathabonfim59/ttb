@@ -1,19 +1,27 @@
 /// A new tab with a git worktree of its own, and what becomes of the worktree when the tab closes.
-namespace ttb59.client
+namespace ttb.client
 
 const FIRST: [str; 12] = ["quiet", "brisk", "amber", "clever", "gentle", "lucky", "misty", "nimble", "rapid", "sunny", "tidy", "bold"]
 const SECOND: [str; 12] = ["otter", "maple", "comet", "heron", "pebble", "willow", "falcon", "harbor", "cedar", "lynx", "meadow", "raven"]
-pub const TREES: str = "/.ttb59/worktrees/"
+pub const TREES: str = "/.ttb/worktrees/"
+const TREES_BEFORE: str = "/.ttb59/worktrees/"
 
 /// The name for a number; there are 144.
 pub fn tree_name(n: u64) -> str { "${FIRST[n % 144 / 12]}-${SECOND[n % 12]}" }
 
-/// The repository and name of the worktree a folder is in, if ttb59 made it.
+/// The repository and name of the worktree a folder is in, if ttb made it.
 pub fn tree_of(cwd: str) -> Option<(str, str)> {
-    let at: u64 = cwd.find(TREES) catch { NotFound { .. } => return .None }
-    let rest: str = cwd[at + TREES.len()..cwd.len()].clone()
+    let home: str = if cwd.contains(TREES) { TREES } else { TREES_BEFORE }
+    let at: u64 = cwd.find(home) catch { NotFound { .. } => return .None }
+    let rest: str = cwd[at + home.len()..cwd.len()].clone()
     let name: str = rest.split("/")[0].clone()
     if name == "" { .None } else { .Some((cwd[0..at].clone(), name)) }
+}
+
+/// The repository's own script for a new checkout at `from`: where it goes now or where it was before, "" without one.
+fn Ui.setup_in(u: Ui, mut l: Link, main: str, from: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    for p in [".ttb/setup", ".ttb59/setup"] { if u.run(mut l, ["git", "cat-file", "-e", "$from:$p"], main).code == 0 { return p.clone() } }
+    ""
 }
 
 /// What makes a checkout ready, going by the lock file it has.
@@ -23,11 +31,11 @@ pub fn setup_for(files: Vec<str>) -> str {
 }
 
 /// Agents that can be started: on the way of programs here, or seen running over there.
-fn Ui.agents_here(u: Ui, l: Link) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.agents_here(u: Ui, l: Link) -> Vec<str> needs { ttb.sys.Sys, std.sys.Host } {
     let out: Vec<str> = []
     if l.far { for x in u.names.keys_view() { if u.names.lookup(x) is .Some(r) && r.agent != "" && !out.contains(r.agent) { out.push(r.agent.clone()) } } } else {
-        let known: Vec<(str, str)> = ttb59.server.agent_starts()
-        for a in known { if !out.contains(a.0) && ttb59.sys.has_program(a.1) { out.push(a.0.clone()) } }
+        let known: Vec<(str, str)> = ttb.server.agent_starts()
+        for a in known { if !out.contains(a.0) && ttb.sys.has_program(a.1) { out.push(a.0.clone()) } }
         if u.conf.launch is .Object { keys, .. } { for i in 0..keys.len() { if !out.contains(keys.get(i)) { out.push(keys.get(i).clone()) } } }
     }
     let s: Uses = uses()
@@ -36,24 +44,24 @@ fn Ui.agents_here(u: Ui, l: Link) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Hos
     out
 }
 
-fn Ui.start_agent(mut u: Ui, mut l: Link, agent: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let line: str = ttb59.server.text(u.conf.launch, agent)
+fn Ui.start_agent(mut u: Ui, mut l: Link, agent: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let line: str = ttb.server.text(u.conf.launch, agent)
     used("agent:$agent")
-    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":${u.active},\"type\":${std.json.encode(if line == "" { ttb59.server.agent_program(agent) } else { line })}}")?
+    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":${u.active},\"type\":${std.json.encode(if line == "" { ttb.server.agent_program(agent) } else { line })}}")?
 }
 
-fn trusted_path() -> str needs { ttb59.sys.Sys, std.sys.Host } { "${ttb59.server.state_dir(ttb59.server.socket_path())}/trusted-setups" }
+fn trusted_path() -> str needs { ttb.sys.Sys, std.sys.Host } { "${ttb.server.state_dir(ttb.server.socket_path())}/trusted-setups" }
 
 /// The actions of worktrees and their tabs; false when `name` isn't one.
-fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let f: Vec<str> = arg.split("\t")
     match name {
         "KeepLaunchArgs" => {
             let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
             let (agent, line) = ("", "")
             if st.get_view("agent") is .Some(a) {
-                agent = ttb59.server.text(a, "agent")
-                line = ttb59.server.text(a, "launch")
+                agent = ttb.server.text(a, "agent")
+                line = ttb.server.text(a, "launch")
             }
             if agent == "" || line == "" {
                 u.note = "no coding agent runs in this pane"
@@ -83,14 +91,14 @@ fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
                 return true
             }
             main = main[0..main.len() - 5].clone()
-            let known: str = "${u.run(mut l, ["git", "for-each-ref", "--format=%(refname)\t", "refs/heads", "refs/ttb59/trash"], main).out}${u.run(mut l, ["ls", "$main$TREES"], main).out.replace("\n", "/\t\n")}"
+            let known: str = "${u.run(mut l, ["git", "for-each-ref", "--format=%(refname)\t", "refs/heads", "refs/ttb/trash", "refs/ttb59/trash"], main).out}${u.run(mut l, ["ls", "$main$TREES"], main).out.replace("\n", "/\t\n")}${u.run(mut l, ["ls", "$main$TREES_BEFORE"], main).out.replace("\n", "/\t\n")}"
             let seed: u64 = std.sys.Clock.now() / 1000
             let fresh: str = ""
             for i in 0..144 {
                 fresh = tree_name(seed + i)
                 if !known.contains("/$fresh\t") && !known.contains("$fresh/\t") { break }
             }
-            let base: ttb59.sys.Done = u.run(mut l, ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], main)
+            let base: ttb.sys.Done = u.run(mut l, ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], main)
             let from: str = if base.code == 0 { base.out.trim() } else { u.run(mut l, ["git", "rev-parse", "--abbrev-ref", "HEAD"], u.panel.repo).out.trim() }
             let open: Vec<str> = ["Shell"]
             for a in u.agents_here(l) { open.push(a.clone()) }
@@ -100,7 +108,7 @@ fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
                 Field { label: "Open With", value: if open.contains(last) { last } else { "Shell" }, choices: open }, Field { label: "First Task" },
             ]
             // Without a script in the repository, one command can stand in for it.
-            let script: bool = u.run(mut l, ["git", "cat-file", "-e", "$from:.ttb59/setup"], main).code == 0
+            let script: bool = u.setup_in(mut l, main, from) != ""
             if !script { fields.push(Field { label: "Setup Command", value: setup_for(u.run(mut l, ["git", "ls-tree", "--name-only", from.clone()], main).out.lines()) }) }
             u.form("New Worktree Tab", "WorktreeMake", "\t$main", fields)
         },
@@ -125,15 +133,19 @@ fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
             let go: str = "$main\t${std.json.encode(argv)}"
             if f.len() == 7 { return u.tree_act(mut l, "WorktreeGo", go)? }
             // The script is the repository's: it runs once somebody has agreed to it as it is.
-            let script: str = u.run(mut l, ["git", "show", "${f[2]}:.ttb59/setup"], main).out
+            let at: str = u.setup_in(mut l, main, f[2])
+            let script: str = u.run(mut l, ["git", "show", "${f[2]}:$at"], main).out
             let mark: str = hex_sum(std.bytes.of_str("$main\n$script"))
             if (std.sys.Fs.read_text(trusted_path()) catch { _ => "" }).contains(mark) { return u.tree_act(mut l, "WorktreeGo", go)? }
             argv.push("--no-setup")
-            u.menu("This repository has a script to set up a worktree, .ttb59/setup", [("Run it, also next time", "WorktreeTrust", "$mark\t$go"), ("Read it first", "WorktreeRead", "$main\t${f[2]}"), ("Go on without it", "WorktreeGo", "$main\t${std.json.encode(argv)}")])
+            u.menu("This repository has a script to set up a worktree, .ttb/setup", [("Run it, also next time", "WorktreeTrust", "$mark\t$go"), ("Read it first", "WorktreeRead", "$main\t${f[2]}"), ("Go on without it", "WorktreeGo", "$main\t${std.json.encode(argv)}")])
         },
-        "WorktreeRead" => u.doc = text_doc("text", ".ttb59/setup", "", u.run(mut l, ["git", "show", "${f[1]}:.ttb59/setup"], f[0]).out),
+        "WorktreeRead" => {
+            let at: str = u.setup_in(mut l, f[0], f[1])
+            u.doc = text_doc("text", at, "", u.run(mut l, ["git", "show", "${f[1]}:$at"], f[0]).out)
+        },
         "WorktreeTrust" => {
-            let _ = ttb59.server.write_private(trusted_path(), "${std.sys.Fs.read_text(trusted_path()) catch { _ => "" }}${f[0]}\n")
+            let _ = ttb.server.write_private(trusted_path(), "${std.sys.Fs.read_text(trusted_path()) catch { _ => "" }}${f[0]}\n")
             return u.tree_act(mut l, "WorktreeGo", arg[f[0].len() + 1..arg.len()])?
         },
         // It fetches first, and may fail: a tab shows that, and goes away by itself when all is well.
@@ -152,7 +164,7 @@ fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
                 argv.push("--stay")
                 let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(f[0])},\"argv\":${std.json.encode(argv)}}")?
             } else {
-                let r: ttb59.sys.Done = u.run(mut l, argv, f[0])
+                let r: ttb.sys.Done = u.run(mut l, argv, f[0])
                 u.note = if r.code == 0 { r.out.trim().replace("\n", "; ") } else { r.err.trim() }
             }
         },
@@ -162,7 +174,7 @@ fn Ui.tree_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
 }
 
 /// Closes tabs, and asks once about the worktrees nobody else is in then.
-fn Ui.close_tabs(mut u: Ui, mut l: Link, tabs: Vec<u64>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.close_tabs(mut u: Ui, mut l: Link, tabs: Vec<u64>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let left: Vec<(str, str)> = []
     for tab in tabs {
         if u.names.lookup(tab) is .Some(x) && tree_of(x.cwd) is .Some(t) && !left.contains(t) { left.push(t) }
@@ -170,12 +182,13 @@ fn Ui.close_tabs(mut u: Ui, mut l: Link, tabs: Vec<u64>) needs { ttb59.sys.Sys, 
     }
     if left.is_empty() { return }
     // Any pane counts, not only the one in front of its tab, and in every workspace.
-    for x in list_in(l.call("pane.list", "{}")?, "panes") { if !tabs.contains(ttb59.server.num(x, "tab") ?? 0) && tree_of(ttb59.server.text(x, "cwd")) is .Some(t) { left.retain { y => y != t } } }
+    for x in list_in(l.call("pane.list", "{}")?, "panes") { if !tabs.contains(ttb.server.num(x, "tab") ?? 0) && tree_of(ttb.server.text(x, "cwd")) is .Some(t) { left.retain { y => y != t } } }
     // Which of them are there, and which have something to lose.
     let clean: Vec<str> = []
     let all: Vec<str> = []
     for t in left {
-        let st: ttb59.sys.Done = u.run(mut l, ["git", "status", "--porcelain"], "${t.0}$TREES${t.1}")
+        let st: ttb.sys.Done = u.run(mut l, ["git", "status", "--porcelain"], "${t.0}$TREES${t.1}")
+        if st.code != 0 { st = u.run(mut l, ["git", "status", "--porcelain"], "${t.0}$TREES_BEFORE${t.1}") }
         if st.code != 0 { continue }
         all.push("${t.0}\t${t.1}")
         if st.out.trim() == "" { clean.push("${t.0}\t${t.1}") }
@@ -196,7 +209,7 @@ fn Ui.close_tabs(mut u: Ui, mut l: Link, tabs: Vec<u64>) needs { ttb59.sys.Sys, 
 }
 
 /// Hibernating, stopping, forking and the like; false when `name` isn't one of them.
-fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     match name {
         "HibernateTab" => {
             let f: Vec<str> = arg.split("\t")
@@ -228,11 +241,11 @@ fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
                 return true
             } }
         },
-        "OpenDocumentation" => if !open_url("https://nathabonfim59.github.io/ttb59/") { u.note = "https://nathabonfim59.github.io/ttb59/" },
-        "ReportIssue" => if !open_url("https://github.com/nathabonfim59/ttb59/issues/new") { u.note = "https://github.com/nathabonfim59/ttb59/issues" },
+        "OpenDocumentation" => if !open_url("https://nathabonfim59.github.io/ttb/") { u.note = "https://nathabonfim59.github.io/ttb/" },
+        "ReportIssue" => if !open_url("https://github.com/nathabonfim59/ttb/issues/new") { u.note = "https://github.com/nathabonfim59/ttb/issues" },
         "ForkAgentRight" | "ForkAgentDown" | "ForkAgentLeft" | "ForkAgentUp" => {
             let r: std.json.Value = l.call("agent.line", "{\"pane\":${u.active}}")?
-            let line: str = ttb59.server.text(r, "fork")
+            let line: str = ttb.server.text(r, "fork")
             if line == "" {
                 u.note = "no agent here has a session it can fork"
                 return true
@@ -240,11 +253,11 @@ fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
             let was: u64 = u.active
             let down: bool = name == "ForkAgentDown" || name == "ForkAgentUp"
             let n: std.json.Value = l.call("pane.split", "{\"pane\":$was,\"down\":$down,\"type\":${std.json.encode(line)}}")?
-            if name == "ForkAgentLeft" || name == "ForkAgentUp" { let _ = l.call("pane.swap", "{\"pane\":$was,\"with\":${ttb59.server.num(n, "pane") ?? was}}")? }
+            if name == "ForkAgentLeft" || name == "ForkAgentUp" { let _ = l.call("pane.swap", "{\"pane\":$was,\"with\":${ttb.server.num(n, "pane") ?? was}}")? }
         },
         "OpenWorkspaceWindow" => {
             let ws: str = if arg == "" { u.ws.clone() } else { arg.clone() }
-            if !launch(if l.far { ["env", "TTB59_VIA=${if l.control.starts_with(ALONE) { "" } else { l.control }}", own_program(), "-m", l.host.clone(), "window", ws] } else { [own_program(), "window", ws] }) { u.note = "couldn't open a window" }
+            if !launch(if l.far { ["env", "TTB_VIA=${if l.control.starts_with(ALONE) { "" } else { l.control }}", own_program(), "-m", l.host.clone(), "window", ws] } else { [own_program(), "window", ws] }) { u.note = "couldn't open a window" }
         },
         "WorkspaceName" => {
             let f: Vec<str> = arg.split("\t")
@@ -257,7 +270,7 @@ fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
         "ForkSession" => {
             let f: Vec<str> = arg.split("\t")
             let agent: str = if f.len() >= 3 { f[2].clone() } else { "claude" }
-            let on: str = session_line(ttb59.server.text(u.conf.launch, agent), f, true)
+            let on: str = session_line(ttb.server.text(u.conf.launch, agent), f, true)
             if on == "" {
                 u.note = "$agent can't fork a session"
                 return true
@@ -266,7 +279,7 @@ fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
         },
         "HideSession" => {
             let now: std.json.Value = read_config() ?? .Null
-            let ids: Vec<str> = ttb59.server.texts(now, "hidden_agent_sessions")
+            let ids: Vec<str> = ttb.server.texts(now, "hidden_agent_sessions")
             if !ids.contains(arg) { ids.push(arg.clone()) }
             if !save_setting("hidden_agent_sessions", std.json.Value.parse(std.json.encode(ids)) ?? .Null) { u.note = "couldn't write ${config_dir()}/config.json" } else { u.note = "the session is out of the list; its file stays" }
         },
@@ -276,11 +289,11 @@ fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb5
 }
 
 /// Goes to another workspace, if there is one.
-fn Ui.elsewhere(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.elsewhere(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let gone: str = u.ws.clone()
     let r: std.json.Value = l.call("ws.list", "{}")?
     if r.get_view("workspaces") is .Some(ws) { for i in 0..ws.len() { if ws.at_view(i) is .Some(w) && u.ws == gone {
-        let id: str = "${ttb59.server.num(w, "id") ?? 0}"
+        let id: str = "${ttb.server.num(w, "id") ?? 0}"
         if id != gone { u.move_to(mut l, id)? }
     } } }
 }

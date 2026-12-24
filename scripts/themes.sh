@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Themes in the window: gradients, pictures, files of iTerm2 and the color editor.
-# Needs sway, grim and wtype. Usage: scripts/themes.sh bin/ttb59 [folder for pictures]
+# Needs sway, grim and wtype. Usage: scripts/themes.sh bin/ttb [folder for pictures]
 set -uo pipefail
 t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 win= sway=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 printf 'output HEADLESS-1 resolution 1100x600\ndefault_border none\n' > "$dir/cfg"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The GitHub tab against GitHub itself, signed in through its CLI. Only reads. Needs curl, gh, and a login in
-# LOGIN, which goes into a folder of its own that is deleted again. Usage: LOGIN=… scripts/realhub.sh bin/ttb59 [owner/repository]
+# LOGIN, which goes into a folder of its own that is deleted again. Usage: LOGIN=… scripts/realhub.sh bin/ttb [owner/repository]
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); repo=${2:-cli/cli}; login=${LOGIN:?a token to sign in with}; unset LOGIN GH_TOKEN GITHUB_TOKEN; set -- "$1"
 export GH_CONFIG_DIR; GH_CONFIG_DIR=$(mktemp -d); trap 'rm -rf "$GH_CONFIG_DIR"' EXIT
