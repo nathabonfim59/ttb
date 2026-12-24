@@ -20,7 +20,6 @@ struct NvWait {
 struct NvBuf {
     buf: u64
     key: str
-    tick: u64 = 0
 }
 
 pub struct Nvim {
@@ -103,7 +102,7 @@ fn Nvim.reply(mut n: Nvim, id: u64, v: msgpack.Value) { n.put(.Array([.Uint(1), 
 fn Nvim.waiting(n: Nvim, what: str) -> bool { n.waits.any({ w => w.what == what }) }
 
 /// Keys wait for what has to happen before them.
-fn Nvim.holds(n: Nvim) -> bool { !n.ready || n.front == 0 || n.waits.any({ w => w.what == "show" || w.what == "paste" || w.what == "save" || w.what == "put" }) }
+fn Nvim.holds(n: Nvim) -> bool { !n.ready || n.front == 0 || n.waits.any({ w => w.what == "show" || w.what == "paste" || w.what == "save" || w.what == "put" || w.what == "mouse" }) }
 
 fn Nvim.key_of(n: Nvim, buf: u64) -> str {
     for b in n.bufs { if b.buf == buf { return b.key.clone() } }
@@ -156,6 +155,8 @@ pub fn Ui.nv_fd(u: Ui) -> i32 { if u.nvim.on { u.nvim.child.stdout } else { -1 }
 /// How long to wait at most, for those who can't wait for `nv_fd`.
 fn Ui.nv_nap(u: Ui, ms: u64) -> u64 needs { std.sys.Clock } {
     if !u.nvim.on { return ms }
+    // The window takes it on its next round.
+    if u.to_copy != "" { return 0 }
     if !u.nvim.due.is_empty() || u.nvim.clip.is_some() { return std.num.min(ms, 5) }
     let out: u64 = if !u.nvim.waits.is_empty() || !u.nvim.queue.is_empty() { std.num.min(ms, 100) } else { ms }
     if std.os.target() is .Linux || (std.os.macos() && !u.windowed) { return out }
@@ -379,10 +380,11 @@ fn Ui.nv_meet(mut u: Ui, l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
         if u.nvim.front != 0 { u.nvim.tell("nvim_input", [nv_str("<C-\\><C-n>")]) }
         let code: str = match u.doc.manner.code { "gb18030" => "gb18030", "windows-1252" => "cp1252", _ => "" }
         let new: bool = buf == 0
-        let o: Vec<(str, msgpack.Value)> = [("key", nv_str(key)), ("path", nv_str(u.doc.path)), ("far", .Bool(far)), ("root", nv_str(if far { "" } else { u.root() })), ("code", nv_str(code)), ("dirty", .Bool(new && u.doc.dirty)), ("dos", .Bool(u.doc.crlf)), ("last", .Bool(!u.doc.bare_end)), ("row", .Uint(if new || u.doc.nv_spot() != u.doc.nv_at { u.doc.row } else { 0 })), ("col", .Uint(if new || u.doc.nv_spot() != u.doc.nv_at { u.doc.col } else { 0 })), ("text", .Bool(!new))]
+        let o: Vec<(str, msgpack.Value)> = [("key", nv_str(key)), ("path", nv_str(u.doc.path)), ("far", .Bool(far)), ("root", nv_str(if far { "" } else { u.root() })), ("code", nv_str(code)), ("dirty", .Bool(new && u.doc.dirty)), ("held", .Bool(u.doc.dirty || u.doc.nv_held)), ("dos", .Bool(u.doc.crlf)), ("last", .Bool(!u.doc.bare_end)), ("row", .Uint(if new || u.doc.nv_spot() != u.doc.nv_at { u.doc.row } else { 0 })), ("col", .Uint(if new || u.doc.nv_spot() != u.doc.nv_at { u.doc.col } else { 0 })), ("text", .Bool(!new))]
         if new && (far || u.doc.dirty) { o.push(("lines", nv_strs(u.doc.lines))) }
         if !new { o.push(("buf", .Uint(buf))) }
         u.nvim.at = u.doc.nv_spot()
+        u.doc.nv_held = false
         u.nvim.call("show", key, "show", [nv_map(o)])
         return
     }
@@ -415,7 +417,11 @@ fn Ui.nv_pump(mut u: Ui) needs { std.sys.Clock } {
             .Keys(s) => u.nvim.tell("nvim_input", [nv_str(s)]),
             .Paste(s) => u.nvim.ask("paste", "", "nvim_paste", [nv_str(s), .Bool(true), .Int(-1)]),
             .Save => u.nvim.call("save", u.doc.path, "save", []),
-            .Mouse(button, what, mods, row, col) => u.nvim.tell("nvim_input_mouse", [nv_str(button), nv_str(what), nv_str(mods), .Uint(0), .Uint(row), .Uint(col)]),
+            .Mouse(button, what, mods, row, col) => {
+                u.nvim.tell("nvim_input_mouse", [nv_str(button), nv_str(what), nv_str(mods), .Uint(0), .Uint(row), .Uint(col)])
+                // It keeps one place for all that waits, so the next one comes after this was seen.
+                if what == "press" { u.nvim.call("mouse", "", "where", []) }
+            },
         }
     }
 }
@@ -492,6 +498,8 @@ fn Ui.nv_hear(mut u: Ui, mut l: Link, m: msgpack.Value) needs { ttb59.sys.Sys, s
         "mode" => {
             let stuck: bool = false
             if v.get_view("blocking") is .Some(b) { stuck = b.as_bool() ?? false }
+            // "r", "rm" and "r?" are its questions.
+            if v.get_view("mode") is .Some(b) { if (b.as_str_view() ?? "").starts_with("r") { stuck = true } }
             u.nvim.stuck = stuck
         },
         "show" => {
@@ -534,18 +542,16 @@ fn Ui.nv_told(mut u: Ui, mut l: Link, p: msgpack.Value) needs { ttb59.sys.Sys, s
         "leaving" => u.nvim.leaving = true,
         "copy" => u.to_copy = nv_text(p, 1),
         "enter" => u.nv_entered(mut l, buf, nv_text(p, 2)),
-        "tick" => for b in mut u.nvim.bufs { if b.buf == buf { b.tick = nv_count(p, 2) } },
         "text" | "lines" => {
             // What comes while a file is being opened is of that one.
             if key == "" { for w in u.nvim.waits.clone() { if w.what == "show" {
                 key = w.key.clone()
                 u.nvim.bufs.push(NvBuf { buf, key: w.key.clone() })
             } } }
-            for b in mut u.nvim.bufs { if b.buf == buf { b.tick = nv_count(p, 2) } }
             let whole: bool = what == "text"
-            let c: NvChange = NvChange { whole, first: if whole { 0 } else { nv_count(p, 3) }, last: if whole { 0 } else { nv_count(p, 4) }, lines: nv_lines(p, if whole { 3 } else { 5 }), dirty: nv_flag(p, if whole { 4 } else { 6 }) }
+            let c: NvChange = NvChange { whole, first: if whole { 0 } else { nv_count(p, 2) }, last: if whole { 0 } else { nv_count(p, 3) }, lines: nv_lines(p, if whole { 2 } else { 4 }), dirty: nv_flag(p, if whole { 3 } else { 5 }) }
             u.nv_change(buf, c)
-            if whole { u.nv_how(buf, nv_flag(p, 5), nv_flag(p, 6)) }
+            if whole { u.nv_how(buf, nv_flag(p, 4), nv_flag(p, 5)) }
         },
         "how" => u.nv_how(buf, nv_flag(p, 2), nv_flag(p, 3)),
         "changed" => u.nv_change(buf, NvChange { dirty: nv_flag(p, 2) }),
@@ -743,6 +749,13 @@ fn Ui.nv_ended(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
         for d in u.files { if d.dirty && kept == "" { kept = d.title.clone() } }
         for s in u.stash { if kept == "" { kept = s.unsaved() } }
         let ready: bool = u.nvim.ready
+        // What it left behind of these is older than what is here.
+        u.doc.nv_held = true
+        for d in mut u.files { d.nv_held = true }
+        for s in mut u.stash {
+            s.doc.nv_held = true
+            for d in mut s.files { d.nv_held = true }
+        }
         let said: str = ""
         for x in std.text.from_utf8_lossy(u.nvim.noise.view_of()).lines() { if said == "" && x.trim() != "" { said = x.trim() } }
         u.nv_give_up(if kept != "" { "Neovim ended by itself; $kept is here with what you changed, not saved yet" } else if ready { "Neovim ended by itself, so this is ttb59's own editor" } else if said != "" { "Neovim doesn't start: $said" } else { "Neovim doesn't start, so this is ttb59's own editor" })
@@ -751,6 +764,9 @@ fn Ui.nv_ended(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
     // `:qa` closes the files of this tab; those of others open again when they show.
     let all: Vec<str> = []
     for b in u.nvim.bufs { all.push(b.key.clone()) }
+    // Those it didn't have yet too, unless something would be lost.
+    if u.doc.nv_fits() && !u.doc.dirty { all.push(u.doc.nv_key()) }
+    for d in u.files { if d.nv_fits() && !d.dirty && !all.contains(d.nv_key()) { all.push(d.nv_key()) } }
     u.nvim.kill()
     let fresh: Nvim = Nvim {}
     u.nvim = move fresh
@@ -817,14 +833,12 @@ fn Ui.nv_give(mut u: Ui, to: Vec<str>, saved: bool) needs { std.sys.Clock } {
     let was: Vec<str> = u.doc.lines.clone()
     let buf: u64 = u.nvim.buf_of(u.doc.nv_key())
     if buf == 0 { return }
-    let tick: u64 = 0
-    for b in u.nvim.bufs { if b.buf == buf { tick = b.tick } }
     let (a, z) = (0u64, 0u64)
     while a < was.len() && a < to.len() && was[a] == to[a] { a += 1 }
     while z + a < was.len() && z + a < to.len() && was[was.len() - 1 - z] == to[to.len() - 1 - z] { z += 1 }
     let new: Vec<str> = to.slice(a, to.len() - z)
     let place: (i64, i64) = if saved { (-1, 0) } else { (u.doc.row.to_i64(), u.doc.col.to_i64()) }
-    u.nvim.call("put", "", "put", [.Uint(buf), .Uint(tick), .Uint(a), .Uint(was.len() - z), nv_strs(new), msgpack.Value.from_i64(place.0), msgpack.Value.from_i64(place.1), .Bool(saved)])
+    u.nvim.call("put", "", "put", [.Uint(buf), .Uint(was.len()), .Uint(a), nv_strs(was.slice(a, was.len() - z)), nv_strs(new), msgpack.Value.from_i64(place.0), msgpack.Value.from_i64(place.1), .Bool(saved)])
 }
 
 /// What another program did to the file in front.

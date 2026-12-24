@@ -49,7 +49,7 @@ struct Window {
     /// When a key last went down.
     key_at: u64 = 0
     /// Keys as the program in front heard they went: pressed, held or let go.
-    presses: Vec<(u32, vt.KeyAction)> = []
+    presses: Vec<Struck> = []
     /// The program in front asked for kitty's keyboard protocol and nothing covers it.
     fancy: bool = false
     /// They go to Neovim.
@@ -379,7 +379,7 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
             },
             .Release => {
                 u.release(mut l, row, col)?
-                if u.conf.copy_on_select { w.give(u.copied())? }
+                if u.conf.copy_on_select && !u.nv_typing() { w.give(u.copied())? }
                 w.look_as(u.pointer_over(row, col, w.keys.chief()))
             },
             .Slide(by) if u.slides(row, col) != 0 && !w.zooms(u) => {
@@ -524,7 +524,7 @@ fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
         w.typed.push(w.keys.bytes(code, w.cursor_keys))
         w.keys.mods = was
     } else if w.fancy {
-        w.presses.push((code, if down { .Press } else { .Release }))
+        if w.keys.struck(code, if down { .Press } else { .Release }) is .Some(s) { w.presses.push(s) }
         if down {
             w.held = .Some(code)
             w.again = now + 400000000
@@ -540,9 +540,9 @@ fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
 }
 
 /// A key for Neovim. The key before a command of ours, and the one after it, are as in a terminal.
-fn Window.vim_key(mut w: Window, u: ttb59.client.Ui, p: (u32, vt.KeyAction)) -> str {
-    if u.prefix { return if p.1 is .Release { "" } else { w.keys.bytes(p.0, false) } }
-    let s: str = w.keys.kitty(p.0, u.nvim.keys[0].e, p.1)
+fn vim_key(u: ttb59.client.Ui, p: Struck) -> str {
+    if u.prefix { return p.told(u.nvim.keys[1].e) }
+    let s: str = p.told(u.nvim.keys[0].e)
     if u.prefixed && u.conf.prefix < 27 && s.starts_with("\x1b[${u.conf.prefix.to_u32() + 96};5") { std.text.from_scalar(u.conf.prefix.to_u32()) } else { s }
 }
 
@@ -1080,6 +1080,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         if w.vim && u.nvim.keys.is_empty() {
             u.nvim.keys.push(ttb59.vt.Term.keeping(1, 1, 0))
             u.nvim.keys[0].feed_str("\x1b[>5u")
+            u.nvim.keys.push(ttb59.vt.Term.keeping(1, 1, 0))
         }
         if w.vim { w.fancy = true }
         w.recording = u.recording()
@@ -1091,7 +1092,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         for k in std.mem.replace(mut w.recorded, []) { if u.recording() { u.record(k) } }
         if w.held is .Some(code) && now >= w.again {
             w.again = now + 33000000
-            if w.fancy { w.presses.push((code, .Repeat)) } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
+            if w.fancy { if w.keys.struck(code, .Repeat) is .Some(s) { w.presses.push(s) } } else { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
         }
         if w.begun != "" && now > w.begun_at + 1000000000 { w.unbegun() }
         let clicks: (u64, u64, u64, u32) = cv.clicks
@@ -1155,10 +1156,10 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         w.hear_ibus(now)
         for p in std.mem.replace(mut w.presses, []) {
             if u.nv_typing() && !u.nvim.keys.is_empty() {
-                w.typed.push(w.vim_key(u, p))
+                w.typed.push(vim_key(u, p))
                 continue
             }
-            for v in u.views { if v.id == u.active { w.typed.push(w.keys.kitty(p.0, v.term.e, p.1)) } }
+            for v in u.views { if v.id == u.active { w.typed.push(p.told(v.term.e)) } }
         }
         if w.typed != "" {
             if u.conf.hide_mouse { w.hide() }

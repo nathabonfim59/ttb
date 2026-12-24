@@ -1,0 +1,120 @@
+namespace ttb59.client
+
+/// What keys become, in one line.
+fn told_keys(s: str) -> str {
+    let rest: Option<str> = .None
+    said_acts(nv_acts(std.bytes.of_str(s), mut rest))
+}
+
+fn said_acts(all: Vec<NvAct>) -> str {
+    let out: Vec<str> = []
+    for a in all { out.push(match a {
+        .Keys(k) => k.clone(),
+        .Paste(k) => "paste[$k]",
+        .Save => "save",
+        .Mouse(b, w, m, r, c) => "$b $w $m $r $c",
+    }) }
+    std.text.join(out, " ")
+}
+
+test "keys are told as Neovim writes them" {
+    let all: Vec<(str, str)> = [
+        ("ihello", "ihello"), ("a<b", "a<lt>b"), ("é😀", "é😀"), ("\x1b", "<Esc>"), ("\x1b\x1b", "<Esc><Esc>"), ("\x1bj", "<M-j>"), ("\x1bé", "<M-é>"), ("\r", "<CR>"), ("\t", "<Tab>"), ("\x7f", "<BS>"),
+        ("\x17", "<C-w>"), ("\x02", "<C-b>"), ("\x1d", "<C-]>"), ("\x1c", "<C-Bslash>"), ("\x1e", "<C-^>"), ("\x1b[A", "<Up>"), ("\x1bOD", "<Left>"), ("\x1b[1;5C", "<C-Right>"), ("\x1b[1;2A", "<S-Up>"), ("\x1b[3~", "<Del>"),
+        ("\x1b[5;3~", "<M-PageUp>"), ("\x1b[Z", "<S-Tab>"), ("\x1bOP", "<F1>"), ("\x1b[24;2~", "<S-F12>"), ("\x1b[27u", "<Esc>"), ("\x1b[13;2u", "<S-CR>"), ("\x1b[105;5u", "<C-i>"), ("\x1b[120;6u", "<C-S-x>"), ("\x1b[97:65;4u", "<M-A>"),
+        ("\x1b[49:33;4u", "<M-!>"), ("\x1b[54:94;6u", "<C-^>"), ("\x1b[54;5u", "<C-^>"), ("\x1b[32;5u", "<C-Space>"), ("\x1b[120;5:3u", ""), ("\x1b[27;5;105~", "<C-i>"), ("\x1b[60;5u", "<C-lt>"), ("\x1b[57441;2u", ""),
+        ("\x13", "save"), ("ab\x13cd", "ab save cd"), ("\x1b[115;5u", "save"), ("\x1b[115;9u", "save"), ("\x1b[122;9u", "<Cmd>undo<CR>"), ("\x1b[122;10u", "<Cmd>redo<CR>"),
+    ]
+    for x in all { assert told_keys(x.0) == x.1 }
+}
+
+test "what is pasted never becomes keys, however it arrives" {
+    assert told_keys("i\x1b[200~:q!\n<Esc>\x13\x1b[201~x") == "i paste[:q!\n<Esc>\x13] x"
+    let rest: Option<str> = .None
+    assert said_acts(nv_acts(std.bytes.of_str("a\x1b[200~one :q"), mut rest)) == "a"
+    assert said_acts(nv_acts(std.bytes.of_str("!\r two\x1b[2"), mut rest)) == ""
+    assert said_acts(nv_acts(std.bytes.of_str("01~dd"), mut rest)) == "paste[one :q!\r two] dd"
+    assert rest.is_none()
+}
+
+fn some(x: msgpack.Value) -> msgpack.Value { .Array([nv_str("grid_line"), .Array([.Uint(1), .Uint(0), .Uint(0), x.clone(), .Bool(false)])]) }
+
+fn line_text(g: NvGrid, r: u64) -> str { g.shown[r].text() }
+
+test "the grid is drawn as it is told" {
+    let g: NvGrid = NvGrid {}
+    let size: msgpack.Value = .Array([nv_str("grid_resize"), .Array([.Uint(1), .Uint(6), .Uint(3)])])
+    let base: msgpack.Value = .Array([nv_str("default_colors_set"), .Array([.Uint(0xe0e2ea), .Uint(0x14161b), .Uint(0xff0000), .Uint(0), .Uint(0)])])
+    let hue: msgpack.Value = .Array([nv_str("hl_attr_define"), .Array([.Uint(7), nv_map([("foreground", .Uint(0x112233)), ("bold", .Bool(true)), ("undercurl", .Bool(true)), ("special", .Uint(0x445566))]), .Nil, .Nil])])
+    // "a" with a color that stays, a wide one, an accent and three of the same.
+    let row: msgpack.Value = some(.Array([.Array([nv_str("a"), .Uint(7)]), .Array([nv_str("你")]), .Array([nv_str("")]), .Array([nv_str("é"), .Uint(0)]), .Array([nv_str("-"), .Uint(0), .Uint(2)])]))
+    let end: msgpack.Value = .Array([nv_str("flush"), .Array([])])
+    g.redraw(.Array([size, base, hue, row]))
+    assert g.shown.is_empty()
+    g.redraw(.Array([.Array([nv_str("something_new"), .Array([.Nil])]), end]))
+    let r: Vec<ttb59.vt.Cell> = g.shown[0].cells
+    assert g.shown.len() == 3 && r.len() == 6
+    assert r[0].ch == 'a' && r[0].fg == ttb59.vt.RGB | 0x112233 && r[0].attr == ttb59.vt.BOLD | ttb59.vt.UNDERLINE | 0x300 && r[0].under == ttb59.vt.RGB | 0x445566
+    assert r[1].width == 2 && r[1].fg == ttb59.vt.RGB | 0x112233 && r[2].width == 0 && r[2].ch == 0
+    // Its usual colors are those of our theme, unless a scheme set others.
+    assert r[3].fg == 0 && r[3].bg == 0 && r[4].ch == '-' && r[5].ch == '-'
+    g.redraw(.Array([.Array([nv_str("default_colors_set"), .Array([.Uint(0xd8dee9), .Uint(0x2e3440), .Int(-1), .Uint(0), .Uint(0)])]), .Array([nv_str("flush"), .Array([])])]))
+    assert g.shown[0].cells[3].fg == ttb59.vt.RGB | 0xd8dee9 && g.shown[2].cells[0].bg == ttb59.vt.RGB | 0x2e3440
+}
+
+test "rows of the grid move up and down" {
+    let g: NvGrid = NvGrid {}
+    g.resize(3, 4)
+    for r in 0..4u64 { for c in 0..3u64 { g.put(r, c, "${r}", 0) } }
+    g.scroll(0, 4, 0, 3, 1)
+    g.flush()
+    assert line_text(g, 0) == "111" && line_text(g, 2) == "333" && line_text(g, 3) == "333"
+    g.scroll(1, 4, 1, 3, -2)
+    g.flush()
+    assert line_text(g, 0) == "111" && line_text(g, 1) == "222" && line_text(g, 3) == "322"
+    // Nonsense changes nothing.
+    g.scroll(0, 9, 0, 9, 40)
+    g.put(9, 9, "x", 0)
+    g.resize(2, 5)
+    g.flush()
+    assert g.shown.len() == 5 && line_text(g, 0) == "11"
+}
+
+test "messages are read whatever pieces they come in" {
+    let all: std.bytes.Bytes = std.bytes.Bytes.new()
+    for k in 0..3u64 {
+        let v: msgpack.Value = .Array([.Uint(2), nv_str("ttb59"), .Array([nv_str("lines ${k}"), .Uint(k * 70000), .Int(-5)])])
+        all.push_bytes((msgpack.encode_value(v) catch { msgpack.Error { .. } => [] }).view_of())
+    }
+    for size in [1u64, 2, 7, 1000] {
+        let n: Nvim = Nvim {}
+        let seen: Vec<str> = []
+        let at: u64 = 0
+        while at < all.len() {
+            let end: u64 = std.num.min(at + size, all.len())
+            n.got.clear()
+            n.got.push_bytes(all.view_of()[at..end])
+            for m in n.parsed() { if m.at_view(2) is .Some(p) { seen.push("${nv_text(p, 0)} ${nv_count(p, 1)} ${nv_num(p, 2)}") } }
+            at = end
+        }
+        assert seen == ["lines 0 0 -5", "lines 1 70000 -5", "lines 2 140000 -5"] && !n.ended
+    }
+    let bad: Nvim = Nvim {}
+    bad.got.push_byte(0xc1)
+    let _ = bad.parsed()
+    assert bad.ended
+}
+
+test "our copy of the text follows" {
+    let d: Doc = text_doc("file", "a", "/a", "one\ntwo\nthree\n")
+    d.nv_take(NvChange { first: 1, last: 2, lines: ["2", "2b"], dirty: true })
+    assert d.lines == ["one", "2", "2b", "three"] && d.dirty
+    d.nv_take(NvChange { first: 3, last: 4, lines: ["3"], dirty: true })
+    d.nv_take(NvChange { first: 0, last: 1, lines: [], dirty: true })
+    assert d.lines == ["2", "2b", "3"]
+    d.row = 2
+    d.nv_take(NvChange { whole: true, lines: ["x"], dirty: false })
+    assert d.lines == ["x"] && d.row == 0 && !d.dirty && d.saved == ["x"]
+    d.nv_take(NvChange { first: 0, last: 9, lines: [], dirty: true })
+    assert d.lines == [""]
+}

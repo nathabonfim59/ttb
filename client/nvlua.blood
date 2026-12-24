@@ -33,17 +33,16 @@ function M.whole(b)
   if not api.nvim_buf_is_loaded(b) then return end
   local dos, last = how(b)
   M.mod[b] = vim.bo[b].modified
-  tell('text', b, api.nvim_buf_get_changedtick(b), lines(b, 0, -1), M.mod[b], dos, last)
+  tell('text', b, lines(b, 0, -1), M.mod[b], dos, last)
 end
 local function watch(b)
   if M.heard[b] or not api.nvim_buf_is_loaded(b) then return end
   M.heard[b] = api.nvim_buf_attach(b, false, {
-    on_lines = function(_, buf, tick, first, last, now)
+    on_lines = function(_, buf, _, first, last, now)
       if not M.keys[buf] then M.heard[buf] = nil return true end
       M.mod[buf] = vim.bo[buf].modified
-      tell('lines', buf, tick, first, last, lines(buf, first, now), M.mod[buf])
+      tell('lines', buf, first, last, lines(buf, first, now), M.mod[buf])
     end,
-    on_changedtick = function(_, buf, tick) tell('tick', buf, tick) end,
     on_reload = function() end,
     on_detach = function(_, buf) M.heard[buf] = nil end,
   }) or nil
@@ -109,7 +108,11 @@ end)
 on({ 'BufDelete', 'BufWipeout' }, function(a)
   if M.keys[a.buf] then M.keys[a.buf] = nil tell('gone', a.buf) end
 end)
-on('VimEnter', function() vim.schedule(function() tell('ready') end) end)
+on('VimEnter', function()
+  -- After Neovim's own, which would take back what this one chooses.
+  on('SwapExists', M.found)
+  vim.schedule(function() tell('ready') end)
+end)
 on('VimLeavePre', function() if vim.v.dying == 0 then tell('leaving') end end)
 
 -- `:q` in the only window closes the file rather than Neovim: for that moment there is another one.
@@ -137,6 +140,18 @@ on('QuitPre', function()
     tell('left', b, api.nvim_buf_is_loaded(b) and vim.bo[b].modified)
   end)
 end)
+
+-- Neovim or the computer went down with unsaved text in this file. When the client has that text there
+-- is nothing to ask.
+local function found(a)
+  if not M.showing or vim.v.swapchoice ~= '' then return end
+  if M.showing.held then vim.v.swapchoice = 'd' return end
+  local n = fn.confirm('Unsaved text of ' .. fn.fnamemodify(a.file, ':t') .. ' was found, from ' .. fn.strftime('%c', fn.getftime(vim.v.swapname)),
+    '&Recover it\n&Leave it and open the file\n&Delete it', 1, 'Question')
+  vim.v.swapchoice = ({ 'r', 'e', 'd' })[n] or 'q'
+end
+
+M.found = found
 
 -- Files that aren't on this computer are read and written by the client.
 on('BufReadCmd', function(a)
@@ -177,7 +192,13 @@ local function room()
   return api.nvim_get_current_win()
 end
 
-function M.show(o)
+-- As the command, so that everybody's autocommands run.
+local function into(w, b)
+  api.nvim_set_current_win(w)
+  vim.cmd('buffer ' .. b)
+end
+
+local function show(o)
   local b = M.at[o.key]
   if o.buf then b = o.buf end
   if o.root ~= '' and M.root ~= o.root then
@@ -188,8 +209,7 @@ function M.show(o)
     local w = fn.win_findbuf(b)[1]
     if w then api.nvim_set_current_win(w) else
       w = room()
-      api.nvim_win_set_buf(w, b)
-      api.nvim_set_current_win(w)
+      into(w, b)
     end
   elseif o.far then
     b = api.nvim_create_buf(true, false)
@@ -203,8 +223,7 @@ function M.show(o)
     vim.bo[b].endofline = o.last
     vim.bo[b].modified = o.dirty
     local w = room()
-    api.nvim_win_set_buf(w, b)
-    api.nvim_set_current_win(w)
+    into(w, b)
     local kind = vim.filetype.match({ buf = b, filename = o.path })
     if kind then vim.bo[b].filetype = kind end
   else
@@ -213,8 +232,7 @@ function M.show(o)
     vim.bo[b].buflisted = true
     if not M.keys[b] then M.keys[b] = o.key end
     local w = room()
-    api.nvim_win_set_buf(w, b)
-    api.nvim_set_current_win(w)
+    into(w, b)
     if o.code ~= '' then vim.cmd('edit ++enc=' .. o.code) end
     if o.dirty then api.nvim_buf_set_lines(b, 0, -1, false, o.lines) end
   end
@@ -224,6 +242,13 @@ function M.show(o)
   if o.text then M.whole(b) end
   where()
   return b
+end
+function M.show(o)
+  M.showing = o
+  local ok, r = pcall(show, o)
+  M.showing = nil
+  if not ok then error(r, 0) end
+  return r
 end
 
 function M.go(b, row, col)
@@ -236,8 +261,9 @@ function M.go(b, row, col)
 end
 
 -- `false` when the text isn't what the client thought.
-function M.put(b, tick, first, last, new, row, col, saved)
-  if api.nvim_buf_get_changedtick(b) ~= tick then M.whole(b) return false end
+function M.put(b, count, first, old, new, row, col, saved)
+  local last = first + #old
+  if api.nvim_buf_line_count(b) ~= count or not vim.deep_equal(api.nvim_buf_get_lines(b, first, last, false), old) then M.whole(b) return false end
   api.nvim_buf_set_lines(b, first, last, false, new)
   if saved then vim.bo[b].modified = false end
   if row >= 0 then M.go(b, row, col) end
