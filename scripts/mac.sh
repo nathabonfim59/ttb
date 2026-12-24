@@ -100,7 +100,7 @@ W
 timeout 60 swiftc -o "$dir/source" "$dir/source.swift" 2>&1 | grep error; was=$("$dir/source" none | sed 's/now //')
 "$dir/source" com.apple.inputmethod.SCIM.ITABC; sleep 2
 # Chosen by a program without a window, it only counts once another application was in front.
-open -a Finder; sleep 2
+open -a Finder; sleep 2; timeout 20 osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
 osascript -e 'tell application "System Events" to set frontmost of process "ttb59" to true' >/dev/null 2>&1; sleep 1.5
 events 'keystroke "u" using control down'; text nihao; sleep 1.5; shot pinyin; got=$(all); events 'key code 49'; sleep 1; shot pinyin-chosen
 [[ "$got" == *nihao* ]] && echo "typed before it was chosen"
