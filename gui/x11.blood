@@ -388,6 +388,7 @@ pub fn Keyboard.from_symbols(mut k: Keyboard, first: u32, per: u64, all: Vec<u32
             for at in [g * 2, g * 2 + 1, g * 2 + 4, g * 2 + 5] {
                 let v: u32 = if at < per { all[i * per + at] } else { 0 }
                 names.push(if v == 0 { "" } else { k.plain("0x${std.text.fmt_hex_u64_upper(v.to_u64(), 1)}") })
+                if v != 0 { k.raw.insert(names[names.len() - 1].clone(), v) }
             }
             while !names.is_empty() && names[names.len() - 1] == "" { let _ = names.pop() ?? "" }
             if !names.is_empty() && (g == 0 || groups.is_empty() || names != groups[0]) { groups.push(names) }
@@ -548,6 +549,22 @@ fn X11.next_piece(mut x: X11, mut c: Conn, win: u32, prop: u32) {
 }
 
 /// Takes in one event of the X server.
+/// A key of the X server that is for this window.
+fn Window.x_key(mut w: Window, m: Vec<u8>, now: u64) {
+    let code: u32 = m[1].to_u32().saturating_sub(8)
+    let state: u32 = short_at(m, 28)
+    let down: bool = m[0] & 127 == 2
+    w.keys.modifiers(state & 255, (state >> 13) & 3)
+    let bit: u32 = modifier_of(w.keys.symbol(code))
+    // The server repeats held keys; so does the window.
+    let news: bool = if down { w.x11[0].down.insert(code) } else {
+        let _ = w.x11[0].down.remove(code)
+        true
+    }
+    if news { w.pressed(code, down, now) }
+    if bit != 0 { w.keys.modifiers(if down { (state & 255) | bit } else { (state & 255) & ~bit }, (state >> 13) & 3) }
+}
+
 fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let kind: u8 = m[0] & 127
     let unit: f64 = w.x11[0].scale.to_f64()
@@ -557,19 +574,8 @@ fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, st
     }
     match kind {
         2 | 3 => {
-            let code: u32 = m[1].to_u32().saturating_sub(8)
-            let state: u32 = short_at(m, 28)
-            let down: bool = kind == 2
             w.x11[0].time = word_at(m, 4)
-            w.keys.modifiers(state & 255, (state >> 13) & 3)
-            let bit: u32 = modifier_of(w.keys.symbol(code))
-            // The server repeats held keys; so does the window.
-            let news: bool = if down { w.x11[0].down.insert(code) } else {
-                let _ = w.x11[0].down.remove(code)
-                true
-            }
-            if news { w.pressed(code, down, now) }
-            if bit != 0 { w.keys.modifiers(if down { (state & 255) | bit } else { (state & 255) & ~bit }, (state >> 13) & 3) }
+            if !w.offer_key(m, now) { w.x_key(m, now) }
         },
         5 if w.x11[0].carry.active && m[1] < 4 => {
             w.x11[0].time = word_at(m, 4)
@@ -602,6 +608,7 @@ fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, st
             // Not when a menu or a shortcut of the desktop holds the keyboard for a moment.
             if m[8] == 1 || m[8] == 2 || m[1] >= 5 { return }
             w.focused = kind == 9
+            w.focus_ibus(w.focused)
             w.held = .None
             w.x11[0].down = Set.new()
             if kind == 10 { w.keys.modifiers(0, 0) }
