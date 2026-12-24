@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Files can be edited with your own Neovim, in the terminal and in the window: its modes, your configuration and plugins, for files on other machines too. *Edit files with your Neovim* in Settings, Editor. `editor_neovim`.
+- Fixed: in the window a program with kitty's keyboard protocol could miss Shift, or a letter, of keys typed quickly.
 - The window has a new look: higher rows and more room between groups, one set of line icons, smaller quiet text for details, and color only for what has a state. Everything around the terminals follows it, on dark and light themes.
 - The pointer says what a click does: a hand over tabs, rows and buttons, arrows over an edge that can be pulled, a beam over text. Boxes have a small, faint shadow, and going through a long list in one takes less work.
 - Rows of the sidebar and the panel have a tint while the pointer is over them.
