@@ -16,7 +16,7 @@ $setup = Join-Path (Resolve-Path $out) "ttb-$v-windows-$cpu-setup.exe"; $n = (Ge
 $to = [IO.File]::Create($setup)
 try {
     foreach ($f in (Resolve-Path "$bin/ttbw.exe").Path, $zip) { $from = [IO.File]::OpenRead($f); try { $from.CopyTo($to) } finally { $from.Dispose() } }
-    $to.Write([BitConverter]::GetBytes([uint64]$n), 0, 8); $to.Write([Text.Encoding]::ASCII.GetBytes('TTBZIP'), 0, 8)
+    $to.Write([BitConverter]::GetBytes([uint64]$n), 0, 8); $mark = [Text.Encoding]::ASCII.GetBytes('TTBZIP'); $to.Write($mark, 0, $mark.Length)
 } finally { $to.Dispose() }
 (($zip, $setup | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $(Split-Path -Leaf $_)`n" }) -join '') | Set-Content -NoNewline (Join-Path $out SHA256SUMS)
 Get-Content (Join-Path $out SHA256SUMS)
