@@ -97,10 +97,14 @@ try {
   Shot text
   Set-Clipboard "echo pasted-x"; Keys $C $S 0x56; Check "ctrl-shift-v pastes" (All) 'echo pasted-x'; Keys 13
   # A copied screen, to an agent that a program reading one line stands in for.
-  Line "cmd /v:on /c 'set /p x=&echo !x!>%TTB59_CONFIG_DIR%\said'"
-  $env:TTB59_PANE = @(Panes)[0]; '{"hook_event_name":"UserPromptSubmit","session_id":"m1"}' | & $t hook claude
-  $i = [Drawing.Bitmap]::new(40, 30); $g = [Drawing.Graphics]::FromImage($i); $g.Clear([Drawing.Color]::Red); $g.Dispose(); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()
-  "before: $(T agents --json)"; Keys $C $S 0x56; Start-Sleep 1; Shot picture; Keys 13; foreach ($i in 1..20) { if (Test-Path "$dir\conf\said") { break }; Start-Sleep -Milliseconds 500 }; $f = "$(Get-Content -Raw "$dir\conf\said")".Trim().Trim("'")
+  # Again when something of Windows' own took the keys in between.
+  foreach ($try in 1..3) {
+    Line "cmd /v:on /c 'set /p x=&echo !x!>%TTB59_CONFIG_DIR%\said'"
+    $env:TTB59_PANE = @(Panes)[0]; '{"hook_event_name":"UserPromptSubmit","session_id":"m1"}' | & $t hook claude
+    $i = [Drawing.Bitmap]::new(40, 30); $g = [Drawing.Graphics]::FromImage($i); $g.Clear([Drawing.Color]::Red); $g.Dispose(); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()
+    "before: $(T agents --json)"; Keys $C $S 0x56; Start-Sleep 1; Shot picture; Keys 13; foreach ($i in 1..20) { if (Test-Path "$dir\conf\said") { break }; Start-Sleep -Milliseconds 500 }; if (!(Test-Path "$dir\conf\said")) { "the keys went elsewhere, $try"; Keys $C 0x43; continue }; $f = "$(Get-Content -Raw "$dir\conf\said")".Trim().Trim("'")
+    break
+  }
   Check "a picture is pasted to an agent as a file" "$f $(try { $i = [Drawing.Bitmap]::new($f); "$($i.RawFormat) $($i.Width) $($i.GetPixel(5, 5).Name)"; $i.Dispose() } catch { $_ })" "Png 40 ffff0000"
   if (!(Test-Path $f)) { "agents: $(T agents --json)"; "has a picture: $([Windows.Forms.Clipboard]::ContainsImage()) $([Windows.Forms.Clipboard]::GetDataObject().GetFormats())"; All }
   '{"hook_event_name":"SessionEnd","session_id":"m1"}' | & $t hook claude; $env:TTB59_PANE = $null; Set-Clipboard none

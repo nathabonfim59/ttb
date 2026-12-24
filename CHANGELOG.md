@@ -21,6 +21,7 @@
 - Screen readers are told what is in the window: tabs, panels, menus, forms, buttons, the open file and the text of the terminal, on Linux, macOS and Windows. They can press what can be clicked.
 - Hooks for TraeCode, Empryo, Muse, jcode and Prime Agent (up to 0.9), and going on with their sessions.
 - Fixed: a program that stops itself when its terminal goes away, as Muse can, stayed behind for good when its pane or the server ended.
+- Fixed: started from Git's shell on Windows, ttb59 used the `ssh` that Git brings, which now and then hung. It prefers Windows' own.
 - Fixed: on macOS a pane was no controlling terminal, so shells had no job control in it (Ctrl-Z, `fg`) and ttb59 didn't know which program was in front.
 - Fixed: on macOS, ending a pane told its programs to suspend instead of to wake up and leave.
 - Windows on arm64 has a build of its own.

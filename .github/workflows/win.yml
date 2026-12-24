@@ -51,8 +51,11 @@ jobs:
       - if: matrix.cpu == 'arm64'
         shell: pwsh
         run: |
-          $p = Start-Process wsl.exe -ArgumentList '--install', '--no-distribution' -PassThru -NoNewWindow
-          if (!$p.WaitForExit(240000)) { "it takes too long"; $p.Kill() }
+          foreach ($i in 1..3) {
+            $p = Start-Process wsl.exe -ArgumentList '--install', '--no-distribution' -PassThru -NoNewWindow
+            if (!$p.WaitForExit(120000)) { "it takes too long"; $p.Kill() }
+            wsl.exe --version | Out-Null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 5
+          }
           "code $($p.ExitCode)"; wsl.exe --version; exit 0
       - run: timeout 240 bash scripts/win.sh bin/ttb59.exe pics
         shell: bash
@@ -67,6 +70,7 @@ jobs:
           exit 0
       - if: always()
         run: scripts/win-window.ps1 bin/ttb59.exe pics
+        timeout-minutes: 5
       - name: Who started wsl.exe
         if: always() && matrix.cpu == 'arm64'
         shell: pwsh
@@ -74,7 +78,6 @@ jobs:
           Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688 } -ErrorAction Ignore | Where-Object { $_.Properties[5].Value -like '*wsl*.exe' } | Sort-Object TimeCreated | ForEach-Object { "started $($_.TimeCreated.ToString('o')) $($_.Properties[8].Value) by $($_.Properties[13].Value)" }
           Get-Process | Where-Object { $_.ProcessName -like 'wsl*' } | ForEach-Object { "still there: $($_.ProcessName) since $($_.StartTime.ToString('o'))" }
           exit 0
-        timeout-minutes: 35
       - uses: actions/download-artifact@v4
         if: always()
         with: { name: "linux-${{ matrix.cpu }}", path: linux }
