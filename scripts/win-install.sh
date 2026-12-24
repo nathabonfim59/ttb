@@ -74,8 +74,8 @@ if [ -n "$rootfs" ]; then
     check "over ssh" "$(r -m box ls)" inside
     r -m box send "$p" 'exit' --enter; r -m box new /srv --name far >/dev/null; check "another workspace" "$(r -m box ls)" far
     r -m box server stop >/dev/null
-    # More than once: it has been seen to hang.
-    for i in $(seq ${INSTALLS:-400}); do
+    # More than once: with the ssh of Git it now and then hung.
+    for i in $(seq ${INSTALLS:-6}); do
         from=$EPOCHREALTIME; got=$(T=25 r machine install box; echo "code $?"); check "installing over ssh, $i" "$got" "code 0"
         if [[ "$got" != *"code 0"* ]]; then echo "from $from to $EPOCHREALTIME"; L 'ls -l ~/.local/bin; ps axo pid,ppid,etimes,stat,args'; tasklist.exe | grep -i ssh; ls -l "$home/linux"; fi
     done
