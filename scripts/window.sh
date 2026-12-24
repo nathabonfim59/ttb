@@ -8,15 +8,16 @@ export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_
 # The cells are counted here; scripts/x11.sh has the painted interface.
 mkdir -p "$dir/conf"; echo '{"ui_style": "cells"}' > "$dir/conf/config.json"
 far() { TTB_SOCKET="$dir/far/s.sock" "$t" "$@"; }
-trap '"$t" server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; sleep 0.3; far server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
-win= sway=
+trap '"$t" server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; kill $win $stay $sway 2>/dev/null; wait 2>/dev/null; sleep 0.3; far server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
+win= sway= stay=
 echo 'output HEADLESS-1 resolution 1000x640' > "$dir/cfg"
 sway -c "$dir/cfg" >"$dir/sway.log" 2>&1 & sway=$!
 for _ in $(seq 50); do s=$(ls "$dir" | grep -m1 -E '^wayland-[0-9]+$') && break; sleep 0.1; done
 [ -n "$s" ] || { echo "FAIL no compositor"; tail -5 "$dir/sway.log"; exit 1; }
 export WAYLAND_DISPLAY=$s
 bad=0
-# Each call plugs a keyboard in; the pause lets the window bind it before the first key.
+# One keyboard stays plugged in, as on a desk: a busy window gets nothing from one that comes and goes.
+wtype -s 300000 -k Shift_L & stay=$!
 keys() { wtype -s 150 "$@"; }
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 "$t" window >"$dir/win.log" 2>&1 & win=$!
