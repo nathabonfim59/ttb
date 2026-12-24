@@ -21,6 +21,8 @@
 - Screen readers are told what is in the window: tabs, panels, menus, forms, buttons, the open file and the text of the terminal, on Linux, macOS and Windows. They can press what can be clicked.
 - Hooks for TraeCode, Empryo, Muse, jcode and Prime Agent (up to 0.9), and going on with their sessions.
 - `ttb59 send --key` knows F1 to F12.
+- Fixed: the agent inbox was full of stripes while no agent was picked.
+- Fixed: in `ttb59 phone`, a tap was lost when the list of panes changed under the finger.
 - On Windows with Git's `ssh`, which now and then stops while it signs in, `ttb59 machine install` and commands with `-m` start it again.
 - Fixed: a keychain that is locked and doesn't answer held up the question for a password again and again. It is waited for once.
 - Fixed: on a KDE that has no wallet yet, keeping a password in the keychain did nothing. Now KDE offers to make one.

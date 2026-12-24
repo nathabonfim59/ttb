@@ -61,4 +61,7 @@ says '{"hook_event_name":"PermissionRequest","session_id":"q1","tool_name":"Bash
 says '{"hook_event_name":"Notification","session_id":"q1","message":"needs your permission"}'
 check "what it asks is in the list of agents" "$(inner agents --json)" '"prompt":"Bash: make clean"'
 says '{"hook_event_name":"PostToolUse","session_id":"q1"}'; check "until it is answered" "$(inner agents --json | grep -c 'make clean')" 0
+# Nobody left to pick: the place for a terminal is empty, not full of dividers.
+key --key escape; inner new "$dir/two" --name quiet >/dev/null; key --key C-b; key d; sleep 0.5; key "clear; env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$dir/in/s.sock $t attach quiet" --enter; sleep 1.2; key --key C-b; key A; sleep 0.6
+s=$(screen); check "without agents the inbox says so" "$s" "No agent is running"; check "and leaves the rest empty" "$(grep -c Kanban <<<"$s") $(grep -c '│││' <<<"$s")" "1 0"
 exit $bad
