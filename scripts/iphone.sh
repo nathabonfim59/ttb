@@ -7,7 +7,7 @@ export TTB59_SOCKET="$dir/s.sock" TTB59_CONFIG_DIR="$dir/conf" SHELL=/bin/sh
 phone=$(xcrun simctl list devices available | grep -E '^ +iPhone' | tail -1 | grep -oE '[0-9A-F-]{36}'); [ -n "$phone" ] || { echo "FAIL there is no iPhone to simulate"; exit 1; }
 xcrun simctl list devices | grep "$phone"; xcrun simctl list devices | grep "$phone" | grep -q Booted && was=on || was=off
 timeout 500 xcrun simctl bootstatus "$phone" -b | tail -3; open -a Simulator; timeout 60 xcrun simctl openurl "$phone" about:blank; sleep 20; xcrun simctl io "$phone" screenshot "$pics/iphone-start.png" 2>&1 | tail -1
-served= other=; trap 'kill $served $other 2>/dev/null; "$t" server stop >/dev/null 2>&1; rm -rf "$dir"; [ $was = off ] && xcrun simctl shutdown "$phone"' EXIT
+served= other= plain=; trap 'kill $served $other $plain 2>/dev/null; "$t" server stop >/dev/null 2>&1; rm -rf "$dir"; [ $was = off ] && xcrun simctl shutdown "$phone"' EXIT
 cd "$dir/work" || exit 1; git init -q -b main; git -c user.name=x -c user.email=x@example.com commit -q --allow-empty -m one; echo 'new line' > fresh.txt; mkdir sub; echo inside > sub/deep.txt
 "$t" new "$dir/work" --name desk >/dev/null
 mkfifo "$dir/keys"; sleep 900 > "$dir/keys" & other=$!
@@ -16,8 +16,21 @@ for _ in $(seq 40); do grep -q '^Code' "$dir/said" && break; sleep 0.1; done
 code() { grep -oE '#[A-Z0-9]{8}' "$dir/said" | tail -1; }
 # A finger, without a driver: the page opens as from the camera, and the mouse presses the blue button on the screen of
 # the Simulator. Where that is: the button's place in a picture of the phone, as a part of the screen in the window.
-timeout 60 xcrun simctl openurl "$phone" "http://127.0.0.1:$port/$(code)"; sleep 8; xcrun simctl io "$phone" screenshot "$pics/iphone-touch.png" >/dev/null 2>&1
-sips -s format bmp "$pics/iphone-touch.png" --out "$dir/touch.bmp" >/dev/null
+# A page with nothing but such a button tells what this Simulator makes of a touch.
+cat > "$dir/plain.py" <<'P'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        print("asked", self.path, flush=True); self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
+        self.wfile.write(b"""<!doctype html><meta name=viewport content="width=device-width"><title>plain</title><p>plain<p><button style="width:90%;height:44px;margin-top:180px;border:0;background:#7cb7ff">Press</button>
+<script>for (const k of ["pointerdown", "pointerup", "pointercancel", "touchend", "touchcancel", "click"]) addEventListener(k, () => fetch("/" + k))</script>""")
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+P
+python3 -I "$dir/plain.py" $((port + 1)) > "$dir/plain" & plain=$!
+touch_blue() {
+timeout 60 xcrun simctl openurl "$phone" "$1"; sleep 8; xcrun simctl io "$phone" screenshot "$pics/iphone-touch-$2.png" >/dev/null 2>&1
+sips -s format bmp "$pics/iphone-touch-$2.png" --out "$dir/touch.bmp" >/dev/null
 at=$(python3 -I - "$dir/touch.bmp" <<'P'
 import struct, sys
 b = open(sys.argv[1], "rb").read(); start, = struct.unpack_from("<I", b, 10); w, h = struct.unpack_from("<ii", b, 18); n = struct.unpack_from("<H", b, 28)[0] // 8
@@ -32,7 +45,7 @@ for y in range(0, h, 4):
 print((min(xs) + max(xs)) / 2 / w, (min(ys) + max(ys)) / 2 / h) if xs else print("none")
 P
 )
-echo "the button is at $at"; screencapture -x "$pics/iphone-window.png"
+echo "the button is at $at"; screencapture -x "$pics/iphone-window-$2.png"
 timeout 60 osascript -l JavaScript - $at <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
 function run(a) {
@@ -47,8 +60,11 @@ function run(a) {
   return how + ' ' + at + ' ' + size + ' pressed at ' + x + ' ' + y
 }
 J
+}
+touch_blue "http://127.0.0.1:$((port + 1))/" plain; sleep 2; echo "a plain page got: $(tr '\n' ' ' < "$dir/plain")"
+touch_blue "http://127.0.0.1:$port/$(code)" ttb59
 for _ in $(seq 20); do "$t" phone ls | grep -q iPhone && break; sleep 0.5; done; sleep 2; xcrun simctl io "$phone" screenshot "$pics/iphone-touched.png" >/dev/null 2>&1; screencapture -x "$pics/iphone-window-after.png"
 touched=0; if "$t" phone ls | grep -q iPhone; then echo "ok   a touch on Pair pairs the iPhone"; else echo "FAIL a touch on Pair pairs the iPhone: $("$t" phone ls)"; touched=1; fi
 was=$(code); echo > "$dir/keys"; for _ in $(seq 20); do [ "$(code)" != "$was" ] && break; sleep 0.2; done
-code=$(code); python3 -I "$here/iphone.py" "http://127.0.0.1:$port/$code" "$pics" "$phone"; bad=$?
+code=$(code); python3 -I "$here/iphone.py" "http://127.0.0.1:$port/$code" "$pics" "$phone" "http://127.0.0.1:$((port + 1))/"; bad=$?
 echo "paired: $("$t" phone ls)"; exit $((bad | touched))

@@ -35,7 +35,7 @@ try:
             if time.time() > end: raise RuntimeError(f"nothing like {xpath} in: " + run("return document.body.innerText"))
             time.sleep(0.3)
     # What reaches the page is written down: a driver that loses a tap is not the page's fault, and only then is it tapped again.
-    LISTEN = "if (!window.came) { window.came = []; for (const k of ['pointerdown', 'touchstart', 'click', 'submit']) addEventListener(k, (e) => came.push(k + ' ' + e.target.tagName), true) } came.length = 0"
+    LISTEN = "if (!window.came) { window.came = []; for (const k of ['pointerdown', 'touchstart', 'pointerup', 'pointercancel', 'touchend', 'touchcancel', 'click', 'submit', 'input']) addEventListener(k, (e) => came.push(k + ' ' + e.target.tagName), true) } came.length = 0"
     def tap(xpath):
         run(LISTEN); one = find(xpath); ask("POST", f"{session}/element/{one}/click", {}); time.sleep(0.4)
         came = run("return window.came ? came.join(', ') : 'another page'"); print("     came:", came, "of", xpath, flush=True)
@@ -44,8 +44,9 @@ try:
     def button(name): tap(f"//button[normalize-space()='{name}' or @aria-label='{name}']")
     def write(text):
         one = find('//*[@aria-label="Message"]')
-        ask("POST", f"{session}/element/{one}/value", {"text": text}); time.sleep(0.3)
-        if run("return arguments[0].value", {"element-6066-11e4-a52e-4f735466cecf": one}) == text or len(text) == 1: return
+        run(LISTEN); ask("POST", f"{session}/element/{one}/value", {"text": text}); time.sleep(0.3)
+        if "input" in run("return came.join(', ')"): return
+        if run("return arguments[0].value", {"element-6066-11e4-a52e-4f735466cecf": one}) == text: return
         lost.append("typing"); run("arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new InputEvent('input', {bubbles: true, data: arguments[1]}))", {"element-6066-11e4-a52e-4f735466cecf": one}, text)
     def shot(name): open(f"{out}/{name}.png", "wb").write(base64.b64decode(ask("GET", session + "/screenshot")))
     def screen(want, wait=15):
@@ -54,6 +55,7 @@ try:
             s = run("return (document.getElementById('screen') || document.body).innerText")
             if want in s or time.time() > end: return s
             time.sleep(0.3)
+    if len(sys.argv) > 4: ask("POST", session + "/url", {"url": sys.argv[4]}); print("     on a plain page"); tap("//button"); lost.clear()
     ask("POST", session + "/url", {"url": url}); print(run("return navigator.userAgent"))
     check("it is an iPhone", "iPhone" in run("return navigator.userAgent")); shot("iphone-pair")
     button("Pair"); find("//h1[.='desk'] | //h2[.='desk']"); shot("iphone-spaces"); check("pairs, and shows the workspaces", True)
