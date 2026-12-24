@@ -1,0 +1,346 @@
+/// The screen of a Neovim that draws for us instead of for a terminal: what it says of its cells,
+/// colors and cursor, and the keys as it wants to hear them.
+namespace ttb59.client
+
+/// A color is -1 where it is the usual one.
+@derive(Copy)
+struct Hue {
+    fg: i64 = -1
+    bg: i64 = -1
+    under: i64 = -1
+    attr: u16 = 0
+}
+
+@derive(Copy)
+struct Glyph {
+    cell: ttb59.vt.Cell = ttb59.vt.Cell {}
+    hue: u64 = 0
+}
+
+pub struct NvGrid {
+    w: u64 = 0
+    h: u64 = 0
+    glyphs: Vec<Glyph> = []
+    hues: Map<u64, Hue> = Map.new()
+    base: Hue = Hue {}
+    /// The cursor of each mode: its shape, and whether it blinks.
+    modes: Vec<(str, bool)> = []
+    mode: u64 = 0
+    row: u64 = 0
+    col: u64 = 0
+    busy: bool = false
+    /// What it was when Neovim last said that all of it is there, and how often it said so.
+    pub shown: Vec<ttb59.vt.Row> = []
+    at: Spot = Spot { line: 0, col: 0 }
+    pub flushed: u64 = 0
+}
+
+fn nv_num(v: msgpack.Value, i: u64) -> i64 { if v.at_view(i) is .Some(x) { x.as_i64() ?? 0 } else { 0 } }
+
+fn nv_count(v: msgpack.Value, i: u64) -> u64 { std.num.max(nv_num(v, i), 0).to_u64() }
+
+fn nv_text(v: msgpack.Value, i: u64) -> str { if v.at_view(i) is .Some(x) { if x.as_str_view() is .Some(s) { return s.to_owned() } }; "" }
+
+fn nv_flag(v: msgpack.Value, i: u64) -> bool { if v.at_view(i) is .Some(x) { x.as_bool() ?? false } else { false } }
+
+fn nv_len(v: msgpack.Value) -> u64 { match v { .Array(xs) => xs.len(), _ => 0 } }
+
+fn nv_lines(v: msgpack.Value, i: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.at_view(i) is .Some(x) { for k in 0..nv_len(x) { out.push(nv_text(x, k)) } }
+    out
+}
+
+fn NvGrid.resize(mut g: NvGrid, w: u64, h: u64) {
+    let was: Vec<Glyph> = std.mem.replace(mut g.glyphs, [])
+    for r in 0..h { for c in 0..w { g.glyphs.push(if r < g.h && c < g.w { was[r * g.w + c] } else { Glyph {} }) } }
+    g.w = w
+    g.h = h
+}
+
+/// Takes the text of a cell: "" is the second half of the one before.
+fn NvGrid.put(mut g: NvGrid, row: u64, col: u64, s: str, hue: u64) {
+    if row >= g.h || col >= g.w { return }
+    let i: u64 = row * g.w + col
+    if s == "" {
+        if col > 0 { g.glyphs[i - 1].cell.width = 2 }
+        g.glyphs[i] = Glyph { cell: ttb59.vt.Cell { ch: 0, width: 0 }, hue }
+        return
+    }
+    let all: Vec<u32> = []
+    for ch in s.chars() {
+        let one: u32 = ch
+        all.push(one)
+    }
+    let cell: ttb59.vt.Cell = ttb59.vt.Cell { ch: if all[0] < 32 || all[0] == 127 { 32 } else { all[0] } }
+    if all.len() > 1 { cell = cell.with_tail(all.view_of()[1..all.len()]) }
+    g.glyphs[i] = Glyph { cell, hue }
+}
+
+fn NvGrid.scroll(mut g: NvGrid, top: u64, bottom: u64, left: u64, right: u64, by: i64) {
+    let (bot, end) = (std.num.min(bottom, g.h), std.num.min(right, g.w))
+    let n: u64 = by.abs().to_u64()
+    if n == 0 || top + n >= bot || left >= end { return }
+    for k in 0..bot - top - n {
+        let to: u64 = if by > 0 { top + k } else { bot - 1 - k }
+        let from: u64 = if by > 0 { to + n } else { to - n }
+        for c in left..end { g.glyphs[to * g.w + c] = g.glyphs[from * g.w + c] }
+    }
+}
+
+/// One thing that happened, with what is told of it.
+fn NvGrid.take(mut g: NvGrid, name: str, a: msgpack.Value) {
+    match name {
+        "grid_resize" => g.resize(nv_count(a, 1), nv_count(a, 2)),
+        "grid_clear" => for x in mut g.glyphs { x = Glyph {} },
+        "grid_cursor_goto" => {
+            g.row = nv_count(a, 1)
+            g.col = nv_count(a, 2)
+        },
+        "grid_line" => {
+            let (row, col) = (nv_count(a, 1), nv_count(a, 2))
+            let .Some(cells) = a.at_view(3) else { return }
+            let hue: u64 = 0
+            for i in 0..nv_len(cells) {
+                let .Some(x) = cells.at_view(i) else { break }
+                if nv_len(x) > 1 { hue = nv_count(x, 1) }
+                let times: u64 = if nv_len(x) > 2 { nv_count(x, 2) } else { 1 }
+                let s: str = nv_text(x, 0)
+                for _ in 0..std.num.min(times, g.w) {
+                    g.put(row, col, s, hue)
+                    col += 1
+                }
+            }
+        },
+        "grid_scroll" => g.scroll(nv_count(a, 1), nv_count(a, 2), nv_count(a, 3), nv_count(a, 4), nv_num(a, 5)),
+        "default_colors_set" => g.base = Hue { fg: nv_num(a, 0), bg: nv_num(a, 1), under: nv_num(a, 2) },
+        "hl_attr_define" => if a.at_view(1) is .Some(how) { g.hues.insert(nv_count(a, 0), hue_of(how)) },
+        "mode_info_set" => {
+            g.modes.clear()
+            let .Some(all) = a.at_view(1) else { return }
+            for i in 0..nv_len(all) { if all.at_view(i) is .Some(m) {
+                let shape: str = "block"
+                if m.get_view("cursor_shape") is .Some(s) { shape = match s.as_str_view() ?? "" { "vertical" => "bar", "horizontal" => "underline", _ => "block" } }
+                let blink: i64 = if m.get_view("blinkon") is .Some(b) { b.as_i64() ?? 0 } else { 0 }
+                g.modes.push((shape, blink > 0))
+            } }
+        },
+        "mode_change" => g.mode = nv_count(a, 1),
+        "busy_start" => g.busy = true,
+        "busy_stop" => g.busy = false,
+        "flush" => g.flush(),
+        _ => {},
+    }
+}
+
+fn hue_of(v: msgpack.Value) -> Hue {
+    let h: Hue = Hue {}
+    if v.get_view("foreground") is .Some(x) { h.fg = x.as_i64() ?? -1 }
+    if v.get_view("background") is .Some(x) { h.bg = x.as_i64() ?? -1 }
+    if v.get_view("special") is .Some(x) { h.under = x.as_i64() ?? -1 }
+    let line: u16 = ttb59.vt.UNDERLINE
+    for x in [("bold", ttb59.vt.BOLD), ("italic", ttb59.vt.ITALIC), ("reverse", ttb59.vt.INVERSE), ("strikethrough", ttb59.vt.STRIKE), ("dim", ttb59.vt.DIM), ("underline", line), ("underdouble", line | 0x200), ("undercurl", line | 0x300), ("underdotted", line | 0x400), ("underdashed", line | 0x500)] {
+        if v.get_view(x.0) is .Some(on) { if on.as_bool() ?? false { h.attr = h.attr | x.1 } }
+    }
+    h
+}
+
+/// Without a color scheme of its own Neovim has these two; then the text is on our theme's.
+fn Hue.plain(h: Hue) -> bool { h.fg < 0 || h.bg < 0 || (h.fg == 0xe0e2ea && h.bg == 0x14161b) || (h.fg == 0x14161b && h.bg == 0xe0e2ea) }
+
+fn NvGrid.dressed(g: NvGrid, x: Glyph) -> ttb59.vt.Cell {
+    let h: Hue = g.hues.lookup(x.hue) ?? Hue {}
+    let own: bool = !g.base.plain()
+    // Some of its colors name the usual ones again.
+    if !own && h.fg == g.base.fg { h.fg = -1 }
+    if !own && h.bg == g.base.bg { h.bg = -1 }
+    let cell: ttb59.vt.Cell = x.cell
+    cell.fg = if h.fg >= 0 { ttb59.vt.RGB | h.fg.to_u32() } else if own { ttb59.vt.RGB | g.base.fg.to_u32() } else { 0 }
+    cell.bg = if h.bg >= 0 { ttb59.vt.RGB | h.bg.to_u32() } else if own { ttb59.vt.RGB | g.base.bg.to_u32() } else { 0 }
+    cell.under = if h.under >= 0 { ttb59.vt.RGB | h.under.to_u32() } else { 0 }
+    cell.attr = h.attr
+    cell
+}
+
+/// Everything is there: this is what shows until the next time.
+fn NvGrid.flush(mut g: NvGrid) {
+    let rows: Vec<ttb59.vt.Row> = []
+    for r in 0..g.h {
+        let cells: Vec<ttb59.vt.Cell> = []
+        for c in 0..g.w { cells.push(g.dressed(g.glyphs[r * g.w + c])) }
+        rows.push(ttb59.vt.Row { cells })
+    }
+    g.shown = rows
+    g.at = Spot { line: g.row, col: g.col }
+    g.flushed += 1
+}
+
+/// A whole `redraw`: names, each followed by what happened once or more.
+fn NvGrid.redraw(mut g: NvGrid, all: msgpack.Value) {
+    for i in 0..nv_len(all) {
+        let .Some(e) = all.at_view(i) else { break }
+        let name: str = nv_text(e, 0)
+        for k in 1..nv_len(e) { if e.at_view(k) is .Some(a) { g.take(name, a) } }
+    }
+}
+
+/// What goes to Neovim, in this order.
+pub enum NvAct {
+    Keys(str)
+    Paste(str)
+    Save
+    Mouse(str, str, str, u64, u64)
+}
+
+/// One key as Neovim writes it: `<C-w>`, `<M-Left>`, `x`.
+fn nv_key(name: str, mods: u64) -> str {
+    let s: str = if name == "<" { "lt" } else if name == "\\" && mods != 0 { "Bslash" } else { name.clone() }
+    if mods == 0 && std.text.char_count(s) == 1 { return s }
+    "<${if mods & 2 != 0 { "M-" } else { "" }}${if mods & 4 != 0 { "C-" } else { "" }}${if mods & 1 != 0 { "S-" } else { "" }}${if mods & 8 != 0 { "D-" } else { "" }}$s>"
+}
+
+/// What a terminal sends as `CSI number ; modifiers u`: `code` is the key, `shifted` what Shift makes of it.
+fn nv_char(code: u64, shifted: u64, held: u64) -> str {
+    let mods: u64 = held
+    let named: str = match code {
+        27 => "Esc",
+        13 => "CR",
+        9 => "Tab",
+        127 => "BS",
+        32 => "Space",
+        _ => "",
+    }
+    if named != "" { return nv_key(named, mods) }
+    if code < 32 || (code >= 57344 && code <= 63743) { return "" }
+    let letter: bool = code >= 'a' && code <= 'z'
+    let ch: u64 = code
+    if mods & 1 != 0 && !(letter && mods & 12 != 0) {
+        // Shift is in the character already.
+        if shifted != 0 { ch = shifted } else if letter { ch = code - 32 }
+        if shifted != 0 || letter { mods = mods & 14 }
+    }
+    if mods & 4 != 0 && ch == '6' { ch = '^' }
+    nv_key(std.text.from_scalar(ch.to_u32()), mods)
+}
+
+/// The keys in what a terminal, or our window, sent. `rest` keeps a paste whose end is still to come.
+pub fn nv_acts(b: [u8], mut rest: Option<str>) -> Vec<NvAct> {
+    let out: Vec<NvAct> = []
+    let keys: str = ""
+    let i: u64 = 0
+    if rest is .Some(r) {
+        let all: str = "$r${std.text.from_utf8_lossy(b)}"
+        let end: u64 = all.find("\x1b[201~") catch { NotFound { .. } => {
+            rest = .Some(all)
+            return out
+        } }
+        rest = .None
+        out.push(.Paste(all[0..end].clone()))
+        let after: str = all[end + 6..all.len()].clone()
+        for x in nv_acts(std.bytes.of_str(after), mut rest) { out.push(x.clone()) }
+        return out
+    }
+    while i < b.len() {
+        let c: u8 = b[i]
+        if c == 27 && ttb59.server.starts(b[i..b.len()], "\x1b[200~") {
+            if keys != "" { out.push(.Keys(std.mem.replace(mut keys, ""))) }
+            rest = .Some("")
+            for x in nv_acts(b[i + 6..b.len()], mut rest) { out.push(x.clone()) }
+            return out
+        }
+        i += 1
+        let one: str = ""
+        if c == 27 {
+            if i >= b.len() || b[i] == 27 { one = "<Esc>" } else if (b[i] == '[' || b[i] == 'O') && i + 1 < b.len() { one = nv_long(b, mut i) } else {
+                let n: u64 = if b[i] < 0xc0 { 1 } else if b[i] < 0xe0 { 2 } else if b[i] < 0xf0 { 3 } else { 4 }
+                let end: u64 = std.num.min(i + n, b.len())
+                one = if b[i] < 32 || b[i] == 127 { nv_control(b[i], 2) } else { nv_key(std.text.from_utf8_lossy(b[i..end]), 2) }
+                i = end
+            }
+        } else if c < 32 || c == 127 { one = nv_control(c, 0) } else {
+            let from: u64 = i - 1
+            while i < b.len() && b[i] >= 32 && b[i] != 127 { i += 1 }
+            one = std.text.from_utf8_lossy(b[from..i]).replace("<", "<lt>")
+        }
+        if one == "<C-s>" || one == "<D-s>" {
+            if keys != "" { out.push(.Keys(std.mem.replace(mut keys, ""))) }
+            out.push(.Save)
+        } else {
+            // What these are on a Mac, whatever the mode.
+            keys.push(if one == "<D-z>" { "<Cmd>undo<CR>" } else if one == "<S-D-z>" { "<Cmd>redo<CR>" } else { one })
+        }
+    }
+    if keys != "" { out.push(.Keys(keys)) }
+    out
+}
+
+fn nv_control(c: u8, mods: u64) -> str {
+    match c {
+        0 => nv_key("Space", mods | 4),
+        9 => nv_key("Tab", mods),
+        13 => nv_key("CR", mods),
+        27 => nv_key("Esc", mods),
+        127 => nv_key("BS", mods),
+        _ => nv_key(std.text.from_scalar(if c < 27 { c.to_u32() + 96 } else { c.to_u32() + 64 }), mods | 4),
+    }
+}
+
+/// The longer ones, after Escape; "" for what is no key.
+fn nv_long(b: [u8], mut i: u64) -> str {
+    let single: bool = b[i] == 'O'
+    i += 1
+    let from: u64 = i
+    while i < b.len() && b[i] >= 0x20 && b[i] < 0x40 { i += 1 }
+    if i >= b.len() { return "" }
+    let last: u8 = b[i]
+    let said: str = std.text.from_utf8_lossy(b[from..i])
+    i += 1
+    let parts: Vec<Vec<u64>> = []
+    for p in said.split(";") {
+        let nums: Vec<u64> = []
+        for n in p.split(":") { nums.push(std.num.parse_u64(n) ?? 0) }
+        parts.push(nums)
+    }
+    let mods: u64 = if parts.len() > 1 { parts[1][0].saturating_sub(1) & 15 } else { 0 }
+    // The key was let go.
+    if parts.len() > 1 && parts[1].len() > 1 && parts[1][1] == 3 { return "" }
+    if last == 'u' { return nv_char(parts[0][0], if parts[0].len() > 1 { parts[0][1] } else { 0 }, mods) }
+    if last == '~' && parts[0][0] == 27 && parts.len() > 2 { return nv_char(parts[2][0], 0, mods) }
+    let name: str = match last {
+        'A' => "Up",
+        'B' => "Down",
+        'C' => "Right",
+        'D' => "Left",
+        'H' => "Home",
+        'F' => "End",
+        'P' => "F1",
+        'Q' => "F2",
+        'R' => "F3",
+        'S' => "F4",
+        'M' if single => "CR",
+        'Z' => return nv_key("Tab", mods | 1),
+        '~' => match parts[0][0] {
+            1 | 7 => "Home",
+            2 => "Insert",
+            3 => "Del",
+            4 | 8 => "End",
+            5 => "PageUp",
+            6 => "PageDown",
+            11 => "F1",
+            12 => "F2",
+            13 => "F3",
+            14 => "F4",
+            15 => "F5",
+            17 => "F6",
+            18 => "F7",
+            19 => "F8",
+            20 => "F9",
+            21 => "F10",
+            23 => "F11",
+            24 => "F12",
+            _ => "",
+        },
+        _ => "",
+    }
+    if name == "" { "" } else { nv_key(name, mods) }
+}

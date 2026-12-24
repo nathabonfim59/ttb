@@ -266,3 +266,28 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   GitHub Enterprise isn't supported.
 
 When the pane is in `ssh`, Files shows [the other machine](remote.md#files).
+
+## Neovim
+
+*Edit files with your Neovim* in Settings, Editor (`editor_neovim`) puts your own Neovim where the editor's text is, with
+your `init.lua`, plugins and keys, in the terminal and in the window. It needs Neovim 0.10 or newer on the computer that
+shows ttb59. It is looked for in `PATH`, then where package managers put it: Homebrew, MacPorts, Nix, Snap, `bob` and
+`~/.local/bin`; on Windows `Program Files\Neovim`, `AppData\Local\Programs\Neovim`, Scoop and Chocolatey.
+
+- **Files:** the names at the top stay, and `●` marks unsaved ones. A file opened from anywhere in ttb59 opens there at its
+  line; `:e` adds a name and `:q`, `:wq` and `:bd` take one away. `:qa` closes all. `:q` won't lose unsaved text; `:q!` does.
+- **Keys:** all of them are Neovim's, except the shortcuts of the window (*Shortcuts* in the settings shows and changes
+  them) and Ctrl-B in the terminal: press it twice for Neovim's own. Ctrl-S saves unless you gave it a meaning.
+  In the window it can tell keys apart that a terminal can't, such as Ctrl-I and Tab.
+- **The rest of ttb59** works on its text: Go to Line, Replace, comments, sorting and the other actions in Search
+  Everywhere, giving a selection to an agent. `u` undoes them.
+- **Clipboard:** `"+` and `"*` are the clipboard of the window. Neovim uses it for everything with
+  `vim.o.clipboard = "unnamedplus"`.
+- **Files on other machines** are read and saved by ttb59, so they need no Neovim there. Language servers and other
+  programs that Neovim starts don't see them.
+- **Language servers** are those that you set up in Neovim. ttb59 starts none for it.
+- **Unsaved text:** if Neovim ends by itself, what you typed is in ttb59's own editor, unsaved; *Start Neovim Again* is in
+  Search Everywhere. If ttb59 is closed or killed, Neovim's swap file has it, and opening the file asks whether to
+  recover it. For files on other machines there is no swap file.
+- **Not in Neovim:** pictures, bytes, changes and previews are shown by ttb59 as before. Several cursors and *Two halves*
+  belong to our editor; Ctrl-\ there is Neovim's, which has windows of its own (`:vsplit`).

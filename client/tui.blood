@@ -259,6 +259,7 @@ struct Ui {
     /// where their names were drawn.
     files: Vec<Doc> = []
     file_at: u64 = 0
+    pub nvim: Nvim = Nvim {}
     doc_chips: Vec<(u64, u64, u64)> = []
     fill: Option<bool> = .None
     divided_to: u64 = 0
@@ -353,6 +354,7 @@ fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
         let why: Fail = try {
             if fresh { arrange(mut u, mut l)? } else { u.resume(mut l)? }
             steps(mut l, mut u)?
+            u.hush_nvim()
             return
         } catch { Fail { msg, code, lost } => Fail { msg, code, lost } }
         if why.lost && l.renewed() {
@@ -360,7 +362,10 @@ fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
             u.anew()
             continue
         }
-        if !why.lost || !l.far { fail why }
+        if !why.lost || !l.far {
+            u.hush_nvim()
+            fail why
+        }
         fresh = false
         u.note = "Lost the connection. Trying again; Ctrl-C leaves. ${why.msg.replace("\n", " ")}"
         draw(mut u)
@@ -397,6 +402,8 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
         let fds: Vec<ttb59.sys.PollFd> = [
             ttb59.sys.PollFd { fd: 0, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
+            // A negative one is passed over.
+            ttb59.sys.PollFd { fd: u.nv_fd(), events: ttb59.sys.POLLIN, revents: 0 },
         ]
         if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, u.nap(250)) }
         if fds[0].revents != 0 {
@@ -617,12 +624,14 @@ pub fn Ui.set_dark(mut u: Ui, dark: bool) needs { std.sys.Host } {
 
 /// Whether the cursor blinks: as the program asked, or the setting.
 pub fn Ui.blinks(u: Ui) -> bool {
+    if u.nv_typing() && u.nv_shows() { return u.nv_cursor().1 }
     if !u.covered() { for v in u.views { if v.id == u.active && v.term.modes().shape != 0 { return v.term.modes().shape % 2 == 1 } } }
     u.conf.blink
 }
 
 /// "block", "bar" or "underline": what the program asked for, or the setting.
 pub fn Ui.cursor_shape(u: Ui) -> str {
+    if u.nv_typing() && u.nv_shows() { return u.nv_cursor().0 }
     if !u.finder.open && !(u.doc.open && u.doc.focus) && !u.panel.focus {
         for v in u.views { if v.id == u.active { match v.term.modes().shape {
             0 => if u.conf.at_prompt != "follow" && v.term.input_at().is_some() { return u.conf.at_prompt.clone() },
@@ -689,7 +698,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
         if u.prefix {
             u.prefix = false
             from = i + 1
-            if bytes[i] == start { send_keys(u, mut l, [start])? } else {
+            if bytes[i] == start { if u.nv_typing() { u.nv_typed([start]) } else { send_keys(u, mut l, [start])? } } else {
                 let at: u64 = i
                 let name: str = prefixed_action(bytes, mut at)
                 from = at

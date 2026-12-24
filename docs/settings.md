@@ -62,6 +62,7 @@ suit a terminal; *Another Name…* takes any other.
 | `hidden_agent_sessions` | `[]` | ids of sessions taken out of the list |
 | `restore_session` | `true` | bring tabs back when the server starts |
 | `editor_lsp` | `true` | start installed language servers for files in the editor |
+| `editor_neovim` | `false` | edit files with the Neovim installed here, 0.10 or newer, with its modes and your configuration; see [Neovim](using.md#neovim) |
 | `editor_zoom` | `100` | size of the editor's text in percent of the terminal's, 50 to 300, in the window |
 | `editor_git_gutter` | `true` | mark lines that differ from git |
 | `install_cli_on_path` | `true` | programs in a pane find `ttb59` by name; it goes last in `PATH`, so one you installed comes first |

@@ -72,6 +72,10 @@ pub struct Doc {
     /// What the file on disk was like when it was read, and like after a change that was told about.
     stamp: str = ""
     clash: str = ""
+    /// Where Neovim last had its cursor in it.
+    nv_at: Spot = Spot { line: 0, col: 0 }
+    /// Neovim went down with this file, and all of its text is here.
+    nv_held: bool = false
     /// A diff as git gave it, the files folded the other way than they would be, and what to run to
     /// have it again, and when.
     patch: str = ""
@@ -408,7 +412,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     let strip: u64 = u.draw_files(mut rows, x + 1, w - 2)
     let crumbs: str = u.doc.crumbs()
     let head: u64 = put(mut rows, 0, x + 1 + strip, (w - 2).saturating_sub(strip), "${if u.doc.kind == "picture" { u.look_title() } else if strip > 0 { "" } else { u.doc.title.clone() }}${if u.doc.dirty && strip == 0 { " ●" } else { "" }}${if edit { "  ${u.doc.row + 1}:${std.text.char_count(u.doc.lines[u.doc.row][0..u.doc.col]) + 1}$crumbs${u.fault_count()}" } else { "" }}${if u.doc.kind == "picture" && !u.doc.full.is_empty() { " Fit  100 % " } else { "   " }}", ACCENT, ttb59.vt.BOLD)
-    let said: str = if edit { "^S save  ^F find  ^R replace  ^G line  ^T names  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  Space fold  ^O other view  Esc close" } else if u.close_up() { "0 fit  + larger  - smaller  Esc back" } else if u.doc.kind == "page" || u.doc.kind == "picture" { if u.doc.charts.is_empty() || !u.doc.full.is_empty() { "^O other view  Esc close" } else { "d diagram  ^O other view  Esc close" } } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }
+    let said: str = if u.nv_has() { "^S save  :q close" } else if edit { "^S save  ^F find  ^R replace  ^G line  ^T names  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  Space fold  ^O other view  Esc close" } else if u.close_up() { "0 fit  + larger  - smaller  Esc back" } else if u.doc.kind == "page" || u.doc.kind == "picture" { if u.doc.charts.is_empty() || !u.doc.full.is_empty() { "^O other view  Esc close" } else { "d diagram  ^O other view  Esc close" } } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }
     u.hints(mut rows, 0, x + 1 + strip + head, (w - 2).saturating_sub(strip + head), said, ACCENT, ttb59.vt.BOLD, false)
     if u.magnified() {
         let tall: u64 = u.doc_tall()
@@ -428,6 +432,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
 
 /// Draws the text of the document in front into a part of the screen; answers where the cursor is.
 fn Ui.draw_text(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64, h: u64) -> (u64, u64) {
+    if u.nv_shows() { return u.draw_nvim(mut rows, x, w, h) }
     let edit: bool = u.doc.kind == "file"
     if u.doc.row < u.doc.top { u.doc.top = u.doc.row }
     if u.doc.row >= u.doc.top + h { u.doc.top = u.doc.row - h + 1 }
@@ -491,6 +496,7 @@ fn Ui.draw_text(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64, h: u64) 
 
 /// Opens a file of the machine the shells are on, at a line counted from 1.
 fn Ui.open_file(mut u: Ui, mut l: Link, path: str, line: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.nv_again(path, line) { return }
     if !u.as_bytes {
         if u.doc.open && u.doc.kind == "file" && u.doc.path == path && u.doc.far.is_empty() && u.doc.source.is_empty() && u.doc.dirty {
             u.doc.set_caret(Caret { row: line.saturating_sub(1), col: 0, mark: .None })
@@ -554,6 +560,10 @@ fn Ui.shown_name(u: Ui, path: str) -> str {
 
 /// Keys while a document is open.
 fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.nv_has() && !u.nvim.within {
+        u.nv_typed(b)
+        return
+    }
     let i: u64 = 0
     let page: u64 = std.num.max(u.doc_tall(), 3) - 1
     while i < b.len() && u.doc.open {

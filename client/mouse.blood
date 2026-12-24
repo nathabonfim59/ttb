@@ -44,6 +44,7 @@ fn spot(u: Ui, pane: u64, row: u64, col: u64) -> Spot {
 /// The selected text; wrapped rows are joined.
 pub fn Ui.selected(u: Ui) -> str {
     if u.doc.open && (u.doc.focus || u.doc_room() == 0) {
+        if u.nvim.block != "" && u.nv_has() { return u.nvim.block.clone() }
         let t: str = u.doc.marked_text()
         if t != "" { return t }
     }
@@ -244,6 +245,17 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     if over && row + 1 < u.rows && u.doc.kind != "hex" && u.doc.kind != "picture" {
         u.close_offers()
         u.card.clear()
+        if u.nv_shows() && row > 0 {
+            if button == 2 && u.doc.ends().is_none() {
+                u.nv_mouse("left", "press", row, col)
+                u.nv_mouse("left", "release", row, col)
+            }
+            if button == 2 { u.doc_menu() } else {
+                u.nv_mouse(if button == 1 { "middle" } else { "left" }, "press", row, col)
+                u.doc_held = button == 0
+            }
+            return
+        }
         if button == 0 { u.press_doc(row, col, count, force) }
         if button == 2 {
             if u.doc.ends().is_none() { u.press_doc(row, col, 1, false) }
@@ -403,7 +415,7 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
         return
     }
     if u.doc_held {
-        if u.doc.open { u.drag_doc(row, col) }
+        if u.nv_shows() { u.nv_mouse("left", "drag", std.num.clamp(row, 1, u.rows - 1), col) } else if u.doc.open { u.drag_doc(row, col) }
         return
     }
     if u.divider.is_some() {
@@ -451,6 +463,7 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
         return
     }
     if u.doc_held || u.look_held.is_some() {
+        if u.doc_held && u.nv_shows() { u.nv_mouse("left", "release", std.num.clamp(row, 1, u.rows - 1), col) }
         u.doc_held = false
         u.look_held = .None
         return
@@ -524,6 +537,11 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
     if u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols {
         if u.close_up() {
             u.pan_close(0.0, if up { 0.0 - rows.to_f64() } else { rows.to_f64() })
+            return
+        }
+        if u.nv_shows() && row > 0 {
+            // Neovim goes three lines at a time.
+            for _ in 0..std.num.clamp(rows / 3, 1, 20) { u.nv_mouse("wheel", if up { "up" } else { "down" }, row, col) }
             return
         }
         let (x, w) = u.half()
@@ -624,7 +642,7 @@ fn Ui.mouse(mut u: Ui, mut l: Link, e: MouseEvent, mut clicks: (u64, u64, u64, u
     } else {
         u.release(mut l, e.row, e.col)?
         // The terminal outside has the clipboard.
-        let s: str = u.copied()
+        let s: str = if u.nv_shows() { "" } else { u.copied() }
         if s != "" {
             write_tty("\x1b]52;c;${std.enc.base64_str(std.bytes.of_str(s), .Standard)}\x07")
             u.note = "copied"
