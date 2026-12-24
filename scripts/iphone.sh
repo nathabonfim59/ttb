@@ -23,9 +23,12 @@ import struct, sys
 b = open(sys.argv[1], "rb").read(); start, = struct.unpack_from("<I", b, 10); w, h = struct.unpack_from("<ii", b, 18); n = struct.unpack_from("<H", b, 28)[0] // 8
 row, up = (w * n + 3) // 4 * 4, h > 0; h = abs(h); xs, ys = [], []
 for y in range(0, h, 4):
+    line = []
     for x in range(0, w, 4):
         o = start + (h - 1 - y if up else y) * row + x * n; blue, green, red = b[o], b[o + 1], b[o + 2]
-        if blue > 230 and 90 < red < 160 and 150 < green < 210: xs.append(x); ys.append(y)
+        if blue > 230 and 90 < red < 160 and 150 < green < 210: line.append(x)
+    # Safari's own signs are blue too, but not that wide.
+    if len(line) > w / 8: xs += line; ys.append(y)
 print((min(xs) + max(xs)) / 2 / w, (min(ys) + max(ys)) / 2 / h) if xs else print("none")
 P
 )
@@ -38,7 +41,9 @@ function run(a) {
   const groups = w.uiElements().filter((e) => { try { return e.role() === 'AXGroup' } catch (x) { return false } })
   for (const g of groups) { const s = g.size(); if (s[0] > 100 && s[1] > 200) { at = g.position(); size = s; how = 'screen'; break } }
   const x = at[0] + size[0] * +a[0], y = at[1] + size[1] * +a[1]
-  for (const k of [5, 1, 2]) { $.CGEventPost(0, $.CGEventCreateMouseEvent($(), k, { x, y }, 0)); $.usleep(120000) }
+  // The first one only closes the tip that a new Safari shows.
+  for (const k of [5, 1, 2, 0, 1, 2]) { if (!k) { $.usleep(1500000); continue }
+    $.CGEventPost(0, $.CGEventCreateMouseEvent($(), k, { x, y }, 0)); $.usleep(120000) }
   return how + ' ' + at + ' ' + size + ' pressed at ' + x + ' ' + y
 }
 J

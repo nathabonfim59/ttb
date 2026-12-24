@@ -38,7 +38,8 @@ try:
     LISTEN = "if (!window.came) { window.came = []; for (const k of ['pointerdown', 'touchstart', 'click', 'submit']) addEventListener(k, (e) => came.push(k + ' ' + e.target.tagName), true) } came.length = 0"
     def tap(xpath):
         run(LISTEN); one = find(xpath); ask("POST", f"{session}/element/{one}/click", {}); time.sleep(0.4)
-        if run("return window.came ? came.join(', ') : 'another page'"): return
+        came = run("return window.came ? came.join(', ') : 'another page'"); print("     came:", came, "of", xpath, flush=True)
+        if "click" in came or came == "another page": return
         lost.append(xpath); run("arguments[0].click()", {"element-6066-11e4-a52e-4f735466cecf": one})
     def button(name): tap(f"//button[normalize-space()='{name}' or @aria-label='{name}']")
     def write(text):
