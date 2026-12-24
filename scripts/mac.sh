@@ -127,5 +127,5 @@ fi
 # A program that freezes when its terminal goes away doesn't stay behind.
 printf 'import os, signal, time\nsignal.signal(signal.SIGHUP, lambda *a: os.kill(os.getpid(), signal.SIGSTOP))\nprint("up", flush=True); time.sleep(60)\n' > "$dir/freezes"
 "$t" new "$dir" >/dev/null; q=%$("$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2 | sort -n | tail -1); sleep 2; "$t" send $q "python3 $dir/freezes" --enter; sleep 3
-check "a program is there" "$("$t" capture $q)" up; "$t" pane close $q >/dev/null; sleep 3; check "and goes with its pane" "[$(ps -axo stat,command | grep "$dir/freezes" | grep -v grep)]" "[]"
+check "a program is there" "$("$t" capture $q)" up; P() { ps -axo pid,ppid,pgid,tpgid,stat,command | grep "$dir/freezes\|zsh" | grep -v grep | cut -c1-150; }; P; "$t" pane close $q; for _ in 1 2 3 4; do sleep 1; echo --; P; done; "$t" logs 2>/dev/null | tail -4; check "and goes with its pane" "[$(ps -axo stat,command | grep "$dir/freezes" | grep -v grep)]" "[]"
 exit $bad

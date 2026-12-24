@@ -41,7 +41,7 @@ for a in "${@:-opencode crush pi omp}"; do for a in $a; do
 done; done
 # Each goes on with its conversation in a new server.
 "$t" pane ls --json > "$dir/before"; "$t" server stop >/dev/null; sleep 3; "$t" ls >/dev/null
-for _ in $(seq 40); do sleep 1; n=0; for p in $("$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2); do [[ $("$t" capture %$p) == *"all good"* ]] && n=$((n + 1)) || { [ $((++late % 12)) = 0 ] && "$t" send %$p --key Escape; }; done; [ $n = $(grep -o '"pane":' "$dir/before" | wc -l) ] && break; done
+late=0; for _ in $(seq 40); do sleep 1; n=0; for p in $("$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2); do [[ $("$t" capture %$p) == *"all good"* ]] && n=$((n + 1)) || { [ $((++late % 12)) = 0 ] && "$t" send %$p --key Escape; }; done; [ $n = $(grep -o '"pane":' "$dir/before" | wc -l) ] && break; done
 check "after a restart each is back in its conversation" "$n" "$(grep -o '"pane":' "$dir/before" | wc -l)"
 check "and running" "$("$t" agents --json | grep -o '"agent":"[a-z-]*"' | wc -l)" "$(grep -o '"pane":' "$dir/before" | wc -l)"
 [ $bad = 0 ] || for p in $("$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2); do "$t" capture %$p | grep -v '^ *$' | tail -12; done
