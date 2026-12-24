@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Changes page filtered and as a tree, through the terminal client. Usage: scripts/changes.sh bin/ttb59
+# The Changes page filtered and as a tree, through the terminal client. Usage: scripts/changes.sh bin/ttb
 set -uo pipefail
 . "$(dirname "$0")/inside.sh"
 git init -q -b main; git commit -q --allow-empty -m first

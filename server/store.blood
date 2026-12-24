@@ -1,16 +1,21 @@
 /// Keeps workspaces on disk, so a restarted daemon brings back the layout, each pane's folder and
 /// what was on its screen. The programs themselves are gone; every pane gets a fresh shell.
-namespace ttb59.server
+namespace ttb.server
 
 const KEPT_ROWS: u64 = 2000
 const SAVE_EVERY: u64 = 5000 * MS
 
 pub fn state_dir(socket: str) -> str needs { std.sys.Host } {
-    if std.sys.Env.var_non_empty("TTB59_STATE") is .Some(d) { return d }
-    if std.sys.Env.var_non_empty("TTB59_SOCKET") is .Some(_) { return "${std.path.parent(socket) ?? "/tmp"}/state" }
-    if std.os.windows() { return "${ttb59.sys.slashes(std.sys.Env.var("LOCALAPPDATA") ?? "")}/ttb59/state" }
-    let base: str = std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? "${std.sys.Env.var("HOME") ?? "/tmp"}/.local/state"
-    "$base/ttb59"
+    if std.sys.Env.var_non_empty("TTB_STATE") is .Some(d) { return d }
+    if std.sys.Env.var_non_empty("TTB_SOCKET") is .Some(_) { return "${std.path.parent(socket) ?? "/tmp"}/state" }
+    if std.os.windows() { return ttb.sys.one_of("${state_home()}/ttb/state", "${state_home()}/ttb59/state") }
+    ttb.sys.one_of("${state_home()}/ttb", "${state_home()}/ttb59")
+}
+
+/// Where programs keep what they remember.
+fn state_home() -> str needs { std.sys.Host } {
+    if std.os.windows() { return ttb.sys.slashes(std.sys.Env.var("LOCALAPPDATA") ?? "") }
+    std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? "${std.sys.Env.var("HOME") ?? "/tmp"}/.local/state"
 }
 
 fn read_node(v: std.json.Value) -> Option<Node> {
@@ -34,7 +39,7 @@ fn read_tab(t: std.json.Value) -> Option<Tab> {
 }
 
 /// Every workspace, and what is needed to open its panes again.
-fn layout_json(d: Daemon) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+fn layout_json(d: Daemon) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     let spaces: Vec<str> = []
     for w in d.spaces { spaces.push(space_json(d, w)) }
     let panes: Vec<str> = []
@@ -49,7 +54,7 @@ fn layout_json(d: Daemon) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sy
 }
 
 /// Writes the layout, and the screens that changed since the last time.
-fn save(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+fn save(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     d.saved_at = std.sys.Clock.now()
     save_ran(mut d)
     let all: str = layout_json(d)
@@ -62,7 +67,7 @@ fn save(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
 }
 
 /// Starts a shell in every place the saved layout had one.
-fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+fn restore(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     let raw: str = std.sys.Fs.read_text("${d.state}/layout.json") catch { _ => return }
     let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return }
     if read_config() is .Some(c) && c.get_view("restore_session") is .Some(b) && b.as_bool() == Option.Some(false) { return }
@@ -70,7 +75,7 @@ fn restore(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host 
 }
 
 /// Brings back the layout in `v`. The panes in `taken` are there already, the others start anew.
-fn lay_out(mut d: Daemon, v: std.json.Value, taken: Vec<u64>) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+fn lay_out(mut d: Daemon, v: std.json.Value, taken: Vec<u64>) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     let next: u64 = num(v, "seq") ?? 0
     let alive: Vec<u64> = taken.clone()
     let resumes: bool = if read_config() is .Some(c) && c.get_view("restore_agent_sessions") is .Some(b) { b.as_bool() ?? true } else { true }

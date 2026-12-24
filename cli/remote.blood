@@ -1,11 +1,11 @@
 /// Other machines, over the system's `ssh`: the same requests through a bridge to the server there.
-namespace ttb59.cli
+namespace ttb.cli
 
 /// Starts this program again with every command going to `host`.
-fn on_machine(host: str, args: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn on_machine(host: str, args: Vec<str>) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     if host.starts_with("-") { fail usage("$host is not a machine") }
-    let exe: str = ttb59.client.own_program()
-    if exe == "" { fail ttb59.client.Fail { msg: "can't find my own program" } }
+    let exe: str = ttb.client.own_program()
+    if exe == "" { fail ttb.client.Fail { msg: "can't find my own program" } }
     let argv: Vec<str> = [exe.clone()]
     let i: u64 = 0
     let past: bool = false
@@ -19,42 +19,42 @@ fn on_machine(host: str, args: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } f
         i += 1
     }
     // This pane and workspace are of this machine.
-    let env: Vec<str> = ["TTB59_MACHINE=$host"]
-    for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && k != "TTB59_PANE" && k != "TTB59_WS" { env.push("$k=$v") } }
-    ttb59.sys.replace(exe, argv, env)
-    fail ttb59.client.Fail { msg: "can't start myself again" }
+    let env: Vec<str> = ["TTB_MACHINE=$host"]
+    for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" && k != "TTB_PANE" && k != "TTB_WS" { env.push("$k=$v") } }
+    ttb.sys.replace(exe, argv, env)
+    fail ttb.client.Fail { msg: "can't start myself again" }
 }
 
 /// Starts over with the settings of another folder, which shells and the server then have too.
-fn with_config(dir: str, args: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let argv: Vec<str> = [ttb59.client.own_program()]
+fn with_config(dir: str, args: Vec<str>) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let argv: Vec<str> = [ttb.client.own_program()]
     for a in args { argv.push(a.clone()) }
-    let env: Vec<str> = ["TTB59_CONFIG_DIR=$dir"]
-    for (k, v) in std.sys.Env.vars() { if k != "TTB59_CONFIG_DIR" { env.push("$k=$v") } }
+    let env: Vec<str> = ["TTB_CONFIG_DIR=$dir"]
+    for (k, v) in std.sys.Env.vars() { if k != "TTB_CONFIG_DIR" { env.push("$k=$v") } }
     let exe: str = argv[0].clone()
-    ttb59.sys.replace(exe, argv, env)
-    fail ttb59.client.Fail { msg: "can't start myself again" }
+    ttb.sys.replace(exe, argv, env)
+    fail ttb.client.Fail { msg: "can't start myself again" }
 }
 
 /// Passes requests from stdin to this machine's server, and its answers to stdout.
-fn bridge() needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let l: ttb59.client.Link = ttb59.client.open(true)?
-    ttb59.sys.ignore_sigpipe()
-    ttb59.sys.set_nonblocking(0)
-    ttb59.sys.set_nonblocking(1)
+fn bridge() needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let l: ttb.client.Link = ttb.client.open(true)?
+    ttb.sys.ignore_sigpipe()
+    ttb.sys.set_nonblocking(0)
+    ttb.sys.set_nonblocking(1)
     let up: std.bytes.Bytes = std.bytes.Bytes.new()
     let down: std.bytes.Bytes = std.bytes.Bytes.new()
     loop {
-        let fds: Vec<ttb59.sys.PollFd> = [
-            ttb59.sys.PollFd { fd: 0, events: if up.len() < 1048576 { ttb59.sys.POLLIN } else { 0 }, revents: 0 },
-            ttb59.sys.PollFd { fd: l.fd, events: (if down.len() < 1048576 { ttb59.sys.POLLIN } else { 0 }) | (if up.is_empty() { 0 } else { ttb59.sys.POLLOUT }), revents: 0 },
-            ttb59.sys.PollFd { fd: 1, events: if down.is_empty() { 0 } else { ttb59.sys.POLLOUT }, revents: 0 },
+        let fds: Vec<ttb.sys.PollFd> = [
+            ttb.sys.PollFd { fd: 0, events: if up.len() < 1048576 { ttb.sys.POLLIN } else { 0 }, revents: 0 },
+            ttb.sys.PollFd { fd: l.fd, events: (if down.len() < 1048576 { ttb.sys.POLLIN } else { 0 }) | (if up.is_empty() { 0 } else { ttb.sys.POLLOUT }), revents: 0 },
+            ttb.sys.PollFd { fd: 1, events: if down.is_empty() { 0 } else { ttb.sys.POLLOUT }, revents: 0 },
         ]
-        let _ = ttb59.sys.wait(mut fds, 60000)
-        if fds[0].revents != 0 && ttb59.sys.read_some(0, mut up, 65536) is .Closed { return }
-        if fds[1].revents & (ttb59.sys.POLLIN | ttb59.sys.POLLHUP) != 0 && ttb59.sys.read_some(l.fd, mut down, 65536) is .Closed { return }
+        let _ = ttb.sys.wait(mut fds, 60000)
+        if fds[0].revents != 0 && ttb.sys.read_some(0, mut up, 65536) is .Closed { return }
+        if fds[1].revents & (ttb.sys.POLLIN | ttb.sys.POLLHUP) != 0 && ttb.sys.read_some(l.fd, mut down, 65536) is .Closed { return }
         for one in [true, false] {
-            let n: Option<u64> = if one { ttb59.sys.write_some(l.fd, up.view_of()) } else { ttb59.sys.write_some(1, down.view_of()) }
+            let n: Option<u64> = if one { ttb.sys.write_some(l.fd, up.view_of()) } else { ttb.sys.write_some(1, down.view_of()) }
             let .Some(k) = n else { return }
             if one { up.consume(k) } else { down.consume(k) }
         }
@@ -62,59 +62,59 @@ fn bridge() needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
 }
 
 /// Puts this program on another machine, or the release for its kind of system.
-fn install_on(host: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn install_on(host: str) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let go: Vec<str> = ["ssh", "-T", "-o", "ClearAllForwardings=yes"]
-    let distribution: str = ttb59.client.in_wsl(host)
+    let distribution: str = ttb.client.in_wsl(host)
     // One login for both steps, where `ssh` can do that.
-    let env: Vec<str> = ttb59.client.asking(host, "")
+    let env: Vec<str> = ttb.client.asking(host, "")
     if distribution != "" { go = ["wsl.exe", "-d", distribution.clone(), "--", "sh", "-c"] } else {
-        let dir: str = if std.os.windows() { "" } else { ttb59.client.control_dir() }
+        let dir: str = if std.os.windows() { "" } else { ttb.client.control_dir() }
         if dir != "" { for a in ["-oControlMaster=auto", "-oControlPersist=20", "-oControlPath=$dir/ssh-${std.sys.Clock.now() / 1000000}"] { go.push(a.clone()) } }
-        for a in ttb59.client.ssh_args(host) { go.push(a.clone()) }
+        for a in ttb.client.ssh_args(host) { go.push(a.clone()) }
     }
     let ask: Vec<str> = go.clone()
     ask.push("uname -sm")
     // With keys alone it can be tried again when it hangs.
-    let quiet: bool = distribution == "" && ttb59.sys.unsteady_ssh()
-    let kind: ttb59.sys.Done = ttb59.sys.Done { code: 1, out: "", err: "" }
+    let quiet: bool = distribution == "" && ttb.sys.unsteady_ssh()
+    let kind: ttb.sys.Done = ttb.sys.Done { code: 1, out: "", err: "" }
     if quiet {
         let keys: Vec<str> = ask.clone()
         keys.insert(1, "-oBatchMode=yes") catch { _ => {} }
-        kind = ttb59.sys.finish_ssh(keys, env, 180000, "")
+        kind = ttb.sys.finish_ssh(keys, env, 180000, "")
         quiet = kind.code == 0
     }
-    if !quiet { kind = ttb59.sys.finish(ask, "/", env, 180000) }
-    if kind.code != 0 { fail ttb59.client.Fail { msg: "can't reach $host: ${kind.err.trim()}" } }
-    let here: str = if std.os.windows() { "" } else { ttb59.sys.finish(["uname", "-sm"], "/", [], 5000).out.trim() }
+    if !quiet { kind = ttb.sys.finish(ask, "/", env, 180000) }
+    if kind.code != 0 { fail ttb.client.Fail { msg: "can't reach $host: ${kind.err.trim()}" } }
+    let here: str = if std.os.windows() { "" } else { ttb.sys.finish(["uname", "-sm"], "/", [], 5000).out.trim() }
     let there: str = kind.out.trim()
-    let work: str = "${ttb59.server.state_dir(ttb59.server.socket_path())}/for-${ttb59.sys.me()}"
-    defer ttb59.client.clear_out(work)
+    let work: str = "${ttb.server.state_dir(ttb.server.socket_path())}/for-${ttb.sys.me()}"
+    defer ttb.client.clear_out(work)
     // Another kind of machine needs the release for it. On Windows the one for Linux comes along.
-    let beside: str = "${std.path.parent(ttb59.client.own_program()) ?? "."}/linux/ttb59"
-    let program: str = if there == here { ttb59.client.own_program() } else if there == (if (std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "") == "ARM64" { "Linux aarch64" } else { "Linux x86_64" }) && std.os.windows() && (std.sys.Fs.exists(beside) ?? false) { beside } else { ttb59.client.program_for(there, work)? }
+    let beside: str = "${std.path.parent(ttb.client.own_program()) ?? "."}/linux/ttb"
+    let program: str = if there == here { ttb.client.own_program() } else if there == (if (std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "") == "ARM64" { "Linux aarch64" } else { "Linux x86_64" }) && std.os.windows() && (std.sys.Fs.exists(beside) ?? false) { beside } else { ttb.client.program_for(there, work)? }
     // The new file takes the old one's place only once it is whole.
     let put: Vec<str> = go.clone()
     if quiet { put.insert(1, "-oBatchMode=yes") catch { _ => {} } }
-    put.push("echo go; mkdir -p ~/.local/bin && cat > ~/.local/bin/ttb59.new && chmod 755 ~/.local/bin/ttb59.new && mv ~/.local/bin/ttb59.new ~/.local/bin/ttb59")
-    let r: ttb59.sys.Done = if quiet { ttb59.sys.finish_ssh(put, env, 300000, program) } else { ttb59.sys.finish_from(put, env, 300000, program) }
-    if r.code != 0 { fail ttb59.client.Fail { msg: "couldn't install on $host: ${r.err.trim()}" } }
+    put.push("echo go; mkdir -p ~/.local/bin && cat > ~/.local/bin/ttb.new && chmod 755 ~/.local/bin/ttb.new && mv ~/.local/bin/ttb.new ~/.local/bin/ttb && { [ -e ~/.local/bin/ttb59 ] || ln -sf ttb ~/.local/bin/ttb59; }")
+    let r: ttb.sys.Done = if quiet { ttb.sys.finish_ssh(put, env, 300000, program) } else { ttb.sys.finish_from(put, env, 300000, program) }
+    if r.code != 0 { fail ttb.client.Fail { msg: "couldn't install on $host: ${r.err.trim()}" } }
 }
 
-fn machines(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn machines(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let host: str = w.word(2)
     match w.word(1) {
         "ls" => {
             let out: Vec<str> = ["{\"key\":\"local\",\"kind\":\"local\"}"]
             if !json { say("MACHINE\tKIND\nlocal\tlocal") }
-            for h in ttb59.client.saved_hosts() {
+            for h in ttb.client.saved_hosts() {
                 out.push("{\"key\":${q(h.name)},\"kind\":\"saved\",\"host\":${q(h.host)}}")
                 if !json { say("${h.name}\tsaved\t${h.host}") }
             }
-            for d in ttb59.client.distributions() {
+            for d in ttb.client.distributions() {
                 out.push("{\"key\":${q("wsl:$d")},\"kind\":\"wsl\"}")
                 if !json { say("wsl:$d\twsl") }
             }
-            for h in ttb59.client.ssh_hosts(std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.ssh/config") catch { _ => "" }) {
+            for h in ttb.client.ssh_hosts(std.sys.Fs.read_text("${std.sys.Env.var("HOME") ?? ""}/.ssh/config") catch { _ => "" }) {
                 out.push("{\"key\":${q(h)},\"kind\":\"ssh\"}")
                 if !json { say("$h\tssh") }
             }
@@ -123,42 +123,42 @@ fn machines(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { 
         "add" => {
             let to: str = w.word(3)
             if host == "" || host.starts_with("-") || to == "" || to.starts_with("-") { fail usage("machine add takes a name and an address, like `devbox me@10.0.0.5:2222`, and options for ssh after `--`") }
-            let all: Vec<ttb59.client.Host> = ttb59.client.saved_hosts()
+            let all: Vec<ttb.client.Host> = ttb.client.saved_hosts()
             let clipboard: bool = all.any({ h => h.name == host && h.clipboard })
             let workspaces: bool = all.any({ h => h.name == host && h.workspaces })
             all.retain { h => h.name != host }
-            all.push(ttb59.client.Host { name: host.clone(), host: to, options: w.rest.clone(), clipboard, workspaces })
-            if !ttb59.client.save_hosts(all) { fail ttb59.client.Fail { msg: "can't write servers.json" } }
+            all.push(ttb.client.Host { name: host.clone(), host: to, options: w.rest.clone(), clipboard, workspaces })
+            if !ttb.client.save_hosts(all) { fail ttb.client.Fail { msg: "can't write servers.json" } }
             if !json { say("saved $host") }
         },
         "clipboard" => {
             let on: str = w.word(3)
             if host == "" || (on != "on" && on != "off") { fail usage("machine clipboard takes a saved machine and `on` or `off`") }
-            let all: Vec<ttb59.client.Host> = ttb59.client.saved_hosts()
+            let all: Vec<ttb.client.Host> = ttb.client.saved_hosts()
             let known: bool = false
             for h in mut all { if h.name == host {
                 h.clipboard = on == "on"
                 known = true
             } }
-            if !known { fail ttb59.client.Fail { msg: "no saved machine is called $host" } }
-            if !ttb59.client.save_hosts(all) { fail ttb59.client.Fail { msg: "can't write servers.json" } }
+            if !known { fail ttb.client.Fail { msg: "no saved machine is called $host" } }
+            if !ttb.client.save_hosts(all) { fail ttb.client.Fail { msg: "can't write servers.json" } }
             if !json { say(if on == "on" { "programs on $host may copy to the clipboard here" } else { "programs on $host may no longer copy to the clipboard here" }) }
         },
         "rm" => {
-            let all: Vec<ttb59.client.Host> = ttb59.client.saved_hosts()
+            let all: Vec<ttb.client.Host> = ttb.client.saved_hosts()
             let n: u64 = all.len()
             all.retain { h => h.name != host }
-            if all.len() == n { fail ttb59.client.Fail { msg: "no saved machine is called $host" } }
-            if !ttb59.client.save_hosts(all) { fail ttb59.client.Fail { msg: "can't write servers.json" } }
-            let k: ttb59.gui.Keychain = ttb59.gui.keychain()
+            if all.len() == n { fail ttb.client.Fail { msg: "no saved machine is called $host" } }
+            if !ttb.client.save_hosts(all) { fail ttb.client.Fail { msg: "can't write servers.json" } }
+            let k: ttb.gui.Keychain = ttb.gui.keychain()
             let _ = k.forget(host)
             k.close()
             if !json { say("removed $host") }
         },
         "forget" => {
             if host == "" { fail usage("name the machine whose passwords to forget") }
-            let k: ttb59.gui.Keychain = ttb59.gui.keychain()
-            if !k.there() { fail ttb59.client.Fail { msg: "there is no keychain here" } }
+            let k: ttb.gui.Keychain = ttb.gui.keychain()
+            if !k.there() { fail ttb.client.Fail { msg: "there is no keychain here" } }
             let n: u64 = k.forget(host)
             k.close()
             say(if json { "{\"machine\":${q(host)},\"forgotten\":$n}" } else { "forgot $n for $host" })
@@ -167,15 +167,15 @@ fn machines(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { 
             if host == "" || host.starts_with("-") { fail usage("name the machine, as `ssh` knows it") }
             if w.has("--stay") {
                 // In a tab of its own, what it says has to stay to be read.
-                try { install_on(host)? } catch { ttb59.client.Fail { msg, .. } => say("ttb59: $msg") }
+                try { install_on(host)? } catch { ttb.client.Fail { msg, .. } => say("ttb: $msg") }
                 say("\nEnter closes this")
                 let none: std.bytes.Bytes = std.bytes.Bytes.new()
                 let _ = std.sys.Stdio.read_in(mut none) catch { std.sys.IoError { .. } => 0 }
                 return
             }
             install_on(host)?
-            ttb59.client.remember_machine(host)
-            say(if json { "{\"machine\":${q(host)},\"path\":\"~/.local/bin/ttb59\"}" } else { "installed ~/.local/bin/ttb59 on $host; try `ttb59 -m $host ls`" })
+            ttb.client.remember_machine(host)
+            say(if json { "{\"machine\":${q(host)},\"path\":\"~/.local/bin/ttb\"}" } else { "installed ~/.local/bin/ttb on $host; try `ttb -m $host ls`" })
         },
         "forward" => {
             if host == "" || host.starts_with("-") || w.word(3) == "" { fail usage("machine forward takes a machine and ports, like `devbox 3000 8080:80`") }
@@ -188,12 +188,12 @@ fn machines(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { 
                 argv.push("-L")
                 argv.push("127.0.0.1:$near:localhost:$far")
             }
-            for a in ttb59.client.ssh_args(host) { argv.push(a.clone()) }
+            for a in ttb.client.ssh_args(host) { argv.push(a.clone()) }
             let env: Vec<str> = []
             for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
             // Becomes ssh, so Ctrl-C ends it and it can ask for a password.
-            ttb59.sys.replace("ssh", argv, env)
-            fail ttb59.client.Fail { msg: "there is no ssh program" }
+            ttb.sys.replace("ssh", argv, env)
+            fail ttb.client.Fail { msg: "there is no ssh program" }
         },
         _ => fail usage("machine takes ls, add, rm, clipboard, install or forward"),
     }

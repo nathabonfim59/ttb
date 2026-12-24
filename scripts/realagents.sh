@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hooks with the real agents, against a stand-in model. Not part of check.sh: they have to be
-# installed first, in FOLDER/node_modules/.bin (links do: jcode, prime-agent 0.9, empryo, muse, and those not from npm). Usage: scripts/realagents.sh bin/ttb59 FOLDER [agent...]
+# installed first, in FOLDER/node_modules/.bin (links do: jcode, prime-agent 0.9, empryo, muse, and those not from npm). Usage: scripts/realagents.sh bin/ttb FOLDER [agent...]
 set -uo pipefail
 t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); there=$(realpath "$2")/node_modules/.bin; shift 2
 dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/home" "$dir/bin" "$dir/work"; model=
@@ -9,7 +9,7 @@ dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/home" "$dir/bin" "$dir/work";
 ours() { grep -lzxF "HOME=$dir/home" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 | grep -vx "$$"; }
 trap '"$t" server stop >/dev/null 2>&1; kill $model 2>/dev/null; HOME=/; kill $(ours) 2>/dev/null; sleep 1; kill -9 $(ours) 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 mkdir -m 700 "$dir/run" "$dir/tmp"; export XDG_RUNTIME_DIR="$dir/run" TMPDIR="$dir/tmp"
-export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home"; export PATH="$dir/bin:$there:$PATH"; ln -s "$t" "$dir/bin/ttb59"
+export TTB_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home"; export PATH="$dir/bin:$there:$PATH"; ln -s "$t" "$dir/bin/ttb"
 port=$((20000 + RANDOM % 20000)); python3 -I "$here/model.py" $port & model=$!
 url="http://127.0.0.1:$port/v1"; h=$HOME; bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2" | grep -v '^ *$'; bad=1; fi; }

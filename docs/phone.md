@@ -1,10 +1,10 @@
 # On the phone
 
-`ttb59 phone` lets a phone or tablet work in the panes of this computer, in its browser. Nothing has to be installed there.
+`ttb phone` lets a phone or tablet work in the panes of this computer, in its browser. Nothing has to be installed there.
 It runs until you end it with Ctrl-C.
 
 ```sh
-ttb59 phone
+ttb phone
 ```
 
 It shows a QR code and the address in it. The code in the address pairs one device, works once and for ten minutes; Enter
@@ -22,13 +22,13 @@ By itself the page is only there for programs on this computer, so a phone needs
 the network and let only your devices in:
 
 - **A VPN with a proxy**, such as Tailscale: `tailscale serve --bg 5959`, then
-  `ttb59 phone --url https://NAME.YOUR-TAILNET.ts.net` so that the QR code has that address.
+  `ttb phone --url https://NAME.YOUR-TAILNET.ts.net` so that the QR code has that address.
 - **ssh**: with an ssh app on the phone, forward port 5959 to `127.0.0.1:5959` and open `http://127.0.0.1:5959` there.
-- **The network at home**: `ttb59 phone --listen 192.168.1.5`, with this computer's address there. This isn't encrypted:
+- **The network at home**: `ttb phone --listen 192.168.1.5`, with this computer's address there. This isn't encrypted:
   whoever can listen in that network can read along and take the device's key, and with that type in your terminals. Only
   do it in a network where you trust everybody.
 
-`--port N` takes another port than 5959. `ttb59 -m HOST phone` shows the workspaces of another machine.
+`--port N` takes another port than 5959. `ttb -m HOST phone` shows the workspaces of another machine.
 
 ## What it does
 
@@ -46,8 +46,8 @@ A paired device can do what you can do in a terminal here. Each has a key of its
 in `phones.json` in the state folder.
 
 ```sh
-ttb59 phone ls
-ttb59 phone rm "iPhone"
+ttb phone ls
+ttb phone rm "iPhone"
 ```
 
 `rm` works at once, also while the page is open. After five wrong codes the code is no longer good.

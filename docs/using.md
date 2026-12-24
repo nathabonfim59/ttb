@@ -1,6 +1,6 @@
-# Using ttb59
+# Using ttb
 
-`ttb59` opens the workspace in this terminal, `ttb59 window` in a window of its own. A server in the
+`ttb` opens the workspace in this terminal, `ttb window` in a window of its own. A server in the
 background owns the shells: closing either leaves them running.
 
 With the tray icon on, closing the window by its frame leaves the icon: it still says which agents need you, and a click
@@ -59,7 +59,7 @@ you used last. **Recently Closed Tabs…** lists what can be reopened. With Alt 
 workspace gets a name of two words, which you can change.
 
 **Hibernate Tab** in Search Everywhere or a tab's menu ends the programs of a tab and keeps its place, folder and what it
-showed. The sidebar marks it `z`; opening it, or typing into it with `ttb59 send`, starts its shells again, and an agent
+showed. The sidebar marks it `z`; opening it, or typing into it with `ttb send`, starts its shells again, and an agent
 goes on with its session. It asks first when something is running. **Stop Workspace…** does that to a whole workspace.
 
 In every field, Ctrl and the arrows move by words, with Shift they select, Ctrl-Backspace and Ctrl-Delete take a word away,
@@ -78,11 +78,11 @@ choose, Enter makes it. [More about these checkouts](agents.md#a-checkout-per-ta
 
 ![A form with the fields worktree name, new branch, base branch, open with, first task and setup command.](assets/manual/worktree-light.webp "New Worktree Tab…, with the name it suggests.")
 
-A repository can bring a script that readies a new checkout, `.ttb59/setup`. It runs only after you agreed to it, and again
+A repository can bring a script that readies a new checkout, `.ttb/setup`. It runs only after you agreed to it, and again
 after it changed. Without one, the dialog suggests a command that fits the lock file.
 
 Closing the last tab in such a checkout offers to remove it. What wasn't committed is kept under
-`refs/ttb59/trash/NAME`.
+`refs/ttb/trash/NAME`.
 
 ## Dragging
 
@@ -157,7 +157,7 @@ With something typed, Up or Ctrl-P goes through the commands that begin like it,
 On an empty line they do what your shell does.
 
 A click places the caret in the line you type. Select part of the line and type to replace it, or delete it with
-Backspace or cut it with Ctrl-X. Ctrl-Z takes back the last change. This works in bash, zsh and fish, where ttb59 also
+Backspace or cut it with Ctrl-X. Ctrl-Z takes back the last change. This works in bash, zsh and fish, where ttb also
 suggests the rest of the line instead of fish. If a prompt takes most of the row, what you type starts on the next one.
 
 In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab offers
@@ -170,7 +170,7 @@ where the shell is: branches, `make` targets, `npm` scripts, `cargo` packages, c
 
 Ctrl-R shows when a command last ran and, with `✗`, how it failed. What you ran often, lately or in this folder comes
 first. Enter puts a command on the prompt; Alt-Enter, or Ctrl-Enter in the window, runs it. The history is your shell's own
-file; when and how a command ended is kept beside it by ttb59, which knows it only for commands run in ttb59.
+file; when and how a command ended is kept beside it by ttb, which knows it only for commands run in ttb.
 
 ![The commands of the history, newest first. The first one ended with 2.](assets/manual/history-light.webp "Ctrl-R. “make lint” failed with exit code 2 just now.")
 
@@ -186,7 +186,7 @@ programs write as it comes. What is hidden in a form, like a password, is given 
 Nothing of this is worked out until something asks for it. On Linux that is when the desktop says a reader is on; to see it
 without one, `scripts/reader.py tree` prints what a reader finds.
 
-In a terminal the terminal's own support counts, since ttb59 is text there.
+In a terminal the terminal's own support counts, since ttb is text there.
 
 ## The panel
 
@@ -218,7 +218,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
     with Ctrl-Space: Up and Down choose, Tab or Enter takes one, Escape puts them away. A call shows its arguments. F12 or a Ctrl-click goes to where something is defined, Shift-F12
     lists where it is used, F1 says what it is, F2 renames it in the whole project, Ctrl-. (or Alt-.) offers remedies,
     Shift-Alt-F lays out the file. Alt-Left goes back to where you were and Alt-Right forward again. *Go to Name in the
-    Project…* is in Search Everywhere. This is for files of this computer; `editor_lsp` turns it off. ttb59 installs no
+    Project…* is in Search Everywhere. This is for files of this computer; `editor_lsp` turns it off. ttb installs no
     servers. It looks for these:
 
     | Files | Server |
@@ -287,7 +287,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   check, who reviewed it and whether it can be merged.
   With several accounts in the GitHub CLI, one that can see the repository is found and kept for its owner.
   The login is `GH_TOKEN`, `GITHUB_TOKEN` or that of the GitHub CLI; public repositories work without one, 60 requests
-  an hour. ttb59 asks from your computer, also for a far workspace, and only while the tab is open. It needs `curl`.
+  an hour. ttb asks from your computer, also for a far workspace, and only while the tab is open. It needs `curl`.
   GitHub Enterprise isn't supported.
 
   ![The GitHub page with a list of open issues and their labels.](assets/manual/github-light.webp "The issues of the repository, newest activity first.")
@@ -299,23 +299,23 @@ When the pane is in `ssh`, Files shows [the other machine](remote.md#files).
 
 *Edit files with your Neovim* in Settings, Editor (`editor_neovim`) puts your own Neovim where the editor's text is, with
 your `init.lua`, plugins and keys, in the terminal and in the window. It needs Neovim 0.10 or newer on the computer that
-shows ttb59. It is looked for in `PATH`, then where package managers put it: Homebrew, MacPorts, Nix, Snap, `bob` and
+shows ttb. It is looked for in `PATH`, then where package managers put it: Homebrew, MacPorts, Nix, Snap, `bob` and
 `~/.local/bin`; on Windows `Program Files\Neovim`, `AppData\Local\Programs\Neovim`, Scoop and Chocolatey.
 
-- **Files:** the names at the top stay, and `●` marks unsaved ones. A file opened from anywhere in ttb59 opens there at its
+- **Files:** the names at the top stay, and `●` marks unsaved ones. A file opened from anywhere in ttb opens there at its
   line; `:e` adds a name and `:q`, `:wq` and `:bd` take one away. `:qa` closes all. `:q` won't lose unsaved text; `:q!` does.
 - **Keys:** all of them are Neovim's, except the shortcuts of the window (*Shortcuts* in the settings shows and changes
   them) and Ctrl-B in the terminal: press it twice for Neovim's own. Ctrl-S saves unless you gave it a meaning.
   In the window it can tell keys apart that a terminal can't, such as Ctrl-I and Tab.
-- **The rest of ttb59** works on its text: Go to Line, Replace, comments, sorting and the other actions in Search
+- **The rest of ttb** works on its text: Go to Line, Replace, comments, sorting and the other actions in Search
   Everywhere, giving a selection to an agent. `u` undoes them.
 - **Clipboard:** `"+` and `"*` are the clipboard of the window. Neovim uses it for everything with
   `vim.o.clipboard = "unnamedplus"`.
-- **Files on other machines** are read and saved by ttb59, so they need no Neovim there. Language servers and other
+- **Files on other machines** are read and saved by ttb, so they need no Neovim there. Language servers and other
   programs that Neovim starts don't see them.
-- **Language servers** are those that you set up in Neovim. ttb59 starts none for it.
-- **Unsaved text:** if Neovim ends by itself, what you typed is in ttb59's own editor, unsaved; *Start Neovim Again* is in
-  Search Everywhere. If ttb59 is closed or killed, Neovim's swap file has it, and opening the file asks whether to
+- **Language servers** are those that you set up in Neovim. ttb starts none for it.
+- **Unsaved text:** if Neovim ends by itself, what you typed is in ttb's own editor, unsaved; *Start Neovim Again* is in
+  Search Everywhere. If ttb is closed or killed, Neovim's swap file has it, and opening the file asks whether to
   recover it. For files on other machines there is no swap file.
-- **Not in Neovim:** pictures, bytes, changes and previews are shown by ttb59 as before. Several cursors and *Two halves*
+- **Not in Neovim:** pictures, bytes, changes and previews are shown by ttb as before. Several cursors and *Two halves*
   belong to our editor; Ctrl-\ there is Neovim's, which has windows of its own (`:vsplit`).

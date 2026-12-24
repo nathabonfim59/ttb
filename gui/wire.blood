@@ -1,5 +1,5 @@
 /// The Wayland wire format and one client connection.
-namespace ttb59.gui
+namespace ttb.gui
 
 pub const DISPLAY: u32 = 1
 const MAX_MESSAGE: u64 = 4096
@@ -79,14 +79,14 @@ pub fn over(fd: i32) -> Conn {
 }
 
 /// Connects to `$WAYLAND_DISPLAY`.
-pub fn dial() -> Conn needs { ttb59.sys.Sys, std.sys.Env } fails { ttb59.client.Fail } {
+pub fn dial() -> Conn needs { ttb.sys.Sys, std.sys.Env } fails { ttb.client.Fail } {
     let name: str = std.sys.Env.var("WAYLAND_DISPLAY") ?? "wayland-0"
     let dir: str = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
     if name == "" || (!name.starts_with("/") && dir == "") {
-        fail ttb59.client.Fail { msg: "wayland: no Wayland session (WAYLAND_DISPLAY or XDG_RUNTIME_DIR is not set)" }
+        fail ttb.client.Fail { msg: "wayland: no Wayland session (WAYLAND_DISPLAY or XDG_RUNTIME_DIR is not set)" }
     }
     let path: str = if name.starts_with("/") { name.clone() } else { "$dir/$name" }
-    let fd: i32 = ttb59.sys.unix_connect(path) catch { e => fail ttb59.client.Fail { msg: "wayland: ${e.text()}" } }
+    let fd: i32 = ttb.sys.unix_connect(path) catch { e => fail ttb.client.Fail { msg: "wayland: ${e.text()}" } }
     over(fd)
 }
 
@@ -99,10 +99,10 @@ pub fn Conn.new_id(mut c: Conn) -> u32 {
 /// The descriptor of the event at hand, -1 for none.
 pub fn Conn.take_fd(mut c: Conn) -> i32 { if c.fds.is_empty() { -1 } else { c.fds.remove(0) catch { NotFound { .. } => -1 } } }
 
-pub fn Conn.close(mut c: Conn) needs { ttb59.sys.Sys } {
-    for fd in c.fds { ttb59.sys.close(fd) }
+pub fn Conn.close(mut c: Conn) needs { ttb.sys.Sys } {
+    for fd in c.fds { ttb.sys.close(fd) }
     c.fds.clear()
-    ttb59.sys.close(c.fd)
+    ttb.sys.close(c.fd)
     c.fd = -1
     if c.dead == "" { c.dead = "closed" }
 }
@@ -125,20 +125,20 @@ pub fn Conn.send(mut c: Conn, obj: u32, op: u16, a: Args) {
 }
 
 /// Sends what is queued, waiting up to two seconds for a slow compositor.
-pub fn Conn.flush(mut c: Conn) needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+pub fn Conn.flush(mut c: Conn) needs { ttb.sys.Sys } fails { ttb.client.Fail } {
     c.check()?
     while c.out.len() > 0 {
-        let sent: u64 = match ttb59.sys.write_some(c.fd, c.out.view_of()) {
+        let sent: u64 = match ttb.sys.write_some(c.fd, c.out.view_of()) {
             .Some(n) => n,
             .None => {
                 // The compositor closes after an error event; read it to report why.
                 let _ = c.fill(0)
                 if c.dead == "" { c.dead = "wayland: the compositor closed the connection" }
-                fail ttb59.client.Fail { msg: c.dead.clone() }
+                fail ttb.client.Fail { msg: c.dead.clone() }
             },
         }
         c.out.consume(sent)
-        if sent == 0 && !ttb59.sys.wait_one(c.fd, ttb59.sys.POLLOUT, 2000) {
+        if sent == 0 && !ttb.sys.wait_one(c.fd, ttb.sys.POLLOUT, 2000) {
             c.dead = "wayland: the compositor stopped reading"
         }
         c.check()?
@@ -146,16 +146,16 @@ pub fn Conn.flush(mut c: Conn) needs { ttb59.sys.Sys } fails { ttb59.client.Fail
 }
 
 /// Sends a request that carries a descriptor. The caller still owns `fd`.
-pub fn Conn.send_fd(mut c: Conn, obj: u32, op: u16, a: Args, fd: i32) needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+pub fn Conn.send_fd(mut c: Conn, obj: u32, op: u16, a: Args, fd: i32) needs { ttb.sys.Sys } fails { ttb.client.Fail } {
     c.flush()?
     let m: std.bytes.Bytes = std.bytes.Bytes.new()
     put_header(mut m, obj, op, 8 + a.b.len())
     m.push_bytes(a.b.view_of())
     for _ in 0..50 {
-        let n: u64 = ttb59.sys.send_fds(c.fd, m.view_of(), [fd]) catch {
+        let n: u64 = ttb.sys.send_fds(c.fd, m.view_of(), [fd]) catch {
             e => {
                 c.dead = "wayland: ${e.text()}"
-                fail ttb59.client.Fail { msg: c.dead.clone() }
+                fail ttb.client.Fail { msg: c.dead.clone() }
             }
         }
         if n > 0 {
@@ -164,20 +164,20 @@ pub fn Conn.send_fd(mut c: Conn, obj: u32, op: u16, a: Args, fd: i32) needs { tt
             c.flush()?
             return
         }
-        let _ = ttb59.sys.wait_one(c.fd, ttb59.sys.POLLOUT, 100)
+        let _ = ttb.sys.wait_one(c.fd, ttb.sys.POLLOUT, 100)
     }
     c.dead = "wayland: the compositor stopped reading"
-    fail ttb59.client.Fail { msg: c.dead.clone() }
+    fail ttb.client.Fail { msg: c.dead.clone() }
 }
 
-pub fn Conn.check(c: Conn) fails { ttb59.client.Fail } {
-    if c.dead != "" { fail ttb59.client.Fail { msg: c.dead.clone() } }
+pub fn Conn.check(c: Conn) fails { ttb.client.Fail } {
+    if c.dead != "" { fail ttb.client.Fail { msg: c.dead.clone() } }
 }
 
 /// Reads what the compositor sent, waiting up to `timeout_ms`. Answers whether anything came.
-pub fn Conn.fill(mut c: Conn, timeout_ms: i32) -> bool needs { ttb59.sys.Sys } {
-    if c.fd < 0 || !ttb59.sys.wait_one(c.fd, ttb59.sys.POLLIN, timeout_ms) { return false }
-    match ttb59.sys.recv_fds(c.fd, mut c.inbuf, 65536, mut c.fds) {
+pub fn Conn.fill(mut c: Conn, timeout_ms: i32) -> bool needs { ttb.sys.Sys } {
+    if c.fd < 0 || !ttb.sys.wait_one(c.fd, ttb.sys.POLLIN, timeout_ms) { return false }
+    match ttb.sys.recv_fds(c.fd, mut c.inbuf, 65536, mut c.fds) {
         .Data(_) => true,
         .Empty => false,
         .Closed => {
@@ -222,7 +222,7 @@ pub fn Conn.sync(mut c: Conn) -> u32 {
 }
 
 /// Waits for the next event until `deadline` (a monotonic time).
-pub fn Conn.wait(mut c: Conn, deadline: u64) -> Msg needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+pub fn Conn.wait(mut c: Conn, deadline: u64) -> Msg needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     c.flush()?
     loop {
         if c.next() is .Some(m) { return m }
@@ -230,13 +230,13 @@ pub fn Conn.wait(mut c: Conn, deadline: u64) -> Msg needs { ttb59.sys.Sys, std.s
         let now: u64 = std.sys.Clock.now()
         if now >= deadline {
             c.dead = "wayland: the compositor did not answer in time"
-            fail ttb59.client.Fail { msg: c.dead.clone() }
+            fail ttb.client.Fail { msg: c.dead.clone() }
         }
         let _ = c.fill(((deadline - now) / 1000000 + 1).to_i32())
         c.check_unless_buffered()?
     }
 }
 
-fn Conn.check_unless_buffered(c: Conn) fails { ttb59.client.Fail } {
+fn Conn.check_unless_buffered(c: Conn) fails { ttb.client.Fail } {
     if c.inbuf.len() == 0 { c.check()? }
 }

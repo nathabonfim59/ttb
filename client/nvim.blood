@@ -1,7 +1,7 @@
 /// Files edited by the user's own Neovim, which runs without a screen and tells us what to draw. We keep
 /// a copy of the text, so all that is about the open file goes on as with our own editor, and nothing is
 /// lost when Neovim ends by itself.
-namespace ttb59.client
+namespace ttb.client
 
 /// The oldest one that has all we ask for.
 const NV_LEAST: u64 = 10
@@ -23,7 +23,7 @@ struct NvBuf {
 }
 
 pub struct Nvim {
-    child: ttb59.sys.Child = ttb59.sys.Child {}
+    child: ttb.sys.Child = ttb.sys.Child {}
     on: bool = false
     /// It can't be used until the setting is turned off and on again, or somebody asks for it.
     broken: bool = false
@@ -66,7 +66,7 @@ pub struct Nvim {
     /// An action of our own editor is under way.
     within: bool = false
     /// How the window encodes keys for it.
-    pub keys: Vec<ttb59.vt.Term> = []
+    pub keys: Vec<ttb.vt.Term> = []
 }
 
 fn nv_str(s: str) -> msgpack.Value { msgpack.Value.Str(s.clone()) }
@@ -97,7 +97,7 @@ fn Nvim.ask(mut n: Nvim, what: str, key: str, method: str, params: Vec<msgpack.V
 }
 
 /// Calls one of the functions in `nvlua.blood`.
-fn Nvim.call(mut n: Nvim, what: str, key: str, name: str, args: Vec<msgpack.Value>) needs { std.sys.Clock } { n.ask(what, key, "nvim_exec_lua", [nv_str("return require('ttb59').$name(...)"), .Array(args.clone())]) }
+fn Nvim.call(mut n: Nvim, what: str, key: str, name: str, args: Vec<msgpack.Value>) needs { std.sys.Clock } { n.ask(what, key, "nvim_exec_lua", [nv_str("return require('ttb').$name(...)"), .Array(args.clone())]) }
 
 fn Nvim.reply(mut n: Nvim, id: u64, v: msgpack.Value) { n.put(.Array([.Uint(1), .Uint(id), .Nil, v.clone()])) }
 
@@ -116,11 +116,11 @@ fn Nvim.buf_of(n: Nvim, key: str) -> u64 {
     0
 }
 
-fn Nvim.flush(mut n: Nvim) needs { ttb59.sys.Sys } {
+fn Nvim.flush(mut n: Nvim) needs { ttb.sys.Sys } {
     for _ in 0..256 {
         if n.due.is_empty() || !n.on { return }
         let k: u64 = std.num.min(n.due.len(), 32768)
-        match ttb59.sys.write_some(n.child.stdin, n.due.view_of()[0..k]) {
+        match ttb.sys.write_some(n.child.stdin, n.due.view_of()[0..k]) {
             .Some(w) => {
                 if w == 0 { return }
                 n.due.consume(w)
@@ -168,7 +168,7 @@ fn Ui.nv_nap(u: Ui, ms: u64) -> u64 needs { std.sys.Clock } {
 /// Where Neovim is, "" when nowhere. A program that the desktop started may not have the folders of
 /// the user's shell in its `PATH`.
 fn nv_program() -> str needs { std.sys.Host } {
-    let there: str = ttb59.sys.which("nvim")
+    let there: str = ttb.sys.which("nvim")
     if there != "" { return there }
     let home: str = std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? ""
     let all: Vec<str> = if std.os.windows() {
@@ -179,7 +179,7 @@ fn nv_program() -> str needs { std.sys.Host } {
 }
 
 /// Neovim can't be used: says why, and our own editor goes on with the text.
-fn Ui.nv_give_up(mut u: Ui, why: str) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Ui.nv_give_up(mut u: Ui, why: str) needs { ttb.sys.Sys, std.sys.Clock } {
     if u.nvim.on { u.nvim.kill(0) }
     let fresh: Nvim = Nvim { broken: true }
     u.nvim = move fresh
@@ -198,22 +198,22 @@ fn Doc.nv_settle(mut d: Doc) {
 
 /// Ends it. One that said goodbye still has its recovery files to remove, so it gets up to `wait`
 /// milliseconds to be gone by itself.
-fn Nvim.kill(mut n: Nvim, wait: u64) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Nvim.kill(mut n: Nvim, wait: u64) needs { ttb.sys.Sys, std.sys.Clock } {
     let until: u64 = std.sys.Clock.now() + wait * MS
     let gone: bool = false
     while !gone && std.sys.Clock.now() < until {
         gone = !(n.child.try_wait() is .Running)
-        if !gone { ttb59.sys.pause(5) }
+        if !gone { ttb.sys.pause(5) }
     }
     // What it started may still be there. On Windows that ended with it.
     if !gone || !std.os.windows() { let _ = n.child.kill_group() }
     n.child.close_pipes()
-    if !gone { ttb59.sys.end_child(n.child.pid) }
+    if !gone { ttb.sys.end_child(n.child.pid) }
     n.on = false
 }
 
 /// Ends it, with a moment to put things in order.
-pub fn Ui.hush_nvim(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
+pub fn Ui.hush_nvim(mut u: Ui) needs { ttb.sys.Sys, std.sys.Clock } {
     if !u.nvim.on { return }
     u.nvim.queue.clear()
     if u.nvim.ready { u.nvim.call("", "", "leave", []) }
@@ -223,12 +223,12 @@ pub fn Ui.hush_nvim(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
     // It leaves by itself in a moment. On a busy machine it may take long to put unsaved text away,
     // and only one that hangs is killed.
     while std.sys.Clock.now() < begun + 3000 * MS {
-        let _ = ttb59.sys.wait_one(u.nvim.child.stdout, ttb59.sys.POLLIN, 20)
+        let _ = ttb.sys.wait_one(u.nvim.child.stdout, ttb.sys.POLLIN, 20)
         u.nvim.got.clear()
-        if ttb59.sys.read_some(u.nvim.child.stdout, mut u.nvim.got, 262144) is .Closed { break }
+        if ttb.sys.read_some(u.nvim.child.stdout, mut u.nvim.got, 262144) is .Closed { break }
         // What was asked is done by then; without its other end Neovim goes too.
         if !shut && std.sys.Clock.now() > begun + 250 * MS {
-            ttb59.sys.close(u.nvim.child.stdin)
+            ttb.sys.close(u.nvim.child.stdin)
             u.nvim.child.stdin = -1
             shut = true
         }
@@ -239,10 +239,10 @@ pub fn Ui.hush_nvim(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
     u.doc.nv_settle()
 }
 
-fn Ui.nv_start(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.nv_start(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     let program: str = nv_program()
     if program == "" {
-        u.nv_give_up("Neovim isn't installed, so this is ttb59's own editor")
+        u.nv_give_up("Neovim isn't installed, so this is ttb's own editor")
         return
     }
     let env: Vec<str> = []
@@ -251,25 +251,25 @@ fn Ui.nv_start(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
     for (k, v) in std.sys.Env.vars() { if k != "NVIM" && k != "NVIM_LISTEN_ADDRESS" && !(nested && (k == "VIM" || k == "VIMRUNTIME")) { env.push("$k=$v") } }
     let cwd: str = if l.far || u.root() == "" { u.home.clone() } else { u.root() }
     if cwd == "" || !(std.sys.Fs.exists(cwd) ?? false) { cwd = if u.home == "" { "/" } else { u.home.clone() } }
-    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv: [program, "--embed"], env, cwd, stdin: true }) catch { ttb59.sys.SysError { .. } => {
-        u.nv_give_up("Neovim doesn't start, so this is ttb59's own editor")
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv: [program, "--embed"], env, cwd, stdin: true }) catch { ttb.sys.SysError { .. } => {
+        u.nv_give_up("Neovim doesn't start, so this is ttb's own editor")
         return
     } }
-    ttb59.sys.ignore_sigpipe()
+    ttb.sys.ignore_sigpipe()
     let fresh: Nvim = Nvim { child: c, on: true, born: std.sys.Clock.now() }
     u.nvim = move fresh
     u.nvim.ask("info", "", "nvim_get_api_info", [])
 }
 
 /// It said which version it is: hands it our half and a screen, after which it reads its settings.
-fn Ui.nv_met(mut u: Ui, v: msgpack.Value) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Ui.nv_met(mut u: Ui, v: msgpack.Value) needs { ttb.sys.Sys, std.sys.Clock } {
     let (major, minor) = (0i64, 0i64)
     if v.at_view(1) is .Some(about) { if about.get_view("version") is .Some(x) {
         if x.get_view("major") is .Some(k) { major = k.as_i64() ?? 0 }
         if x.get_view("minor") is .Some(k) { minor = k.as_i64() ?? 0 }
     } }
     if major == 0 && minor < NV_LEAST.to_i64() {
-        u.nv_give_up("Neovim 0.$minor is too old, 0.$NV_LEAST is needed; this is ttb59's own editor")
+        u.nv_give_up("Neovim 0.$minor is too old, 0.$NV_LEAST is needed; this is ttb's own editor")
         return
     }
     u.nvim.back = u.nv_back()
@@ -287,7 +287,7 @@ fn luma(c: u32) -> f64 { (c >> 16 & 255).to_f64() * 0.299 + (c >> 8 & 255).to_f6
 fn Ui.nv_room(u: Ui) -> Spot { Spot { line: std.num.max(u.doc_tall(), 2), col: std.num.max(u.half().1, 12) } }
 
 /// Reads and writes, starts and ends it, and brings what we show and what it shows together.
-fn Ui.watch_nvim(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.watch_nvim(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.conf.nvim {
         u.hush_nvim()
         u.nvim.broken = false
@@ -301,7 +301,7 @@ fn Ui.watch_nvim(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     }
     for _ in 0..64 {
         u.nvim.got.clear()
-        match ttb59.sys.read_some(u.nvim.child.stdout, mut u.nvim.got, 262144) {
+        match ttb.sys.read_some(u.nvim.child.stdout, mut u.nvim.got, 262144) {
             .Data(_) => {
                 for m in u.nvim.parsed() { if u.nvim.on { u.nv_hear(mut l, m)? } }
                 if !u.nvim.on { return }
@@ -313,7 +313,7 @@ fn Ui.watch_nvim(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
             },
         }
     }
-    let _ = ttb59.sys.read_some(u.nvim.child.stderr, mut u.nvim.noise, 65536)
+    let _ = ttb.sys.read_some(u.nvim.child.stderr, mut u.nvim.noise, 65536)
     if u.nvim.noise.len() > 65536 { u.nvim.noise.clear() }
     if u.nvim.ended {
         u.nv_ended()
@@ -325,7 +325,7 @@ fn Ui.watch_nvim(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     for w in u.nvim.waits { if w.what != "mode" { first = std.num.min(first, w.at) } }
     u.nvim.slow = !u.nvim.ready && now > first + 2000 * MS
     if u.nvim.waiting("info") && now > first + 5000 * MS {
-        u.nv_give_up("Neovim doesn't answer, so this is ttb59's own editor")
+        u.nv_give_up("Neovim doesn't answer, so this is ttb's own editor")
         return
     }
     if u.nvim.holds() || !u.nvim.waits.is_empty() {
@@ -362,7 +362,7 @@ fn Nvim.parsed(mut n: Nvim) -> Vec<msgpack.Value> {
 }
 
 /// What we show is what it has to show: the file, the place in it, the size, and light or dark.
-fn Ui.nv_meet(mut u: Ui, l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.nv_meet(mut u: Ui, l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     let gone: Vec<u64> = []
     for b in u.nvim.bufs { if !u.nv_open(b.key) && !gone.contains(b.buf) { gone.push(b.buf) } }
     for b in gone {
@@ -441,27 +441,27 @@ fn Ui.nv_pump(mut u: Ui) needs { std.sys.Clock } {
 }
 
 /// Keys for the file in front.
-fn Ui.nv_typed(mut u: Ui, b: [u8]) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Ui.nv_typed(mut u: Ui, b: [u8]) needs { ttb.sys.Sys, std.sys.Clock } {
     let rest: Option<str> = std.mem.replace(mut u.nvim.pasting, .None)
     for a in nv_acts(b, mut rest) { u.nvim.queue.push(a.clone()) }
     u.nvim.pasting = rest
     u.nv_send()
 }
 
-fn Ui.nv_send(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Ui.nv_send(mut u: Ui) needs { ttb.sys.Sys, std.sys.Clock } {
     u.nvim.typed_at = std.sys.Clock.now()
     if !u.nvim.on { return }
     u.nv_pump()
     u.nvim.flush()
 }
 
-fn Ui.nv_keys(mut u: Ui, s: str) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Ui.nv_keys(mut u: Ui, s: str) needs { ttb.sys.Sys, std.sys.Clock } {
     u.nvim.queue.push(.Keys(s.clone()))
     u.nv_send()
 }
 
 /// The mouse at a cell of the client.
-fn Ui.nv_mouse(mut u: Ui, button: str, what: str, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Ui.nv_mouse(mut u: Ui, button: str, what: str, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Clock } {
     let (r, c) = u.doc_spot(row, col)
     let (x, w) = u.half()
     let mods: str = "${if u.held_with & 4 != 0 { "S" } else { "" }}${if u.held_with & 16 != 0 { "C" } else { "" }}"
@@ -470,11 +470,11 @@ fn Ui.nv_mouse(mut u: Ui, button: str, what: str, row: u64, col: u64) needs { tt
 }
 
 /// One message.
-fn Ui.nv_hear(mut u: Ui, mut l: Link, m: msgpack.Value) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.nv_hear(mut u: Ui, mut l: Link, m: msgpack.Value) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let kind: i64 = nv_num(m, 0)
     if kind == 2 {
         let .Some(p) = m.at_view(2) else { return }
-        if nv_text(m, 1) == "redraw" { u.nvim.grid.redraw(p) } else if nv_text(m, 1) == "ttb59" { u.nv_told(mut l, p)? }
+        if nv_text(m, 1) == "redraw" { u.nvim.grid.redraw(p) } else if nv_text(m, 1) == "ttb" { u.nv_told(mut l, p)? }
         return
     }
     if kind == 0 {
@@ -547,7 +547,7 @@ fn nv_error(s: str) -> str {
 }
 
 /// Something that our half in Neovim tells.
-fn Ui.nv_told(mut u: Ui, mut l: Link, p: msgpack.Value) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.nv_told(mut u: Ui, mut l: Link, p: msgpack.Value) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let what: str = nv_text(p, 0)
     let buf: u64 = nv_count(p, 1)
     let key: str = u.nvim.key_of(buf)
@@ -701,7 +701,7 @@ fn Doc.nv_byte(d: Doc, row: u64, col: u64, after: bool) -> u64 {
 }
 
 /// Another file came to the front there.
-fn Ui.nv_entered(mut u: Ui, mut l: Link, buf: u64, name: str) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.nv_entered(mut u: Ui, mut l: Link, buf: u64, name: str) needs { ttb.sys.Sys, std.sys.Host } {
     if u.nvim.waiting("show") { return }
     let key: str = u.nvim.key_of(buf)
     u.nvim.front = buf
@@ -756,7 +756,7 @@ fn Ui.nv_forget(mut u: Ui, key: str) {
 }
 
 /// It ended: because it was told to, or by itself.
-fn Ui.nv_ended(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Ui.nv_ended(mut u: Ui) needs { ttb.sys.Sys, std.sys.Clock } {
     if !u.nvim.leaving {
         let kept: str = ""
         if u.doc.dirty { kept = u.doc.title.clone() }
@@ -772,7 +772,7 @@ fn Ui.nv_ended(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Clock } {
         }
         let said: str = ""
         for x in std.text.from_utf8_lossy(u.nvim.noise.view_of()).lines() { if said == "" && x.trim() != "" { said = x.trim() } }
-        u.nv_give_up(if kept != "" { "Neovim ended by itself; $kept is here with what you changed, not saved yet" } else if ready { "Neovim ended by itself, so this is ttb59's own editor" } else if said != "" { "Neovim doesn't start: $said" } else { "Neovim doesn't start, so this is ttb59's own editor" })
+        u.nv_give_up(if kept != "" { "Neovim ended by itself; $kept is here with what you changed, not saved yet" } else if ready { "Neovim ended by itself, so this is ttb's own editor" } else if said != "" { "Neovim doesn't start: $said" } else { "Neovim doesn't start, so this is ttb's own editor" })
         return
     }
     // `:qa` closes the files of this tab; those of others open again when they show.
@@ -796,7 +796,7 @@ fn Ui.nv_swap(mut u: Ui, i: u64) {
 }
 
 /// Writes a file that isn't on this computer, "" or why that didn't work.
-fn Ui.nv_write(mut u: Ui, mut l: Link, buf: u64, dos: bool, last: bool, force: bool) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.nv_write(mut u: Ui, mut l: Link, buf: u64, dos: bool, last: bool, force: bool) -> str needs { ttb.sys.Sys, std.sys.Host } {
     let key: str = u.nvim.key_of(buf)
     let at: u64 = u.files.len()
     for i in 0..u.files.len() { if u.files[i].nv_is(key) { at = i } }
@@ -809,7 +809,7 @@ fn Ui.nv_write(mut u: Ui, mut l: Link, buf: u64, dos: bool, last: bool, force: b
     out
 }
 
-fn Ui.nv_store(mut u: Ui, mut l: Link, force: bool) -> str needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.nv_store(mut u: Ui, mut l: Link, force: bool) -> str needs { ttb.sys.Sys, std.sys.Host } {
     let note: str = u.note.clone()
     if !force && u.would_overwrite(mut l) {
         u.note = note
@@ -831,12 +831,12 @@ fn Ui.nv_store(mut u: Ui, mut l: Link, force: bool) -> str needs { ttb59.sys.Sys
 }
 
 /// Reads it again.
-fn Ui.nv_read(mut u: Ui, mut l: Link, buf: u64) -> msgpack.Value needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.nv_read(mut u: Ui, mut l: Link, buf: u64) -> msgpack.Value needs { ttb.sys.Sys, std.sys.Host } {
     let key: str = u.nvim.key_of(buf)
     if !u.doc.nv_is(key) { return nv_str("go to the tab of this file first") }
     if !u.doc.far.is_empty() { return nv_strs(u.doc.saved) }
     let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(u.doc.path)}}") catch { Fail { msg, .. } => return nv_str(msg) }
-    let b: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(r, "data")), .Standard) catch { _ => [] }
+    let b: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(r, "data")), .Standard) catch { _ => [] }
     u.doc.stamp = stamp_of(mut l, u.doc.path)
     let .Some(t) = read_text_of(b) else { return nv_str("this file isn't text any more") }
     nv_strs(text_doc("file", "", "", t.0).lines)
@@ -856,7 +856,7 @@ fn Ui.nv_give(mut u: Ui, to: Vec<str>, saved: bool) needs { std.sys.Clock } {
 }
 
 /// What another program did to the file in front.
-fn Ui.nv_watch(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.nv_watch(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     let buf: u64 = u.nvim.buf_of(u.doc.nv_key())
     let stamp: str = stamp_of(mut l, u.doc.path)
     if buf == 0 || stamp == "" || stamp == u.doc.stamp || u.nvim.waiting("save") { return }
@@ -880,7 +880,7 @@ fn Ui.nv_watch(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } {
 }
 
 /// An action for the file in front. What our own editor does to its text is done to Neovim's.
-pub fn Ui.doc_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.doc_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if name == "DocumentNeovim" {
         u.nvim.broken = false
         u.nvim.refused.clear()
@@ -917,7 +917,7 @@ pub fn Ui.doc_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb59.sys
 }
 
 /// What Neovim does its own way.
-fn Ui.nv_deed(mut u: Ui, name: str, arg: str) -> bool needs { ttb59.sys.Sys, std.sys.Clock } {
+fn Ui.nv_deed(mut u: Ui, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Clock } {
     let normal: str = "<C-\\><C-n>"
     let ask: str = match name {
         "DocumentDefinition" => "definition",
@@ -971,12 +971,12 @@ fn Ui.nv_again(mut u: Ui, path: str, line: u64) -> bool {
 }
 
 /// Draws its screen where our text would be; answers where the cursor is.
-fn Ui.draw_nvim(u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64, h: u64) -> (u64, u64) {
+fn Ui.draw_nvim(u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) -> (u64, u64) {
     let g: view NvGrid = u.nvim.grid
     for r in 0..std.num.min(h, g.shown.len()) { for c in 0..std.num.min(w, g.shown[r].cells.len()) {
-        let cell: ttb59.vt.Cell = g.shown[r].cells[c]
+        let cell: ttb.vt.Cell = g.shown[r].cells[c]
         // Half of a wide one, while the sizes differ.
-        if cell.width == 2 && c + 1 >= w { cell = ttb59.vt.Cell { bg: cell.bg } }
+        if cell.width == 2 && c + 1 >= w { cell = ttb.vt.Cell { bg: cell.bg } }
         rows[r + 1].cells[x + c] = cell
     } }
     (std.num.min(g.at.line + 1, h), std.num.min(x + g.at.col, x + w - 1))
@@ -988,7 +988,7 @@ fn Ui.nv_cursor(u: Ui) -> (str, bool) {
 }
 
 /// What is on the clipboard, for Neovim that asked.
-pub fn Ui.nv_clip(mut u: Ui, s: str) needs { ttb59.sys.Sys } {
+pub fn Ui.nv_clip(mut u: Ui, s: str) needs { ttb.sys.Sys } {
     if std.mem.replace(mut u.nvim.clip, .None) is .Some(id) { u.nvim.reply(id, nv_str(s.replace("\r\n", "\n"))) }
     u.nvim.flush()
 }

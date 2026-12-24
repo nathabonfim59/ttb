@@ -1,10 +1,10 @@
-/// Making a folder with ttb59 in it a part of Windows, for this user only: an entry in the Start menu
-/// and among the installed apps, the command on `PATH`, and "Open in ttb59" for folders.
-namespace ttb59.cli
+/// Making a folder with ttb in it a part of Windows, for this user only: an entry in the Start menu
+/// and among the installed apps, the command on `PATH`, and "Open in ttb" for folders.
+namespace ttb.cli
 
-const APP: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ttb59"
+const APP: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\ttb"
 /// Where Explorer looks for what a folder, a drive and the space inside a folder offer.
-const VERBS: [str; 3] = ["Software\\Classes\\Directory\\shell\\ttb59", "Software\\Classes\\Drive\\shell\\ttb59", "Software\\Classes\\Directory\\Background\\shell\\ttb59"]
+const VERBS: [str; 3] = ["Software\\Classes\\Directory\\shell\\ttb", "Software\\Classes\\Drive\\shell\\ttb", "Software\\Classes\\Directory\\Background\\shell\\ttb"]
 
 /// Spellings of the same folder, made one.
 fn plain_folder(s: str) -> str {
@@ -20,106 +20,109 @@ pub fn path_with(path: str, dir: str, there: bool) -> str {
     std.text.join(all, ";")
 }
 
-fn own_folder() -> str needs { ttb59.sys.Sys, std.sys.Host } { (std.path.parent(ttb59.client.own_program()) ?? ".").replace("/", "\\") }
+fn own_folder() -> str needs { ttb.sys.Sys, std.sys.Host } { (std.path.parent(ttb.client.own_program()) ?? ".").replace("/", "\\") }
 
-fn explorer_menu(on: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn explorer_menu(on: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     if !std.os.windows() { fail usage("that is for Windows") }
-    let program: str = "${own_folder()}\\ttb59w.exe"
+    let program: str = "${own_folder()}\\ttbw.exe"
     for key in VERBS {
         if !on {
-            ttb59.sys.forget_key(key)
+            ttb.sys.forget_key(key)
             continue
         }
-        let ok: bool = ttb59.sys.put_key(key, "", "Open in ttb59", 1) && ttb59.sys.put_key(key, "Icon", program, 1) && ttb59.sys.put_key("$key\\command", "", "\"$program\" \"%V\\.\"", 1)
-        if !ok { fail ttb59.client.Fail { msg: "can't write to the registry" } }
+        let ok: bool = ttb.sys.put_key(key, "", "Open in ttb", 1) && ttb.sys.put_key(key, "Icon", program, 1) && ttb.sys.put_key("$key\\command", "", "\"$program\" \"%V\\.\"", 1)
+        if !ok { fail ttb.client.Fail { msg: "can't write to the registry" } }
     }
 }
 
-fn setup(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn setup(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     if !std.os.windows() { fail usage("setup is for Windows") }
     let away: bool = w.has("--remove")
     let dir: str = own_folder()
     // The value may name other variables, so it keeps its kind.
-    let (path, kind) = ttb59.sys.key_text_in("Environment", "Path")
-    let now: str = path_with(path, dir, !away)
-    if now != path && !ttb59.sys.put_key("Environment", "Path", now, if kind == 0 { 2 } else { kind }) { fail ttb59.client.Fail { msg: "can't change PATH" } }
-    ttb59.sys.tell_environment()
-    let menu: str = "${std.sys.Env.var("APPDATA") ?? ""}\\Microsoft\\Windows\\Start Menu\\Programs\\ttb59.lnk"
+    let (path, kind) = ttb.sys.key_text_in("Environment", "Path")
+    let now: str = path_with(path_with(path, "${std.sys.Env.var("LOCALAPPDATA") ?? ""}\\Programs\\ttb59", false), dir, !away)
+    ttb.sys.forget_key(APP.replace("ttb", "ttb59"))
+    for key in VERBS { ttb.sys.forget_key(key.replace("ttb", "ttb59")) }
+    if now != path && !ttb.sys.put_key("Environment", "Path", now, if kind == 0 { 2 } else { kind }) { fail ttb.client.Fail { msg: "can't change PATH" } }
+    ttb.sys.tell_environment()
+    let menu: str = "${std.sys.Env.var("APPDATA") ?? ""}\\Microsoft\\Windows\\Start Menu\\Programs\\ttb.lnk"
+    std.sys.Fs.remove(menu.replace("ttb.lnk", "ttb59.lnk")) catch { std.sys.IoError { .. } => {} }
     if away {
         explorer_menu(false)?
-        ttb59.sys.forget_key(APP)
+        ttb.sys.forget_key(APP)
         std.sys.Fs.remove(menu) catch { std.sys.IoError { .. } => {} }
         if w.has("--files") {
             // What was put there goes once this program has ended; a folder with anything else in it stays.
-            ttb59.sys.finish([ttb59.client.own_program(), "server", "stop"], "/", [], 20000)
+            ttb.sys.finish([ttb.client.own_program(), "server", "stop"], "/", [], 20000)
             // One that is still in use a moment later is tried again.
-            let line: str = "Set-Location $$env:TEMP; $$d = $$env:TTB59_FROM; foreach ($$i in 1..40) { Start-Sleep 1; $$ours = @(Get-ChildItem -Force -LiteralPath $$d -ErrorAction Ignore | Where-Object { $$_.Name -like '.ttb59-old-*' -or $$_.Name -in 'ttb59.exe','ttb59w.exe','linux','licenses','LICENSE','README.md','CHANGELOG.md' }); if (!$$ours) { break }; $$ours | Remove-Item -Recurse -Force -ErrorAction Ignore }; if (!(Get-ChildItem -Force -LiteralPath $$d)) { Remove-Item -LiteralPath $$d }"
-            let _ = ttb59.sys.launch(["env", "TTB59_FROM=$dir", "powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", line])
+            let line: str = "Set-Location $$env:TEMP; $$d = $$env:TTB_FROM; foreach ($$i in 1..40) { Start-Sleep 1; $$ours = @(Get-ChildItem -Force -LiteralPath $$d -ErrorAction Ignore | Where-Object { $$_.Name -like '.ttb-old-*' -or $$_.Name -in 'ttb.exe','ttbw.exe','linux','licenses','LICENSE','README.md','CHANGELOG.md' }); if (!$$ours) { break }; $$ours | Remove-Item -Recurse -Force -ErrorAction Ignore }; if (!(Get-ChildItem -Force -LiteralPath $$d)) { Remove-Item -LiteralPath $$d }"
+            let _ = ttb.sys.launch(["env", "TTB_FROM=$dir", "powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", line])
         }
     } else {
         if w.has("--explorer") { explorer_menu(true)? }
         // Names go as variables, so nothing in them is read as code.
-        let line: str = "$$s = (New-Object -ComObject WScript.Shell).CreateShortcut($$env:TTB59_LINK); $$s.TargetPath = $$env:TTB59_TO; $$s.WorkingDirectory = $$env:USERPROFILE; $$s.Save()"
-        let r: ttb59.sys.Done = ttb59.sys.finish(["powershell", "-NoProfile", "-NonInteractive", "-Command", line], "/", ["TTB59_LINK=$menu", "TTB59_TO=$dir\\ttb59w.exe"], 120000)
-        if r.code != 0 { fail ttb59.client.Fail { msg: "can't make the entry in the Start menu: ${r.err.trim()}" } }
-        for (name, value) in [("DisplayName", "ttb59"), ("DisplayVersion", ttb59.VERSION), ("DisplayIcon", "$dir\\ttb59w.exe"), ("InstallLocation", dir.clone()), ("Publisher", "ttb59"), ("URLInfoAbout", "https://github.com/nathabonfim59/ttb59"), ("UninstallString", "\"$dir\\ttb59.exe\" setup --remove${if w.has("--files") { " --files" } else { "" }}")] { let _ = ttb59.sys.put_key(APP, name, value, 1) }
+        let line: str = "$$s = (New-Object -ComObject WScript.Shell).CreateShortcut($$env:TTB_LINK); $$s.TargetPath = $$env:TTB_TO; $$s.WorkingDirectory = $$env:USERPROFILE; $$s.Save()"
+        let r: ttb.sys.Done = ttb.sys.finish(["powershell", "-NoProfile", "-NonInteractive", "-Command", line], "/", ["TTB_LINK=$menu", "TTB_TO=$dir\\ttbw.exe"], 120000)
+        if r.code != 0 { fail ttb.client.Fail { msg: "can't make the entry in the Start menu: ${r.err.trim()}" } }
+        for (name, value) in [("DisplayName", "ttb"), ("DisplayVersion", ttb.VERSION), ("DisplayIcon", "$dir\\ttbw.exe"), ("InstallLocation", dir.clone()), ("Publisher", "ttb"), ("URLInfoAbout", "https://github.com/nathabonfim59/ttb"), ("UninstallString", "\"$dir\\ttb.exe\" setup --remove${if w.has("--files") { " --files" } else { "" }}")] { let _ = ttb.sys.put_key(APP, name, value, 1) }
     }
-    if json { say("{\"folder\":${q(dir)},\"installed\":${!away}}") } else if away && w.has("--files") { say("ttb59 is gone. Your settings stay in %APPDATA%\\ttb59.") } else if away { say("ttb59 is out of the Start menu, PATH and Explorer. The folder $dir is left for you to delete.") } else { say("ttb59 is in the Start menu, and new terminals know the command.") }
+    if json { say("{\"folder\":${q(dir)},\"installed\":${!away}}") } else if away && w.has("--files") { say("ttb is gone. Your settings stay in %APPDATA%\\ttb.") } else if away { say("ttb is out of the Start menu, PATH and Explorer. The folder $dir is left for you to delete.") } else { say("ttb is in the Start menu, and new terminals know the command.") }
 }
 
 /// At the end of a setup program: the package, how long that is, and this.
-const CARRIES: str = "TTB59ZIP"
+const CARRIES: str = "TTBZIP"
 
 /// Where in a program the package begins that it carries, and where it ends.
 pub fn carried(b: [u8]) -> Option<(u64, u64)> {
     let mark: u64 = CARRIES.len()
-    if b.len() < mark + 8 || !ttb59.server.starts(b[b.len() - mark..b.len()], CARRIES) { return .None }
+    if b.len() < mark + 8 || !ttb.server.starts(b[b.len() - mark..b.len()], CARRIES) { return .None }
     let n: u64 = 0
     for i in 0..8u64 { n = (n << 8) | b[b.len() - mark - 1 - i].to_u64() }
     let end: u64 = b.len() - mark - 8
     if n == 0 || n > end { .None } else { .Some((end - n, end)) }
 }
 
-/// ttb59 with a package at its end puts that in a folder and makes it a part of Windows. .None for any
-/// other ttb59.
-fn set_up_carried(w: Words) -> Option<u8> needs { ttb59.sys.Sys, std.sys.Host } {
+/// ttb with a package at its end puts that in a folder and makes it a part of Windows. .None for any
+/// other ttb.
+fn set_up_carried(w: Words) -> Option<u8> needs { ttb.sys.Sys, std.sys.Host } {
     if !std.os.windows() { return .None }
-    let own: str = ttb59.client.own_program()
-    let name: str = std.text.ascii_lower_str(ttb59.client.last_part(ttb59.sys.slashes(own)))
-    if name == "ttb59.exe" || name == "ttb59w.exe" { return .None }
+    let own: str = ttb.client.own_program()
+    let name: str = std.text.ascii_lower_str(ttb.client.last_part(ttb.sys.slashes(own)))
+    if name == "ttb.exe" || name == "ttbw.exe" { return .None }
     let all: Vec<u8> = std.sys.Fs.read(own) catch { std.sys.IoError { .. } => return .None }
     let .Some(at) = carried(all) else { return .None }
     let quiet: bool = w.has("--quiet")
-    let dir: str = if w.value("--to") != "" { w.value("--to") } else { "${std.sys.Env.var("LOCALAPPDATA") ?? "C:"}\\Programs\\ttb59" }
-    if !quiet && !ttb59.sys.message_box("ttb59 ${ttb59.VERSION} will be installed for you alone, in\n$dir\n\nIt gets an entry in the Start menu, and terminals learn the command ttb59.", true, false) { return .Some(1) }
-    let work: str = "${ttb59.sys.slashes(std.sys.Env.var("TEMP") ?? dir)}/ttb59-setup-${ttb59.sys.me()}"
-    let failed: str = try { put_down(all.slice(at.0, at.1), work, ttb59.sys.slashes(dir))?
+    let dir: str = if w.value("--to") != "" { w.value("--to") } else { "${std.sys.Env.var("LOCALAPPDATA") ?? "C:"}\\Programs\\ttb" }
+    if !quiet && !ttb.sys.message_box("ttb ${ttb.VERSION} will be installed for you alone, in\n$dir\n\nIt gets an entry in the Start menu, and terminals learn the command ttb.", true, false) { return .Some(1) }
+    let work: str = "${ttb.sys.slashes(std.sys.Env.var("TEMP") ?? dir)}/ttb-setup-${ttb.sys.me()}"
+    let failed: str = try { put_down(all.slice(at.0, at.1), work, ttb.sys.slashes(dir))?
         ""
-    } catch { ttb59.client.Fail { msg, .. } => msg }
-    ttb59.client.clear_out(work)
+    } catch { ttb.client.Fail { msg, .. } => msg }
+    ttb.client.clear_out(work)
     if failed != "" {
-        if quiet { std.sys.Stdio.eprintln("ttb59: $failed") } else { let _ = ttb59.sys.message_box("ttb59 wasn't installed: $failed", false, true) }
+        if quiet { std.sys.Stdio.eprintln("ttb: $failed") } else { let _ = ttb.sys.message_box("ttb wasn't installed: $failed", false, true) }
         return .Some(1)
     }
-    if !quiet && ttb59.sys.message_box("ttb59 is installed. Open it now?", true, false) { let _ = ttb59.sys.launch(["$dir\\ttb59w.exe"]) }
+    if !quiet && ttb.sys.message_box("ttb is installed. Open it now?", true, false) { let _ = ttb.sys.launch(["$dir\\ttbw.exe"]) }
     .Some(0)
 }
 
-fn put_down(pack: Vec<u8>, work: str, dir: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    std.sys.Fs.make_dir_all(work) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't write $work" } }
-    std.sys.Fs.write("$work/pack.zip", pack) catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't write $work" } }
-    let r: ttb59.sys.Done = ttb59.sys.finish(["${ttb59.sys.slashes(std.sys.Env.var("SystemRoot") ?? "C:/Windows")}/System32/tar.exe", "-xf", "$work/pack.zip", "-C", work.clone()], "/", [], 120000)
-    if r.code != 0 { fail ttb59.client.Fail { msg: "can't unpack it: ${r.err.trim()}" } }
-    ttb59.client.settle_in("$work/ttb59-${ttb59.VERSION}", dir, ttb59.VERSION)?
-    let s: ttb59.sys.Done = ttb59.sys.finish(["$dir/ttb59.exe", "setup", "--files"], "/", [], 180000)
-    if s.code != 0 { fail ttb59.client.Fail { msg: s.err.trim() } }
+fn put_down(pack: Vec<u8>, work: str, dir: str) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    std.sys.Fs.make_dir_all(work) catch { std.sys.IoError { .. } => fail ttb.client.Fail { msg: "can't write $work" } }
+    std.sys.Fs.write("$work/pack.zip", pack) catch { std.sys.IoError { .. } => fail ttb.client.Fail { msg: "can't write $work" } }
+    let r: ttb.sys.Done = ttb.sys.finish(["${ttb.sys.slashes(std.sys.Env.var("SystemRoot") ?? "C:/Windows")}/System32/tar.exe", "-xf", "$work/pack.zip", "-C", work.clone()], "/", [], 120000)
+    if r.code != 0 { fail ttb.client.Fail { msg: "can't unpack it: ${r.err.trim()}" } }
+    ttb.client.settle_in("$work/ttb-${ttb.VERSION}", dir, ttb.VERSION)?
+    let s: ttb.sys.Done = ttb.sys.finish(["$dir/ttb.exe", "setup", "--files"], "/", [], 180000)
+    if s.code != 0 { fail ttb.client.Fail { msg: s.err.trim() } }
 }
 
 test "a package at the end of a program" {
     let b: Vec<u8> = std.bytes.of_str("MZprogramPKzip")
     for x in [5u8, 0, 0, 0, 0, 0, 0, 0] { b.push(x) }
     assert carried(b).is_none()
-    for x in std.bytes.of_str("TTB59ZIP") { b.push(x) }
+    for x in std.bytes.of_str("TTBZIP") { b.push(x) }
     let at: (u64, u64) = carried(b) ?? (0, 0)
     assert at.0 == 9 && at.1 == 14
     b[14] = 200

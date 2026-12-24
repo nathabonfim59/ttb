@@ -1,6 +1,6 @@
 """The page for the phone in a real browser at the size of one: python3 phone_page.py URL PICTURES-FOLDER
 
-URL has the code in it, as `ttb59 phone` prints it. Needs playwright; for trying by hand."""
+URL has the code in it, as `ttb phone` prints it. Needs playwright; for trying by hand."""
 import sys
 from playwright.sync_api import sync_playwright
 

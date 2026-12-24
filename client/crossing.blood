@@ -1,12 +1,12 @@
 /// Going over to another machine in the same window, and what the switcher knows of the others.
-namespace ttb59.client
+namespace ttb.client
 
 const OTHERS_FRESH: u64 = 10000
 
 /// A machine other than the one shown, and its answer to `ls`.
 struct Other {
     name: str
-    child: ttb59.sys.Child
+    child: ttb.sys.Child
     out: std.bytes.Bytes
     err: std.bytes.Bytes
     until: u64
@@ -30,37 +30,37 @@ struct Crossing {
     ask_at: str = ""
     listener: i32 = -1
     conn: i32 = -1
-    io: ttb59.sys.Lines
+    io: ttb.sys.Lines
     asked: bool = false
     keep: bool = false
     /// The answer, while the user decides whether to keep it.
     text: str = ""
 }
 
-fn crossing() -> Crossing { Crossing { io: ttb59.sys.lines(65536) } }
+fn crossing() -> Crossing { Crossing { io: ttb.sys.lines(65536) } }
 
 /// This program's own file, also after an update put another in its place.
-pub fn own_program() -> str needs { ttb59.sys.Sys, std.sys.Host } {
-    let p: str = ttb59.sys.own_program()
+pub fn own_program() -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let p: str = ttb.sys.own_program()
     if p.ends_with(" (deleted)") { p[0..p.len() - 10].clone() } else { p }
 }
 
 /// What makes `ssh` ask through this program. `at` is where: "" in the terminal, "quiet" for only
 /// what the keychain knows, or the socket of a client.
-pub fn asking(machine: str, at: str) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
-    ["SSH_ASKPASS=${own_program()}", "SSH_ASKPASS_REQUIRE=force", "TTB59_ASKS=$machine", "TTB59_ASK_AT=$at"]
+pub fn asking(machine: str, at: str) -> Vec<str> needs { ttb.sys.Sys, std.sys.Host } {
+    ["SSH_ASKPASS=${own_program()}", "SSH_ASKPASS_REQUIRE=force", "TTB_ASKS=$machine", "TTB_ASK_AT=$at"]
 }
 
 /// The workspaces in what `ls --json` prints.
 pub fn spaces_in(out: str) -> Vec<(str, str)> {
     let all: Vec<(str, str)> = []
     let v: std.json.Value = std.json.Value.parse(out) catch { std.json.Bad { .. } => return all }
-    for w in list_in(v, "workspaces") { if ttb59.server.num(w, "id") is .Some(id) { all.push(("$id", ttb59.server.text(w, "name"))) } }
+    for w in list_in(v, "workspaces") { if ttb.server.num(w, "id") is .Some(id) { all.push(("$id", ttb.server.text(w, "name"))) } }
     all
 }
 
 /// Notes that a machine has workspaces, so the switcher asks it from now on.
-pub fn remember_machine(name: str) needs { ttb59.sys.Sys, std.sys.Host } {
+pub fn remember_machine(name: str) needs { ttb.sys.Sys, std.sys.Host } {
     let all: Vec<Host> = saved_hosts()
     let known: bool = false
     for h in mut all { if h.name == name {
@@ -73,7 +73,7 @@ pub fn remember_machine(name: str) needs { ttb59.sys.Sys, std.sys.Host } {
 }
 
 /// Every machine that can be reached by name.
-fn known_machines() -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+fn known_machines() -> Vec<str> needs { ttb.sys.Sys, std.sys.Host } {
     let all: Vec<str> = []
     for h in saved_hosts() { all.push(h.name.clone()) }
     for d in distributions() { if !all.contains("wsl:$d") { all.push("wsl:$d") } }
@@ -83,7 +83,7 @@ fn known_machines() -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
 
 /// Adds the workspaces of other machines to what the switcher finds. Machines that had some are
 /// asked in the background, and `settle_others` adds what they say.
-fn Ui.find_others(mut u: Ui, mut all: Vec<Hit>) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.find_others(mut u: Ui, mut all: Vec<Hit>) needs { ttb.sys.Sys, std.sys.Host } {
     if u.host != "" {
         // The server of this computer, when one runs.
         try {
@@ -103,12 +103,12 @@ fn Ui.find_others(mut u: Ui, mut all: Vec<Hit>) needs { ttb59.sys.Sys, std.sys.H
         for o in u.others { if o.name == h.name { last = o.spaces.clone() } }
         u.forget_other(h.name)
         let env: Vec<str> = asking(h.name, "quiet")
-        for (k, v) in std.sys.Env.vars() { if k != "TTB59_MACHINE" && !k.starts_with("SSH_ASKPASS") { env.push("$k=$v") } }
+        for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" && !k.starts_with("SSH_ASKPASS") { env.push("$k=$v") } }
         let argv: Vec<str> = ["ssh", "-T", "-o", "ConnectTimeout=5", "-o", "NumberOfPasswordPrompts=1", "-o", "ClearAllForwardings=yes"]
         for a in ssh_args(h.name) { argv.push(a.clone()) }
-        argv.push("PATH=\"$$HOME/.local/bin:$$PATH\" exec ttb59 ls --json")
+        argv.push("$THERE ls --json")
         if in_wsl(h.name) != "" { argv = wsl_line(in_wsl(h.name), argv[argv.len() - 1]) }
-        let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv, env, cwd: "/" }) catch { ttb59.sys.SysError { .. } => continue }
+        let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/" }) catch { ttb.sys.SysError { .. } => continue }
         u.others.push(Other { name: h.name.clone(), child: c, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until: now + 20000, spaces: last })
     }
     for o in u.others { if o.name != u.host { for s in o.spaces { all.push(far_hit(o.name, s)) } } }
@@ -121,22 +121,22 @@ fn Ui.find_others(mut u: Ui, mut all: Vec<Hit>) needs { ttb59.sys.Sys, std.sys.H
 
 fn far_hit(name: str, s: (str, str)) -> Hit { Hit { label: s.1.clone(), detail: "· $name", tab: 2, act: "GoFar", arg: "$name\t${s.0}" } }
 
-fn Ui.forget_other(mut u: Ui, name: str) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.forget_other(mut u: Ui, name: str) needs { ttb.sys.Sys, std.sys.Host } {
     for o in mut u.others { if o.name == name && !o.done { o.stop() } }
     u.others.retain { o => o.name != name }
 }
 
-fn Other.stop(mut o: Other) needs { ttb59.sys.Sys } {
+fn Other.stop(mut o: Other) needs { ttb.sys.Sys } {
     let _ = o.child.kill_group()
     o.child.close_pipes()
-    ttb59.sys.end_child(o.child.pid)
+    ttb.sys.end_child(o.child.pid)
     o.done = true
 }
 
 /// Reads what came; true once it is all there or it took too long.
-fn Other.settle(mut o: Other, now: u64) -> bool needs { ttb59.sys.Sys } {
-    let ended: bool = ttb59.sys.read_some(o.child.stdout, mut o.out, 1048576) is .Closed
-    let _ = ttb59.sys.read_some(o.child.stderr, mut o.err, 65536)
+fn Other.settle(mut o: Other, now: u64) -> bool needs { ttb.sys.Sys } {
+    let ended: bool = ttb.sys.read_some(o.child.stdout, mut o.out, 1048576) is .Closed
+    let _ = ttb.sys.read_some(o.child.stderr, mut o.err, 65536)
     if !ended && now < o.until { return false }
     let text: str = std.text.from_utf8_lossy(o.out.view_of())
     if text.trim().starts_with("{") { o.spaces = spaces_in(text) } else {
@@ -149,7 +149,7 @@ fn Other.settle(mut o: Other, now: u64) -> bool needs { ttb59.sys.Sys } {
 }
 
 /// Takes in what the other machines answered.
-fn Ui.settle_others(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.settle_others(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     let now: u64 = std.sys.Clock.now() / MS
     let fresh: Vec<u64> = []
     for i in 0..u.others.len() { if !u.others[i].done && u.others[i].settle(now) { fresh.push(i) } }
@@ -175,7 +175,7 @@ fn Ui.settle_others(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
 }
 
 /// Starts going to a machine, "" for this computer. The window stays usable until it answers.
-fn Ui.go_far(mut u: Ui, mut l: Link, host: str, ws: str, make: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.go_far(mut u: Ui, mut l: Link, host: str, ws: str, make: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.stay()
     if host == u.host {
         if make != "" { let _ = u.act(mut l, "NewWorkspace", make)? } else if ws != "" { u.move_to(mut l, ws)? }
@@ -190,32 +190,32 @@ fn Ui.go_far(mut u: Ui, mut l: Link, host: str, ws: str, make: str) needs { ttb5
     u.going.make = make.clone()
     let dir: str = control_dir()
     let at: str = if dir == "" { "quiet" } else { "$dir/ask-${std.sys.Clock.now() / 1000000}" }
-    if dir != "" { u.going.listener = ttb59.sys.unix_listen(at) catch { ttb59.sys.SysError { .. } => -1 } }
+    if dir != "" { u.going.listener = ttb.sys.unix_listen(at) catch { ttb.sys.SysError { .. } => -1 } }
     u.going.ask_at = if u.going.listener >= 0 { at } else { "quiet" }
-    u.going.link.push(Link { fd: -1, far: true, host: host.clone(), ask: u.going.ask_at.clone(), io: ttb59.sys.lines(MAX_LINE) })
+    u.going.link.push(Link { fd: -1, far: true, host: host.clone(), ask: u.going.ask_at.clone(), io: ttb.sys.lines(MAX_LINE) })
 }
 
 /// Gives up going elsewhere.
-fn Ui.stay(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.stay(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     u.hang_up_question()
     if u.going.listener >= 0 {
-        ttb59.sys.close(u.going.listener)
+        ttb.sys.close(u.going.listener)
         std.sys.Fs.remove(u.going.ask_at) catch { _ => {} }
     }
     for n in mut u.going.link { n.drop() }
     u.going = crossing()
 }
 
-fn Ui.hang_up_question(mut u: Ui) needs { ttb59.sys.Sys } {
-    if u.going.conn >= 0 { ttb59.sys.close(u.going.conn) }
+fn Ui.hang_up_question(mut u: Ui) needs { ttb.sys.Sys } {
+    if u.going.conn >= 0 { ttb.sys.close(u.going.conn) }
     u.going.conn = -1
     u.going.asked = false
     u.going.text = ""
-    u.going.io = ttb59.sys.lines(65536)
+    u.going.io = ttb.sys.lines(65536)
 }
 
 /// One step on the way to another machine.
-fn Ui.going_on(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.going_on(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.going.link.is_empty() { return }
     let host: str = u.going.link[0].host.clone()
     if u.note == "" {
@@ -247,13 +247,13 @@ fn Ui.going_on(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fai
     u.stay()
     u.finder.open = false
     if why.contains("not found") {
-        u.menu("$host has no ttb59 yet", [("Install it in ~/.local/bin there", "InstallFar", host.clone()), ("Cancel", "KeepOpen", "")])
+        u.menu("$host has no ttb yet", [("Install it in ~/.local/bin there", "InstallFar", host.clone()), ("Cancel", "KeepOpen", "")])
         u.note = "Only that one file is written, and no sudo is used"
     } else { u.note = "$host: $why" }
 }
 
 /// Shows what `ssh` wants to know.
-fn Ui.question(mut u: Ui, host: str) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.question(mut u: Ui, host: str) needs { ttb.sys.Sys, std.sys.Host } {
     if u.going.conn >= 0 {
         let fd: i32 = u.going.conn
         u.going.io.fill(fd)
@@ -271,10 +271,10 @@ fn Ui.question(mut u: Ui, host: str) needs { ttb59.sys.Sys, std.sys.Host } {
             return
         }
         let v: std.json.Value = std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => std.json.Value.Null }
-        let prompt: str = ttb59.server.text(v, "prompt")
-        u.going.keep = ttb59.server.flag(v, "keep")
+        let prompt: str = ttb.server.text(v, "prompt")
+        u.going.keep = ttb.server.flag(v, "keep")
         u.going.asked = true
-        if ttb59.server.flag(v, "secret") {
+        if ttb.server.flag(v, "secret") {
             u.ask(prompt.trim(), "SshAnswer")
             u.finder.secret = true
             return
@@ -291,13 +291,13 @@ fn Ui.question(mut u: Ui, host: str) needs { ttb59.sys.Sys, std.sys.Host } {
         return
     }
     if u.going.listener < 0 { return }
-    if ttb59.sys.accept(u.going.listener) is .Some(fd) {
-        if ttb59.sys.peer_uid(fd) == Option.Some(ttb59.sys.my_uid()) { u.going.conn = fd } else { ttb59.sys.close(fd) }
+    if ttb.sys.accept(u.going.listener) is .Some(fd) {
+        if ttb.sys.peer_uid(fd) == Option.Some(ttb.sys.my_uid()) { u.going.conn = fd } else { ttb.sys.close(fd) }
     }
 }
 
 /// Hands an answer to `ssh`, first asking whether to keep it when that is possible.
-fn Ui.answer(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.answer(mut u: Ui, arg: str) needs { ttb.sys.Sys, std.sys.Host } {
     if u.going.conn < 0 { return }
     if u.going.keep && u.going.text == "" {
         u.going.text = arg.clone()
@@ -312,10 +312,10 @@ fn Ui.answer(mut u: Ui, arg: str) needs { ttb59.sys.Sys, std.sys.Host } {
 }
 
 /// Shows a workspace of the machine at the other end of `n`, in place of what is here.
-fn Ui.cross(mut u: Ui, mut l: Link, move n: Link, ws: str, make: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.cross(mut u: Ui, mut l: Link, move n: Link, ws: str, make: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let got: Result<std.json.Value, str> = try {
         let id: str = ws.clone()
-        if make != "" { id = "${ttb59.server.num(n.call("ws.new", "{\"name\":${std.json.encode(make)}}")?, "id") ?? 0}" } else if id == "" {
+        if make != "" { id = "${ttb.server.num(n.call("ws.new", "{\"name\":${std.json.encode(make)}}")?, "id") ?? 0}" } else if id == "" {
             if spaces_in(n.call("ws.list", "{}")?.encode()).is_empty() { let _ = n.call("ws.new", "{\"name\":\"main\"}")? }
         }
         Result.Ok(n.call("attach", n.showing(id, u.windowed))?)

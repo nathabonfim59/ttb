@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The page for the phone, in Safari of a simulated iPhone; on a Mac with Xcode. Usage: scripts/iphone.sh bin/ttb59 PICTURES-FOLDER
+# The page for the phone, in Safari of a simulated iPhone; on a Mac with Xcode. Usage: scripts/iphone.sh bin/ttb PICTURES-FOLDER
 set -uo pipefail
 t=$(realpath "$1"); mkdir -p "$2"; pics=$(realpath "$2"); here=$(realpath "$(dirname "$0")"); dir=$(mktemp -d); mkdir "$dir/conf" "$dir/work"; port=$((20000 + $$ % 20000))
-export TTB59_SOCKET="$dir/s.sock" TTB59_CONFIG_DIR="$dir/conf" SHELL=/bin/sh
+export TTB_SOCKET="$dir/s.sock" TTB_CONFIG_DIR="$dir/conf" SHELL=/bin/sh
 # The first start of a simulator takes minutes, longer than safaridriver waits. One that was off is switched off again.
 phone=$(xcrun simctl list devices available | grep -E '^ +iPhone' | tail -1 | grep -oE '[0-9A-F-]{36}'); [ -n "$phone" ] || { echo "FAIL there is no iPhone to simulate"; exit 1; }
 xcrun simctl list devices | grep "$phone"; xcrun simctl list devices | grep "$phone" | grep -q Booted && was=on || was=off
@@ -67,7 +67,7 @@ function run(a) {
 J
 }
 touch_blue "http://127.0.0.1:$((port + 1))/" plain; sleep 2; echo "a plain page got: $(tr '\n' ' ' < "$dir/plain")"
-touch_blue "http://127.0.0.1:$port/$(code)" ttb59
+touch_blue "http://127.0.0.1:$port/$(code)" ttb
 for _ in $(seq 20); do "$t" phone ls | grep -q iPhone && break; sleep 0.5; done; sleep 2; xcrun simctl io "$phone" screenshot "$pics/iphone-touched.png" >/dev/null 2>&1; screencapture -x "$pics/iphone-window-after.png"
 touched=0; if "$t" phone ls | grep -q iPhone; then echo "ok   a touch on Pair pairs the iPhone"; else echo "FAIL a touch on Pair pairs the iPhone: $("$t" phone ls)"; touched=1; fi
 # Each code works once, and Enter for a new one takes a terminal: another start has one too.

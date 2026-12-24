@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The pictures of the website, played by looks.sh in its made-up projects:
 #   Z=2 SCENE=site-pictures.sh CONF='"font_family": "JetBrains Mono", "ui_font_family": "Open Sans"' \
-#     scripts/looks.sh bin/ttb59 PICTURES-FOLDER dark|light 2400x1480
+#     scripts/looks.sh bin/ttb PICTURES-FOLDER dark|light 2400x1480
 # and then, for each: convert dark-window.png -resize 1800x -quality 84 docs/assets/window-dark.webp
 [ -n "${pics:-}" ] || { echo "looks.sh plays this, see above"; exit 2; }
 cat > "$dir/plan" <<'T'

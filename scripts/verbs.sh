@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# The verbs scripts and agents use beyond the basics. Usage: scripts/verbs.sh bin/ttb59
+# The verbs scripts and agents use beyond the basics. Usage: scripts/verbs.sh bin/ttb
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home"
-export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home" CLAUDE_CONFIG_DIR="$dir/claude"
+export TTB_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home" CLAUDE_CONFIG_DIR="$dir/claude"
 trap 'r machine add mine me@box.test:2222 -- -J hop; check "a saved machine is listed" "$(r machine ls)" "me@box.test:2222"
 check "and reached by its name" "$(r -m mine ls; tail -1 "$dir/reached")" me@box.test
 check "and forgotten" "$(r machine rm mine; r machine ls | grep -c mine)" 0
-TTB59_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1; "$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
+TTB_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1; "$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; port=$((20000 + $$ % 20000))
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 r() { timeout 20 "$t" "$@" 2>&1; }
@@ -14,8 +14,8 @@ id() { grep -o "\"$1\":[0-9]*" | head -1 | cut -d: -f2; }
 check "doctor without a server" "$(r doctor)" "not running"
 new=$(r new "$dir" --name one --json); p=%$(id pane <<<"$new"); tab=@$(id tab <<<"$new")
 r wait $p --until free --timeout 5
-mkdir "$dir/slow"; echo 'sleep 1.5' > "$dir/slow/.bashrc"; q=%$(HOME="$dir/slow" TTB59_SOCKET="$dir/slow/run/s.sock" SHELL=/bin/bash r new "$dir" --json | id pane)
-check "exec waits for the first prompt of a new shell" "$(TTB59_SOCKET="$dir/slow/run/s.sock" r exec $q --timeout 5 -- 'echo late')" late; TTB59_SOCKET="$dir/slow/run/s.sock" r server stop >/dev/null
+mkdir "$dir/slow"; echo 'sleep 1.5' > "$dir/slow/.bashrc"; q=%$(HOME="$dir/slow" TTB_SOCKET="$dir/slow/run/s.sock" SHELL=/bin/bash r new "$dir" --json | id pane)
+check "exec waits for the first prompt of a new shell" "$(TTB_SOCKET="$dir/slow/run/s.sock" r exec $q --timeout 5 -- 'echo late')" late; TTB_SOCKET="$dir/slow/run/s.sock" r server stop >/dev/null
 check "exec prints the output" "$(r exec $p --timeout 10 -- 'printf "\033[31mred\033[0m\n"; echo two')" $'red\ntwo'
 r exec $p --timeout 10 -- 'sh -c "exit 5"' >/dev/null; check "exec passes the code" "$?" 5
 r exec $p --timeout 1 -- sleep 3 >/dev/null; check "exec times out with 124" "$?" 124
@@ -55,9 +55,9 @@ u=$(r tab new two --json | id tab); check "JSON from tab close" "$(r tab close @
 check "a group that isn't there" "$(r tab new two --group 77)" "has no group 77"
 check "a place without a display" "$(env -u DISPLAY -u WAYLAND_DISPLAY "$t" "$dir" --json 2>&1)" '"delivered":false,"launched":false'
 check "quiet" "x$(r -q ls)x" xx
-r skill install >/dev/null; check "skill install" "$(cat "$dir/claude/skills/ttb59/SKILL.md")" "name: ttb59"
-mkdir -p "$dir/k/ttb59"; check "skill respects a stranger" "$(r skill install --dir "$dir/k")" "--force"
-check "the skill has more files" "$(r skill show commands; ls "$dir/claude/skills/ttb59/references")" tasks.md
+r skill install >/dev/null; check "skill install" "$(cat "$dir/claude/skills/ttb/SKILL.md")" "name: ttb"
+mkdir -p "$dir/k/ttb"; check "skill respects a stranger" "$(r skill install --dir "$dir/k")" "--force"
+check "the skill has more files" "$(r skill show commands; ls "$dir/claude/skills/ttb/references")" tasks.md
 check "logs" "$(r server logs)" "server.log"
 check "restart keeps the layout" "$(r server restart; r ls)" $'one\t3\t3'
 cat > "$dir/ssh" <<S
@@ -65,21 +65,21 @@ cat > "$dir/ssh" <<S
 # A stand-in: runs the command here, with a server of its own.
 while [[ \$1 == -* ]]; do [[ "\$1" =~ ^-[opJ]$ ]] && shift; shift; done
 echo "\$1" >> "$dir/reached"
-shift; export HOME="$dir/far" TTB59_SOCKET="$dir/far/s.sock"; PATH="$dir/other:\$PATH" exec sh -c "\$*"
+shift; export HOME="$dir/far" TTB_SOCKET="$dir/far/s.sock"; PATH="$dir/other:\$PATH" exec sh -c "\$*"
 S
 chmod +x "$dir/ssh"; mkdir -m 700 "$dir/far"; export PATH="$dir:$PATH"
-check "a machine without ttb59 says so" "$(PATH="$dir:/usr/bin:/bin" r -m box ls)" "machine install"
-r machine install box >/dev/null; check "installs over ssh" "$(ls "$dir/far/.local/bin")" ttb59
+check "a machine without ttb says so" "$(PATH="$dir:/usr/bin:/bin" r -m box ls)" "machine install"
+r machine install box >/dev/null; check "installs over ssh" "$(ls "$dir/far/.local/bin")" ttb
 # Another kind of machine gets the release for it.
-v=$("$t" version | cut -d' ' -f2); f=ttb59-$v-linux-arm64.tar.gz; mkdir -p "$dir/other" "$dir/feed/tags" "$dir/make/ttb59-$v"; printf '#!/bin/sh\necho Linux aarch64\n' > "$dir/other/uname"; chmod +x "$dir/other/uname"
-echo "for arm" > "$dir/make/ttb59-$v/ttb59"; tar -C "$dir/make" -czf "$dir/feed/$f" "ttb59-$v"; (cd "$dir/feed" && sha256sum "$f" > SHA256SUMS)
+v=$("$t" version | cut -d' ' -f2); f=ttb-$v-linux-arm64.tar.gz; mkdir -p "$dir/other" "$dir/feed/tags" "$dir/make/ttb-$v"; printf '#!/bin/sh\necho Linux aarch64\n' > "$dir/other/uname"; chmod +x "$dir/other/uname"
+echo "for arm" > "$dir/make/ttb-$v/ttb"; tar -C "$dir/make" -czf "$dir/feed/$f" "ttb-$v"; (cd "$dir/feed" && sha256sum "$f" > SHA256SUMS)
 printf '{"assets":[{"name":"%s","browser_download_url":"file://%s"},{"name":"SHA256SUMS","browser_download_url":"file://%s/SHA256SUMS"}]}' "$f" "$dir/feed/$f" "$dir/feed" > "$dir/feed/tags/v$v"
-cp -r "$dir/far/.local" "$dir/kept"; TTB59_UPDATE_URL="file://$dir/feed" r machine install box >/dev/null; check "another kind of machine gets its own build" "$(cat "$dir/far/.local/bin/ttb59")" "for arm"
-echo x >> "$dir/feed/$f"; check "but only if it is whole" "$(TTB59_UPDATE_URL="file://$dir/feed" r machine install box)" "doesn't match its checksum"; rm -rf "$dir/other" "$dir/far/.local"; mv "$dir/kept" "$dir/far/.local"
+cp -r "$dir/far/.local" "$dir/kept"; TTB_UPDATE_URL="file://$dir/feed" r machine install box >/dev/null; check "another kind of machine gets its own build" "$(cat "$dir/far/.local/bin/ttb")" "for arm"
+echo x >> "$dir/feed/$f"; check "but only if it is whole" "$(TTB_UPDATE_URL="file://$dir/feed" r machine install box)" "doesn't match its checksum"; rm -rf "$dir/other" "$dir/far/.local"; mv "$dir/kept" "$dir/far/.local"
 r -m box new --name faraway >/dev/null; check "-m reaches the other server" "$(r -m box ls)" faraway
 check "and not this one" "$(r ls | grep -c faraway)" 0
 check "run -m streams" "$(r -m box run -- sh -c 'echo far-$HOME')" "far-$dir/far"
 r -m box run -- sh -c 'exit 4' >/dev/null; check "run -m passes the code" "$?" 4
-TTB59_SOCKET="$dir/far/s.sock" "$t" server stop
+TTB_SOCKET="$dir/far/s.sock" "$t" server stop
 check "the server never crashed" "x$(r server logs | grep -A20 crash.log)x" xx
 exit $bad

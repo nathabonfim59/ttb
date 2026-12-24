@@ -1,5 +1,5 @@
 /// The same window on an X server, spoken to directly in the core protocol.
-namespace ttb59.gui
+namespace ttb.gui
 
 const CLIP: str = "CLIPBOARD"
 /// Pixels or clipboard bytes that go in one request; every server takes 256 KiB.
@@ -140,7 +140,7 @@ fn X11.packet(mut x: X11, mut c: Conn) -> Option<Vec<u8>> {
 
 /// Waits for a message that `is` one of: the answer to request `seq`, or an event of `kind` about
 /// `atom` (at byte `at`).
-fn X11.until(mut x: X11, mut c: Conn, seq: u64, kind: u8, at: u64, atom: u32, ms: u64) -> Option<Vec<u8>> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.until(mut x: X11, mut c: Conn, seq: u64, kind: u8, at: u64, atom: u32, ms: u64) -> Option<Vec<u8>> needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     let end: u64 = std.sys.Clock.now() + ms * 1000000
     c.flush()?
     loop {
@@ -156,12 +156,12 @@ fn X11.until(mut x: X11, mut c: Conn, seq: u64, kind: u8, at: u64, atom: u32, ms
     }
 }
 
-fn X11.answer(mut x: X11, mut c: Conn, b: std.bytes.Bytes) -> Option<Vec<u8>> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.answer(mut x: X11, mut c: Conn, b: std.bytes.Bytes) -> Option<Vec<u8>> needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     x.send(mut c, b)
     x.until(mut c, x.seq, 0, 0, 0, 3000)?
 }
 
-fn X11.atom(mut x: X11, mut c: Conn, name: str) -> u32 needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.atom(mut x: X11, mut c: Conn, name: str) -> u32 needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     if x.atoms.lookup(name) is .Some(a) { return a }
     let b: std.bytes.Bytes = ask_x(16, 0)
     b.push_u16_le(name.len().to_u16())
@@ -186,7 +186,7 @@ fn packed(all: Vec<u32>) -> Vec<u8> {
 }
 
 /// A property and its type, taken away when `gone`.
-fn X11.get(mut x: X11, mut c: Conn, win: u32, prop: u32, gone: bool) -> (u32, Vec<u8>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.get(mut x: X11, mut c: Conn, win: u32, prop: u32, gone: bool) -> (u32, Vec<u8>) needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     let b: std.bytes.Bytes = words(20, if gone { 1 } else { 0 }, [win, prop, 0, 0, 0x400_0000])
     let .Some(m) = x.answer(mut c, b)? else { return (0, []) }
     let unit: u64 = m[1].to_u64() / 8
@@ -195,19 +195,19 @@ fn X11.get(mut x: X11, mut c: Conn, win: u32, prop: u32, gone: bool) -> (u32, Ve
 }
 
 /// Connects to `$DISPLAY` and says hello.
-fn dial_x() -> (Conn, X11) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn dial_x() -> (Conn, X11) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let name: str = std.sys.Env.var("DISPLAY") ?? ""
-    let .Some(d) = display_of(name) else { fail ttb59.client.Fail { msg: "there is no Wayland or X session here" } }
+    let .Some(d) = display_of(name) else { fail ttb.client.Fail { msg: "there is no Wayland or X session here" } }
     let (host, number) = d
     let fd: i32 = -1
-    if host == "" { fd = ttb59.sys.unix_connect("/tmp/.X11-unix/X$number") catch { _ => -1 } } else if host == "localhost" || host == "127.0.0.1" {
-        fd = ttb59.sys.loopback_connect((6000 + number).to_u16()) catch { _ => -1 }
-        if fd >= 0 && (!ttb59.sys.wait_one(fd, ttb59.sys.POLLOUT, 3000) || ttb59.sys.connect_error(fd) != 0) {
-            ttb59.sys.close(fd)
+    if host == "" { fd = ttb.sys.unix_connect("/tmp/.X11-unix/X$number") catch { _ => -1 } } else if host == "localhost" || host == "127.0.0.1" {
+        fd = ttb.sys.loopback_connect((6000 + number).to_u16()) catch { _ => -1 }
+        if fd >= 0 && (!ttb.sys.wait_one(fd, ttb.sys.POLLOUT, 3000) || ttb.sys.connect_error(fd) != 0) {
+            ttb.sys.close(fd)
             fd = -1
         }
     }
-    if fd < 0 { fail ttb59.client.Fail { msg: "x11: can't reach the display $name" } }
+    if fd < 0 { fail ttb.client.Fail { msg: "x11: can't reach the display $name" } }
     let c: Conn = over(fd)
     let file: str = std.sys.Env.var_non_empty("XAUTHORITY") ?? "${std.sys.Env.var("HOME") ?? ""}/.Xauthority"
     let raw: Vec<u8> = std.sys.Fs.read(file) catch { std.sys.IoError { .. } => [] }
@@ -223,7 +223,7 @@ fn dial_x() -> (Conn, X11) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.c
     c.flush()?
     let end: u64 = std.sys.Clock.now() + 5000000000
     while c.inbuf.len() < 8 || c.inbuf.len() < 8 + short_at(c.inbuf.view_of(), 6).to_u64() * 4 {
-        if std.sys.Clock.now() > end { fail ttb59.client.Fail { msg: "x11: the server doesn't answer" } }
+        if std.sys.Clock.now() > end { fail ttb.client.Fail { msg: "x11: the server doesn't answer" } }
         let _ = c.fill(100)
         if c.inbuf.len() < 8 || c.inbuf.byte(0) == 1 { c.check()? } else if c.dead != "" { break }
     }
@@ -232,14 +232,14 @@ fn dial_x() -> (Conn, X11) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.c
     c.inbuf.consume(n)
     if m[0] != 1 {
         let said: str = std.text.from_utf8_lossy(m.view_of()[8..std.num.min(8 + m[1].to_u64(), m.len())])
-        fail ttb59.client.Fail { msg: "x11: ${said.trim()}" }
+        fail ttb.client.Fail { msg: "x11: ${said.trim()}" }
     }
     let x: X11 = X11 { atoms: Map.new(), down: Set.new() }
     x.read_setup(m)?
     (move c, move x)
 }
 
-fn X11.read_setup(mut x: X11, m: Vec<u8>) fails { ttb59.client.Fail } {
+fn X11.read_setup(mut x: X11, m: Vec<u8>) fails { ttb.client.Fail } {
     x.base = word_at(m, 12)
     x.first_key = m[34].to_u32()
     x.last_key = m[35].to_u32()
@@ -249,7 +249,7 @@ fn X11.read_setup(mut x: X11, m: Vec<u8>) fails { ttb59.client.Fail } {
     let s: u64 = formats + m[29].to_u64() * 8
     x.root = word_at(m, s)
     x.visual = word_at(m, s + 32)
-    if !wide || m[s + 38] != 24 || m[30] != 0 { fail ttb59.client.Fail { msg: "x11: this display doesn't show 24-bit color" } }
+    if !wide || m[s + 38] != 24 || m[30] != 0 { fail ttb.client.Fail { msg: "x11: this display doesn't show 24-bit color" } }
     let at: u64 = s + 40
     for _ in 0..m[s + 39].to_u64() {
         let depth: u8 = m[at]
@@ -263,7 +263,7 @@ fn X11.read_setup(mut x: X11, m: Vec<u8>) fails { ttb59.client.Fail } {
 }
 
 /// Makes the window and shows it; `state` is "", "maximized" or "fullscreen".
-fn X11.open(mut x: X11, mut c: Conn, mut k: Keyboard, w: u64, h: u64, see_through: bool, state: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn X11.open(mut x: X11, mut c: Conn, mut k: Keyboard, w: u64, h: u64, see_through: bool, state: str) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let (_, res) = x.get(mut c, x.root, 23, false)?
     x.scale = scale_in(std.text.from_utf8_lossy(res))
     let colors: u32 = x.id()
@@ -281,15 +281,15 @@ fn X11.open(mut x: X11, mut c: Conn, mut k: Keyboard, w: u64, h: u64, see_throug
     x.gc = x.id()
     x.send(mut c, words(55, 0, [x.gc, x.win, 0]))
     let (text, utf8) = (31u32, x.atom(mut c, "UTF8_STRING")?)
-    x.set(mut c, x.win, 67, text, 8, std.bytes.of_str("ttb59\0ttb59\0"))
-    x.set(mut c, x.win, 39, text, 8, std.bytes.of_str("ttb59"))
+    x.set(mut c, x.win, 67, text, 8, std.bytes.of_str("ttb\0ttb\0"))
+    x.set(mut c, x.win, 39, text, 8, std.bytes.of_str("ttb"))
     let (name, protocols, id) = (x.atom(mut c, "_NET_WM_NAME")?, x.atom(mut c, "WM_PROTOCOLS")?, x.atom(mut c, "_NET_WM_PID")?)
     let (close, ping, looks) = (x.atom(mut c, "WM_DELETE_WINDOW")?, x.atom(mut c, "_NET_WM_PING")?, x.atom(mut c, "_NET_WM_STATE")?)
-    x.set(mut c, x.win, name, utf8, 8, std.bytes.of_str("ttb59"))
+    x.set(mut c, x.win, name, utf8, 8, std.bytes.of_str("ttb"))
     x.set(mut c, x.win, protocols, 4, 32, packed([close, ping]))
     let aware: u32 = x.atom(mut c, "XdndAware")?
     x.set(mut c, x.win, aware, 4, 32, packed([5]))
-    x.set(mut c, x.win, id, 6, 32, packed([ttb59.sys.me().to_u32()]))
+    x.set(mut c, x.win, id, 6, 32, packed([ttb.sys.me().to_u32()]))
     let look: Vec<u8> = []
     let side: u64 = 64
     for n in packed([side.to_u32(), side.to_u32()]) { look.push(n) }
@@ -373,7 +373,7 @@ fn X11.show_pointer(mut x: X11, mut c: Conn, name: str) {
     x.send(mut c, words(2, 0, [x.win, 0x4000, it]))
 }
 
-fn X11.read_keys(mut x: X11, mut c: Conn, mut k: Keyboard) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.read_keys(mut x: X11, mut c: Conn, mut k: Keyboard) needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     let b: std.bytes.Bytes = ask_x(101, 0)
     b.push_byte(x.first_key.to_u8())
     b.push_byte((x.last_key - x.first_key + 1).to_u8())
@@ -420,7 +420,7 @@ fn modifier_of(name: str) -> u32 {
 }
 
 /// Sends rows `from` to `to` of the picture.
-fn X11.present(mut x: X11, mut c: Conn, p: Picture, from: u64, to: u64) needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+fn X11.present(mut x: X11, mut c: Conn, p: Picture, from: u64, to: u64) needs { ttb.sys.Sys } fails { ttb.client.Fail } {
     let line: u64 = p.w * 4
     let most: u64 = std.num.max(PIECE_BYTES / line, 1)
     let y: u64 = from
@@ -439,7 +439,7 @@ fn X11.present(mut x: X11, mut c: Conn, p: Picture, from: u64, to: u64) needs { 
 }
 
 /// A message to the window manager about our window.
-fn X11.tell(mut x: X11, mut c: Conn, what: str, data: Vec<u32>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.tell(mut x: X11, mut c: Conn, what: str, data: Vec<u32>) needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     let kind: u32 = x.atom(mut c, what)?
     let e: std.bytes.Bytes = words(33, 32, [x.win, kind])
     for i in 0..5 { e.push_u32_le(if i < data.len() { data[i] } else { 0 }) }
@@ -453,7 +453,7 @@ fn X11.event_to(mut x: X11, mut c: Conn, to: u32, mask: u32, e: std.bytes.Bytes)
     x.send(mut c, b)
 }
 
-fn X11.offer(mut x: X11, mut c: Conn, what: [u8], kinds: Vec<str>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.offer(mut x: X11, mut c: Conn, what: [u8], kinds: Vec<str>) needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     if what.len() == 0 { return }
     x.ours = what.to_vec()
     x.kinds = kinds.clone()
@@ -462,7 +462,7 @@ fn X11.offer(mut x: X11, mut c: Conn, what: [u8], kinds: Vec<str>) needs { ttb59
 }
 
 /// The text on the clipboard. Another program gets two seconds between pieces to hand it over.
-fn X11.read(mut x: X11, mut c: Conn) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.read(mut x: X11, mut c: Conn) -> str needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     if !x.ours.is_empty() { return if x.kinds.contains("UTF8_STRING") { std.text.from_utf8_lossy(x.ours) } else { "" } }
     let (clip, utf8) = (x.atom(mut c, CLIP)?, x.atom(mut c, "UTF8_STRING")?)
     // Some programs hand over a picture also when asked for text.
@@ -472,7 +472,7 @@ fn X11.read(mut x: X11, mut c: Conn) -> str needs { ttb59.sys.Sys, std.sys.Clock
 }
 
 /// The types another program offers a selection as.
-fn X11.offered(mut x: X11, mut c: Conn, clip: u32) -> Vec<u32> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.offered(mut x: X11, mut c: Conn, clip: u32) -> Vec<u32> needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     let targets: u32 = x.atom(mut c, "TARGETS")?
     let b: Vec<u8> = x.fetch_bytes(mut c, clip, targets, x.time)?
     let out: Vec<u32> = []
@@ -481,7 +481,7 @@ fn X11.offered(mut x: X11, mut c: Conn, clip: u32) -> Vec<u32> needs { ttb59.sys
 }
 
 /// The picture on the clipboard, empty when there is none.
-fn X11.read_picture(mut x: X11, mut c: Conn) -> Vec<u8> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.read_picture(mut x: X11, mut c: Conn) -> Vec<u8> needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     if !x.ours.is_empty() { return if x.kinds.contains("UTF8_STRING") { [] } else { x.ours.clone() } }
     let clip: u32 = x.atom(mut c, CLIP)?
     let there: Vec<u32> = x.offered(mut c, clip)?
@@ -495,10 +495,10 @@ fn X11.read_picture(mut x: X11, mut c: Conn) -> Vec<u8> needs { ttb59.sys.Sys, s
 }
 
 /// Asks for what another program selected, as one of its types.
-fn X11.fetch(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> str needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { std.text.from_utf8_lossy(x.fetch_bytes(mut c, clip, as_kind, time)?) }
+fn X11.fetch(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> str needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } { std.text.from_utf8_lossy(x.fetch_bytes(mut c, clip, as_kind, time)?) }
 
-fn X11.fetch_bytes(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> Vec<u8> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
-    let (spot, pieces) = (x.atom(mut c, "TTB59_PASTE")?, x.atom(mut c, "INCR")?)
+fn X11.fetch_bytes(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) -> Vec<u8> needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
+    let (spot, pieces) = (x.atom(mut c, "TTB_PASTE")?, x.atom(mut c, "INCR")?)
     x.send(mut c, words(24, 0, [x.win, clip, as_kind, spot, time]))
     let .Some(m) = x.until(mut c, 0, 31, 12, clip, 2000)? else { return [] }
     if word_at(m, 20) == 0 { return [] }
@@ -517,7 +517,7 @@ fn X11.fetch_bytes(mut x: X11, mut c: Conn, clip: u32, as_kind: u32, time: u32) 
 }
 
 /// Hands the clipboard to a program that asks for it.
-fn X11.serve(mut x: X11, mut c: Conn, m: Vec<u8>) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn X11.serve(mut x: X11, mut c: Conn, m: Vec<u8>) needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } {
     let (to, selection, target) = (word_at(m, 12), word_at(m, 16), word_at(m, 20))
     let prop: u32 = if word_at(m, 24) == 0 { target } else { word_at(m, 24) }
     let (targets, pieces) = (x.atom(mut c, "TARGETS")?, x.atom(mut c, "INCR")?)
@@ -575,7 +575,7 @@ fn Window.x_key(mut w: Window, m: Vec<u8>, now: u64) {
     if bit != 0 { w.keys.modifiers(if down { (state & 255) | bit } else { (state & 255) & ~bit }, (state >> 13) & 3) }
 }
 
-fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn Window.x_event(mut w: Window, m: Vec<u8>, now: u64) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let kind: u8 = m[0] & 127
     let unit: f64 = w.x11[0].scale.to_f64()
     if w.x11[0].board != 0 && kind == w.x11[0].board {

@@ -2,13 +2,13 @@
 # Going to the workspaces of another machine and back in one window, and passwords in a keychain.
 # With RING=kwallet the keychain is that of KDE; it needs kwalletd5, libqca-qt5-2-plugins, Xvfb, openbox and xdotool.
 # With RING=keepassxc it is KeePassXC. RING=mute is one that stops answering.
-# The other machine is a stand-in ssh that asks as the real one does. Usage: scripts/crossing.sh bin/ttb59
+# The other machine is a stand-in ssh that asks as the real one does. Usage: scripts/crossing.sh bin/ttb
 set -uo pipefail
 [ "${IN_BUS:-}" = 1 ] || { IN_BUS=1 exec dbus-run-session -- "$0" "$@"; }
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir -m 700 "$dir/far" "$dir/near" "$dir/bin" "$dir/run"
-unset TTB59_PANE TTB59_WS; export SHELL=/bin/sh HOME="$dir" XDG_RUNTIME_DIR="$dir/run" TTB59_CONFIG_DIR="$dir/conf" PATH="$dir/bin:$PATH"
-near() { TTB59_SOCKET="$dir/near/s.sock" timeout 20 "$t" "$@" 2>&1; }
-far() { HOME="$dir/far" TTB59_SOCKET="$dir/far/s.sock" timeout 20 "$t" "$@" 2>&1; }
+unset TTB_PANE TTB_WS; export SHELL=/bin/sh HOME="$dir" XDG_RUNTIME_DIR="$dir/run" TTB_CONFIG_DIR="$dir/conf" PATH="$dir/bin:$PATH"
+near() { TTB_SOCKET="$dir/near/s.sock" timeout 20 "$t" "$@" 2>&1; }
+far() { HOME="$dir/far" TTB_SOCKET="$dir/far/s.sock" timeout 20 "$t" "$@" 2>&1; }
 ring=; trap 'near server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; [ -n "$ring" ] && kill $ring 2>/dev/null; sleep 0.3; rm -rf "$dir"' EXIT
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
@@ -68,9 +68,9 @@ if [ -e "$dir/locked" ]; then
 fi
 echo in >> "$dir/logins"
 case "\${@: -1}" in
-  *bridge) [ -e "$dir/empty" ] && { echo "sh: exec: ttb59: not found" >&2; exit 127; }; TTB59_SOCKET="$dir/far/s.sock" exec "$t" server bridge;;
-  *"ls --json") TTB59_SOCKET="$dir/far/s.sock" exec "$t" ls --json;;
-  "echo ttb59-signed-in") echo ttb59-signed-in;;
+  *bridge) [ -e "$dir/empty" ] && { echo "sh: exec: ttb: not found" >&2; exit 127; }; TTB_SOCKET="$dir/far/s.sock" exec "$t" server bridge;;
+  *"ls --json") TTB_SOCKET="$dir/far/s.sock" exec "$t" ls --json;;
+  "echo ttb-signed-in") echo ttb-signed-in;;
   *) echo "a shell on box"; exec sleep 30;;
 esac
 S
@@ -86,7 +86,7 @@ s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
 s.sendall(b'{"id":1,"method":"pane.resize","params":{"pane":%s,"rows":24,"cols":130}}\n' % sys.argv[2].encode())
 s.recv(4096)
 P
-near send $p "env -u TTB59_PANE -u TTB59_WS $t attach home" --enter; see "it starts here" " home "
+near send $p "env -u TTB_PANE -u TTB_WS $t attach home" --enter; see "it starts here" " home "
 sw() { near send $p --key C-b; near send $p ' '; sleep 0.4; near send $p "$1"; sleep 0.4; }
 
 echo wrong-first > "$dir/locked"; touch "$dir/new"
@@ -134,6 +134,6 @@ near send $r --key C-c; seer "ctrl-c gives up" left
 sw 'over-th'; near send $p --key enter; see "a password is needed again" "me@box's password:"; near send $p --key escape; sleep 0.6
 check "escape stays here" "$(near capture $p | tail -1)" third
 rm "$dir/locked"; touch "$dir/empty"; sw 'New Workspace on box'; near send $p --key enter; sleep 0.3; near send $p x --enter
-see "a machine without ttb59" "box has no ttb59 yet"; near send $p --key escape
+see "a machine without ttb" "box has no ttb yet"; near send $p --key escape
 near machine rm box >/dev/null; lacks "gone from the file" "$(cat "$dir/conf/servers.json")" '"box"'
 exit $bad

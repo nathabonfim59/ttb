@@ -1,4 +1,4 @@
-# ttb59
+# ttb
 
 A terminal workbench whose shells outlive its windows, written in [Blood](https://blood-lang.org)
 with the standard library, libc and some of Blood's own packages (terminal engine, pictures,
@@ -12,10 +12,10 @@ open panes, type into them, wait for commands and read the result.
 
 ## Install
 
-Get the binary from the [releases](https://github.com/nathabonfim59/ttb59/releases); [Install](docs/install.md)
+Get the binary from the [releases](https://github.com/nathabonfim59/ttb/releases); [Install](docs/install.md)
 has the steps.
 
-**[Docs](https://nathabonfim59.github.io/ttb59/):** [On macOS](docs/macos.md) · [On Windows](docs/windows.md) · [Using it](docs/using.md) · [Settings](docs/settings.md) · [Agents and scripts](docs/agents.md) ·
+**[Docs](https://nathabonfim59.github.io/ttb/):** [On macOS](docs/macos.md) · [On Windows](docs/windows.md) · [Using it](docs/using.md) · [Settings](docs/settings.md) · [Agents and scripts](docs/agents.md) ·
 [Other machines](docs/remote.md) · [On the phone](docs/phone.md) · [Changelog](CHANGELOG.md)
 
 ## Build
@@ -24,7 +24,7 @@ Needs Blood 0.0.19 and Clang 19.
 
 ```sh
 blood pkg fetch                         # once, for the packages it uses
-BLOOD_CC=clang-19 blood build -o bin/ttb59
+BLOOD_CC=clang-19 blood build -o bin/ttb
 BLOOD_CC=clang-19 scripts/check.sh      # type check, unit tests and end-to-end checks
 ```
 
@@ -35,30 +35,30 @@ For Windows, see [there](docs/windows.md#build).
 ## Use
 
 ```sh
-ttb59                           # open the workspace here; Ctrl-B d leaves it running
-ttb59 window                    # the same in a window of its own
-ttb59 ~/code                    # a tab there in the window, or a window
-ttb59 new ~/code --name demo    # a workspace with a shell in it; starts the daemon
-ttb59 pane ls
-ttb59 split %3 --h              # a second pane to the right
-ttb59 send %3 'make test' --enter
-ttb59 wait %3 --until free
-ttb59 capture %3 --tail 20
-ttb59 run -- make lint          # streams the output, exits with its code
-ttb59 hooks install             # let Claude Code report its status
-ttb59 agents
-ttb59 -m devbox attach           # the same on another machine, after `ttb59 machine install devbox`
+ttb                           # open the workspace here; Ctrl-B d leaves it running
+ttb window                    # the same in a window of its own
+ttb ~/code                    # a tab there in the window, or a window
+ttb new ~/code --name demo    # a workspace with a shell in it; starts the daemon
+ttb pane ls
+ttb split %3 --h              # a second pane to the right
+ttb send %3 'make test' --enter
+ttb wait %3 --until free
+ttb capture %3 --tail 20
+ttb run -- make lint          # streams the output, exits with its code
+ttb hooks install             # let Claude Code report its status
+ttb agents
+ttb -m devbox attach           # the same on another machine, after `ttb machine install devbox`
 ```
 
-`ttb59 help` lists the rest. Inside a pane, `$TTB59_PANE` and `$TTB59_WS` are the defaults.
+`ttb help` lists the rest. Inside a pane, `$TTB_PANE` and `$TTB_WS` are the defaults.
 
 ## Status
 
 - Persistent shells, workspaces, tabs, split panes
 - Blood's `vt` engine: colors, wide characters, scrollback, reflow, links; kitty pictures (also moving, and in placeholder cells) and sixel; kitty's keyboard protocol in the window
 - Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output
-- Git worktrees per task: `ttb59 worktree new --agent claude --task "..."`
-- A skill for coding agents: `ttb59 skill install`
+- Git worktrees per task: `ttb worktree new --agent claude --task "..."`
+- A skill for coding agents: `ttb skill install`
 - Terminal client and a window on Wayland, X11, macOS or Windows: tabs, splits, zoom, resize, swap, dragging panes and tabs anywhere, tabs at the side or on top
 - Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past sessions of 13 coding agents, ssh hosts
 - Sidebar by repository or in pinned groups, with branch and agent status, or only the agents; find in the scrollback
@@ -74,7 +74,7 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 
 ## Credits
 
-ttb59 follows the ideas and command line of [tty59](https://github.com/nathabonfim59/tty59), a fork of
+ttb follows the ideas and command line of [tty59](https://github.com/nathabonfim59/tty59), a fork of
 [tty7](https://github.com/l0ng-ai/tty7) by l0ng-ai. It is a new implementation and shares no code with
 either.
 

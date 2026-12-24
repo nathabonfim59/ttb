@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Pictures and diagrams in the document view, through the terminal client.
-# Usage: scripts/viewer.sh bin/ttb59
+# Usage: scripts/viewer.sh bin/ttb
 set -uo pipefail
-t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/docs" "$dir/conf"; export SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf"
-outer() { TTB59_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
-inner() { TTB59_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/docs" "$dir/conf"; export SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf"
+outer() { TTB_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
+inner() { TTB_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; echo '{"sidebar_collapsed": true, "document_layout": "fill"}' > "$dir/conf/config.json"
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
@@ -24,7 +24,7 @@ outer new /tmp >/dev/null
 p=%$(outer pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 screen() { outer capture $p; }
 key() { outer send $p "$@"; sleep 0.35; }
-key "cd $dir/docs; env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.3
+key "cd $dir/docs; env -u TTB_PANE -u TTB_WS TTB_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.3
 # Opens the file so many rows down the Files page.
 open() { key --key escape; key --key C-b; key e; for _ in $(seq "$1"); do outer send $p --key down; done; sleep 0.3; key --key enter; sleep 0.3; }
 key --key C-b; key e; key --key enter; sleep 0.3

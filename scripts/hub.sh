@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The GitHub tab: lists, labels, more than a page, stacks, files of a pull request, remotes and
-# trouble. A stand-in for curl answers, so nothing leaves the computer. Usage: scripts/hub.sh bin/ttb59
+# trouble. A stand-in for curl answers, so nothing leaves the computer. Usage: scripts/hub.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); fake=$(mktemp -d); mkdir "$fake/bin"
 cat > "$fake/bin/curl" <<'P'
@@ -11,10 +11,10 @@ open(d + "/asked", "a").write(conf); open(d + "/argv", "a").write(" ".join(sys.a
 def item(n, title, **k): return dict({"number": n, "title": title, "state": "open", "updated_at": "2026-01-01T00:00:00Z", "user": {"login": "someone"}, "labels": []}, **k)
 def pull(n, title, head, base): return item(n, title, head={"ref": head, "label": "them:" + head, "repo": {"full_name": "them/thing"}}, base={"ref": base, "repo": {"full_name": "them/thing"}}, labels=[{"name": "ready"}] if n == 22 else [])
 if "user-attachments" in conf:
-    import base64; sys.stdout.buffer.write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAAqElEQVR4nO3QAQkAIADAMKMYxf6ltIXCHTzA2dhr6kLj+cEngQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnSrA1n2bX77uA12AAAAAElFTkSuQmCC") + b"\nttb59-status 200\n")
+    import base64; sys.stdout.buffer.write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAHgAAABQCAIAAABd+SbeAAAAqElEQVR4nO3QAQkAIADAMKMYxf6ltIXCHTzA2dhr6kLj+cEngQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnQr0KBbgQbdCjToVqBBtwINuhVo0K1Ag24FGnSrA1n2bX77uA12AAAAAElFTkSuQmCC") + b"\nttb-status 200\n")
 if "/graphql" in conf:
     b = {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"checkRunCountsByState": [{"state": "SUCCESS", "count": 4}, {"state": "FAILURE", "count": 1}], "statusContextCountsByState": []}}}}]}
-    json.loads(json.loads(re.search(r'data = ("(?:[^"\\]|\\.)*")', conf).group(1))); print(json.dumps({"data": {"repository": {"p21": {"number": 21, "reviewDecision": "CHANGES_REQUESTED", "mergeable": "MERGEABLE", "commits": b}}}})); print("ttb59-status 200"); sys.exit()
+    json.loads(json.loads(re.search(r'data = ("(?:[^"\\]|\\.)*")', conf).group(1))); print(json.dumps({"data": {"repository": {"p21": {"number": 21, "reviewDecision": "CHANGES_REQUESTED", "mergeable": "MERGEABLE", "commits": b}}}})); print("ttb-status 200"); sys.exit()
 for url in re.findall(r'url = "https://api.github.com/([^"]*)"', conf):
     code, out = 200, []
     if os.path.exists(d + "/down"): code, out = 403, {"message": "API rate limit exceeded"}
@@ -32,7 +32,7 @@ for url in re.findall(r'url = "https://api.github.com/([^"]*)"', conf):
     elif "/pulls/" in url: out = dict(pull(22, "Upper", "up", "low"), additions=1, deletions=1, mergeable_state="unstable")
     else: out = item(int(url.split("/")[-1]), "Broken thing", body="- step **one**\n\n![a shot](https://github.com/user-attachments/assets/1)\n\n![elsewhere](https://example.org/x.png)\n\nafter it")
     if out is not None: sys.stdout.write(json.dumps(out))
-    sys.stdout.write("\nttb59-status %d\n" % code)
+    sys.stdout.write("\nttb-status %d\n" % code)
 P
 cat > "$fake/bin/gh" <<'P'
 #!/bin/sh

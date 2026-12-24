@@ -1,6 +1,6 @@
 # Other machines
 
-ttb59 uses your own `ssh`, so keys, agents and `~/.ssh/config` work as they do elsewhere.
+ttb uses your own `ssh`, so keys, agents and `~/.ssh/config` work as they do elsewhere.
 
 ## Connect
 
@@ -8,12 +8,12 @@ In Search Everywhere, type `me@host`, `me@host:2222` or the name of a machine yo
 `~/.ssh/config`. This opens `ssh` in a new tab.
 
 ```sh
-ttb59 machine add devbox me@10.0.0.5:2222 -- -J jump   # what follows -- are options for ssh
-ttb59 machine ls
-ttb59 machine rm devbox
+ttb machine add devbox me@10.0.0.5:2222 -- -J jump   # what follows -- are options for ssh
+ttb machine ls
+ttb machine rm devbox
 ```
 
-They are kept in `~/.config/ttb59/servers.json`.
+They are kept in `~/.config/ttb/servers.json`.
 
 **SSH Machines…** in Search Everywhere or the settings lists saved machines, with a form for each: address, key, jump
 host, proxy, how to sign in and more. *Defaults for Every Machine* holds what isn't set there. It also adds and removes port
@@ -38,20 +38,20 @@ given to that machine, not to a jump host. *Test* tries what is on the screen, b
 
 ### The shell there
 
-ttb59 starts your login shell there (bash, zsh or fish) with the same additions as here, so a tab over `ssh` shows its
+ttb starts your login shell there (bash, zsh or fish) with the same additions as here, so a tab over `ssh` shows its
 folder and exit codes and has the prompt features. The scripts go into a temporary folder that is gone once the shell has read
 them. A command, a tunnel or a `RemoteCommand` of your own stays as it is. For a device whose `ssh` only accepts a plain login,
 set *Shell Integration* to `no` in the machine's form. *Run After Signing In* is a line that the shell there runs first.
 
 ## Passwords
 
-When `ssh` needs a password or the passphrase of a key, ttb59 asks for it and offers to keep it in the
+When `ssh` needs a password or the passphrase of a key, ttb asks for it and offers to keep it in the
 keychain of your desktop (GNOME Keyring, KWallet, KeePassXC: whatever provides the Secret Service). From then
-on it is used without asking, also by `ttb59 -m devbox …`. If it turns out wrong, you are asked again. Codes that
+on it is used without asking, also by `ttb -m devbox …`. If it turns out wrong, you are asked again. Codes that
 work only once are never kept, and nothing is written to a file.
 
 ```sh
-ttb59 machine forget devbox      # takes out what was kept for it; `machine rm` does that too
+ttb machine forget devbox      # takes out what was kept for it; `machine rm` does that too
 ```
 
 An `ssh` you type yourself in a shell is left alone. This needs OpenSSH 8.4 or newer.
@@ -88,18 +88,18 @@ A program on another machine can put text (OSC 52, OSC 5522) or a PNG, JPEG, GIF
 (OSC 5522) of up to 16 MiB on the clipboard here, when you allow it for that saved machine:
 
 ```sh
-ttb59 machine clipboard devbox on
+ttb machine clipboard devbox on
 ```
 
 It is off to begin with, because anything that prints to the terminal could then replace what you
 copied. The program hears `DONE`, `EPERM` when it isn't allowed, `EINVAL` when the data isn't what it
 says, and `ENOSYS` when nobody shows the pane, or for a picture in a terminal instead of a window.
-[copier.py](https://github.com/nathabonfim59/ttb59/blob/main/scripts/copier.py) is a small program that
+[copier.py](https://github.com/nathabonfim59/ttb/blob/main/scripts/copier.py) is a small program that
 does this. What is on the clipboard here can't be read from there.
 
 ## Ports
 
-Start a server on `:3000` in a remote workspace (`ttb59 -m devbox attach`) and it is at
+Start a server on `:3000` in a remote workspace (`ttb -m devbox attach`) and it is at
 `http://localhost:3000` here too, or on another number when 3000 is taken. The status line says which. It
 is let go of when the program ends. The setting *Forward ports of remote workspaces* switches this off.
 
@@ -120,14 +120,14 @@ of these listen on this machine only (`127.0.0.1`), unless you put another addre
 lets others in your network use it. What follows a `#` says what it is for: `8080:3000 # the shop`. Two forwards can
 have the same port here as long as only one of them is on.
 
-## ttb59 on the other machine
+## ttb on the other machine
 
-Shells that outlive the connection need ttb59 there too:
+Shells that outlive the connection need ttb there too:
 
 ```sh
-ttb59 machine install devbox     # puts this version in ~/.local/bin there
-ttb59 -m devbox attach           # any command works with -m
-ttb59 machine forward devbox 3000 8080:80
+ttb machine install devbox     # puts this version in ~/.local/bin there
+ttb -m devbox attach           # any command works with -m
+ttb machine forward devbox 3000 8080:80
 ```
 
 If the other machine is of the same kind, it gets a copy of this program. Otherwise the release of the same version is
@@ -136,9 +136,9 @@ fetched here, checked, and sent over; that works for the systems a release has.
 ### Workspaces over there
 
 The switcher (Ctrl-Shift-O, or Ctrl-B `w`) lists the workspaces of this computer and of every machine where you
-used ttb59, each with the name of its machine. Enter shows it in the same window; the status line says where you
+used ttb, each with the name of its machine. Enter shows it in the same window; the status line says where you
 are. *New Workspace on devbox* makes one there. On a machine seen for the first time you compare its key first, and
-where ttb59 is missing you are asked whether to install it: that writes `~/.local/bin/ttb59` and nothing else.
+where ttb is missing you are asked whether to install it: that writes `~/.local/bin/ttb` and nothing else.
 
 The row on top has the machines, with a dot for how each is doing. Left and Right look at one at a time, as does its name
 after an `@` and a space (`@devbox `); Backspace goes back to all. A machine that isn't connected has a row to connect.
@@ -147,7 +147,7 @@ after an `@` and a space (`@devbox `); Backspace goes back to all. A machine tha
 *Open Workspace in Another Window* works there too, on the connection that is there already: it ends when the first
 window lets go of it, and the second then connects by itself. Search Everywhere finds the past agent sessions of the machine you are on.
 
-A machine's menu in *SSH Machines…* shows only its workspaces, and installs or updates ttb59 there. *Info* says how long a
+A machine's menu in *SSH Machines…* shows only its workspaces, and installs or updates ttb there. *Info* says how long a
 message to the machine and back takes.
 
 The machines are asked when you open the switcher, for at most 20 seconds and without questions. What a machine had last time shows until it answers. One that can't be

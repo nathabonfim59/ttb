@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The page for the phone: pairing, who is let in, what it shows and does. Reads the QR code when zbarimg is
-# there. Usage: scripts/phone.sh bin/ttb59
+# there. Usage: scripts/phone.sh bin/ttb
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); mkdir "$dir/conf" "$dir/work"; port=$((20000 + $$ % 20000)); at=http://127.0.0.1:$port
-export TTB59_SOCKET="$dir/s.sock" TTB59_CONFIG_DIR="$dir/conf" SHELL=/bin/sh
+export TTB_SOCKET="$dir/s.sock" TTB_CONFIG_DIR="$dir/conf" SHELL=/bin/sh
 served= other=; trap 'kill $served $other 2>/dev/null; "$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT; bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 cd "$dir/work"; git init -q -b main; git -c user.name=x -c user.email=x@example.com commit -q --allow-empty -m one; echo 'new line' > fresh.txt; mkdir sub; echo inside > sub/deep.txt

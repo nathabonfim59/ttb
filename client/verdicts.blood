@@ -1,6 +1,6 @@
 /// What stands between a pull request and its merge: its checks, its reviews and conflicts. And the
 /// other logins of the GitHub CLI, for repositories the first one can't see.
-namespace ttb59.client
+namespace ttb.client
 
 /// How often the state of the pull requests on screen is asked for.
 const GH_STATE: u64 = 20000
@@ -62,10 +62,10 @@ pub fn verdicts(json: str) -> Vec<Verdict> {
     if all is .Object { keys, values } {
         for i in 0..keys.len() {
             let v: std.json.Value = values.get(i).clone()
-            let d: Verdict = Verdict { n: ttb59.server.num(v, "number") ?? 0, review: ttb59.server.text(v, "reviewDecision"), clash: ttb59.server.text(v, "mergeable") == "CONFLICTING" }
+            let d: Verdict = Verdict { n: ttb.server.num(v, "number") ?? 0, review: ttb.server.text(v, "reviewDecision"), clash: ttb.server.text(v, "mergeable") == "CONFLICTING" }
             let c: std.json.Value = down_to(v, "commits nodes 0 commit statusCheckRollup contexts")
             for k in ["checkRunCountsByState", "statusContextCountsByState"] {
-                for x in list_in(c, k) { d.count(ttb59.server.text(x, "state"), ttb59.server.num(x, "count") ?? 0) }
+                for x in list_in(c, k) { d.count(ttb.server.text(x, "state"), ttb.server.num(x, "count") ?? 0) }
             }
             if d.n != 0 { out.push(d) }
         }
@@ -85,15 +85,15 @@ pub fn Verdict.said(d: Verdict) -> (str, u32) {
         _ => {},
     }
     let color: u32 = if d.bad > 0 || d.clash || d.review == "CHANGES_REQUESTED" { 1 } else if d.busy > 0 { 3 } else { 2 }
-    (std.text.join(s, " "), ttb59.vt.PALETTE + color)
+    (std.text.join(s, " "), ttb.vt.PALETTE + color)
 }
 
 /// The part of a pull request's page about its merge. Empty answers are left out.
 pub fn verdict_page(pull: str, reviews: str, checks: str, status: str) -> str {
     let p: std.json.Value = std.json.Value.parse(pull) ?? .Null
     let s: str = ""
-    if ttb59.server.text(p, "state") == "open" {
-        s.push(match ttb59.server.text(p, "mergeable_state") {
+    if ttb.server.text(p, "state") == "open" {
+        s.push(match ttb.server.text(p, "mergeable_state") {
             "clean" | "has_hooks" => "\n**Can be merged**\n",
             "dirty" => "\n**Has conflicts** with the branch it goes to\n",
             "behind" => "\n**Behind** the branch it goes to\n",
@@ -107,7 +107,7 @@ pub fn verdict_page(pull: str, reviews: str, checks: str, status: str) -> str {
     let who: Vec<(str, str)> = []
     let rs: std.json.Value = std.json.Value.parse(reviews) ?? .Null
     for i in 0..rs.len() { if rs.at_view(i) is .Some(r) {
-        let state: str = ttb59.server.text(r, "state")
+        let state: str = ttb.server.text(r, "state")
         let name: str = login(r)
         let said: str = match state { "APPROVED" => "✓ approved", "CHANGES_REQUESTED" => "✗ wants changes", "DISMISSED" => "dismissed", "COMMENTED" => "commented", _ => "" }
         if said == "" || name == "" { continue }
@@ -123,14 +123,14 @@ pub fn verdict_page(pull: str, reviews: str, checks: str, status: str) -> str {
     let all: Vec<(u64, str, str)> = []
     let cs: std.json.Value = std.json.Value.parse(checks) ?? .Null
     for c in list_in(cs, "check_runs") {
-        let end: str = ttb59.server.text(c, "conclusion")
-        let state: str = if end != "" { end } else { ttb59.server.text(c, "status") }
-        all.push((check_kind(state), ttb59.server.text(c, "name"), state.replace("_", " ")))
+        let end: str = ttb.server.text(c, "conclusion")
+        let state: str = if end != "" { end } else { ttb.server.text(c, "status") }
+        all.push((check_kind(state), ttb.server.text(c, "name"), state.replace("_", " ")))
     }
     let st: std.json.Value = std.json.Value.parse(status) ?? .Null
     for c in list_in(st, "statuses") {
-        let state: str = ttb59.server.text(c, "state")
-        all.push((check_kind(state), ttb59.server.text(c, "context"), state))
+        let state: str = ttb.server.text(c, "state")
+        all.push((check_kind(state), ttb.server.text(c, "context"), state))
     }
     if !all.is_empty() {
         let good: u64 = 0
@@ -160,16 +160,16 @@ fn Hub.token_for(h: Hub, slug: str) -> str {
 }
 
 /// Takes the next account of the GitHub CLI for an owner the current one can't see. False when none is left.
-fn Ui.other_login(mut u: Ui, slug: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.other_login(mut u: Ui, slug: str) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     if u.hub.from_env || u.hub.token == "" { return false }
     let owner: str = slug.split("/")[0].clone()
     let now: str = u.hub.token_for(slug)
-    let r: ttb59.sys.Done = ttb59.sys.finish(["gh", "auth", "status", "--hostname", "github.com"], "/", [], 5000)
+    let r: ttb.sys.Done = ttb.sys.finish(["gh", "auth", "status", "--hostname", "github.com"], "/", [], 5000)
     for n in gh_names("${r.out}\n${r.err}") {
         let key: str = "$owner $n"
         if u.hub.tried.contains(key) { continue }
         u.hub.tried.push(key)
-        let t: ttb59.sys.Done = ttb59.sys.finish(["gh", "auth", "token", "--hostname", "github.com", "--user", n.clone()], "/", [], 5000)
+        let t: ttb.sys.Done = ttb.sys.finish(["gh", "auth", "token", "--hostname", "github.com", "--user", n.clone()], "/", [], 5000)
         let token: str = t.out.trim()
         if t.code != 0 || !plain_token(token) || token == now || token == u.hub.token { continue }
         u.hub.fits.retain { f => f.0 != owner }
@@ -187,7 +187,7 @@ fn plain_token(s: str) -> bool {
 }
 
 /// Asks how the pull requests of the list on screen are doing. That takes a login.
-fn Ui.ask_verdicts(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.ask_verdicts(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     let slug: str = u.hub.slug()
     if !u.hub.pulls || u.hub.closed || slug == "" || u.hub.token_for(slug) == "" || u.hub.token == "-" { return }
     let key: str = u.hub.key()

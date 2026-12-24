@@ -1,5 +1,5 @@
 /// The panel on the right: what the pane is, the files around it, finding in them, and git.
-namespace ttb59.client
+namespace ttb.client
 
 const PANELS: [str; 5] = ["Info", "Files", "Search", "Changes", "GitHub"]
 
@@ -46,16 +46,16 @@ fn Ui.panel_width(u: Ui) -> u64 {
 }
 
 /// Remembers whether the panel is open and on which page, for the next start.
-fn Ui.keep_panel(u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.keep_panel(u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     let _ = save_setting("right_panel_visible", .Bool(u.panel.open))
     let _ = save_setting("right_panel_tab", json_of(std.text.ascii_lower_str(PANELS[u.panel.tab])))
 }
 
 /// Runs a short command where the shells are.
-fn Ui.run(u: Ui, mut l: Link, argv: Vec<str>, cwd: str) -> ttb59.sys.Done needs { ttb59.sys.Sys, std.sys.Host } {
-    if !l.far { return ttb59.sys.finish(argv, cwd, ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"], 20000) }
-    let r: std.json.Value = l.call("exec", "{\"argv\":${std.json.encode(argv)},\"cwd\":${std.json.encode(cwd)}}") catch { Fail { msg, .. } => return ttb59.sys.Done { code: 127, out: "", err: msg.clone() } }
-    ttb59.sys.Done { code: (ttb59.server.num(r, "code") ?? 1).to_i32(), out: ttb59.server.text(r, "out"), err: ttb59.server.text(r, "err") }
+fn Ui.run(u: Ui, mut l: Link, argv: Vec<str>, cwd: str) -> ttb.sys.Done needs { ttb.sys.Sys, std.sys.Host } {
+    if !l.far { return ttb.sys.finish(argv, cwd, ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"], 20000) }
+    let r: std.json.Value = l.call("exec", "{\"argv\":${std.json.encode(argv)},\"cwd\":${std.json.encode(cwd)}}") catch { Fail { msg, .. } => return ttb.sys.Done { code: 127, out: "", err: msg.clone() } }
+    ttb.sys.Done { code: (ttb.server.num(r, "code") ?? 1).to_i32(), out: ttb.server.text(r, "out"), err: ttb.server.text(r, "err") }
 }
 
 pub struct Change {
@@ -87,7 +87,7 @@ pub fn changes(out: str) -> Vec<Change> {
     all
 }
 
-fn Ui.show_panel(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.show_panel(mut u: Ui, mut l: Link, tab: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     // Asking for the panel already in front puts it away.
     let away: bool = u.panel.open && u.panel.focus && u.panel.tab == tab
     // Opened anew, the files of another machine begin where its shell is.
@@ -110,14 +110,14 @@ fn Ui.show_panel(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sy
 }
 
 /// Reads again what the panel shows.
-fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.panel.open { return }
     let r: std.json.Value = l.call("pane.list", "{}")?
-    if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.num(x, "pane") == Option.Some(u.active) { u.panel.cwd = ttb59.server.text(x, "cwd") } } }
+    if r.get_view("panes") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb.server.num(x, "pane") == Option.Some(u.active) { u.panel.cwd = ttb.server.text(x, "cwd") } } }
     let branch: str = ""
     u.panel.repo = ""
     for x in u.side { if x.tab == u.current() { branch = x.branch.clone() } }
-    let top: ttb59.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
+    let top: ttb.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
     if top.code == 0 { u.panel.repo = top.out.trim() }
     if u.panel.tab >= 3 || u.lent { u.other_repo() }
     if u.panel.tab == 4 {
@@ -152,13 +152,13 @@ fn Ui.pass_heads(mut u: Ui, down: bool) {
 
 fn header(s: str) -> PanelRow { PanelRow { label: s.clone(), color: ACCENT } }
 
-fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
     let pr: std.json.Value = l.call("pane.procs", "{\"pane\":${u.active}}")?
     rows.push(header("Session"))
     rows.push(PanelRow { about: u.say("Pane"), label: "%${u.active}", depth: 1, act: "info-copy", arg: "%${u.active}" })
-    if pr.get_view("procs") is .Some(xs) && xs.at_view(0) is .Some(x) { rows.push(PanelRow { about: u.say("Shell"), label: ttb59.server.text(x, "name"), depth: 1 }) }
-    if ttb59.server.flag(st, "silent") { rows.push(PanelRow { label: u.say("Shell integration didn't start"), depth: 1, act: "info-silent" }) }
+    if pr.get_view("procs") is .Some(xs) && xs.at_view(0) is .Some(x) { rows.push(PanelRow { about: u.say("Shell"), label: ttb.server.text(x, "name"), depth: 1 }) }
+    if ttb.server.flag(st, "silent") { rows.push(PanelRow { label: u.say("Shell integration didn't start"), depth: 1, act: "info-silent" }) }
     rows.push(PanelRow { about: u.say("Folder"), label: u.panel.cwd.clone(), depth: 1, act: "info-folder", arg: u.panel.cwd.clone() })
     if branch != "" { rows.push(PanelRow { about: u.say("Branch"), label: branch.clone(), depth: 1, act: "info-copy", arg: branch.clone() }) }
     if u.panel.repo != "" {
@@ -167,13 +167,13 @@ fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) ne
     }
     let hub: (str, str) = u.github_here(mut l, branch)
     if hub.0 != "" { rows.push(PanelRow { about: "GitHub", label: hub.0.clone(), depth: 1, act: "link", arg: hub.1.clone() }) }
-    if st.get_view("remote") is .Some(x) && !x.is_null() { rows.push(PanelRow { about: "SSH", label: ttb59.server.text(x, "target"), depth: 1, act: "info-copy", arg: ttb59.server.text(x, "target") }) }
+    if st.get_view("remote") is .Some(x) && !x.is_null() { rows.push(PanelRow { about: "SSH", label: ttb.server.text(x, "target"), depth: 1, act: "info-copy", arg: ttb.server.text(x, "target") }) }
     if l.far {
         let from: u64 = std.sys.Clock.now()
         let _ = l.call("status", "{}")?
         rows.push(PanelRow { about: u.say("Distance"), label: "${(std.sys.Clock.now() - from + MS / 2) / MS} ms", depth: 1 })
     }
-    if st.get_view("agent") is .Some(a) && !a.is_null() { rows.push(PanelRow { about: u.say("Agent"), label: "${ttb59.server.text(a, "agent")}: ${ttb59.server.text(a, "status")}", detail: ttb59.server.text(a, "message"), depth: 1 }) }
+    if st.get_view("agent") is .Some(a) && !a.is_null() { rows.push(PanelRow { about: u.say("Agent"), label: "${ttb.server.text(a, "agent")}: ${ttb.server.text(a, "status")}", detail: ttb.server.text(a, "message"), depth: 1 }) }
     rows.push(header("Processes"))
     let now: u64 = std.sys.Clock.now() / 1000000
     let went: u64 = now.saturating_sub(u.spent_at)
@@ -181,10 +181,10 @@ fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) ne
     let (busy, held) = (0u64, 0u64)
     let all: Vec<std.json.Value> = list_in(pr, "procs")
     for x in all {
-        let pid: u64 = ttb59.server.num(x, "pid") ?? 0
+        let pid: u64 = ttb.server.num(x, "pid") ?? 0
         let detail: str = "$pid"
-        if ttb59.server.num(x, "cpu_ms") is .Some(ms) {
-            let kb: u64 = ttb59.server.num(x, "rss_kb") ?? 0
+        if ttb.server.num(x, "cpu_ms") is .Some(ms) {
+            let kb: u64 = ttb.server.num(x, "rss_kb") ?? 0
             spent.insert(pid, ms)
             held += kb
             let part: u64 = 0
@@ -193,7 +193,7 @@ fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) ne
             busy += part
             detail = "$part%  ${sized(kb * 1024)}  $pid"
         }
-        rows.push(PanelRow { label: "${ttb59.server.text(x, "name")}${if ttb59.server.flag(x, "foreground") { " *" } else { "" }}", detail, depth: 1 + (ttb59.server.num(x, "depth") ?? 0) })
+        rows.push(PanelRow { label: "${ttb.server.text(x, "name")}${if ttb.server.flag(x, "foreground") { " *" } else { "" }}", detail, depth: 1 + (ttb.server.num(x, "depth") ?? 0) })
     }
     if spent.len() > 1 { rows.push(PanelRow { label: u.say("Together"), detail: "$busy%  ${sized(held * 1024)}", depth: 1 }) }
     u.spent = spent
@@ -202,7 +202,7 @@ fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) ne
 }
 
 /// Does what Enter on a row means.
-fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.panel.at >= u.panel.rows.len() { return }
     let act: str = u.panel.rows[u.panel.at].act.clone()
     let arg: str = u.panel.rows[u.panel.at].arg.clone()
@@ -260,7 +260,7 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     }
 }
 
-fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let i: u64 = 0
     while i < b.len() && u.panel.focus && !u.finder.open {
         let n: u64 = u.panel.rows.len()
@@ -296,7 +296,7 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys
     }
 }
 
-fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let (act, arg) = if u.panel.at < u.panel.rows.len() { (u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) } else { ("", "") }
     if u.panel.tab == 4 {
         if s == "r" { u.fill_github(mut l, true) } else { u.github_letter(mut l, s, act, arg) }
@@ -339,7 +339,7 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb59.sys.Sys, std.sy
 }
 
 /// A click in the panel, in cells from its own corner.
-fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.panel.focus = true
     if row == 0 {
         for t in u.panel_tabs() {
@@ -376,19 +376,19 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
     }
 }
 
-fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
+fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
     let w: u64 = u.panel_width()
     if w == 0 { return .None }
     let x: u64 = u.cols - w + 1
     let h: u64 = u.rows - 1
     for r in 0..h {
-        rows[r].cells[x - 1] = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM }
-        for c in x..u.cols { rows[r].cells[c] = ttb59.vt.Cell {} }
+        rows[r].cells[x - 1] = ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM }
+        for c in x..u.cols { rows[r].cells[c] = ttb.vt.Cell {} }
     }
     for t in u.panel_tabs() {
         let on: bool = t.0 == u.panel.tab
         let c: u64 = x - 1 + t.1
-        put(mut rows, 0, c, u.cols - std.num.min(c, u.cols), " ${u.say(PANELS[t.0])} ", if on { ACCENT } else { 0 }, if on { ttb59.vt.INVERSE } else if u.paints() { 0 } else { ttb59.vt.DIM })
+        put(mut rows, 0, c, u.cols - std.num.min(c, u.cols), " ${u.say(PANELS[t.0])} ", if on { ACCENT } else { 0 }, if on { ttb.vt.INVERSE } else if u.paints() { 0 } else { ttb.vt.DIM })
         if u.paints() { tag(mut rows, 0, c, x - 1 + t.2, TAG_TAB) }
     }
     let sought: Written = if u.panel.tab == 2 { u.seek.pen.show(u.panel.query, false, 1, x + 3, w.saturating_sub(if u.paints() { 15 } else { 14 })) } else { Written { text: "", caret: 0, from: 0, to: 0 } }
@@ -403,14 +403,14 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
     }
     if h > 1 && (u.panel.tab == 1 || u.panel.tab >= 3) {
         let said: str = u.words.exact(hint)
-        u.hints(mut rows, 1, x + 1, w - 3, said, 0, ttb59.vt.DIM, false)
-    } else if h > 1 && !(u.panel.tab == 2 && u.paints()) { put(mut rows, 1, x + 1, if u.panel.tab == 2 { w - 12 } else { w - 3 }, u.words.exact(hint), 0, if u.panel.tab == 2 { 0 } else { ttb59.vt.DIM }) }
-    if u.panel.tab == 2 && h > 1 { for t in [("Aa", 9u64, u.seek.cased), ("ab", 6, u.seek.word), (".*", 3, u.seek.regex)] { let _ = put(mut rows, 1, u.cols - t.1, 2, t.0, 0, if t.2 { ttb59.vt.INVERSE } else { ttb59.vt.DIM }) } }
+        u.hints(mut rows, 1, x + 1, w - 3, said, 0, ttb.vt.DIM, false)
+    } else if h > 1 && !(u.panel.tab == 2 && u.paints()) { put(mut rows, 1, x + 1, if u.panel.tab == 2 { w - 12 } else { w - 3 }, u.words.exact(hint), 0, if u.panel.tab == 2 { 0 } else { ttb.vt.DIM }) }
+    if u.panel.tab == 2 && h > 1 { for t in [("Aa", 9u64, u.seek.cased), ("ab", 6, u.seek.word), (".*", 3, u.seek.regex)] { let _ = put(mut rows, 1, u.cols - t.1, 2, t.0, 0, if t.2 { ttb.vt.INVERSE } else { ttb.vt.DIM }) } }
     if u.paints() {
         if u.panel.tab == 4 && h > 1 && u.hub.slug() != "" { u.hub_head(mut rows, x + 1, w - 3) }
         if u.panel.tab == 2 && h > 1 {
-            for c in x + 2..u.cols - 11 { rows[1].cells[c].attr = ttb59.vt.UNDERLINE }
-            if u.panel.query == "" { put(mut rows, 1, x + 3, w - 15, u.say("Search in files"), 0, ttb59.vt.DIM | ttb59.vt.UNDERLINE) } else { put(mut rows, 1, x + 3, w - 15, sought.text, 0, ttb59.vt.UNDERLINE) }
+            for c in x + 2..u.cols - 11 { rows[1].cells[c].attr = ttb.vt.UNDERLINE }
+            if u.panel.query == "" { put(mut rows, 1, x + 3, w - 15, u.say("Search in files"), 0, ttb.vt.DIM | ttb.vt.UNDERLINE) } else { put(mut rows, 1, x + 3, w - 15, sought.text, 0, ttb.vt.UNDERLINE) }
         }
         if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
         u.draw_panel_roomy(mut rows, x, w)
@@ -426,7 +426,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
         if i >= u.panel.rows.len() { break }
         let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field)
         if i == u.carry.over { on = true }
-        let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
+        let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
         if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
         let pad: u64 = 1 + std.num.min(u.panel.rows[i].depth, 12) * 2
         let (drawn, icon) = if u.panel.tab == 1 && u.paints() { with_icon(u.panel.rows[i]) } else { (u.words.exact(u.panel.rows[i].said()), 0u32) }
@@ -434,10 +434,10 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
         // The icon keeps the color of its kind, whatever git thinks of the file.
         if icon != 0 && used > 2 { rows[r + 2].cells[x + pad + 2].fg = icon }
         for c in u.panel.rows[i].hit..u.panel.rows[i].hit + u.panel.rows[i].hits { if c < used {
-            rows[r + 2].cells[x + pad + c].fg = ttb59.vt.PALETTE
-            rows[r + 2].cells[x + pad + c].bg = ttb59.vt.PALETTE + 3
+            rows[r + 2].cells[x + pad + c].fg = ttb.vt.PALETTE
+            rows[r + 2].cells[x + pad + c].bg = ttb.vt.PALETTE + 3
         } }
-        if u.panel.rows[i].detail != "" && pad + used + 4 < w { put(mut rows, r + 2, x + pad + used + 1, w - pad - used - 3, u.panel.rows[i].detail, 0, if on { attr } else { ttb59.vt.DIM }) }
+        if u.panel.rows[i].detail != "" && pad + used + 4 < w { put(mut rows, r + 2, x + pad + used + 1, w - pad - used - 3, u.panel.rows[i].detail, 0, if on { attr } else { ttb.vt.DIM }) }
     }
     if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.cols - 1))) }
     .None

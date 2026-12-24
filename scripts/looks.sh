@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Pictures of every part of the painted window with made-up projects, to compare its looks before and after a change.
-# Needs what scripts/x11.sh needs. Usage: scripts/looks.sh bin/ttb59 PICTURES-FOLDER [dark|light] [WIDTHxHEIGHT]
+# Needs what scripts/x11.sh needs. Usage: scripts/looks.sh bin/ttb PICTURES-FOLDER [dark|light] [WIDTHxHEIGHT]
 # With Z=2 for a screen of twice the density, whose size is given in its own pixels, and with SCENE=scripts/site-pictures.sh
 # for the pictures of the website instead.
 set -uo pipefail
 t=$(realpath "$1"); theme=${3:-dark}; mkdir -p "$2"; pics=$(realpath "$2"); here=$(realpath "$(dirname "$0")"); size=${4:-1280x800}
 dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/conf" "$dir/hub/bin" "$dir/work"
-unset WAYLAND_DISPLAY TTB59_PANE TTB59_WS DISPLAY GH_TOKEN GITHUB_TOKEN
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash TTB59_CONFIG_DIR="$dir/conf" HOME="$dir/work" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+unset WAYLAND_DISPLAY TTB_PANE TTB_WS DISPLAY GH_TOKEN GITHUB_TOKEN
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/bash TTB_CONFIG_DIR="$dir/conf" HOME="$dir/work" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 export GIT_AUTHOR_NAME=Sam GIT_AUTHOR_EMAIL=sam@example.com GIT_COMMITTER_NAME=Sam GIT_COMMITTER_EMAIL=sam@example.com
 x= wm= win=; trap '"$t" server stop >/dev/null 2>&1; kill $win $wm $x 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 # The stand-ins for curl and gh are those of hub.sh, with titles as people write them.
@@ -53,7 +53,7 @@ for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
 n=$(cat "$dir/number"); xauth -q add ":$n" . "$key"; export DISPLAY=:$n
 xsetroot -solid '#777777' 2>/dev/null; Z=${Z:-1}; [ "$Z" = 1 ] || xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi: $((96 * Z))"
 "$t" machine add build sam@build.example >/dev/null; cd "$a"; "$t" new "$a" --name shop >/dev/null; "$t" window shop >"$dir/win.log" 2>&1 & win=$!
-id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
+id=; for _ in $(seq 50); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }
 xdotool windowmove "$id" 0 0; xdotool windowsize --sync "$id" "${size%x*}" "${size#*x}"; xdotool windowfocus "$id"; sleep 1
 W=$((${size%x*} / Z)); H=$((${size#*x} / Z))
@@ -63,7 +63,7 @@ w() { xdotool type --delay 12 "$1"; sleep 0.45; }
 at() { xdotool mousemove --window "$id" $(($1 * Z)) $(($2 * Z)); sleep 0.2; [ -n "${3:-}" ] && { xdotool click "$3"; sleep 0.5; }; }
 find() { k ctrl+shift+p; w "$1"; k Return; sleep 0.4; }
 panes() { "$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2; }
-says() { local more="${4:+,$4}"; TTB59_PANE=$1 "$t" hook "$2" <<<"{\"hook_event_name\":\"$3\",\"session_id\":\"s$1\"$more}" >>"$dir/hook.log" 2>&1; }
+says() { local more="${4:+,$4}"; TTB_PANE=$1 "$t" hook "$2" <<<"{\"hook_event_name\":\"$3\",\"session_id\":\"s$1\"$more}" >>"$dir/hook.log" 2>&1; }
 [ -z "${SCENE:-}" ] || { . "$here/$(basename "$SCENE")"; exit; }
 p1=$(panes | head -1); "$t" send %$p1 'clear; git log --oneline; git status -s' --enter
 for n in "$a" "$a" "$b" "$b" "$dir/work"; do "$t" "$n" >/dev/null 2>&1; sleep 0.2; done

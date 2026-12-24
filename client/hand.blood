@@ -1,13 +1,13 @@
 /// Pictures and files on their way to an agent: it gets the path of a file it can read, on the machine
 /// it runs on.
-namespace ttb59.client
+namespace ttb.client
 
 /// What a picture file is, by how it begins; "" when agents don't read it.
 pub fn picture_kind(b: [u8]) -> str {
     if b.len() > 4 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G' { return "png" }
     if b.len() > 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff { return "jpg" }
-    if ttb59.server.starts(b, "GIF8") { return "gif" }
-    if b.len() > 12 && ttb59.server.starts(b, "RIFF") && ttb59.server.starts(b[8..b.len()], "WEBP") { "webp" } else { "" }
+    if ttb.server.starts(b, "GIF8") { return "gif" }
+    if b.len() > 12 && ttb.server.starts(b, "RIFF") && ttb.server.starts(b[8..b.len()], "WEBP") { "webp" } else { "" }
 }
 
 /// The picture as a file agents read: what isn't one becomes a PNG. Empty when it can't be read.
@@ -45,7 +45,7 @@ pub fn bitmap_file(b: [u8]) -> Vec<u8> {
 }
 
 /// Puts a picture from the clipboard into the message or the program in front, as the path of a file.
-pub fn Ui.paste_picture(mut u: Ui, mut l: Link, raw: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.paste_picture(mut u: Ui, mut l: Link, raw: [u8]) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
     let agent: bool = if st.get_view("agent") is .Some(a) { !a.is_null() } else { false }
     let there: bool = u.find_far(mut l)?
@@ -66,7 +66,7 @@ pub fn Ui.paste_picture(mut u: Ui, mut l: Link, raw: [u8]) needs { ttb59.sys.Sys
     let path: str = "$temp/picture.${picture_kind(file)}"
     let _ = l.call("file.write", "{\"path\":${std.json.encode(path)},\"data\":\"${std.enc.base64_str(file, .Standard)}\"}")?
     if there {
-        let sent: Vec<str> = u.send_over(mut l, "/tmp/ttb59-${last_part(temp)}", [path])
+        let sent: Vec<str> = u.send_over(mut l, "/tmp/ttb-${last_part(temp)}", [path])
         let _ = u.run(mut l, ["rm", "-rf", "--", temp], "/")
         if sent.is_empty() { return }
         path = sent[0].clone()
@@ -75,12 +75,12 @@ pub fn Ui.paste_picture(mut u: Ui, mut l: Link, raw: [u8]) needs { ttb59.sys.Sys
 }
 
 /// Writes paths into the message, or into the program in front.
-fn Ui.hand_paths(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.hand_paths(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let words: Vec<str> = []
     let linux: bool = u.in_linux(mut l)
     for named in paths {
         let p: str = if linux { linux_path(named) } else { named.clone() }
-        words.push(if !u.writes() { ttb59.server.typed(p) } else if p.contains(" ") { "\"$p\"" } else { p.clone() })
+        words.push(if !u.writes() { ttb.server.typed(p) } else if p.contains(" ") { "\"$p\"" } else { p.clone() })
     }
     let said: str = "${std.text.join(words, " ")} "
     if u.writes() { u.write_in(said) } else { u.paste(mut l, said)? }
@@ -88,7 +88,7 @@ fn Ui.hand_paths(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb59.sys.Sys,
 
 /// Copies files to the machine ssh is connected to, into a new folder only its user can read; their
 /// paths there, or none and a note why.
-fn Ui.send_over(mut u: Ui, mut l: Link, name: str, paths: Vec<str>) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.send_over(mut u: Ui, mut l: Link, name: str, paths: Vec<str>) -> Vec<str> needs { ttb.sys.Sys, std.sys.Host } {
     // Making the folder fails if somebody else has one of that name.
     let c: str = "mkdir $name\nchmod 700 $name"
     let out: Vec<str> = []
@@ -97,21 +97,21 @@ fn Ui.send_over(mut u: Ui, mut l: Link, name: str, paths: Vec<str>) -> Vec<str> 
         c.push("\nput ${far_quote(p)} ${far_quote("$name/${last_part(p)}")}")
         out.push("$name/${last_part(p)}")
     }
-    let r: ttb59.sys.Done = u.sftp(mut l, c)
+    let r: ttb.sys.Done = u.sftp(mut l, c)
     if r.code == 0 { return out }
     u.note = why(r)
     []
 }
 
 /// Where files for programs on another machine go, below the home folder there.
-const STAGED: str = ".cache/ttb59/pasted"
+const STAGED: str = ".cache/ttb/pasted"
 
 /// How long they stay, in seconds.
 const STAGED_FOR: u64 = 7 * 24 * 3600
 
 /// Files and folders dropped on a program that runs on another machine: copied there on the side, into
 /// a folder of their own, and their paths are written once all of it is there.
-fn Ui.drop_over(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.drop_over(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let dir: str = "$STAGED/${seconds_now()}-${std.sys.Clock.now() % 1000000}"
     let (made, names) = staging(dir, paths)
     if names.is_empty() { return }
@@ -120,7 +120,7 @@ fn Ui.drop_over(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb59.sys.Sys, 
     for a in u.panel.far.args { argv.push(a.clone()) }
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
-    let c: ttb59.sys.Child = ttb59.sys.spawn(ttb59.sys.Spawn { argv: asked_quietly(argv), env, cwd: "/" }) catch { e => {
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv: asked_quietly(argv), env, cwd: "/" }) catch { e => {
         u.note = e.text()
         return
     } }
@@ -163,7 +163,7 @@ pub fn arrived(out: str, now: u64) -> Result<(str, Vec<str>), str> {
         if l.starts_with("Remote working directory: ") { home = l[26..l.len()].clone() } else if l.starts_with("$STAGED/") {
             let name: str = l[STAGED.len() + 1..l.len()].clone()
             let f: Vec<str> = name.split("-")
-            let at: u64 = if f.len() == 2 && ttb59.server.whole_number(f[1]).is_some() { ttb59.server.whole_number(f[0]) ?? now } else { now }
+            let at: u64 = if f.len() == 2 && ttb.server.whole_number(f[1]).is_some() { ttb.server.whole_number(f[0]) ?? now } else { now }
             if at + STAGED_FOR < now { old.push("$STAGED/$name") }
         } else if l != "" && !l.starts_with("sftp> ") && !l.starts_with("ended ") && !l.contains("remote mkdir") && !l.contains("Couldn't create directory") { wrong = l }
     }
@@ -172,7 +172,7 @@ pub fn arrived(out: str, now: u64) -> Result<(str, Vec<str>), str> {
 }
 
 /// Writes the paths of files that arrived where they were dropped.
-fn Ui.staged_in(mut u: Ui, mut l: Link, j: Job, said: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.staged_in(mut u: Ui, mut l: Link, j: Job, said: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     match arrived(said, seconds_now()) {
         .Err(why) => u.note = why.clone(),
         .Ok(got) => {
@@ -204,14 +204,14 @@ pub fn files_named(text: str) -> Vec<str> needs { std.sys.Host } {
         let p: str = raw.trim()
         if p.len() > 2 && (p.starts_with("\"") && p.ends_with("\"") || p.starts_with("'") && p.ends_with("'")) { p = p[1..p.len() - 1].clone() }
         if p == "" { continue }
-        if !ttb59.sys.rooted(p) || p == "/" || !(std.sys.Fs.exists(p) ?? false) { return [] }
+        if !ttb.sys.rooted(p) || p == "/" || !(std.sys.Fs.exists(p) ?? false) { return [] }
         out.push(p)
     }
     out
 }
 
 /// A text that is pasted: files of this computer go to where the program in front can read them.
-pub fn Ui.paste_any(mut u: Ui, mut l: Link, text: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.paste_any(mut u: Ui, mut l: Link, text: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let files: Vec<str> = files_named(text)
     if !files.is_empty() && (in_wsl(l.host) != "" || (!l.far && (u.find_far(mut l)? || u.in_linux(mut l)))) {
         if in_wsl(l.host) != "" || u.in_linux(mut l) { u.hand_paths(mut l, files)? } else { u.drop_over(mut l, files)? }
@@ -221,15 +221,15 @@ pub fn Ui.paste_any(mut u: Ui, mut l: Link, text: str) needs { ttb59.sys.Sys, st
 }
 
 /// Whether the program in front runs in the Linux inside Windows.
-fn Ui.in_linux(u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.in_linux(u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     if in_wsl(l.host) != "" { return true }
     if !std.os.windows() || l.far { return false }
-    ttb59.server.flag(l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => .Null }, "wsl")
+    ttb.server.flag(l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => .Null }, "wsl")
 }
 
 test "files staged for another machine" {
     let (c, names) = staging("$STAGED/100-7", ["/a/x y.txt", "/b/x y.txt", "/b/dir"])
-    assert names == ["x y.txt", "2-x y.txt", "dir"] && c.starts_with("-mkdir .cache\n-mkdir .cache/ttb59\n") && c.contains("\nput -rp \"/b/dir\" ")
+    assert names == ["x y.txt", "2-x y.txt", "dir"] && c.starts_with("-mkdir .cache\n-mkdir .cache/ttb\n") && c.contains("\nput -rp \"/b/dir\" ")
     let said: str = "sftp> mkdir a\nremote mkdir \"/h/.cache\": Failure\nsftp> pwd\nRemote working directory: /h\n$STAGED/100-7\n$STAGED/900000-7\n$STAGED/mine\nended 0"
     assert arrived(said, 900100) == .Ok(("/h", ["$STAGED/100-7"]))
     assert arrived("sftp> put x\nremote open: No space left\nended 1", 5) == .Err("remote open: No space left")

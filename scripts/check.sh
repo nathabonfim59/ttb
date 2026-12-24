@@ -5,15 +5,15 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 blood check || exit 1
 blood test sys vt server cli client gui phone || exit 1
-rm -f bin/ttb59
-blood build --dev -o bin/ttb59 || exit 1
+rm -f bin/ttb
+blood build --dev -o bin/ttb || exit 1
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 # No check asks GitHub for a new version.
-export TTB59_UPDATE_URL=file:///nowhere
+export TTB_UPDATE_URL=file:///nowhere
 bad=0; declare -A pids
 # They mostly wait, so there can be more than cores. The longest ones start first.
 most=$(($(nproc) * 3 / 2)); [ "$most" -lt 3 ] && most=3
-for s in nvim nvimend nvimwin fields winfields prompt editor tongues long small rest names zoom handed places sessions reader phone message changes git seek panel tabs hub carry fonts emoji hosts shells strip launch pictures files groups themes window drag smoke attach restore agents verbs worktree reconnect crossing settings desktop viewer pointer paths several writing renew inbox x11 ibus updates; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; (TIMEFORMAT=%0R; time timeout 120 "scripts/$s.sh" bin/ttb59 >"$out/$s" 2>&1) 2>"$out/$s.took" & pids[$s]=$!; done
+for s in nvim nvimend nvimwin fields winfields prompt editor tongues long small rest names zoom handed places sessions reader phone message changes git seek panel tabs hub carry fonts emoji hosts shells strip launch pictures files groups themes window drag smoke attach restore agents verbs worktree reconnect crossing settings desktop viewer pointer paths several writing renew inbox x11 ibus updates before; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; (TIMEFORMAT=%0R; time timeout 120 "scripts/$s.sh" bin/ttb >"$out/$s" 2>&1) 2>"$out/$s.took" & pids[$s]=$!; done
 for s in "${!pids[@]}"; do
     if wait "${pids[$s]}"; then echo "$s ($(cat "$out/$s.took") s): $(grep -c '^ok' "$out/$s") ok"; grep '^skip' "$out/$s"; else echo "$s FAILED"; cat "$out/$s"; bad=1; fi
 done

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Files edited by a real Neovim, in the terminal client. Usage: scripts/nvim.sh bin/ttb59
+# Files edited by a real Neovim, in the terminal client. Usage: scripts/nvim.sh bin/ttb
 . "$(dirname "$0")/nvims.sh"
 conf ''; open a.txt; soon "without the setting our own editor opens it" "^F find"; check "and no Neovim runs" "$(count)" 0
 conf ',"editor_neovim":true'; soon "with it Neovim does" ":q close"; soon "and shows the file" "third 你好 é😀 line"; check "one runs" "$(count)" 1; soon "its own status line is there" "a.txt"

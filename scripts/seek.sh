@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Files and Search pages: git's marks, menus, hidden files, going to a file, and searching as you
-# type. Usage: scripts/seek.sh bin/ttb59
+# type. Usage: scripts/seek.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); . "$here/inside.sh"
 # Moves to the row of the panel that shows a text, from its top.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Changes page and the history beyond staging: conflicts, stash, discarding, publishing and what
 # a commit's menu does, through the terminal client in scratch repositories.
-# Usage: scripts/git.sh bin/ttb59
+# Usage: scripts/git.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); . "$here/inside.sh"
 # Runs an action by its name.

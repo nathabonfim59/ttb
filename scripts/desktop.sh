@@ -2,14 +2,14 @@
 # The tray icon, notifications and the light/dark setting, on a session bus of its own. sway's bar
 # hosts the icon; desktop.py stands in for the rest. Needs sway, swaybar, grim, dbus, python3-dbus
 # and python3-gi.
-# Usage: scripts/desktop.sh bin/ttb59 [picture.png]
+# Usage: scripts/desktop.sh bin/ttb [picture.png]
 set -uo pipefail
 t=$(realpath "$1"); here=$(realpath "$(dirname "$0")"); pic=${2:-/dev/null}; dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf"
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 trap '"$t" server stop >/dev/null 2>&1; kill $(ours) $two $win $sway $desk $daemon 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 win= two= sway= desk= daemon=
 # The windows of this check, however they were started.
-ours() { for p in $(pgrep -f "$t window"); do tr '\0' '\n' 2>/dev/null < /proc/$p/environ | grep -qxF "TTB59_SOCKET=$dir/s.sock" && echo $p; done; true; }
+ours() { for p in $(pgrep -f "$t window"); do tr '\0' '\n' 2>/dev/null < /proc/$p/environ | grep -qxF "TTB_SOCKET=$dir/s.sock" && echo $p; done; true; }
 dbus-daemon --session --nofork --nopidfile --address="unix:path=$dir/bus" >"$dir/bus.log" 2>&1 & daemon=$!
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/bus"
 for _ in $(seq 30); do [ -S "$dir/bus" ] && break; sleep 0.1; done
@@ -36,7 +36,7 @@ kill $two; two=; sleep 0.3
 item=$(items | grep -o ':1\.[0-9]*' | head -1)
 p=$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 "$t" send "%$p" "sleep 30" --enter; sleep 0.3
-say() { TTB59_PANE=$p TTB59_WS=1 "$t" hook claude <<<"{\"hook_event_name\":\"$1\",\"session_id\":\"ab\",\"message\":\"$2\"}"; }
+say() { TTB_PANE=$p TTB_WS=1 "$t" hook claude <<<"{\"hook_event_name\":\"$1\",\"session_id\":\"ab\",\"message\":\"$2\"}"; }
 say UserPromptSubmit ""; say Notification "may I <b>go</b>?"
 get() { gdbus call --address "$DBUS_SESSION_BUS_ADDRESS" --dest "$item" --object-path "$1" --method "${@:2}"; }
 soon "an agent that asks turns it to attention" NeedsAttention get /StatusNotifierItem org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierItem Status

@@ -1,6 +1,6 @@
 /// The process that owns every shell. Clients talk to it over a unix socket, one JSON message per
 /// line, and may come and go: nothing here depends on one being connected.
-namespace ttb59.server
+namespace ttb.server
 
 const MAX_LINE: u64 = 67108864
 const MAX_UNREAD: u64 = 67108864
@@ -12,8 +12,8 @@ pub struct Fail { pub msg: str }
 struct Pane {
     id: u64
     ws: u64
-    pty: ttb59.sys.Pty
-    term: ttb59.vt.Term
+    pty: ttb.sys.Pty
+    term: ttb.vt.Term
     argv: Vec<str>
     /// What a split of it runs as well: the other machine or the shell that was picked for it.
     kind: Vec<str> = []
@@ -63,7 +63,7 @@ struct Pane {
 struct Conn {
     id: u64
     fd: i32
-    io: ttb59.sys.Lines
+    io: ttb.sys.Lines
     /// Gets the output of every pane of this workspace.
     ws: u64 = 0
     /// What shows that workspace: a window or a terminal.
@@ -90,7 +90,7 @@ pub struct Daemon {
     sessions: Vec<Had> = []
     ran_new: bool = false
     /// Processes of panes that are gone, until they have ended.
-    leaving: Vec<ttb59.sys.Child> = []
+    leaving: Vec<ttb.sys.Child> = []
     /// What was in front in panes that were ended, to see that it goes.
     fronts: Vec<Front> = []
     listener: i32
@@ -113,44 +113,93 @@ pub struct Daemon {
 }
 
 /// A terminal's size, with the pixels every client agrees on.
-fn win_size(rows: u64, cols: u64) -> ttb59.sys.WinSize { ttb59.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16(), xpixel: (cols * ttb59.vt.CELL_W).to_u16(), ypixel: (rows * ttb59.vt.CELL_H).to_u16() } }
+fn win_size(rows: u64, cols: u64) -> ttb.sys.WinSize { ttb.sys.WinSize { rows: rows.to_u16(), cols: cols.to_u16(), xpixel: (cols * ttb.vt.CELL_W).to_u16(), ypixel: (rows * ttb.vt.CELL_H).to_u16() } }
 
-pub fn socket_path() -> str needs { ttb59.sys.Sys, std.sys.Host } {
-    if std.sys.Env.var("TTB59_SOCKET") is .Some(p) && p != "" { return ttb59.sys.slashes(p) }
-    if std.os.windows() { return "${ttb59.sys.slashes(std.sys.Env.var("LOCALAPPDATA") ?? "")}/ttb59/run/server.sock" }
-    let dir: str = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
-    if dir == "" { return "/tmp/ttb59-${ttb59.sys.my_uid()}/server.sock" }
-    "$dir/ttb59/server.sock"
+pub fn socket_path() -> str needs { ttb.sys.Sys, std.sys.Host } {
+    if std.sys.Env.var("TTB_SOCKET") is .Some(p) && p != "" { return ttb.sys.slashes(p) }
+    let (now, was) = usual_sockets()
+    // A server from before goes on being the one, until it is stopped or becomes this version.
+    if !(std.sys.Fs.exists(now) ?? false) && private_dir(std.path.parent(was) ?? "") {
+        let fd: i32 = ttb.sys.unix_connect(was) catch { ttb.sys.SysError { .. } => -1 }
+        if fd >= 0 {
+            ttb.sys.close(fd)
+            return was
+        }
+    }
+    now
 }
 
-fn listen(path: str) -> i32 needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+/// Where the server is when nothing says otherwise, and where it was under the old name.
+fn usual_sockets() -> (str, str) needs { ttb.sys.Sys, std.sys.Host } {
+    if std.os.windows() {
+        let base: str = ttb.sys.slashes(std.sys.Env.var("LOCALAPPDATA") ?? "")
+        return ("$base/ttb/run/server.sock", "$base/ttb59/run/server.sock")
+    }
+    let dir: str = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if dir == "" { return ("/tmp/ttb-${ttb.sys.my_uid()}/server.sock", "/tmp/ttb59-${ttb.sys.my_uid()}/server.sock") }
+    ("$dir/ttb/server.sock", "$dir/ttb59/server.sock")
+}
+
+fn private_dir(dir: str) -> bool needs { std.sys.Host } {
+    let st: std.sys.Stat = std.sys.Fs.lstat(dir) catch { std.sys.IoError { .. } => return false }
+    st.kind == .Dir && (std.os.windows() || st.mode & 0o077 == 0)
+}
+
+/// A program from before finds this server where it looks for one, instead of starting its own.
+fn answer_there_too(path: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let (now, was) = usual_sockets()
+    if std.os.windows() || path != now { return }
+    let dir: str = std.path.parent(was) ?? ""
+    let old: u32 = ttb.sys.private_umask(true, 0)
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => {} }
+    let _ = ttb.sys.private_umask(false, old)
+    if !private_dir(dir) { return }
+    // One that answers would have been taken above, so what lies there is left over.
+    std.sys.Fs.remove(was) catch { std.sys.IoError { .. } => {} }
+    std.sys.Fs.symlink(now, was) catch { std.sys.IoError { .. } => {} }
+}
+
+/// Where only a file of the old name is, as after `ttb59 update`, the new name leads to it.
+fn go_by_both() needs { ttb.sys.Sys, std.sys.Host } {
+    let own: str = ttb.client.own_program()
+    let dir: str = std.path.parent(own) ?? ""
+    if std.os.windows() || own != "$dir/ttb59" || ttb.client.packaged(own) || (try std.sys.Fs.lstat("$dir/ttb")).is_ok() { return }
+    std.sys.Fs.symlink("ttb59", "$dir/ttb") catch { std.sys.IoError { .. } => {} }
+}
+
+fn listen(path: str) -> i32 needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let dir: str = std.path.parent(path) catch { NotFound { .. } => fail Fail { msg: "$path has no directory" } }
-    let old: u32 = ttb59.sys.private_umask(true, 0)
+    let old: u32 = ttb.sys.private_umask(true, 0)
     let made: bool = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
-    let _ = ttb59.sys.private_umask(false, old)
+    let _ = ttb.sys.private_umask(false, old)
     if !made { fail Fail { msg: "can't create $dir" } }
     let st: std.sys.Stat = std.sys.Fs.lstat(dir) catch { std.sys.IoError { .. } => fail Fail { msg: "can't read $dir" } }
     // Under /tmp someone else could have made it first.
     if st.kind != .Dir || (!std.os.windows() && st.mode & 0o077 != 0) { fail Fail { msg: "$dir must be a directory only you can open (chmod 700)" } }
-    let other: i32 = ttb59.sys.unix_connect(path) catch { ttb59.sys.SysError { .. } => -1 }
+    let other: i32 = ttb.sys.unix_connect(path) catch { ttb.sys.SysError { .. } => -1 }
     if other >= 0 {
-        ttb59.sys.close(other)
+        ttb.sys.close(other)
         fail Fail { msg: "a server is already running on $path" }
     }
     std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => {} }
-    ttb59.sys.unix_listen(path) catch { e => fail Fail { msg: e.text() } }
+    ttb.sys.unix_listen(path) catch { e => fail Fail { msg: e.text() } }
 }
 
 /// Runs until asked to stop.
-pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
-    ttb59.sys.ignore_sigpipe()
+pub fn run() needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } {
+    ttb.sys.ignore_sigpipe()
     let path: str = socket_path()
     let left: Option<std.json.Value> = handed(state_dir(path))
     let listener: i32 = if left is .Some(v) { signed(v, "listener") } else { listen(path)? }
-    ttb59.sys.pass_on(listener, false)
-    let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now(), said: ("", 0, 0), level: level_named(std.sys.Env.var("TTB59_LOG") ?? "") }
+    ttb.sys.pass_on(listener, false)
+    if left is .None {
+        bring_folders()
+        answer_there_too(path)
+    }
+    go_by_both()
+    let d: Daemon = Daemon { listener, state: state_dir(path), path, started: std.sys.Clock.now(), said: ("", 0, 0), level: level_named(std.sys.Env.var("TTB_LOG") ?? "") }
     d.log = std.sys.Fs.read_text("${d.state}/server.log") catch { _ => "" }
-    note(mut d, "started ${ttb59.VERSION} on ${d.path}")
+    note(mut d, "started ${ttb.VERSION} on ${d.path}")
     merge_histories(d)
     read_ran(mut d)
     if left is .Some(v) {
@@ -160,11 +209,11 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
     } else { restore(mut d) }
     clear_hand(d.state)
     while !d.stopping {
-        let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: d.listener, events: ttb59.sys.POLLIN, revents: 0 }]
-        for c in d.conns { fds.push(ttb59.sys.PollFd { fd: c.fd, events: if c.io.pending() { ttb59.sys.POLLIN | ttb59.sys.POLLOUT } else { ttb59.sys.POLLIN }, revents: 0 }) }
-        for p in d.panes { if !p.ended { fds.push(ttb59.sys.PollFd { fd: p.pty.fd, events: if p.input.is_empty() { ttb59.sys.POLLIN } else { ttb59.sys.POLLIN | ttb59.sys.POLLOUT }, revents: 0 }) } }
+        let fds: Vec<ttb.sys.PollFd> = [ttb.sys.PollFd { fd: d.listener, events: ttb.sys.POLLIN, revents: 0 }]
+        for c in d.conns { fds.push(ttb.sys.PollFd { fd: c.fd, events: if c.io.pending() { ttb.sys.POLLIN | ttb.sys.POLLOUT } else { ttb.sys.POLLIN }, revents: 0 }) }
+        for p in d.panes { if !p.ended { fds.push(ttb.sys.PollFd { fd: p.pty.fd, events: if p.input.is_empty() { ttb.sys.POLLIN } else { ttb.sys.POLLIN | ttb.sys.POLLOUT }, revents: 0 }) } }
         // Children that closed their terminal early are noticed on the next tick.
-        let _ = ttb59.sys.wait(mut fds, if std.os.windows() && !d.panes.is_empty() { 50 } else { 500 })
+        let _ = ttb.sys.wait(mut fds, if std.os.windows() && !d.panes.is_empty() { 50 } else { 500 })
         accept_all(mut d)
         pump_panes(mut d)
         watch(mut d)
@@ -181,42 +230,42 @@ pub fn run() needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fai
     for _ in 0..40 {
         see_off(mut d)
         if d.fronts.is_empty() { break }
-        ttb59.sys.pause(50)
+        ttb.sys.pause(50)
     }
     // Hanging up tells whoever asked that a new server can start, so the socket has to be gone by then.
     std.sys.Fs.remove(d.path) catch { std.sys.IoError { .. } => {} }
-    ttb59.sys.close(d.listener)
+    ttb.sys.close(d.listener)
     for c in mut d.conns {
         let _ = c.io.flush(c.fd)
-        ttb59.sys.close(c.fd)
+        ttb.sys.close(c.fd)
     }
 }
 
-fn accept_all(mut d: Daemon) needs { ttb59.sys.Sys } {
-    while ttb59.sys.accept(d.listener) is .Some(fd) {
-        let mine: bool = ttb59.sys.peer_uid(fd) is .Some(uid) && uid == ttb59.sys.my_uid()
+fn accept_all(mut d: Daemon) needs { ttb.sys.Sys } {
+    while ttb.sys.accept(d.listener) is .Some(fd) {
+        let mine: bool = ttb.sys.peer_uid(fd) is .Some(uid) && uid == ttb.sys.my_uid()
         if !mine || d.conns.len() >= MAX_CONNS {
-            ttb59.sys.close(fd)
+            ttb.sys.close(fd)
             continue
         }
         d.seq += 1
-        d.conns.push(Conn { id: d.seq, fd, io: ttb59.sys.lines(MAX_LINE) })
+        d.conns.push(Conn { id: d.seq, fd, io: ttb.sys.lines(MAX_LINE) })
     }
 }
 
 fn broadcast(mut d: Daemon, text: str) { for c in mut d.conns { if c.events || c.ws != 0 { c.io.put(text) } } }
 
-fn pump_panes(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn pump_panes(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     for i in 0..d.panes.len() {
         if d.panes[i].ended { continue }
         let fd: i32 = d.panes[i].pty.fd
         if !d.panes[i].input.is_empty() {
-            let n: u64 = ttb59.sys.write_some(d.panes[i].pty.typed(), d.panes[i].input.view_of()) ?? 0
+            let n: u64 = ttb.sys.write_some(d.panes[i].pty.typed(), d.panes[i].input.view_of()) ?? 0
             d.panes[i].input.consume(n)
         }
         let got: std.bytes.Bytes = std.bytes.Bytes.new()
         for _ in 0..8 {
-            match ttb59.sys.read_some(fd, mut got, 65536) {
+            match ttb.sys.read_some(fd, mut got, 65536) {
                 .Data(_) => {},
                 .Empty => break,
                 .Closed => {
@@ -266,8 +315,8 @@ fn type_first(mut p: Pane) {
     p.first_line = ""
 }
 
-fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    let events: Vec<ttb59.vt.Event> = std.mem.replace(mut d.panes[i].term.events, [])
+fn shell_events(mut d: Daemon, i: u64) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let events: Vec<ttb.vt.Event> = std.mem.replace(mut d.panes[i].term.events, [])
     let id: u64 = d.panes[i].id
     for e in events {
         match e {
@@ -289,7 +338,7 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.Sys, ttb59.sys.PtySys, 
                 broadcast(mut d, "{\"event\":\"command_end\",\"pane\":$id,\"exit\":${code ?? 0}}")
             },
             .Cwd(dir) => {
-                d.panes[i].cwd = ttb59.sys.told_folder(dir)
+                d.panes[i].cwd = ttb.sys.told_folder(dir)
                 d.panes[i].says_folder = true
             },
             .Title(text) => broadcast(mut d, "{\"event\":\"title\",\"pane\":$id,\"title\":${std.json.encode(text)}}"),
@@ -303,7 +352,7 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb59.sys.Sys, ttb59.sys.PtySys, 
 
 /// A step of a program that copies. The one who shows the pane has the clipboard and answers.
 fn clip_step(mut d: Daemon, i: u64, s: str) needs { std.sys.Clock } {
-    let (set, _) = ttb59.client.clip_parts(s)
+    let (set, _) = ttb.client.clip_parts(s)
     let what: str = set.lookup("type") ?? ""
     let id: str = ""
     for c in (set.lookup("id") ?? "").chars() { if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_' || c == '+' || c == '.' { id.push(std.text.from_scalar(c)) } }
@@ -316,7 +365,7 @@ fn clip_step(mut d: Daemon, i: u64, s: str) needs { std.sys.Clock } {
 fn clip_answer(what: str, status: str, id: str) -> str { "\x1b]5522;type=$what:status=$status${if id == "" { "" } else { ":id=$id" }}\x1b\\" }
 
 /// Collects panes whose shell ended, and takes them out of their tabs.
-fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
+fn reap(mut d: Daemon) needs { ttb.sys.Sys, std.sys.Host } {
     let now: u64 = std.sys.Clock.now()
     for i in 0..d.panes.len() {
         let (id, until) = d.panes[i].clip.clone() ?? ("", 0)
@@ -328,7 +377,7 @@ fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
     let gone: Vec<u64> = []
     for p in mut d.panes {
         if !p.ended || p.lost { continue }
-        let child: ttb59.sys.Child = p.pty.child()
+        let child: ttb.sys.Child = p.pty.child()
         match child.try_wait() {
             .Running => continue,
             .Code(c) => p.exit = .Some(c),
@@ -337,7 +386,7 @@ fn reap(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Host } {
         p.pty.shut()
         gone.push(p.id)
     }
-    let still: Vec<ttb59.sys.Child> = []
+    let still: Vec<ttb.sys.Child> = []
     for c in d.leaving { if c.try_wait() is .Running { still.push(c) } }
     d.leaving = still
     see_off(mut d)
@@ -389,7 +438,7 @@ struct Front {
     woken: bool = false
 }
 
-fn hang_up(p: Pane) -> Front needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Clock } {
+fn hang_up(p: Pane) -> Front needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Clock } {
     // That number may be another program's by now.
     if p.lost { return Front { group: 0, since: 0 } }
     let group: i32 = if std.os.windows() { 0 } else { p.pty.foreground() }
@@ -399,25 +448,25 @@ fn hang_up(p: Pane) -> Front needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Cl
 
 /// Some programs stop themselves for good when their terminal goes away, and would hold on to what they
 /// had open. Those are woken once and then ended. One that goes on running wants to.
-fn see_off(mut d: Daemon) needs { ttb59.sys.Sys, std.sys.Fs, std.sys.Clock } {
+fn see_off(mut d: Daemon) needs { ttb.sys.Sys, std.sys.Fs, std.sys.Clock } {
     let now: u64 = std.sys.Clock.now()
     let left: Vec<Front> = []
     for f in d.fronts {
         let (group, since, woken) = (f.group, f.since, f.woken)
         if group <= 1 || now > since + 10000 * MS { continue }
-        let .Some(stopped) = ttb59.sys.frozen(group) else { continue }
+        let .Some(stopped) = ttb.sys.frozen(group) else { continue }
         if stopped && woken && now > since + 200 * MS {
-            ttb59.sys.send_off(group, true)
+            ttb.sys.send_off(group, true)
             note(mut d, "ended the programs of group $group, which froze without a terminal")
             continue
         }
-        if stopped && !woken { ttb59.sys.send_off(group, false) }
+        if stopped && !woken { ttb.sys.send_off(group, false) }
         left.push(Front { group, since: if stopped && !woken { now } else { since }, woken: woken || stopped })
     }
     d.fronts = left
 }
 
-fn pump_conns(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+fn pump_conns(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     let over: Vec<u64> = []
     for i in 0..d.conns.len() {
         let fd: i32 = d.conns[i].fd
@@ -434,14 +483,14 @@ fn pump_conns(mut d: Daemon) needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Ho
         if d.conns[i].io.ended || d.conns[i].io.too_long || !d.conns[i].io.flush(fd) || d.conns[i].io.unsent() > MAX_UNREAD { over.push(d.conns[i].id) }
     }
     for id in over {
-        for c in d.conns { if c.id == id { ttb59.sys.close(c.fd) } }
+        for c in d.conns { if c.id == id { ttb.sys.close(c.fd) } }
         d.conns.retain { c => c.id != id }
     }
 }
 
 pub fn num(v: std.json.Value, key: str) -> Option<u64> { if v.get_view(key) is .Some(x) { x.as_u64() } else { .None } }
 pub fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
-/// A command line without what ttb59 added to an `ssh`.
+/// A command line without what ttb added to an `ssh`.
 fn as_typed(argv: Vec<str>) -> Vec<str> {
     let out: Vec<str> = without_env(argv)
     if out.is_empty() || leaf(out[0]) != "ssh" { return out }
@@ -467,10 +516,10 @@ fn find_pane(d: Daemon, id: u64) -> u64 fails { Fail } {
 }
 
 /// The pane a report is about. Most say it.
-fn whose_report(d: Daemon, v: std.json.Value, name: str) -> Option<u64> needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+fn whose_report(d: Daemon, v: std.json.Value, name: str) -> Option<u64> needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } {
     // This one is below the pane's program.
     if num(v, "below") is .Some(pid) {
-        let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
+        let all: Vec<ttb.sys.Proc> = ttb.sys.processes()
         let at: i32 = pid.to_i32()
         for _ in 0..64 {
             for i in 0..d.panes.len() { if !d.panes[i].ended && d.panes[i].pty.pid == at { return .Some(i) } }
@@ -490,7 +539,7 @@ fn whose_report(d: Daemon, v: std.json.Value, name: str) -> Option<u64> needs { 
         let known: str = if d.panes[i].agent is .Some(a) && a.name == name { a.session.clone() } else { "" }
         if known != "" && known == session { return .Some(i) }
         let front: i32 = d.panes[i].pty.foreground()
-        if front > 0 && agent_behind(ttb59.sys.command_line(front)) == name { with.push((i, d.panes[i].cwd == text(v, "cwd"), known == "")) }
+        if front > 0 && agent_behind(ttb.sys.command_line(front)) == name { with.push((i, d.panes[i].cwd == text(v, "cwd"), known == "")) }
     }
     the_one(with)
 }
@@ -513,18 +562,18 @@ fn find_space(d: Daemon, key: str) -> u64 fails { Fail } {
 
 /// The best shell Windows has.
 fn w_shell() -> str needs { std.sys.Host } {
-    for s in ["pwsh", "powershell"] { if ttb59.sys.which(s) != "" { return ttb59.sys.which(s) } }
-    ttb59.sys.slashes(std.sys.Env.var("ComSpec") ?? "C:/Windows/System32/cmd.exe")
+    for s in ["pwsh", "powershell"] { if ttb.sys.which(s) != "" { return ttb.sys.which(s) } }
+    ttb.sys.slashes(std.sys.Env.var("ComSpec") ?? "C:/Windows/System32/cmd.exe")
 }
 
 /// The shell of a new pane: the one in the settings, with its own arguments left as they are, or the
 /// user's.
-fn shell_of(conf: std.json.Value, near: str, mut env: Vec<str>) -> Vec<str> needs { ttb59.sys.Sys, std.sys.Host } {
+fn shell_of(conf: std.json.Value, near: str, mut env: Vec<str>) -> Vec<str> needs { ttb.sys.Sys, std.sys.Host } {
     let usual: str = if std.os.windows() { w_shell() } else { std.sys.Env.var_non_empty("SHELL") ?? "/bin/sh" }
     let program: str = usual.clone()
     if conf.get_view("shell") is .Some(s) && text(s, "program") != "" {
         program = home_path(text(s, "program"))
-        if (std.os.windows() || !program.contains("/")) && ttb59.sys.which(program) != "" { program = ttb59.sys.which(program) }
+        if (std.os.windows() || !program.contains("/")) && ttb.sys.which(program) != "" { program = ttb.sys.which(program) }
         let args: Vec<str> = texts(s, "args")
         // A shell that isn't there would leave no way in to fix the setting.
         if !(std.sys.Fs.exists(program) ?? false) { program = if std.os.windows() { usual } else { "/bin/sh" } } else if !args.is_empty() {
@@ -550,24 +599,27 @@ fn starting(cwd: str) -> str needs { std.sys.Host } {
     }
 }
 
-/// Lets programs in a pane find `ttb59` by name, after whatever else is called so.
-fn with_us(mut env: Vec<str>, near: str) needs { ttb59.sys.Sys, std.sys.Host } {
-    let own: str = ttb59.client.own_program()
-    let dir: str = std.path.parent(ttb59.sys.slashes(own)) ?? ""
+/// Lets programs in a pane find `ttb` by name, after whatever else is called so.
+fn with_us(mut env: Vec<str>, near: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let own: str = ttb.client.own_program()
+    let dir: str = std.path.parent(ttb.sys.slashes(own)) ?? ""
     if !std.os.windows() {
         // Under its own name, whatever the file is called.
-        if near == "" || !ttb59.sys.rooted(own) { return }
+        if near == "" || !ttb.sys.rooted(own) { return }
         dir = "$near/bin"
-        let link: str = "$dir/ttb59"
-        let to: str = std.sys.Fs.read_link(link) catch { _ => "" }
-        // Only a link is ever replaced: a file of that name is somebody's program, maybe this one.
-        let real: bool = to == "" && (try std.sys.Fs.lstat(link)).is_ok()
-        if to != own && !real {
-            std.sys.Fs.make_dir_all(dir) catch { _ => return }
-            if to != "" { std.sys.Fs.remove(link) catch { _ => return } }
-            std.sys.Fs.symlink(own, link) catch { _ => return }
+        // Hooks and scripts from before call it by its old name.
+        for name in ["ttb", ttb.sys.BEFORE] {
+            let link: str = "$dir/$name"
+            let to: str = std.sys.Fs.read_link(link) catch { _ => "" }
+            // Only a link is ever replaced: a file of that name is somebody's program, maybe this one.
+            let real: bool = to == "" && (try std.sys.Fs.lstat(link)).is_ok()
+            if to != own && !real {
+                std.sys.Fs.make_dir_all(dir) catch { _ => return }
+                if to != "" { std.sys.Fs.remove(link) catch { _ => return } }
+                std.sys.Fs.symlink(own, link) catch { _ => return }
+            }
         }
-    } else if std.text.ascii_lower_str(own).ends_with("ttb59.exe") { dir = dir.replace("/", "\\") } else { return }
+    } else if std.text.ascii_lower_str(own).ends_with("ttb.exe") { dir = dir.replace("/", "\\") } else { return }
     let mark: str = if std.os.windows() { ";" } else { ":" }
     for i in 0..env.len() {
         let at: u64 = env[i].find("=") catch { NotFound { .. } => continue }
@@ -579,32 +631,35 @@ fn with_us(mut env: Vec<str>, near: str) needs { ttb59.sys.Sys, std.sys.Host } {
     }
 }
 
-fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: u64) -> u64 needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: u64) -> u64 needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } {
     d.seq += 1
     let id: u64 = d.seq
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() {
-        if k == "TERM" || k == "COLORTERM" || k == "TERM_PROGRAM" || k == "TERM_PROGRAM_VERSION" || (k.starts_with("TTB59_") && k != "TTB59_CONFIG_DIR") { continue }
+        if k == "TERM" || k == "COLORTERM" || k == "TERM_PROGRAM" || k == "TERM_PROGRAM_VERSION" || k.starts_with("TTB59_") || (k.starts_with("TTB_") && k != "TTB_CONFIG_DIR") { continue }
         env.push("$k=$v")
     }
     env.push("TERM=xterm-256color")
     env.push("COLORTERM=truecolor")
-    env.push("TERM_PROGRAM=ttb59")
-    env.push("TERM_PROGRAM_VERSION=${ttb59.VERSION}")
+    env.push("TERM_PROGRAM=ttb")
+    env.push("TERM_PROGRAM_VERSION=${ttb.VERSION}")
     // Some programs write links only when told that they work here.
     if std.sys.Env.var("FORCE_HYPERLINK").is_none() { env.push("FORCE_HYPERLINK=1") }
-    env.push("TTB59_PANE=$id")
-    env.push("TTB59_WS=$ws")
-    env.push("TTB59_SOCKET=${d.path}")
+    // Hooks and scripts from before ask for the old ones.
+    for p in ["TTB", "TTB59"] {
+        env.push("${p}_PANE=$id")
+        env.push("${p}_WS=$ws")
+        env.push("${p}_SOCKET=${d.path}")
+    }
     // Empryo gives its hooks only the variables named here.
-    let passes: str = "${std.sys.Env.var("EMPRYO_HOOK_ENV") ?? ""} TTB59_*".trim()
+    let passes: str = "${std.sys.Env.var("EMPRYO_HOOK_ENV") ?? ""} TTB_* TTB59_*".trim()
     env.retain { x => !x.starts_with("EMPRYO_HOOK_ENV=") }
     env.push("EMPRYO_HOOK_ENV=$passes")
     let conf: std.json.Value = read_config() ?? .Null
     if conf.get_view("env") is .Some(e) && e is .Object { keys, .. } {
         for i in 0..keys.len() {
             let k: str = keys.get(i).clone()
-            if k == "" || k.contains("=") || k.starts_with("TTB59_") { continue }
+            if k == "" || k.contains("=") || k.starts_with("TTB_") || k.starts_with("TTB59_") { continue }
             env.retain { x => !x.starts_with("$k=") }
             env.push("$k=${text(e, k)}")
         }
@@ -612,17 +667,17 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     if flag_or(conf, "install_cli_on_path", true) { with_us(mut env, std.path.parent(d.path) ?? "") }
     // A folder may be gone, or on the machine an `ssh` went to.
     let dir: str = if cwd != "" && (std.sys.Fs.exists(cwd) ?? false) { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
-    if !flag_or(conf, "prompt_editor", true) { env.push("TTB59_PLAIN_PROMPT=1") }
+    if !flag_or(conf, "prompt_editor", true) { env.push("TTB_PLAIN_PROMPT=1") }
     let near: str = std.path.parent(d.path) ?? "/tmp"
-    if argv.is_empty() && flag(conf, "per_pane_history") { env.push("TTB59_HISTORY=${histories(d)}/$id") }
+    if argv.is_empty() && flag(conf, "per_pane_history") { env.push("TTB_HISTORY=${histories(d)}/$id") }
     let cmd: Vec<str> = if argv.is_empty() { shell_of(conf, near, mut env) } else { argv.clone() }
     // This very program, wherever it is on this machine.
-    if cmd[0] == "@self" { cmd = std.mem.replace(mut cmd, []).slice(1, argv.len()); let _ = try cmd.insert(0, ttb59.client.own_program()) }
-    let size: ttb59.sys.WinSize = win_size(rows, cols)
-    let pty: ttb59.sys.Pty = ttb59.sys.open_pty(if std.os.target() is .MacOs { ttb59.sys.own_program() } else { "" }, cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
+    if cmd[0] == "@self" { cmd = std.mem.replace(mut cmd, []).slice(1, argv.len()); let _ = try cmd.insert(0, ttb.client.own_program()) }
+    let size: ttb.sys.WinSize = win_size(rows, cols)
+    let pty: ttb.sys.Pty = ttb.sys.open_pty(if std.os.target() is .MacOs { ttb.sys.own_program() } else { "" }, cmd, env, dir, size) catch { e => fail Fail { msg: e.text() } }
     let kept: u64 = 10000
     if num(conf, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
-    let term: ttb59.vt.Term = ttb59.vt.Term.keeping(rows, cols, kept)
+    let term: ttb.vt.Term = ttb.vt.Term.keeping(rows, cols, kept)
     if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19]) }
     d.panes.push(Pane { born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new(), hooked: cmd.len() > 1 && argv.is_empty() && cmd.any({ c => c.starts_with("$near/shell/") || c.contains("'$near/shell/") }) })
     id
@@ -691,7 +746,7 @@ fn tab_holding(d: Daemon, pane: u64) -> u64 {
 }
 
 fn cells_json(p: Pane, back: u64, look: Vec<u32>) -> str {
-    let t: view ttb59.vt.Term = p.term
+    let t: view ttb.vt.Term = p.term
     let above: u64 = std.num.min(back, t.old())
     let rows: Vec<str> = []
     for r in 0..t.rows + above {
@@ -702,7 +757,7 @@ fn cells_json(p: Pane, back: u64, look: Vec<u32>) -> str {
             let text: str = ""
             let (fg, bg, attr): (u32, u32, u16) = (0, 0, 0)
             for i in 0..end {
-                let c: ttb59.vt.Cell = row.cells[i]
+                let c: ttb.vt.Cell = row.cells[i]
                 if c.filler() { continue }
                 if text != "" && (c.fg != fg || c.bg != bg || c.attr != attr) {
                     runs.push("[${std.json.encode(text)},$fg,$bg,$attr]")
@@ -711,14 +766,14 @@ fn cells_json(p: Pane, back: u64, look: Vec<u32>) -> str {
                 fg = c.fg
                 bg = c.bg
                 attr = c.attr
-                text.push(if c.base() < 32 || c.base() == ttb59.vt.HOLE { " " } else { std.text.from_scalar(c.base()) })
+                text.push(if c.base() < 32 || c.base() == ttb.vt.HOLE { " " } else { std.text.from_scalar(c.base()) })
                 for x in c.tail() { text.push(std.text.from_scalar(x)) }
             }
             if text != "" { runs.push("[${std.json.encode(text)},$fg,$bg,$attr]") }
         }
         rows.push("[${std.text.join(runs, ",")}]")
     }
-    let m: ttb59.vt.Modes = t.modes()
+    let m: ttb.vt.Modes = t.modes()
     let cursor: str = if m.cursor_visible { "[${t.cur().row},${t.cur().col}]" } else { "null" }
     "{\"rows\":[${std.text.join(rows, ",")}],\"cursor\":$cursor,\"size\":[${t.rows},${t.cols}],\"old\":${t.old()},\"mouse\":${m.mouse >= 1000 && m.mouse_sgr},\"paste\":${m.bracketed_paste},\"app_keys\":${m.cursor_keys},\"look\":${std.json.encode(look)}}"
 }
@@ -730,24 +785,24 @@ fn pane_json(d: Daemon, p: Pane) -> str {
 }
 
 /// What runs in the pane as an agent: what it reported, or at least that it is there.
-fn agent_json(p: Pane, exited: bool) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } {
+fn agent_json(p: Pane, exited: bool) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     let rest: str = "\"title\":${std.json.encode(p.term.title)},\"workspace\":${p.ws},\"cwd\":${std.json.encode(p.cwd)}"
     let front: i32 = p.pty.foreground()
-    let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_behind(ttb59.sys.command_line(front)) }
+    let running: str = if front <= 0 || front == p.pty.pid && p.argv.len() == 1 { "" } else { agent_behind(ttb.sys.command_line(front)) }
     // Another agent than the one that reported last: that one is gone.
     if p.agent is .Some(a) && (running == "" || running == a.name) {
         // Back at the shell, whatever the agent said last is over.
         let over: bool = front == p.pty.pid && p.at_prompt.is_some()
         if !over || (exited && running == "") {
-            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"prompt\":${std.json.encode(a.prompt)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"launch\":${std.json.encode(if running == "" { "" } else { launch_line(a.name, ttb59.sys.command_line(front)) })},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)},\"since_ms\":${(std.sys.Clock.wall().ns.to_u64() - (std.sys.Clock.now() - a.since)) / MS}}"
+            return "{\"pane\":${p.id},\"agent\":${std.json.encode(a.name)},\"status\":\"${if over { "exited" } else { a.status.name() }}\",\"message\":${std.json.encode(a.message)},\"prompt\":${std.json.encode(a.prompt)},\"handled\":${a.handled},$rest,\"session_id\":${std.json.encode(a.session)},\"launch\":${std.json.encode(if running == "" { "" } else { launch_line(a.name, ttb.sys.command_line(front)) })},\"for_secs\":${(std.sys.Clock.now() - a.since) / (1000 * MS)},\"since_ms\":${(std.sys.Clock.wall().ns.to_u64() - (std.sys.Clock.now() - a.since)) / MS}}"
         }
     }
     if running == "" { return "null" }
-    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"prompt\":\"\",\"handled\":false,$rest,\"session_id\":\"\",\"launch\":${std.json.encode(launch_line(running, ttb59.sys.command_line(front)))},\"for_secs\":0}"
+    "{\"pane\":${p.id},\"agent\":\"$running\",\"status\":\"unknown\",\"message\":\"\",\"prompt\":\"\",\"handled\":false,$rest,\"session_id\":\"\",\"launch\":${std.json.encode(launch_line(running, ttb.sys.command_line(front)))},\"for_secs\":0}"
 }
 
 /// How much of the machine a process took, where the system says so.
-fn usage_json(pid: i32) -> str needs { ttb59.sys.Sys, std.sys.Host } { if ttb59.sys.usage(pid) is .Some(x) { "\"cpu_ms\":${x.0},\"rss_kb\":${x.1}," } else { "" } }
+fn usage_json(pid: i32) -> str needs { ttb.sys.Sys, std.sys.Host } { if ttb.sys.usage(pid) is .Some(x) { "\"cpu_ms\":${x.0},\"rss_kb\":${x.1}," } else { "" } }
 
 /// The history file a pane has for itself, or "".
 fn own_history(d: Daemon, pane: u64) -> str needs { std.sys.Host } {
@@ -756,15 +811,15 @@ fn own_history(d: Daemon, pane: u64) -> str needs { std.sys.Host } {
 }
 
 /// Where the pane's front program really runs, as the inside of a JSON object.
-fn context(p: Pane) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Fs } {
+fn context(p: Pane) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Fs } {
     let front: i32 = p.pty.foreground()
-    let argv: Vec<str> = ttb59.sys.command_line(front)
+    let argv: Vec<str> = ttb.sys.command_line(front)
     let host: str = remote(argv)
     let far: str = if host == "" { "null" } else { "{\"kind\":\"ssh\",\"argv\":${std.json.encode(argv)},\"target\":${std.json.encode(host)}}" }
     "\"remote\":$far,\"local_pty\":true,\"at_prompt\":${if p.at_prompt is .Some(b) { "$b" } else { "null" }},\"remote_prompt_seen\":${host != "" && p.prompt_front == front},\"remote_folder\":${std.json.encode(if host != "" && p.prompt_front == front && p.says_folder { p.cwd } else { "" })}"
 }
 
-fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs { ttb59.sys.Sys, ttb59.sys.PtySys, std.sys.Host } fails { Fail } {
+fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } {
     wake_for(mut d, method, v)
     match method {
         "tab.sleep" | "tab.wake" | "ws.stop" => sleep_request(mut d, method, v)?,
@@ -774,7 +829,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             again(mut d, id)?
             "true"
         },
-        "status" => "{\"pid\":${ttb59.sys.me()},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb59.VERSION}\",\"keeps\":${can_renew()},\"socket\":${std.json.encode(d.path)}}",
+        "status" => "{\"name\":\"ttb\",\"pid\":${ttb.sys.me()},\"panes\":${d.panes.len()},\"workspaces\":${d.spaces.len()},\"uptime_secs\":${(std.sys.Clock.now() - d.started) / (1000 * MS)},\"version\":\"${ttb.VERSION}\",\"keeps\":${can_renew()},\"socket\":${std.json.encode(d.path)}}",
         "renew" => renew(mut d, text(v, "program"), v)?,
         "stop" => {
             d.stopping = true
@@ -1037,7 +1092,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                     if !ids.contains(p.id) { continue }
                     if p.id == t.active {
                         cwd = p.cwd.clone()
-                        host = remote(ttb59.sys.command_line(p.pty.foreground()))
+                        host = remote(ttb.sys.command_line(p.pty.foreground()))
                         if label == "" && p.at_prompt != Option.Some(true) { label = p.term.title.clone() }
                     }
                     let a: std.json.Value = std.json.Value.parse(agent_json(p, false)) ?? .Null
@@ -1112,7 +1167,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         },
         "pane.capture" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
-            let t: view ttb59.vt.Term = d.panes[at].term
+            let t: view ttb.vt.Term = d.panes[at].term
             let out: str = if flag(v, "replay") { t.replay() } else if flag(v, "scrollback") { t.all_text() } else { t.screen_text() }
             "{\"pane\":${d.panes[at].id},\"text\":${std.json.encode(out)}}"
         },
@@ -1134,11 +1189,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
                     if prompt == "" && s == Status.Waiting && same && d.panes[at].agent is .Some(a) { prompt = a.prompt.clone() }
                     let argv: Vec<str> = if d.panes[at].agent is .Some(a) && a.session == text(v, "session") { a.argv.clone() } else { [] }
                     if argv.is_empty() {
-                        let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
+                        let all: Vec<ttb.sys.Proc> = ttb.sys.processes()
                         let order: Vec<(u64, u64)> = []
                         tree(all, d.panes[at].pty.pid, 0, mut order)
                         for (i, _) in order { if argv.is_empty() {
-                            let words: Vec<str> = ttb59.sys.command_line(all[i].pid)
+                            let words: Vec<str> = ttb.sys.command_line(all[i].pid)
                             if agent_behind(words) == name { argv = words }
                         } }
                     }
@@ -1207,7 +1262,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         },
         // What the programs of every pane listen on.
         "ports" => {
-            let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
+            let all: Vec<ttb.sys.Proc> = ttb.sys.processes()
             let out: Vec<str> = []
             let pids: Vec<i32> = []
             for p in d.panes {
@@ -1225,7 +1280,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         "pane.procs" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let front: i32 = d.panes[at].pty.foreground()
-            let all: Vec<ttb59.sys.Proc> = ttb59.sys.processes()
+            let all: Vec<ttb.sys.Proc> = ttb.sys.processes()
             let order: Vec<(u64, u64)> = []
             tree(all, d.panes[at].pty.pid, 0, mut order)
             let out: Vec<str> = []
@@ -1243,7 +1298,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         "pane.state" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let front: i32 = d.panes[at].pty.foreground()
-            let host: str = remote(ttb59.sys.command_line(front))
+            let host: str = remote(ttb.sys.command_line(front))
             // With ssh in front, only marks from the far shell say whether it waits for input.
             let blind: bool = host != "" && d.panes[at].prompt_front != front
             // A shell that will say so is not there yet before its first prompt.
@@ -1252,7 +1307,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let why: str = if blind { "\"free_unknown\":${std.json.encode("the shell on $host has no shell integration, so nothing here can tell whether it is busy")}," } else { "" }
             // It was taught to say when it waits and never did.
             let silent: bool = d.panes[at].hooked && d.panes[at].at_prompt.is_none() && !early && front == d.panes[at].pty.pid
-            let line: Vec<str> = if std.os.windows() { ttb59.sys.command_line(front) } else { [] }
+            let line: Vec<str> = if std.os.windows() { ttb.sys.command_line(front) } else { [] }
             let linux: bool = !line.is_empty() && std.text.ascii_lower_str(line[0]).replace(".exe", "").ends_with("wsl")
             "{\"wsl\":$linux,\"free\":$free,\"silent\":$silent,\"history\":${std.json.encode(own_history(d, d.panes[at].id))},\"age_ms\":${(std.sys.Clock.now() - d.panes[at].born) / 1000000},$why${context(d.panes[at])},\"shell\":${std.json.encode(if d.panes[at].argv.is_empty() { "" } else { d.panes[at].argv[0].clone() })},\"bracketed_paste\":${d.panes[at].term.modes().bracketed_paste},\"rows\":${d.panes[at].term.rows},\"cols\":${d.panes[at].term.cols},\"foreground\":$front,\"pid\":${d.panes[at].pty.pid},\"last_exit\":${if d.panes[at].last_exit is .Some(c) { "$c" } else { "null" }},\"agent\":${agent_json(d.panes[at], false)}}"
         },

@@ -1,6 +1,6 @@
 /// What a screen reader asks and is told on Linux: AT-SPI, on a bus of its own. Joined only when the
 /// desktop says that something listens.
-namespace ttb59.gui
+namespace ttb.gui
 
 const REACH: str = "/org/a11y/atspi/accessible"
 const REGISTRY: str = "org.a11y.atspi.Registry"
@@ -12,7 +12,7 @@ struct Voice {
     /// Our name on that bus, and what the registry gave as what we are in.
     me: str = ""
     above: (str, str)
-    pub all: Vec<ttb59.client.Spoken> = []
+    pub all: Vec<ttb.client.Spoken> = []
     focus: u64 = 0
     front: bool = false
     /// The size of a cell and what is left free around all, as the desktop counts.
@@ -33,7 +33,7 @@ fn voice() -> Voice { Voice { bus: no_bus(), asked: Map.new(), given: Map.new(),
 pub fn Voice.on(v: Voice) -> bool { v.bus.fd >= 0 }
 
 /// Joins the bus of screen readers.
-fn Voice.join(mut v: Voice, address: str) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Voice.join(mut v: Voice, address: str) needs { ttb.sys.Sys, std.sys.Host } {
     if v.on() || bus_path(address) == "" { return }
     v.bus = bus_at(bus_path(address))
     if !v.on() { return }
@@ -69,9 +69,9 @@ fn role_word(kind: str) -> str {
 }
 
 /// A thing by the end of its path: "root" the program, "window", or a number.
-fn Voice.thing(v: Voice, end: str) -> Option<ttb59.client.Spoken> {
-    if end == "root" { return .Some(ttb59.client.Spoken { id: 0, kind: "application", name: "ttb59" }) }
-    if end == "window" { return .Some(ttb59.client.Spoken { id: 0, kind: "window", name: "ttb59", on: v.front }) }
+fn Voice.thing(v: Voice, end: str) -> Option<ttb.client.Spoken> {
+    if end == "root" { return .Some(ttb.client.Spoken { id: 0, kind: "application", name: "ttb" }) }
+    if end == "window" { return .Some(ttb.client.Spoken { id: 0, kind: "window", name: "ttb", on: v.front }) }
     for x in v.all { if "${x.id}" == end { return .Some(x.clone()) } }
     .None
 }
@@ -104,7 +104,7 @@ fn Voice.point(v: Voice, mut p: Pack, end: str) {
 }
 
 /// The states as two numbers of 32 bits.
-fn states_of(x: ttb59.client.Spoken) -> u64 {
+fn states_of(x: ttb.client.Spoken) -> u64 {
     let on: Vec<u64> = [8u64, 24, 25, 30]
     match x.kind {
         "window" => if x.on { on.push(1) },
@@ -124,18 +124,18 @@ fn states_of(x: ttb59.client.Spoken) -> u64 {
     n
 }
 
-fn written(x: ttb59.client.Spoken) -> bool { x.kind == "entry" || x.kind == "document" || x.kind == "terminal" }
+fn written(x: ttb.client.Spoken) -> bool { x.kind == "entry" || x.kind == "document" || x.kind == "terminal" }
 
 /// Packs a property with its type in front; false when there is none of that name.
-fn Voice.property(v: Voice, end: str, x: ttb59.client.Spoken, name: str, mut p: Pack) -> bool {
+fn Voice.property(v: Voice, end: str, x: ttb.client.Spoken, name: str, mut p: Pack) -> bool {
     match name {
         "Name" | "Description" | "Locale" | "AccessibleId" | "HelpText" | "ToolkitName" | "Version" | "AtspiVersion" => {
             p.sig("s")
             p.text(match name {
                 "Name" => x.name.clone(),
                 "Description" => if written(x) { "" } else { x.more.clone() },
-                "ToolkitName" => "ttb59",
-                "Version" => ttb59.VERSION,
+                "ToolkitName" => "ttb",
+                "Version" => ttb.VERSION,
                 "AtspiVersion" => "2.1",
                 "AccessibleId" => end.clone(),
                 _ => "",
@@ -415,7 +415,7 @@ fn Voice.event_with(mut v: Voice, end: str, kind: str, member: str, detail: str,
 }
 
 /// Takes in what is on the screen now, and tells what is different.
-fn Voice.tell(mut v: Voice, all: Vec<ttb59.client.Spoken>, front: bool) {
+fn Voice.tell(mut v: Voice, all: Vec<ttb.client.Spoken>, front: bool) {
     if !v.on() || v.above.0 == "" { return }
     if front != v.front {
         v.front = front
@@ -425,7 +425,7 @@ fn Voice.tell(mut v: Voice, all: Vec<ttb59.client.Spoken>, front: bool) {
     }
     let old: Map<u64, u64> = Map.new()
     for i in 0..v.all.len() { old.insert(v.all[i].id, i) }
-    let was: Vec<ttb59.client.Spoken> = std.mem.replace(mut v.all, all.clone())
+    let was: Vec<ttb.client.Spoken> = std.mem.replace(mut v.all, all.clone())
     let still: Set<u64> = Set.new()
     for x in all { let _ = still.insert(x.id) }
     for x in was { if !still.contains(x.id) { v.event(if x.inside == 0 { "window" } else { "${x.inside}" }, "Object", "ChildrenChanged", "remove", 0, 0, "${x.id}") } }
@@ -446,7 +446,7 @@ fn Voice.tell(mut v: Voice, all: Vec<ttb59.client.Spoken>, front: bool) {
         }
         if was[i].on != x.on { v.event("${x.id}", "Object", "StateChanged", "selected", if x.on { 1 } else { 0 }, 0, "") }
     }
-    let now: u64 = if front { ttb59.client.focus_in(all) } else { 0 }
+    let now: u64 = if front { ttb.client.focus_in(all) } else { 0 }
     if now != v.focus {
         if v.focus != 0 && still.contains(v.focus) { v.event("${v.focus}", "Object", "StateChanged", "focused", 0, 0, "") }
         v.focus = now
@@ -457,22 +457,22 @@ fn Voice.tell(mut v: Voice, all: Vec<ttb59.client.Spoken>, front: bool) {
 fn Voice.press(mut v: Voice, id: u64) { for x in v.all { if x.id == id && x.acts { v.pressed.push((x.row, x.col + x.cols / 2)) } } }
 
 /// Whether there are other things than before, or the same ones by other names.
-fn Voice.others(v: Voice, all: Vec<ttb59.client.Spoken>) -> bool {
+fn Voice.others(v: Voice, all: Vec<ttb.client.Spoken>) -> bool {
     if v.all.len() != all.len() { return true }
     for i in 0..all.len() { if v.all[i].id != all[i].id || v.all[i].name != all[i].name { return true } }
     false
 }
 
-fn Voice.tell_win(mut v: Voice, hwnd: u64, all: Vec<ttb59.client.Spoken>, front: bool) needs { ttb59.sys.Sys } {
+fn Voice.tell_win(mut v: Voice, hwnd: u64, all: Vec<ttb.client.Spoken>, front: bool) needs { ttb.sys.Sys } {
     if v.all == all && v.front == front { return }
     let others: bool = v.others(all)
     v.all = all.clone()
     v.front = front
-    let now: u64 = if front { ttb59.client.focus_in(all) } else { 0 }
-    let parts: Vec<ttb59.sys.Part> = []
+    let now: u64 = if front { ttb.client.focus_in(all) } else { 0 }
+    let parts: Vec<ttb.sys.Part> = []
     for x in all {
         let a: (i32, i32, i32, i32) = v.area("${x.id}")
-        parts.push(ttb59.sys.Part { id: x.id, inside: x.inside, kind: match x.kind {
+        parts.push(ttb.sys.Part { id: x.id, inside: x.inside, kind: match x.kind {
             "list" => 50008,
             "item" => 50007,
             "tab" => 50019,
@@ -483,20 +483,20 @@ fn Voice.tell_win(mut v: Voice, hwnd: u64, all: Vec<ttb59.client.Spoken>, front:
             _ => 50030,
         }, name: x.name.clone(), more: x.more.clone(), on: x.on, focus: x.id == now, acts: x.acts, written: written(x), x: a.0.to_u64(), y: a.1.to_u64(), w: a.2.to_u64(), h: a.3.to_u64() })
     }
-    ttb59.sys.tell_reader(hwnd, parts, others, if now != v.focus { now } else { 0 })
+    ttb.sys.tell_reader(hwnd, parts, others, if now != v.focus { now } else { 0 })
     v.focus = now
 }
 
-fn Voice.tell_mac(mut v: Voice, view: u64, all: Vec<ttb59.client.Spoken>, front: bool) needs { ttb59.sys.Sys } {
+fn Voice.tell_mac(mut v: Voice, view: u64, all: Vec<ttb.client.Spoken>, front: bool) needs { ttb.sys.Sys } {
     if v.all == all && v.front == front { return }
-    let pool: u64 = ttb59.sys.pool()
+    let pool: u64 = ttb.sys.pool()
     let others: bool = v.others(all)
     v.all = all.clone()
     v.front = front
     let still: Set<u64> = Set.new()
     for x in all {
         let _ = still.insert(x.id)
-        if !v.given.contains(x.id) { v.given.insert(x.id, ttb59.sys.new_part(x.id, match x.kind {
+        if !v.given.contains(x.id) { v.given.insert(x.id, ttb.sys.new_part(x.id, match x.kind {
             "list" => "AXList",
             "item" => "AXButton",
             "tab" => "AXRadioButton",
@@ -507,12 +507,12 @@ fn Voice.tell_mac(mut v: Voice, view: u64, all: Vec<ttb59.client.Spoken>, front:
             _ => "AXTextArea",
         })) }
     }
-    let now: u64 = if front { ttb59.client.focus_in(all) } else { 0 }
+    let now: u64 = if front { ttb.client.focus_in(all) } else { 0 }
     for x in all {
         let a: (i32, i32, i32, i32) = v.area("${x.id}")
         let b: (i32, i32, i32, i32) = if x.inside == 0 { (0, 0, v.size.0, v.size.1) } else { v.area("${x.inside}") }
         let more: str = if x.kind == "tab" { if x.on { "1" } else { "0" } } else { x.more.clone() }
-        ttb59.sys.set_part(v.given.lookup(x.id) ?? 0, if x.inside == 0 { view } else { v.given.lookup(x.inside) ?? view }, x.name, more, written(x) || x.kind == "tab", x.on, x.id == now, (a.0 - b.0).to_f64(), (b.1 + b.3 - a.1 - a.3).to_f64(), a.2.to_f64(), a.3.to_f64())
+        ttb.sys.set_part(v.given.lookup(x.id) ?? 0, if x.inside == 0 { view } else { v.given.lookup(x.inside) ?? view }, x.name, more, written(x) || x.kind == "tab", x.on, x.id == now, (a.0 - b.0).to_f64(), (b.1 + b.3 - a.1 - a.3).to_f64(), a.2.to_f64(), a.3.to_f64())
     }
     if others {
         let top: Vec<u64> = []
@@ -521,19 +521,19 @@ fn Voice.tell_mac(mut v: Voice, view: u64, all: Vec<ttb59.client.Spoken>, front:
             if x.kind != "list" && x.kind != "dialog" && x.kind != "document" { continue }
             let kids: Vec<u64> = []
             for k in all { if k.inside == x.id { kids.push(v.given.lookup(k.id) ?? 0) } }
-            ttb59.sys.put_parts(v.given.lookup(x.id) ?? 0, false, kids)
+            ttb.sys.put_parts(v.given.lookup(x.id) ?? 0, false, kids)
         }
-        ttb59.sys.put_parts(view, true, top)
+        ttb.sys.put_parts(view, true, top)
         let old: Vec<u64> = std.slice.to_vec(v.given.keys_view())
-        for id in old { if !still.contains(id) && v.given.remove(id) is .Some(p) { let _ = ttb59.sys.msg(p, "release") } }
+        for id in old { if !still.contains(id) && v.given.remove(id) is .Some(p) { let _ = ttb.sys.msg(p, "release") } }
     }
-    ttb59.sys.tell_parts(view, others, v.given.lookup(now) ?? 0, now != v.focus)
+    ttb.sys.tell_parts(view, others, v.given.lookup(now) ?? 0, now != v.focus)
     v.focus = now
-    let _ = ttb59.sys.msg(pool, "drain")
+    let _ = ttb.sys.msg(pool, "drain")
 }
 
 /// Answers what came in.
-fn Voice.pump(mut v: Voice) needs { ttb59.sys.Sys } {
+fn Voice.pump(mut v: Voice) needs { ttb.sys.Sys } {
     if !v.on() { return }
     for m in v.bus.pump() {
         if m.kind == 1 { v.called(m) }

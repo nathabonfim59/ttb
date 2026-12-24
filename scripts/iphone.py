@@ -1,5 +1,5 @@
 """The page for the phone in Safari of a simulated iPhone, through macOS' safaridriver: python3 iphone.py URL PICTURES-FOLDER DEVICE
-URL has the code in it, as `ttb59 phone` prints it. `sudo safaridriver --enable` comes first, once."""
+URL has the code in it, as `ttb phone` prints it. `sudo safaridriver --enable` comes first, once."""
 import base64, json, subprocess, sys, time, urllib.error, urllib.request
 
 url, out = sys.argv[1], sys.argv[2]

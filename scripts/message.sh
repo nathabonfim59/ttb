@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The box to write an agent a message in, through the terminal client. Usage: scripts/message.sh bin/ttb59
+# The box to write an agent a message in, through the terminal client. Usage: scripts/message.sh bin/ttb
 set -uo pipefail
 . "$(dirname "$0")/inside.sh"
 mkdir -p "$dir/bin" src .claude/commands "$dir/home/.claude/skills/tidy"; echo x > src/main.rs; echo x > src/other.rs; echo x > .claude/commands/ship.md; git init -q -b main .
@@ -19,7 +19,7 @@ while True:
 A
 chmod +x "$dir/bin/claude"
 a=%$(inner pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
-says() { TTB59_SOCKET="$dir/in/s.sock" TTB59_PANE=${a#%} "$t" hook claude <<<"$1"; sleep 0.5; }
+says() { TTB_SOCKET="$dir/in/s.sock" TTB_PANE=${a#%} "$t" hook claude <<<"$1"; sleep 0.5; }
 pre M; check "without an agent there is nobody to write to" "$(screen)" "no agent runs"
 key "$dir/bin/claude" --enter; sleep 0.5; says '{"hook_event_name":"UserPromptSubmit","session_id":"q1"}'
 pre M; check "the box opens" "$(screen)" "Message to claude"
