@@ -4,7 +4,7 @@ namespace ttb59.client
 
 const NV_LUA: str = r#"
 local chan, windowed, back = ...
-local M = { keys = {}, at = {}, heard = {}, mod = {}, back = back }
+local M = { keys = {}, at = {}, heard = {}, mod = {}, old = {}, back = back }
 package.loaded['ttb59'] = M
 local api, fn = vim.api, vim.fn
 local function tell(...) pcall(vim.rpcnotify, chan, 'ttb59', ...) end
@@ -98,6 +98,14 @@ local function changed()
 end
 -- Its name before 0.13, and since.
 if fn.exists('##BufModifiedSet') == 1 then on('BufModifiedSet', changed) else on('OptionSet', changed, 'modified') end
+on('BufWritePost', function(a)
+  local name = api.nvim_buf_get_name(a.buf)
+  local old = M.old[name]
+  if old and not vim.bo[a.buf].modified then
+    M.old[name] = nil
+    if fn.fnamemodify(fn.swapname(a.buf), ':p') ~= fn.fnamemodify(old, ':p') then os.remove(fn.fnamemodify(old, ':p')) end
+  end
+end)
 on('BufWritePost', function(a) if M.keys[a.buf] and not vim.bo[a.buf].modified then tell('wrote', a.buf) end end)
 on('OptionSet', function() local b = api.nvim_get_current_buf() if M.keys[b] then tell('how', b, how(b)) end end, { 'fileformat', 'endofline', 'fixendofline' })
 on('BufFilePost', function(a)
@@ -148,6 +156,8 @@ local function found(a)
   if M.showing.held then vim.v.swapchoice = 'd' return end
   local n = fn.confirm('Unsaved text of ' .. fn.fnamemodify(a.file, ':t') .. ' was found, from ' .. fn.strftime('%c', fn.getftime(vim.v.swapname)),
     '&Recover it\n&Leave it and open the file\n&Delete it', 1, 'Question')
+  -- Neovim keeps what it recovered from, and would ask again each time; it goes once the text is saved.
+  if n == 1 then M.old[fn.fnamemodify(a.file, ':p')] = vim.v.swapname end
   vim.v.swapchoice = ({ 'r', 'e', 'd' })[n] or 'q'
 end
 

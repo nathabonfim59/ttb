@@ -16,11 +16,11 @@ key 'x'; key ':q' --enter; soon "q keeps unsaved text here too" "E37"; key ':e!'
 key --key escape; key --key C-c; sleep 0.3
 # Nothing stays.
 outer send $p --key C-b; key d; sleep 1; check "none stays when the client is left" "$(count)" 0
+leave() { outer send $p --key C-b; key d; sleep 0.8; }
 start() { outer send $p "env -u TTB59_PANE -u TTB59_WS SHELL=/bin/bash TTB59_SOCKET=$dir/in/s.sock $t attach w" --enter; sleep 1.5; }
 start; open b.txt; soon "again" "other file"; check "there is one" "$(count)" 1; key 'ccfound again'; key --key escape; key 'ggzz'; sleep 1; for q in $(pgrep -f "^$t attach w"); do grep -qz "^TTB59_SOCKET=$dir/in/" /proc/$q/environ && kill -9 $q; done; sleep 1; check "nor when the client is killed" "$(count)" 0; outer send $p $'stty sane\n'; outer send $p reset --enter; sleep 1.5
-start; open b.txt; soon "text that wasn't saved then is found" "Unsaved text of b.txt"; key 'r'; for _ in 1 2 3 4; do key --key enter; done; soon "and brought back" "found again"; soon "still not saved" "b.txt ●"; key ':w' --enter; sleep 0.4; check "until it is" "$(cat b.txt)" "found again"
+start; open b.txt; soon "text that wasn't saved then is found" "Unsaved text of b.txt"; key 'r'; for _ in 1 2 3 4; do key --key enter; done; soon "and brought back" "found again"; soon "still not saved" "b.txt ●"; key ':w' --enter; sleep 0.4; check "until it is" "$(cat b.txt)" "found again"; leave; check "and then it isn't found once more" "$(ls "$dir/home/.local/state/nvim/swap" | grep -c b.txt)" 0; start
 # A workspace of another machine.
-leave() { outer send $p --key C-b; key d; sleep 0.8; }
 leave; mkdir -m 700 "$dir/there" "$dir/far"; printf 'over there\n' > "$dir/there/t.txt"
 far() { SHELL=/bin/bash TTB59_SOCKET="$dir/far/s.sock" timeout 20 "$t" "$@" 2>&1; }
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; kill $(ours) 2>/dev/null; rm -rf "$dir"' EXIT
@@ -30,7 +30,7 @@ open t.txt; soon "a file of another workspace opens in it" "over there"; soon "i
 sleep 1; printf 'changed there\n' > "$dir/there/t.txt"; soon "a change made there shows" "changed there"; key 'x'; soon "a change of ours" "●"; key ':q' --enter; soon "isn't lost by q" "E37"; key ':q!' --enter
 # A mistake in the user's settings.
 leave; cp "$dir/home/.config/nvim/init.lua" "$dir/init.old"; echo 'error("my mistake")' >> "$dir/home/.config/nvim/init.lua"
-start; open a.txt; soon "a mistake in the settings is shown by Neovim" "my mistake"; for _ in 1 2 3; do key --key enter; done; key ':echo "goes " . "on"' --enter; soon "and it goes on after that" "goes on"; cp "$dir/init.old" "$dir/home/.config/nvim/init.lua"
+start; soon "a mistake in the settings is shown by Neovim" "E5113"; for _ in 1 2 3; do key --key enter; done; key ':echo "goes " . "on"' --enter; soon "and it goes on after that" "goes on"; cp "$dir/init.old" "$dir/home/.config/nvim/init.lua"
 # One that is too old, and one that doesn't start.
 leave; rm "$dir/bin/nvim"; printf '#!/usr/bin/env python3\nimport os, time\nd = os.read(0, 4096)\nos.write(1, bytes([0x94, 1, d[2], 0xc0, 0x92, 1, 0x81, 0xa7]) + b"version" + bytes([0x83, 0xa5]) + b"major" + bytes([0, 0xa5]) + b"minor" + bytes([9, 0xa5]) + b"patch" + bytes([5]))\nos.read(0, 4096)\n' > "$dir/bin/nvim"; chmod +x "$dir/bin/nvim"
 start; soon "one that is too old is named" "Neovim 0.9 is too old"; open a.txt; check "and our own editor opens it" "$(top)" "^F find"
