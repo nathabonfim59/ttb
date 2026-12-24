@@ -52,6 +52,8 @@ struct Window {
     presses: Vec<(u32, vt.KeyAction)> = []
     /// The program in front asked for kitty's keyboard protocol and nothing covers it.
     fancy: bool = false
+    /// They go to Neovim.
+    vim: bool = false
     clip: Clipboard = Clipboard {}
     ime: Composer = Composer {}
     ibus: Ibus = Ibus {}
@@ -416,6 +418,10 @@ fn Window.zooms(w: Window, u: ttb59.client.Ui) -> bool { match u.conf.zoom_key {
 /// Runs an action, the window's own ones here; false when it means closing.
 fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     match name {
+        "NvimPaste" => {
+            let s: str = w.take()?
+            u.nv_clip(s)
+        },
         "CloseWindow" => w.open = false,
         "CopyText" => w.give(u.copied())?,
         "CopyRaw" => w.give(u.selected())?,
@@ -511,7 +517,7 @@ fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
     if what != "" {
         w.held = .None
         w.todo.push(what)
-    } else if down && w.on_mac() && w.mac[0].inner && w.keys.mods & SUPER != 0 {
+    } else if down && w.on_mac() && w.mac[0].inner && !w.vim && w.keys.mods & SUPER != 0 {
         // Cmd-S, Cmd-Z and the like, in what this program shows.
         let was: u32 = w.keys.mods
         w.keys.mods = (was & ~SUPER) | CONTROL
@@ -531,6 +537,13 @@ fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
             w.again = now + 400000000
         }
     } else if w.held == .Some(code) { w.held = .None }
+}
+
+/// A key for Neovim. The key before a command of ours, and the one after it, are as in a terminal.
+fn Window.vim_key(mut w: Window, u: ttb59.client.Ui, p: (u32, vt.KeyAction)) -> str {
+    if u.prefix { return if p.1 is .Release { "" } else { w.keys.bytes(p.0, false) } }
+    let s: str = w.keys.kitty(p.0, u.nvim.keys[0].e, p.1)
+    if u.prefixed && u.conf.prefix < 27 && s.starts_with("\x1b[${u.conf.prefix.to_u32() + 96};5") { std.text.from_scalar(u.conf.prefix.to_u32()) } else { s }
 }
 
 /// Whether some action's keys go on after these.
@@ -709,7 +722,10 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str, then: str) needs { ttb
             u.anew()
             continue
         }
-        if !why.lost || !l.far { fail why }
+        if !why.lost || !l.far {
+            u.hush_nvim()
+            fail why
+        }
         fresh = false
         u.note = "Lost the connection. Trying again. ${why.msg.replace("\n", " ")}"
         while w.open && !l.again() {
@@ -725,6 +741,7 @@ pub fn run(mut l: ttb59.client.Link, ws: str, shown: str, then: str) needs { ttb
             w.held = .None
         }
     }
+    u.hush_nvim()
     if u.conf.keep_size && !w.full { let _ = ttb59.server.write_private(size_file(), "${w.w} ${w.h}\n") }
     // Closed, not left: then the icon stays.
     let shut: bool = !w.open && !u.leaving && u.conf.tray && !l.far
@@ -1047,6 +1064,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             // A negative one is passed over.
             ttb59.sys.PollFd { fd: w.desk.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: w.voice.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
+            ttb59.sys.PollFd { fd: u.nv_fd(), events: ttb59.sys.POLLIN, revents: 0 },
         ]
         if l.events.is_empty() && w.desk.others.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let ms: i32 = u.nap(if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })
             if w.on_mac() { w.wait_mac(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now())? } else if w.on_win() { w.wait_win(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now()) } else { let _ = ttb59.sys.wait(mut fds, ms) }
@@ -1057,6 +1075,13 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             w.at_line = u.at_line()
             w.fancy = !v.term.e.kitty_flags().is_empty() && !u.covered()
         } }
+        // Neovim tells more keys apart than old terminals could.
+        w.vim = u.nv_typing()
+        if w.vim && u.nvim.keys.is_empty() {
+            u.nvim.keys.push(ttb59.vt.Term.keeping(1, 1, 0))
+            u.nvim.keys[0].feed_str("\x1b[>5u")
+        }
+        if w.vim { w.fancy = true }
         w.recording = u.recording()
         if w.on_mac() {
             w.mac[0].meta = u.conf.option_alt
@@ -1129,6 +1154,10 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
         if !stay { break }
         w.hear_ibus(now)
         for p in std.mem.replace(mut w.presses, []) {
+            if u.nv_typing() && !u.nvim.keys.is_empty() {
+                w.typed.push(w.vim_key(u, p))
+                continue
+            }
             for v in u.views { if v.id == u.active { w.typed.push(w.keys.kitty(p.0, v.term.e, p.1)) } }
         }
         if w.typed != "" {
