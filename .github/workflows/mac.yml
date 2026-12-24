@@ -18,7 +18,19 @@ jobs:
           tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
           brew install -q bash coreutils
       - run: blood pkg fetch
+      - run: blood check
       - run: blood build --dev -o bin/ttb59
+      - run: blood test sys vt server cli client gui phone
+        if: always()
+      - run: bash scripts/smoke.sh bin/ttb59
+      - run: timeout 100 bash scripts/renew.sh bin/ttb59
+        if: always()
+      - run: timeout 90 bash scripts/phone.sh bin/ttb59
+        if: always()
+      - run: scripts/package-mac.sh bin/ttb59 dist
+        if: always()
+      - run: timeout 400 bash scripts/mac.sh bin/ttb59 pics dist
+        if: always()
       - run: sudo safaridriver --enable && timeout 1500 bash scripts/iphone.sh bin/ttb59 pics
         if: always()
       - uses: actions/upload-artifact@v4
@@ -27,3 +39,30 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: ttb59-macos-arm64, path: bin/ttb59 }
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env: { BLOOD_CC: clang-19 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          set -eu
+          v=0.0.19; a=blood-$v-linux-arm64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
+          mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
+          curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
+          grep "  $a\$" SHA256SUMS.txt | sha256sum -c -
+          tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
+          sudo apt-get update -q; sudo apt-get install -qy clang-19 lld-19 zstd squashfs-tools fontconfig fonts-dejavu-core
+      - run: blood pkg fetch
+      - run: blood build --dev -o bin/ttb59
+      - run: blood test sys vt server cli client gui phone
+        if: always()
+      - run: bash scripts/smoke.sh bin/ttb59
+      - run: timeout 100 bash scripts/renew.sh bin/ttb59
+        if: always()
+      - run: timeout 200 bash scripts/realhub.sh bin/ttb59
+        if: always()
+        env: { LOGIN: "${{ github.token }}" }
+      - run: scripts/package.sh bin/ttb59 dist
+        if: always()

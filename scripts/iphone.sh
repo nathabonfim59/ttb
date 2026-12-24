@@ -70,6 +70,9 @@ touch_blue "http://127.0.0.1:$((port + 1))/" plain; sleep 2; echo "a plain page 
 touch_blue "http://127.0.0.1:$port/$(code)" ttb59
 for _ in $(seq 20); do "$t" phone ls | grep -q iPhone && break; sleep 0.5; done; sleep 2; xcrun simctl io "$phone" screenshot "$pics/iphone-touched.png" >/dev/null 2>&1; screencapture -x "$pics/iphone-window-after.png"
 touched=0; if "$t" phone ls | grep -q iPhone; then echo "ok   a touch on Pair pairs the iPhone"; else echo "FAIL a touch on Pair pairs the iPhone: $("$t" phone ls)"; touched=1; fi
-was=$(code); echo > "$dir/keys"; for _ in $(seq 20); do [ "$(code)" != "$was" ] && break; sleep 0.2; done
+# Each code works once, and Enter for a new one takes a terminal: another start has one too.
+kill $served; wait $served 2>/dev/null
+"$t" phone --port $port < "$dir/keys" > "$dir/said" 2>&1 & served=$!
+for _ in $(seq 40); do grep -q '^Code' "$dir/said" && break; sleep 0.1; done
 code=$(code); python3 -I "$here/iphone.py" "http://127.0.0.1:$port/$code" "$pics" "$phone" "http://127.0.0.1:$((port + 1))/"; bad=$?
 echo "paired: $("$t" phone ls)"; exit $((bad | touched))
