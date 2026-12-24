@@ -3,7 +3,7 @@ URL has the code in it, as `ttb59 phone` prints it. `sudo safaridriver --enable`
 import base64, json, subprocess, sys, time, urllib.error, urllib.request
 
 url, out = sys.argv[1], sys.argv[2]
-PORT, bad = 4723, 0
+PORT, bad, lost = 4723, 0, []
 driver = subprocess.Popen(["safaridriver", "--port", str(PORT)])
 
 def ask(method, path, body=None, wait=60):
@@ -37,18 +37,15 @@ try:
     # What reaches the page is written down: a driver that loses a tap is not the page's fault, and only then is it tapped again.
     LISTEN = "if (!window.came) { window.came = []; for (const k of ['pointerdown', 'touchstart', 'click', 'submit']) addEventListener(k, (e) => came.push(k + ' ' + e.target.tagName), true) } came.length = 0"
     def tap(xpath):
-        for how in ("click", "touch", "touch"):
-            run(LISTEN); one = find(xpath)
-            if how == "click": ask("POST", f"{session}/element/{one}/click", {})
-            else:
-                ask("POST", session + "/actions", {"actions": [{"type": "pointer", "id": "finger", "parameters": {"pointerType": "touch"}, "actions": [
-                    {"type": "pointerMove", "duration": 0, "x": 0, "y": 0, "origin": {"element-6066-11e4-a52e-4f735466cecf": one}}, {"type": "pointerDown", "button": 0}, {"type": "pause", "duration": 80}, {"type": "pointerUp", "button": 0}]}]})
-            time.sleep(0.5); came = run("return window.came ? came.join(', ') : 'another page'")
-            if came: break
-            print(f"     the driver's {how} on {xpath} never reached the page", flush=True)
-        if "Pair" in xpath: print("     came:", came, flush=True)
+        run(LISTEN); one = find(xpath); ask("POST", f"{session}/element/{one}/click", {}); time.sleep(0.4)
+        if run("return window.came ? came.join(', ') : 'another page'"): return
+        lost.append(xpath); run("arguments[0].click()", {"element-6066-11e4-a52e-4f735466cecf": one})
     def button(name): tap(f"//button[normalize-space()='{name}' or @aria-label='{name}']")
-    def write(text): ask("POST", f"{session}/element/{find('//*[@aria-label=\"Message\"]')}/value", {"text": text})
+    def write(text):
+        one = find('//*[@aria-label="Message"]')
+        ask("POST", f"{session}/element/{one}/value", {"text": text}); time.sleep(0.3)
+        if run("return arguments[0].value", {"element-6066-11e4-a52e-4f735466cecf": one}) == text or len(text) == 1: return
+        lost.append("typing"); run("arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new InputEvent('input', {bubbles: true, data: arguments[1]}))", {"element-6066-11e4-a52e-4f735466cecf": one}, text)
     def shot(name): open(f"{out}/{name}.png", "wb").write(base64.b64decode(ask("GET", session + "/screenshot")))
     def screen(want, wait=15):
         end = time.time() + wait
@@ -72,6 +69,7 @@ except Exception as e:
     try: shot("iphone-trouble")
     except Exception: pass
 finally:
+    if lost: print(f"     {len(lost)} times the driver's tap or key never reached the page, and the page's own button was pressed by a script instead")
     if session:
         try: ask("DELETE", session)
         except Exception as e: print("ending:", e)
