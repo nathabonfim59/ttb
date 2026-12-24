@@ -75,7 +75,8 @@ pub fn Pty.foreground(p: Pty) -> i32 needs { Sys, PtySys } {
 }
 
 /// Starts `argv` on a new terminal. `env` is the whole environment.
-pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty needs { Sys, PtySys, std.sys.Env, std.sys.Fs } fails { SysError } {
+/// `starter` is the program that answers to `IN_TERMINAL` on macOS, "" for none: this one, except in tests.
+pub fn open_pty(starter: str, argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty needs { Sys, PtySys, std.sys.Env, std.sys.Fs } fails { SysError } {
     if std.os.target() is .Windows { return w_open_pty(argv, env, cwd, size)? }
     let fd: i32 = PtySys.openpt(O_RDWR | O_NOCTTY | O_CLOEXEC) catch { std.os.Errno { code } => fail SysError { code, what: "open a terminal" } }
     let name: Vec<u8> = pty_name(fd) catch {
@@ -109,9 +110,8 @@ pub fn open_pty(argv: Vec<str>, env: Vec<str>, cwd: str, size: WinSize) -> Pty n
             close(fd)
             fail SysError { code: 2, what: "start ${argv[0]}" }
         }
-        let own: str = own_program()
-        if own != "" && (std.sys.Fs.exists(own) ?? false) {
-            words = [own, IN_TERMINAL.clone(), std.text.from_utf8_lossy(name).replace("\0", "")]
+        if starter != "" && (std.sys.Fs.exists(starter) ?? false) {
+            words = [starter.clone(), IN_TERMINAL.clone(), std.text.from_utf8_lossy(name).replace("\0", "")]
             for a in argv { words.push(a.clone()) }
         }
     }
