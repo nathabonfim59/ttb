@@ -10,6 +10,6 @@ const browser = require("puppeteer-core"), [,, address, folder, theme] = process
     await p.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); while (w.nextNode()) w.currentNode.data = w.currentNode.data.replace(/\/tmp\/\S*?\/work(?=\/|$)/, "/home/sam").replace(localStorage.getItem("machine") || "\0", "workstation") })
     await p.screenshot({ path: `${folder}/${theme}-phone-${name}.png` })
   }
-  await p.goto(address); await wait(500); await shot("pair"); await p.click("button.go"); await wait(1500); await shot("list")
+  await p.goto(address); await wait(500); await shot("pair"); await p.click("button.go"); await p.waitForFunction(() => [...document.querySelectorAll("button.row")].some(r => r.textContent.includes("needs you"))); await wait(500); await shot("list")
   await p.evaluate(() => [...document.querySelectorAll("button.row")].find(r => r.textContent.includes("needs you")).click()); await wait(1500); await shot("pane"); await b.close()
 })()
