@@ -34,7 +34,19 @@ try:
             if got: return list(got[0].values())[0]
             if time.time() > end: raise RuntimeError(f"nothing like {xpath} in: " + run("return document.body.innerText"))
             time.sleep(0.3)
-    def tap(xpath): ask("POST", f"{session}/element/{find(xpath)}/click", {})
+    # What reaches the page is written down: a driver that loses a tap is not the page's fault, and only then is it tapped again.
+    LISTEN = "if (!window.came) { window.came = []; for (const k of ['pointerdown', 'touchstart', 'click', 'submit']) addEventListener(k, (e) => came.push(k + ' ' + e.target.tagName), true) } came.length = 0"
+    def tap(xpath):
+        for how in ("click", "touch", "touch"):
+            run(LISTEN); one = find(xpath)
+            if how == "click": ask("POST", f"{session}/element/{one}/click", {})
+            else:
+                ask("POST", session + "/actions", {"actions": [{"type": "pointer", "id": "finger", "parameters": {"pointerType": "touch"}, "actions": [
+                    {"type": "pointerMove", "duration": 0, "x": 0, "y": 0, "origin": {"element-6066-11e4-a52e-4f735466cecf": one}}, {"type": "pointerDown", "button": 0}, {"type": "pause", "duration": 80}, {"type": "pointerUp", "button": 0}]}]})
+            time.sleep(0.5); came = run("return window.came ? came.join(', ') : 'another page'")
+            if came: break
+            print(f"     the driver's {how} on {xpath} never reached the page", flush=True)
+        if "Pair" in xpath: print("     came:", came, flush=True)
     def button(name): tap(f"//button[normalize-space()='{name}' or @aria-label='{name}']")
     def write(text): ask("POST", f"{session}/element/{find('//*[@aria-label=\"Message\"]')}/value", {"text": text})
     def shot(name): open(f"{out}/{name}.png", "wb").write(base64.b64decode(ask("GET", session + "/screenshot")))
