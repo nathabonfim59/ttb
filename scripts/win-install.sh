@@ -29,10 +29,26 @@ check "Windows knows how it goes" "$(reg query 'HKCU\Software\Microsoft\Windows\
 I setup --remove --files >/dev/null; for _ in $(seq 80); do [ -e "$to" ] || break; sleep 0.5; done
 check "and away" "$(ls -A "$to" 2>&1; [ -f "$menu" ] && echo there)" "No such file"
 # Passwords of many lengths and numbers, of before too, are all forgotten, and nothing past them is read.
-said=; for n in $(seq 12); do
-    for i in $(seq $n); do x=$(printf '%*s' $((i * 13 + n)) '' | tr ' ' x); for name in ttb ttb59; do MSYS2_ARG_CONV_EXCL='*' cmdkey.exe "/generic:$name: many: $x" /user:many /pass:none >/dev/null; done; done
-    said="$said$(r machine forget many | head -2) "
-done; check "many passwords are forgotten" "$said" "$(for n in $(seq 12); do printf 'forgot %s for many ' $((n * 2)); done)"
+cat > "$dir/many.ps1" <<'P'
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Many {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Cred { public uint Flags, Type; public string Target, Comment; public long Written; public uint Size; public IntPtr Blob; public uint Persist, Count; public IntPtr Attributes; public string Alias, User; }
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredWriteW(ref Cred c, uint how);
+    public static string Keep() {
+        int kept = 0, last = 0; IntPtr b = Marshal.StringToHGlobalAnsi("none");
+        for (int n = 1; n <= 12; n++) for (int i = 1; i <= n; i++) foreach (string name in new[] { "ttb", "ttb59" }) {
+            Cred c = new Cred { Type = 1, Target = name + ": many" + n + ": " + new string('x', i * 13 + n), Size = 4, Blob = b, Persist = 2, User = "many" };
+            if (CredWriteW(ref c, 0)) kept++; else last = Marshal.GetLastWin32Error();
+        }
+        return "kept " + kept + ", error " + last;
+    }
+}
+'@
+[Many]::Keep()
+P
+check "many passwords are kept" "$(powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$w/many.ps1" 2>&1)" "kept 156, error 0"
+said=; want=; for n in $(seq 12); do said="$said$(r machine forget many$n | head -2 | tr -d '\r') "; want="${want}forgot $((n * 2)) for many$n "; done; check "and all of them forgotten" "$said" "$want"
 # A folder named data beside the program keeps everything there.
 mkdir "$home/data"; (unset TTB_CONFIG_DIR TTB_SOCKET; r new "$w/work" --name kept >/dev/null; check "a portable folder" "$(r ls; ls "$home/data")" kept; r server stop >/dev/null); rm -rf "$home/data"
 # A worktree with a script and a task, at PowerShell.
