@@ -50,6 +50,24 @@ check "and is the one there" "$(r version)" "$other"
 check "the server kept running" "$(r server status; r ls)" before
 r server restart >/dev/null; check "and starts anew as the new one" "$(r server status --json)" "$other"
 r update >/dev/null; "$wtar" -xf "$(cygpath -m "$zip")" -C "$w"
+# A machine behind an ssh that hangs at every other call, as Git's does now and then. This computer is the machine.
+mkdir -p "$dir/usr/bin"; cat > "$dir/hang.cs" <<'C'
+using System; using System.Diagnostics; using System.IO; using System.Threading;
+class P { static int Main() {
+    string count = Environment.GetEnvironmentVariable("CALLS"), line = Environment.CommandLine;
+    File.AppendAllText(count, "call\n"); if (File.ReadAllLines(count).Length % 2 == 1) Thread.Sleep(90000);
+    if (line.Contains("uname -sm")) { Console.Write(Environment.GetEnvironmentVariable("THERE") + "\n"); return 0; }
+    if (line.Contains("cat >")) { Console.Write("go\n"); Console.Out.Flush(); using (var f = File.Create(count + ".got")) Console.OpenStandardInput().CopyTo(f); return 0; }
+    var i = new ProcessStartInfo(Environment.GetEnvironmentVariable("OURS"), "server bridge") { UseShellExecute = false }; i.EnvironmentVariables.Remove("TTB59_MACHINE");
+    var p = Process.Start(i); p.WaitForExit(); return p.ExitCode; } }
+C
+powershell.exe -NoProfile -Command "Add-Type -Path '$w/hang.cs' -OutputAssembly '$w/usr/bin/ssh.exe' -OutputType ConsoleApplication" 2>&1
+r new "$w/work" --name here >/dev/null; r machine add stuck me@stuck.example >/dev/null
+hung() { (export CALLS="$w/calls" OURS="$(cygpath -m "$t")" THERE="Linux $([ "$cpu" = arm64 ] && echo aarch64 || echo x86_64)" SSH_AUTH_SOCK=/tmp/none PATH="$dir/usr/bin:$PATH"; T=150 r "$@"; echo "code $?"); }
+got=$(hung machine install stuck); check "an ssh that hangs is started again" "$(grep -c 'trying again' <<< "$got") $(tail -1 <<< "$got") $(wc -l < "$dir/calls" | tr -d ' ') calls" "2 code 0 4 calls"
+check "and the whole program goes there" "$(cmp "$dir/calls.got" "$home/linux/ttb59" && echo same)" same
+got=$(hung -m stuck ls); check "commands get through too" "$got" here; check "after one that hung" "$got" "trying again"
+r machine rm stuck >/dev/null; r server stop >/dev/null
 # Linux, inside and over ssh.
 if [ -n "$rootfs" ]; then
     r server stop >/dev/null
@@ -81,20 +99,6 @@ if [ -n "$rootfs" ]; then
         from=$EPOCHREALTIME; got=$(T=${GIT_AGENT:+1}25 r machine install box; echo "code $?"); check "installing over ssh, $i" "$got" "code 0"; [[ "$got" == *"trying again"* ]] && echo "     $i was started again"
         if [[ "$got" != *"code 0"* ]]; then echo "from $from to $EPOCHREALTIME"; L 'ls -l ~/.local/bin; ps axo pid,ppid,etimes,stat,args'; tasklist.exe | grep -i ssh; ls -l "$home/linux"; fi
     done
-    # An ssh that hangs before it says anything, the first time it is asked for each of the two steps; then it is Git's.
-    mkdir -p "$dir/usr/bin"; cat > "$dir/hang.cs" <<'C'
-using System; using System.Diagnostics; using System.IO; using System.Threading;
-class P { static int Main() {
-    string me = Process.GetCurrentProcess().MainModule.FileName, count = Path.Combine(Path.GetDirectoryName(me), "count"), line = Environment.CommandLine;
-    int n = File.Exists(count) ? File.ReadAllLines(count).Length + 1 : 1; File.AppendAllText(count, "call\n");
-    if (n == 1 || n == 3) Thread.Sleep(90000);
-    line = line[0] == '"' ? line.Substring(line.IndexOf('"', 1) + 1) : line.Substring((line + " ").IndexOf(' '));
-    var p = Process.Start(new ProcessStartInfo(Environment.GetEnvironmentVariable("REAL_SSH"), line) { UseShellExecute = false }); p.WaitForExit(); return p.ExitCode; } }
-C
-    powershell.exe -NoProfile -Command "Add-Type -Path '$w/hang.cs' -OutputAssembly '$w/usr/bin/ssh.exe' -OutputType ConsoleApplication" 2>&1
-    got=$(export REAL_SSH=$(cygpath -m /usr/bin/ssh.exe) SSH_AUTH_SOCK=${SSH_AUTH_SOCK:-/tmp/none} PATH="$dir/usr/bin:$PATH"; T=150 r machine install box; echo "code $?")
-    check "an ssh that hangs is started again" "$(grep -c 'trying again' <<< "$got") $(tail -1 <<< "$got") $(wc -l < "$dir/usr/bin/count" | tr -d ' ') calls" "2 code 0 4 calls"
-    check "it works after that" "$(r -m box ls; echo "code $?")" "code 0"
     [ -n "${GIT_AGENT:-}" ] && { ssh-agent -k >/dev/null; unset SSH_AUTH_SOCK SSH_AGENT_PID; }
     # A password: asked for in a pane, kept, used without a terminal, and forgotten.
     r machine add pw root@127.0.0.1:2222 -- -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
