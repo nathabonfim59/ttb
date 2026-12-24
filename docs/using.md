@@ -98,7 +98,8 @@ A tab with an agent has the first letter of its name in front, always in the sam
   a name that is taken asks first. A folder dropped on the sidebar becomes a pinned group. In the window, a file or
   folder of the Files tab can be dragged out to another program. In a far workspace both copy between the machines, up
   to 12 MB.
-- A click on the `+5 −1` of a tab shows all its changes in one diff.
+- A click on the `+5 −1` of a tab shows all its changes in one diff. When all tabs of a group are on one branch, the window
+  says it once below the group's name, and a click on it does the same.
 - Drag a tab onto another to take its place. Middle click closes a tab.
 - Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread. Below the tabs
   a right click offers a new tab or group. Menus open at the pointer. Rows of every menu can be clicked; a click beside a menu closes it. Hints like `^S save` can be clicked too; the window shows them as buttons.

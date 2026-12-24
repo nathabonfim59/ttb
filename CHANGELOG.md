@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The window has a new look: higher rows and more room between groups, one set of line icons, smaller quiet text for details, and color only for what has a state. Everything around the terminals follows it, on dark and light themes.
+- The settings in the window have pages, a line about each setting, and switches. Search Everywhere shows what it found by kind, and shortcuts as keys.
+- The status line of the window says the branch and who needs you; it lists the tabs only while the sidebar is hidden and they aren't on top.
+- The inbox groups agents by what they need. Fixed: without an agent it was full of vertical lines.
 - The editor's text has a size of its own in the window: Ctrl-+, Ctrl-- and Ctrl-0 while the cursor is in it, or Ctrl and the wheel over it. `editor_zoom`.
 - `d` or a double click on a Mermaid diagram shows it by itself, to zoom into and move around.
 - Files that a tab had open come back after a restart. The title says which function you are in, a name shows its place while you choose it, and Go to File takes `name:12:5`.
