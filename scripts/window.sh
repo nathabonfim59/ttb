@@ -25,7 +25,7 @@ check "the window stays open" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log
 p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 keys 'printf "\033[1;32mgreen\033[0m \033[44m blue \033[0m Tilde~ 漢 é\n"'; keys -k Return; sleep 0.5
 check "typed keys reach the shell" "$("$t" capture $p)" "Tilde~ 漢 é"
-keys -M ctrl -M shift d -m shift -m ctrl; sleep 0.8
+keys -M ctrl -M shift d -m shift -m ctrl; for _ in $(seq 40); do "$t" ls --json | grep -q '"Split"' && break; sleep 0.1; done; sleep 0.4
 check "ctrl-shift-d splits" "$("$t" ls --json)" '"Split"'
 keys 'ls --color /'; keys -k Return; sleep 0.5
 printf 'echo pasted-%s' "$(printf 'x\nid')" | wl-copy; sleep 0.3
