@@ -1,0 +1,233 @@
+/// The title bar, where a compositor leaves it to the program, as GNOME does: a surface of its own
+/// under the window, with an edge nobody sees around it to resize by.
+namespace ttb59.gui
+
+pub const BAR: u64 = 34
+pub const EDGE: u64 = 8
+const HOLD: u32 = 20
+const SMALL: u32 = 21
+const LARGE: u32 = 22
+const SHUT: u32 = 23
+
+struct Bar {
+    subs: u32 = 0
+    /// What the compositor says about who draws it.
+    word: u32 = 0
+    /// It is drawn here.
+    mine: bool = false
+    surface: u32 = 0
+    place: u32 = 0
+    buffers: Vec<u32> = []
+    font: Vec<Font> = []
+    /// The pointer is on it, where, and on which part; the part a button went down on.
+    over: bool = false
+    x: f64 = 0.0
+    y: f64 = 0.0
+    at: u32 = 0
+    down: u32 = 0
+    /// When it was last taken hold of.
+    held: u64 = 0
+    /// What it was drawn for.
+    shown: str = ""
+}
+
+/// What is at a place of the title bar's surface, around contents of `w` by `h`: an edge or corner by
+/// its number in xdg-shell, a button, the bar to move by, or 0. A `fixed` window has no edges.
+pub fn part_of_bar(x: f64, y: f64, w: u64, h: u64, fixed: bool) -> u32 {
+    let e: f64 = EDGE.to_f64()
+    let right: f64 = e + w.to_f64()
+    let end: f64 = e + (BAR + h).to_f64()
+    if x < e || y < e || x >= right || y >= end {
+        if fixed { return 0 }
+        // A corner reaches a little along both edges.
+        let near: f64 = 16.0
+        let up: u32 = if y < e + near { 1 } else if y >= end - near { 2 } else { 0 }
+        let side: u32 = if x < e + near { 4 } else if x >= right - near { 8 } else { 0 }
+        return up | side
+    }
+    if y >= e + BAR.to_f64() { return 0 }
+    let k: f64 = (right - x) / BAR.to_f64()
+    if k <= 1.0 { SHUT } else if k <= 2.0 { LARGE } else if k <= 3.0 { SMALL } else { HOLD }
+}
+
+fn pointer_for(part: u32) -> str {
+    match part {
+        1 => "n-resize",
+        2 => "s-resize",
+        4 => "w-resize",
+        8 => "e-resize",
+        5 => "nw-resize",
+        6 => "sw-resize",
+        9 => "ne-resize",
+        10 => "se-resize",
+        _ => "default",
+    }
+}
+
+/// A line with round ends.
+fn Picture.stroke(mut p: Picture, x0: f64, y0: f64, x1: f64, y1: f64, thick: f64, color: u32) {
+    let (dx, dy) = (x1 - x0, y1 - y0)
+    let long: f64 = (dx * dx + dy * dy).max(0.0001)
+    let (left, top) = ((x0.min(x1) - thick).to_i64(), (y0.min(y1) - thick).to_i64())
+    let (right, end) = ((x0.max(x1) + thick).to_i64() + 1, (y0.max(y1) + thick).to_i64() + 1)
+    for y in top..end { for x in left..right {
+        let (px, py) = (x.to_f64() + 0.5 - x0, y.to_f64() + 0.5 - y0)
+        let k: f64 = ((px * dx + py * dy) / long).max(0.0).min(1.0)
+        let (ox, oy) = (px - k * dx, py - k * dy)
+        let cover: f64 = (thick / 2.0 + 0.5 - (ox * ox + oy * oy).sqrt()).max(0.0).min(1.0)
+        p.dot(x, y, color, (cover * 255.0).to_u32())
+    } }
+}
+
+/// The bar with the edge above and beside it; the rest of its surface is empty.
+fn Bar.draw(b: Bar, t: ttb59.client.Theme, w: u64, s: u64, focused: bool, large: bool) -> Picture {
+    let c: Tint = tint(t)
+    let k: f64 = s.to_f64()
+    // A color no theme is likely to have, for what is seen through.
+    let p: Picture = sheer((w + 2 * EDGE) * s, (EDGE + BAR) * s, 0x010203, 0)
+    let (x, y) = ((EDGE * s).to_i64(), (EDGE * s).to_i64())
+    if large { p.fill(EDGE * s, EDGE * s, w * s, BAR * s, c.side) } else {
+        p.round(x, y, w * s, (BAR + 20) * s, 10.0 * k, c.side, 255)
+    }
+    let ink: u32 = if focused { t.front } else { c.muted }
+    for f in b.font {
+        let size: f64 = 13.0 * k
+        let wide: f64 = 0.0
+        for ch in "ttb59".chars() {
+            let u: u32 = ch
+            wide += f.advance(f.glyph_of(u), size)
+        }
+        let at: f64 = (EDGE * s).to_f64() + ((w * s).to_f64() - wide) / 2.0
+        let base: i64 = y + (BAR.to_f64() * k / 2.0 + size * 0.36).to_i64()
+        for ch in "ttb59".chars() {
+            let u: u32 = ch
+            p.glyph(f.draw(f.glyph_of(u), size), at.round().to_i64(), base, ink)
+            at += f.advance(f.glyph_of(u), size)
+        }
+        break
+    }
+    let middle: f64 = (EDGE + BAR / 2).to_f64() * k
+    for i in 1..4u64 {
+        let part: u32 = 24 - i.to_u32()
+        let cx: f64 = ((EDGE + w).to_f64() - (i.to_f64() - 0.5) * BAR.to_f64()) * k
+        if b.at == part { p.round((cx - 12.0 * k).to_i64(), (middle - 12.0 * k).to_i64(), 24 * s, 24 * s, 12.0 * k, if b.down == part { c.line } else { c.held }, 255) }
+        let r: f64 = 4.0 * k
+        let thick: f64 = 1.3 * k
+        if part == SHUT {
+            p.stroke(cx - r, middle - r, cx + r, middle + r, thick, ink)
+            p.stroke(cx - r, middle + r, cx + r, middle - r, thick, ink)
+        } else if part == SMALL { p.stroke(cx - r, middle, cx + r, middle, thick, ink) } else {
+            // Two of them when it goes back to a smaller size.
+            let off: f64 = if large { 1.5 * k } else { 0.0 }
+            let (l, u, e, d) = (cx - r - off, middle - r + off, cx + r - off, middle + r + off)
+            p.stroke(l, u, e, u, thick, ink)
+            p.stroke(e, u, e, d, thick, ink)
+            p.stroke(e, d, l, d, thick, ink)
+            p.stroke(l, d, l, u, thick, ink)
+            if large {
+                p.stroke(l + 3.0 * k, u - 3.0 * k, e + 3.0 * k, u - 3.0 * k, thick, ink)
+                p.stroke(e + 3.0 * k, u - 3.0 * k, e + 3.0 * k, d - 3.0 * k, thick, ink)
+            }
+        }
+    }
+    p
+}
+
+/// Whether the window has a bar of its own now.
+fn Window.barred(w: Window) -> bool { w.bar.mine && w.bar.subs != 0 }
+
+/// Draws the bar again when something about it changed; it is seen with the window's next commit.
+fn Window.draw_bar(mut w: Window, t: ttb59.client.Theme, conf: ttb59.client.Settings, scale: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    if w.bar.subs == 0 || (!w.bar.mine && w.bar.surface == 0) { return false }
+    let here: bool = w.bar.mine && !w.full
+    let now: str = if here { "${w.w} ${w.h} $scale ${t.id} ${w.bar.at} ${w.bar.down} ${w.focused} ${w.large}" } else { "none" }
+    if now == w.bar.shown { return false }
+    w.bar.shown = now
+    if w.bar.surface == 0 {
+        let family: str = interface_font(conf)
+        w.bar.font = load(if family == "" { conf.font_family.clone() } else { family })
+        w.bar.surface = w.conn.new_id()
+        w.conn.send(w.compositor, 0, args().u32(w.bar.surface))
+        w.bar.place = w.conn.new_id()
+        w.conn.send(w.bar.subs, 1, args().u32(w.bar.place).u32(w.bar.surface).u32(w.surface))
+        w.conn.send(w.bar.place, 1, args().i32(0 - EDGE.to_i32()).i32(0 - (EDGE + BAR).to_i32()))
+        w.conn.send(w.bar.place, 3, args().u32(w.surface))
+    }
+    if !here {
+        w.conn.send(w.bar.surface, 1, args().u32(0).i32(0).i32(0))
+        w.conn.send(w.bar.surface, 6, args())
+        w.conn.send(w.frame, 3, args().i32(0).i32(0).i32(w.w.to_i32()).i32(w.h.to_i32()))
+        return true
+    }
+    let p: Picture = w.bar.draw(t, w.w, scale, w.focused, w.large)
+    let tall: u64 = (w.h + BAR + 2 * EDGE) * scale
+    let size: u64 = p.w * tall * 4
+    // The part below the bar stays the zeros a new file has.
+    let fd: i32 = ttb59.sys.memfd("ttb59", size) catch { e => fail ttb59.client.Fail { msg: e.text() } }
+    defer ttb59.sys.close(fd)
+    ttb59.sys.pwrite_all(fd, p.px, 0) catch { e => fail ttb59.client.Fail { msg: e.text() } }
+    let buffer: u32 = w.new_buffer(fd, size, p.w, tall)?
+    w.bar.buffers.push(buffer)
+    // A window as large as the screen has nothing beside it.
+    let area: u32 = w.conn.new_id()
+    w.conn.send(w.compositor, 1, args().u32(area))
+    let e: i32 = if w.large { EDGE.to_i32() } else { 0 }
+    w.conn.send(area, 1, args().i32(e).i32(e).i32((w.w + 2 * EDGE).to_i32() - 2 * e).i32((w.h + BAR + 2 * EDGE).to_i32() - 2 * e))
+    w.conn.send(w.bar.surface, 5, args().u32(area))
+    w.conn.send(area, 0, args())
+    w.conn.send(w.bar.surface, 8, args().i32(scale.to_i32()))
+    w.conn.send(w.bar.surface, 1, args().u32(buffer).i32(0).i32(0))
+    w.conn.send(w.bar.surface, 9, args().i32(0).i32(0).i32(p.w.to_i32()).i32(tall.to_i32()))
+    w.conn.send(w.bar.surface, 6, args())
+    w.conn.send(w.frame, 3, args().i32(0).i32(0 - BAR.to_i32()).i32(w.w.to_i32()).i32((w.h + BAR).to_i32()))
+    true
+}
+
+/// A buffer with an alpha channel over all of a shared file.
+fn Window.new_buffer(mut w: Window, fd: i32, size: u64, wide: u64, tall: u64) -> u32 needs { ttb59.sys.Sys } fails { ttb59.client.Fail } {
+    let pool: u32 = w.conn.new_id()
+    w.conn.send_fd(w.shm, 0, args().u32(pool).i32(size.to_i32()), fd)?
+    let buffer: u32 = w.conn.new_id()
+    w.conn.send(pool, 0, args().u32(buffer).i32(0).i32(wide.to_i32()).i32(tall.to_i32()).i32((wide * 4).to_i32()).u32(0))
+    w.conn.send(pool, 1, args())
+    buffer
+}
+
+/// The pointer moved on the bar, or left it.
+fn Window.on_bar(mut w: Window, over: bool, x: f64, y: f64) needs { ttb59.sys.Sys, std.sys.Host } {
+    w.bar.over = over
+    w.bar.x = x
+    w.bar.y = y
+    w.bar.at = if over { part_of_bar(x, y, w.w, w.h, w.large) } else { 0 }
+    if !over { w.bar.down = 0 } else { w.point_as(pointer_for(w.bar.at)) }
+}
+
+fn Window.press_bar(mut w: Window, code: u32, down: bool) needs { std.sys.Clock } {
+    let at: u32 = w.bar.at
+    if code == 0x111 && down && at == HOLD { w.conn.send(w.top, 4, args().u32(w.seat).u32(w.serial).i32((w.bar.x - EDGE.to_f64()).to_i32()).i32((w.bar.y - (EDGE + BAR).to_f64()).to_i32())) }
+    if code != 0x110 { return }
+    if !down {
+        if w.bar.down == at {
+            match at {
+                SMALL => w.todo.push("MinimizeWindow"),
+                LARGE => w.todo.push("ZoomWindow"),
+                SHUT => w.todo.push("CloseWindow"),
+                _ => {},
+            }
+        }
+        w.bar.down = 0
+        return
+    }
+    if at >= SMALL {
+        w.bar.down = at
+    } else if at == HOLD {
+        let now: u64 = std.sys.Clock.now()
+        if now - w.bar.held < 400000000 {
+            w.bar.held = 0
+            w.todo.push("ZoomWindow")
+        } else {
+            w.bar.held = now
+            w.conn.send(w.top, 5, args().u32(w.seat).u32(w.serial))
+        }
+    } else if at != 0 { w.conn.send(w.top, 6, args().u32(w.seat).u32(w.serial).u32(at)) }
+}

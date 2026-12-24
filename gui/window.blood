@@ -61,6 +61,11 @@ struct Window {
     /// Of the pointer's last entry, which changing its picture needs.
     entry: u32 = 0
     hidden: bool = false
+    /// The picture the pointer has, and those made for it at a density.
+    pointed_as: str = ""
+    made: Vec<Shape> = []
+    shapes_for: u64 = 0
+    bar: Bar = Bar {}
     desk: Desk
     voice: Voice
     /// For coming to the front when a notification is clicked.
@@ -101,12 +106,20 @@ fn Window.scale(w: Window) -> u64 {
     std.num.clamp(s, 1, 4).to_u64()
 }
 
-fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
-    if w.clip.event(mut w.conn, mut m) { return }
+fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys, std.sys.Host } {
+    if w.clip.event(mut w.conn, mut m, w.surface) { return }
     if w.ime.event(mut w.conn, mut m, mut w.typed) { return }
     if w.buffers.contains(m.obj) {
         w.conn.send(m.obj, 0, args())
         let _ = w.buffers.remove(m.obj)
+    } else if w.bar.buffers.contains(m.obj) {
+        w.conn.send(m.obj, 0, args())
+        let id: u32 = m.obj
+        w.bar.buffers.retain { b => b != id }
+    } else if w.bar.word != 0 && m.obj == w.bar.word {
+        // 1 leaves it to the program.
+        w.bar.mine = m.u32() == 1
+        w.resized = true
     } else if m.obj == w.registry {
         if m.op != 0 { return }
         let name: u32 = m.u32()
@@ -114,6 +127,7 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
         let version: u32 = m.u32()
         match iface {
             "wl_compositor" => w.compositor = w.bind(name, iface, std.num.min(version, 5)),
+            "wl_subcompositor" => w.bar.subs = w.bind(name, iface, 1),
             "wl_shm" => w.shm = w.bind(name, iface, 1),
             "xdg_wm_base" => w.base = w.bind(name, iface, 1),
             "zxdg_decoration_manager_v1" => w.decor = w.bind(name, iface, 1),
@@ -134,13 +148,17 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
         if m.op != 0 { return }
         w.conn.send(w.frame, 4, args().u32(m.u32()))
         if w.asked_w > 0 { w.w = std.num.clamp(w.asked_w, 160, 8000).to_u64() }
-        if w.asked_h > 0 { w.h = std.num.clamp(w.asked_h, 100, 8000).to_u64() }
+        if w.asked_h > 0 { w.h = std.num.clamp(w.asked_h - (if w.barred() && !w.full { BAR.to_i32() } else { 0i32 }), 100, 8000).to_u64() }
         w.ready = true
         w.resized = true
     } else if m.obj == w.top {
         if m.op == 0 {
             w.asked_w = m.i32()
             w.asked_h = m.i32()
+            let states: Vec<u32> = []
+            for _ in 0..m.u32() / 4 { states.push(m.u32()) }
+            w.large = states.contains(1)
+            w.full = states.contains(2)
         }
         if m.op == 1 { w.open = false }
     } else if m.obj == w.seat {
@@ -170,12 +188,14 @@ fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb59.sys.Sys } {
     } else if m.obj == w.pointer { w.pointed(mut m) }
 }
 
-fn Window.point(mut w: Window, has: bool) {
+fn Window.point(mut w: Window, has: bool) needs { ttb59.sys.Sys, std.sys.Host } {
     if !has {
         // Its picture and its last entry went with it.
         w.pointer = 0
         w.shape = 0
         w.entry = 0
+        w.pointed_as = ""
+        w.on_bar(false, 0.0, 0.0)
         w.hidden = false
         w.left = false
     }
@@ -200,8 +220,8 @@ fn Window.button(mut w: Window, button: u32, down: bool) {
     w.acted(if down { .Press(button) } else { .Release })
 }
 
-/// Shows the pointer; 9 is the text cursor.
-fn Window.unhide(mut w: Window) needs { ttb59.sys.Sys } {
+/// Shows the pointer.
+fn Window.unhide(mut w: Window) needs { ttb59.sys.Sys, std.sys.Host } {
     if w.on_mac() { return }
     if w.on_win() {
         if w.hidden { ttb59.sys.show_pointer(true) }
@@ -214,10 +234,9 @@ fn Window.unhide(mut w: Window) needs { ttb59.sys.Sys } {
         return
     }
     w.hidden = false
-    if w.shape != 0 && w.entry != 0 { w.conn.send(w.shape, 1, args().u32(w.entry).u32(9)) }
+    w.point_as("text")
 }
 
-/// Without a way to show it again it stays.
 fn Window.hide(mut w: Window) needs { ttb59.sys.Sys } {
     if w.on_mac() {
         // It comes back by itself.
@@ -234,24 +253,36 @@ fn Window.hide(mut w: Window) needs { ttb59.sys.Sys } {
         w.hidden = true
         return
     }
-    if w.hidden || w.shape == 0 || w.entry == 0 { return }
+    if w.hidden || w.bar.over || w.pointer == 0 || w.entry == 0 { return }
     w.hidden = true
+    w.pointed_as = ""
     w.conn.send(w.pointer, 0, args().u32(w.entry).u32(0).i32(0).i32(0))
 }
 
-fn Window.pointed(mut w: Window, mut m: Msg) needs { ttb59.sys.Sys } {
+fn Window.pointed(mut w: Window, mut m: Msg) needs { ttb59.sys.Sys, std.sys.Host } {
     match m.op {
         0 => {
             let serial: u32 = m.u32()
-            let _ = m.u32()
+            let on: u32 = m.u32()
+            w.entry = serial
+            w.pointed_as = ""
+            if on != 0 && on == w.bar.surface {
+                w.hidden = false
+                w.on_bar(true, m.fixed(), m.fixed())
+                return
+            }
             w.x = m.fixed()
             w.y = m.fixed()
-            w.entry = serial
             w.clip.lifting = false
             w.unhide()
         },
+        1 => w.on_bar(false, 0.0, 0.0),
         2 => {
             let _ = m.u32()
+            if w.bar.over {
+                w.on_bar(true, m.fixed(), m.fixed())
+                return
+            }
             w.x = m.fixed()
             w.y = m.fixed()
             w.unhide()
@@ -262,6 +293,10 @@ fn Window.pointed(mut w: Window, mut m: Msg) needs { ttb59.sys.Sys } {
             let _ = m.u32()
             let code: u32 = m.u32()
             let down: bool = m.u32() == 1
+            if w.bar.over {
+                w.press_bar(code, down)
+                return
+            }
             let button: u32 = match code {
                 0x110 => 0,
                 0x112 => 1,
@@ -272,7 +307,7 @@ fn Window.pointed(mut w: Window, mut m: Msg) needs { ttb59.sys.Sys } {
         },
         4 => {
             let _ = m.u32()
-            if m.u32() == 0 { w.acted(if w.fine { .Slide(m.fixed()) } else { .Wheel(m.fixed()) }) }
+            if !w.bar.over && m.u32() == 0 { w.acted(if w.fine { .Slide(m.fixed()) } else { .Wheel(m.fixed()) }) }
         },
         // Anything but a wheel with notches moves by as much as it says.
         6 => w.fine = m.u32() != 0,
@@ -406,6 +441,7 @@ fn Window.do(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, na
         "HideWindow" => { let _ = ttb59.sys.msg1(if w.on_mac() { w.mac[0].app } else { 0 }, "hide:", 0) },
         "HideOthers" => { let _ = ttb59.sys.msg1(if w.on_mac() { w.mac[0].app } else { 0 }, "hideOtherApplications:", 0) },
         "MinimizeWindow" if w.on_win() => ttb59.sys.show_window(w.win[0].hwnd, 6),
+        "MinimizeWindow" if w.top != 0 => w.conn.send(w.top, 13, args()),
         "MinimizeWindow" => { let _ = ttb59.sys.msg1(if w.on_mac() { w.mac[0].win } else { 0 }, "miniaturize:", 0) },
         _ => return u.act(mut l, name, "")?,
     }
@@ -500,7 +536,7 @@ fn Window.unbegun(mut w: Window) {
     w.typed.push(std.mem.replace(mut w.begun_typed, ""))
 }
 
-fn Window.round(mut w: Window) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn Window.round(mut w: Window) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     let id: u32 = w.conn.sync()
     let end: u64 = std.sys.Clock.now() + 2000000000
     loop {
@@ -525,7 +561,8 @@ fn Window.show(mut w: Window) {
         let d: u32 = w.conn.new_id()
         w.conn.send(w.decor, 1, args().u32(d).u32(w.top))
         w.conn.send(d, 1, args().u32(2))
-    }
+        w.bar.word = d
+    } else { w.bar.mine = true }
     w.conn.send(w.surface, 6, args())
 }
 
@@ -541,7 +578,7 @@ fn Window.take(mut w: Window) -> str needs { ttb59.sys.Sys, std.sys.Clock } fail
 fn Window.picture(mut w: Window) -> Vec<u8> needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } { if w.on_mac() { picture_mac() } else if w.on_win() { w.picture_win() } else if w.x11.is_empty() { w.clip.read_picture(mut w.conn)? } else { w.x11[0].read_picture(mut w.conn)? } }
 
 /// Takes in everything that came.
-fn Window.pump(mut w: Window, now: u64) needs { ttb59.sys.Sys, std.sys.Clock } fails { ttb59.client.Fail } {
+fn Window.pump(mut w: Window, now: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
     if w.on_mac() || w.on_win() { return }
     let _ = w.conn.fill(0)
     if w.x11.is_empty() {
@@ -856,6 +893,9 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
         cv.around = g
         let again: bool = !w.x11.is_empty() && w.x11[0].exposed
         if again { w.x11[0].exposed = false }
+        let bar: bool = w.draw_bar(u.theme, u.conf, cv.scale)?
+        // The bar is seen with the window's next commit, if there is nothing else to show.
+        if bar && changed.0 >= changed.1 { w.conn.send(w.surface, 6, args()) }
         if changed.0 < changed.1 || again { if whole || again { w.present(cv.p, cv.scale, 0, cv.p.h)? } else { w.present(cv.p, cv.scale, changed.0, changed.1)? } }
         if !f.missing.is_empty() {
             f.fill_gaps()
