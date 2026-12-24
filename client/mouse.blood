@@ -180,7 +180,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         if u.in_finder(row, col) {
             // The second click of a double one isn't meant for what the first one opened.
             let keys: str = u.button_at(row, col)
-            if button == 0 && keys != "" { if !u.finder_keys(mut l, std.bytes.of_str(keys))? { u.leaving = true } } else if button == 0 && count == 1 { if !u.finder_click(mut l, row, col)? { u.leaving = true } }
+            if button == 0 && keys != "" { if !u.finder_keys(mut l, std.bytes.of_str(keys))? { u.leaving = true } } else if button == 0 && count > 1 && !u.writes() && u.finder.pen.held_at(row, col) { u.press_field(col, count) } else if button == 0 && count == 1 { if !u.finder_click(mut l, row, col)? { u.leaving = true } }
             return
         }
         if u.writes() { u.put_away() } else { let _ = u.finder_keys(mut l, [27])? }
@@ -380,6 +380,18 @@ fn Ui.pane_menu(mut u: Ui, first: Vec<(str, str, str)>) {
 /// The pointer moved with a button down.
 pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.pointer = Spot { line: row, col }
+    if u.finder.open && u.finder.pen.held {
+        let (s, hidden) = u.field_text()
+        let to: u64 = u.finder.pen.byte_at_col(s, hidden, u.field_col(u.finder.pen.place, col))
+        u.finder.pen.go(s, to, true)
+        return
+    }
+    if u.panel.focus && u.seek.pen.held {
+        let q: str = u.panel.query.clone()
+        let to: u64 = u.seek.pen.byte_at_col(q, false, u.field_col(u.seek.pen.place, col))
+        u.seek.pen.go(q, to, true)
+        return
+    }
     if u.carry.pressed is .Some(at) {
         let place: (u64, u64) = (at.0, at.1 + u.cols - u.panel_width())
         if place == (row, col) { return }
@@ -440,6 +452,11 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
 pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     u.dragging = false
     u.pointer = Spot { line: row, col }
+    if u.finder.pen.held || u.seek.pen.held {
+        u.finder.pen.held = false
+        u.seek.pen.held = false
+        return
+    }
     if u.edge != 0 {
         u.pull_edge(mut l, col, true)?
         u.let_go_of_edge()

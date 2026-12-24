@@ -58,6 +58,9 @@ workspace gets a name of two words, which you can change.
 showed. The sidebar marks it `z`; opening it, or typing into it with `ttb59 send`, starts its shells again, and an agent
 goes on with its session. It asks first when something is running. **Stop Workspace…** does that to a whole workspace.
 
+In every field, Ctrl and the arrows move by words, with Shift they select, Ctrl-Backspace and Ctrl-Delete take a word away,
+Ctrl-A selects everything, Ctrl-C, Ctrl-X and Ctrl-V copy, cut and paste, Ctrl-Z takes back and Ctrl-Y does it again.
+
 What you use most comes first in Search Everywhere. Ctrl-E on a workspace there offers to rename, stop or delete it, or to
 open it in another window; on a past agent session, to fork it, copy its id, or take it out of the list.
 
@@ -92,7 +95,7 @@ last. A `•` marks a tab where something happened while you were elsewhere.
 Where a row had to shorten a name, a card beside the pointer says it in full. The
 row under the pointer has a faint tint, and the pointer itself is a hand where a click does something and arrows over an edge that can be pulled.
 Ctrl and a click pick more tabs, Shift and a click all up to there; a right click on them moves or closes them together.
-A tab with an agent has the first letter of its name: in the window in gray at the end, in a terminal in front, always in the
+A tab with an agent has the first letter of its name, X for Codex: in the window in gray at the end, in a terminal in front, always in the
 same color for the same agent.
 
 - Click a header to fold its group, and the `+` at its end to open a tab there.

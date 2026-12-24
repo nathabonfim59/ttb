@@ -4,6 +4,7 @@ namespace ttb59.client
 pub struct Find {
     pub open: bool = false
     pub query: str = ""
+    pen: Pen = Pen {}
     pub cased: bool = false
     pane: u64 = 0
     pub hits: Vec<Spot> = []
@@ -115,25 +116,22 @@ fn Ui.find_step(mut u: Ui, next: bool) {
 fn Ui.find_keys(mut u: Ui, b: [u8]) {
     let i: u64 = 0
     while i < b.len() && u.find.open {
+        let q: str = u.find.query.clone()
+        let copied: str = ""
+        let did: u8 = u.find.pen.take(mut q, mut copied, b, mut i)
+        if copied != "" { u.to_copy = copied }
+        if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+        if did == PEN_CHANGED {
+            u.find.query = q
+            u.find_again()
+        }
+        if did != PEN_NOT { continue }
         match next_key(b, mut i) {
             .Escape => u.find = Find {},
             .Enter | .Up => u.find_step(false),
             .Down => u.find_step(true),
             .Tab => {
                 u.find.cased = !u.find.cased
-                u.find_again()
-            },
-            .Backspace => {
-                let q: str = u.find.query.clone()
-                if q != "" { u.find.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
-                u.find_again()
-            },
-            .Clear => {
-                u.find.query = ""
-                u.find_again()
-            },
-            .Text(s) => {
-                u.find.query.push(s)
                 u.find_again()
             },
             _ => {},
@@ -143,7 +141,17 @@ fn Ui.find_keys(mut u: Ui, b: [u8]) {
 
 fn Ui.find_text(u: Ui) -> str {
     let n: u64 = u.find.hits.len()
-    " Find: ${u.find.query}▏ ${if u.find.query == "" { "" } else if n == 0 { "no match" } else { "${u.find.at + 1}/$n" }}   Enter older  ↓ newer  Tab ${if u.find.cased { "any case" } else { "match case" }}  /…/ regex  Esc close"
+    " Find: ${u.find.query[0..u.find.pen.at(u.find.query)]}▏${u.find.query[u.find.pen.at(u.find.query)..u.find.query.len()]} ${if u.find.query == "" { "" } else if n == 0 { "no match" } else { "${u.find.at + 1}/$n" }}   Enter older  ↓ newer  Tab ${if u.find.cased { "any case" } else { "match case" }}  /…/ regex  Esc close"
+}
+
+/// Marks what is selected in the text of the bar.
+fn Ui.show_picked_find(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+    let (from, to) = u.find.pen.ends(u.find.query)
+    if from == to { return }
+    // The cursor stands at one end of it and has a column of its own.
+    let before: u64 = if u.find.pen.at(u.find.query) == from { 1 } else { 0 }
+    let start: u64 = breadth(" Find: ") + breadth(u.find.query[0..from]) + before
+    u.show_picked_text(mut rows, 0, start, Written { text: "", caret: 0, from: 0, to: breadth(u.find.query[from..to]) })
 }
 
 /// Marks the matches of a pane drawn at `x`, whose top row is `top`.

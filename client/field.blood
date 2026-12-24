@@ -1,0 +1,323 @@
+/// One line that is typed into: the cursor in it, what is selected, and what can be taken back. Every
+/// field of the interface is one of these; the editor and the message to an agent have many lines.
+namespace ttb59.client
+
+pub struct Pen {
+    /// Bytes after the cursor, so that a text which the program puts there has it at its end.
+    after: u64 = 0
+    /// The other end of what is selected, counted the same way.
+    mark: Option<u64> = .None
+    /// The first column that shows, and where that was drawn: row, column and how many.
+    left: u64 = 0
+    pub place: (u64, u64, u64) = nowhere()
+    /// Texts to go back to and on to, with their cursor.
+    was: Vec<(str, u64)> = []
+    undone: Vec<(str, u64)> = []
+    typing: bool = false
+    /// The pointer selects.
+    held: bool = false
+}
+
+fn nowhere() -> (u64, u64, u64) { (0, 0, 0) }
+
+const PEN_NOT: u8 = 0
+const PEN_MOVED: u8 = 1
+const PEN_CHANGED: u8 = 2
+/// The clipboard is asked for.
+const PEN_PASTE: u8 = 3
+
+/// What shows of a field: its text, and the columns of the cursor and of both ends of what is selected.
+struct Written {
+    text: str
+    caret: u64
+    from: u64
+    to: u64
+}
+
+/// A cursor key: its letter, `X` for Delete, whether Shift is down, and whether Ctrl or Alt is.
+fn moving(b: [u8], mut i: u64) -> Option<(u8, bool, bool)> {
+    if i + 2 >= b.len() || b[i] != 27 || (b[i + 1] != '[' && b[i + 1] != 'O') { return .None }
+    let j: u64 = i + 2
+    let some: Vec<u64> = [0]
+    while j < b.len() && (b[j] >= '0' && b[j] <= '9' || b[j] == ';') {
+        if b[j] == ';' { some.push(0) } else { some[some.len() - 1] = (some[some.len() - 1] * 10 + (b[j] - '0').to_u64()) % 10000 }
+        j += 1
+    }
+    if j >= b.len() { return .None }
+    let k: u8 = b[j]
+    if k == '~' {
+        k = match some[0] {
+            1 | 7 => 'H',
+            4 | 8 => 'F',
+            3 => 'X',
+            _ => return .None,
+        }
+    }
+    if k != 'C' && k != 'D' && k != 'H' && k != 'F' && k != 'X' { return .None }
+    let held: u64 = if some.len() > 1 && some[1] > 0 { some[1] - 1 } else { 0 }
+    i = j + 1
+    .Some((k, held & 1 != 0, held & 6 != 0))
+}
+
+/// The start of the next word, or of this one or the one before.
+fn word_from(s: str, at: u64, on: bool) -> u64 {
+    let c: u64 = at
+    if on {
+        while c < s.len() && named(std.text.decode_char(s, c).c) { c += std.text.decode_char(s, c).len }
+        while c < s.len() && !named(std.text.decode_char(s, c).c) { c += std.text.decode_char(s, c).len }
+        return c
+    }
+    let seen: bool = false
+    while c > 0 {
+        let p: u64 = s.floor_char_boundary(c - 1)
+        let letter: bool = named(std.text.decode_char(s, p).c)
+        if seen && !letter { return c }
+        if letter { seen = true }
+        c = p
+    }
+    c
+}
+
+/// The byte that is so far from the end.
+fn byte_of(s: str, after: u64) -> u64 { s.floor_char_boundary(s.len() - std.num.min(after, s.len())) }
+
+fn Pen.at(p: Pen, s: str) -> u64 { byte_of(s, p.after) }
+
+/// Both ends of what is selected, the first one first; the same twice when nothing is.
+fn Pen.ends(p: Pen, s: str) -> (u64, u64) {
+    let a: u64 = p.at(s)
+    let b: u64 = if p.mark is .Some(m) { byte_of(s, m) } else { a }
+    (std.num.min(a, b), std.num.max(a, b))
+}
+
+/// Moves the cursor, and with `keep` what is selected goes along.
+fn Pen.go(mut p: Pen, s: str, to: u64, keep: bool) {
+    if !keep { p.mark = .None } else if p.mark.is_none() { p.mark = .Some(p.after) }
+    p.after = s.len() - std.num.min(to, s.len())
+    p.typing = false
+}
+
+/// Puts `text` where `from` to `to` is.
+fn Pen.change(mut p: Pen, mut s: str, from: u64, to: u64, text: str, letters: bool) {
+    // Letters typed one after the other are taken back together.
+    if !(letters && p.typing && from == to) { p.was.push((s.clone(), p.after)) }
+    p.undone.clear()
+    p.typing = letters
+    p.after = s.len() - to
+    p.mark = .None
+    s = "${s[0..from]}$text${s[to..s.len()]}"
+}
+
+/// What a key does to the text: nothing, `PEN_MOVED` or `PEN_CHANGED`. What it copies goes to `out`.
+pub fn Pen.take(mut p: Pen, mut s: str, mut out: str, b: [u8], mut i: u64) -> u8 {
+    let (from, to) = p.ends(s)
+    let at: u64 = p.at(s)
+    let c: u8 = b[i]
+    if c >= 32 && c != 127 {
+        let j: u64 = i
+        while j < b.len() && b[j] >= 32 && b[j] != 127 { j += 1 }
+        p.change(mut s, from, to, std.text.from_utf8_lossy(b[i..j]), true)
+        i = j
+        return PEN_CHANGED
+    }
+    if ttb59.server.starts(b[i..b.len()], "\x1b[200~") {
+        let rest: str = std.text.from_utf8_lossy(b[i + 6..b.len()])
+        let end: u64 = rest.find("\x1b[201~") catch { NotFound { .. } => rest.len() }
+        let text: str = ""
+        for x in rest[0..end].chars() { text.push(if x < 32 || x == 127 { " " } else { std.text.from_scalar(x) }) }
+        p.change(mut s, from, to, text, false)
+        i = std.num.min(i + 6 + end + 6, b.len())
+        return PEN_CHANGED
+    }
+    if moving(b, mut i) is .Some(m) {
+        let (key, shift, far) = m
+        if key == 'X' {
+            if from == to { to = if far { word_from(s, at, true) } else if at < s.len() { at + std.text.decode_char(s, at).len } else { at } }
+            if from == to { return PEN_MOVED }
+            p.change(mut s, from, to, "", false)
+            return PEN_CHANGED
+        }
+        let next: u64 = match key {
+            'H' => 0,
+            'F' => s.len(),
+            // Without Shift, what was selected is left at that end of it.
+            'C' if from != to && !shift && !far => to,
+            'D' if from != to && !shift && !far => from,
+            'C' => if far { word_from(s, at, true) } else if at < s.len() { at + std.text.decode_char(s, at).len } else { at },
+            _ => if far { word_from(s, at, false) } else if at > 0 { s.floor_char_boundary(at - 1) } else { 0 },
+        }
+        p.go(s, next, shift)
+        return PEN_MOVED
+    }
+    // Alt with Backspace, or with b, f and d as in a shell.
+    let word: u8 = 0
+    if c == 27 && i + 1 < b.len() && (b[i + 1] == 127 || b[i + 1] == 8) { word = 8 } else if c == 27 && i + 2 == b.len() && (b[i + 1] == 'b' || b[i + 1] == 'f' || b[i + 1] == 'd') { word = b[i + 1] }
+    if word == 'b' || word == 'f' {
+        i += 2
+        p.go(s, word_from(s, at, word == 'f'), false)
+        return PEN_MOVED
+    }
+    if word != 0 || c == 8 || c == 23 || c == 127 || c == 11 || c == 21 {
+        i += if word != 0 { 2 } else { 1 }
+        if c == 21 {
+            from = 0
+            to = s.len()
+        } else if from == to {
+            if word == 'd' { to = word_from(s, at, true) } else if c == 11 { to = s.len() } else if word != 0 || c == 8 || c == 23 { from = word_from(s, at, false) } else if at > 0 { from = s.floor_char_boundary(at - 1) }
+        }
+        if from == to { return PEN_MOVED }
+        p.change(mut s, from, to, "", false)
+        return PEN_CHANGED
+    }
+    match c {
+        1 => {
+            p.mark = .Some(s.len())
+            p.after = 0
+            p.typing = false
+        },
+        3 | 24 => {
+            out = s[from..to].clone()
+            if c == 24 && from != to {
+                i += 1
+                p.change(mut s, from, to, "", false)
+                return PEN_CHANGED
+            }
+        },
+        22 => {
+            i += 1
+            return PEN_PASTE
+        },
+        25 | 26 => {
+            i += 1
+            let next: (str, u64) = if c == 26 { p.was.pop() catch { _ => return PEN_MOVED } } else { p.undone.pop() catch { _ => return PEN_MOVED } }
+            if c == 26 { p.undone.push((s.clone(), p.after)) } else { p.was.push((s.clone(), p.after)) }
+            s = next.0.clone()
+            p.after = next.1
+            p.mark = .None
+            p.typing = false
+            return PEN_CHANGED
+        },
+        _ => return PEN_NOT,
+    }
+    i += 1
+    PEN_MOVED
+}
+
+/// How many columns the first bytes of a text take, a dot for each character when it is hidden.
+fn wide_to(s: str, to: u64, hidden: bool) -> u64 {
+    if hidden { return std.text.char_count(s[0..to]) }
+    breadth(s[0..to])
+}
+
+/// The part of the text that fits into `room` columns with the cursor in it. It moves no more than it has to.
+fn Pen.show(mut p: Pen, s: str, hidden: bool, row: u64, col: u64, room: u64) -> Written {
+    p.place = (row, col, room)
+    let (from, to) = p.ends(s)
+    let (caret, all) = (wide_to(s, p.at(s), hidden), wide_to(s, s.len(), hidden))
+    if room < 2 { return Written { text: "", caret: 0, from: 0, to: 0 } }
+    if all + 1 < p.left + room { p.left = (all + 1).saturating_sub(room) }
+    if caret < p.left { p.left = caret }
+    if caret + 1 > p.left + room { p.left = caret + 1 - room }
+    let text: str = ""
+    let c: u64 = 0
+    let first: Option<u64> = .None
+    for x in s.chars() {
+        let n: u64 = if hidden { 1 } else { ttb59.vt.char_width(x).to_u64() }
+        if c >= p.left && c + n <= p.left + room {
+            if first.is_none() { first = .Some(c) }
+            text.push(if hidden { "•" } else { std.text.from_scalar(x) })
+        }
+        c += n
+    }
+    // Half of a wide character doesn't show.
+    p.left = first ?? p.left
+    Written { text, caret: caret.saturating_sub(p.left), from: std.num.min(wide_to(s, from, hidden).saturating_sub(p.left), room), to: std.num.min(wide_to(s, to, hidden).saturating_sub(p.left), room) }
+}
+
+/// The byte at a column of the field.
+fn Pen.byte_at_col(p: Pen, s: str, hidden: bool, col: u64) -> u64 {
+    let c: u64 = 0
+    let at: u64 = 0
+    for x in s.chars() {
+        let n: u64 = if hidden { 1 } else { ttb59.vt.char_width(x).to_u64() }
+        if c + n > p.left + col { return at }
+        c += n
+        at += std.text.from_scalar(x).len()
+    }
+    at
+}
+
+/// A press in the field: the cursor goes there. Twice selects the word, three times all of it.
+fn Pen.press(mut p: Pen, s: str, hidden: bool, col: u64, count: u32) {
+    let at: u64 = p.byte_at_col(s, hidden, col)
+    p.go(s, at, false)
+    p.held = true
+    if count < 2 { return }
+    let (a, b) = (at, at)
+    if count > 2 || hidden {
+        a = 0
+        b = s.len()
+    } else {
+        while a > 0 && named(std.text.decode_char(s, s.floor_char_boundary(a - 1)).c) { a = s.floor_char_boundary(a - 1) }
+        while b < s.len() && named(std.text.decode_char(s, b).c) { b += std.text.decode_char(s, b).len }
+    }
+    p.mark = .Some(s.len() - a)
+    p.after = s.len() - b
+}
+
+/// Whether the keyboard is in a field, or in what else takes a line.
+pub fn Ui.types_a_line(u: Ui) -> bool { u.finder.open || u.find.open || (u.inbox.open && u.inbox.typing) || (u.panel.focus && u.panel_width() > 0 && u.panel.tab == 2) }
+
+/// Whether a press there is in the field that was pressed before.
+fn Pen.held_at(p: Pen, row: u64, col: u64) -> bool { p.place.2 > 0 && row == p.place.0 && col + 1 >= p.place.1 && col <= p.place.1 + p.place.2 }
+
+/// The column of a field under the pointer. Letters of the window are as wide as they are, so there
+/// the nearest one counts.
+fn Ui.field_col(u: Ui, place: (u64, u64, u64), col: u64) -> u64 {
+    let cell: u64 = col
+    if u.paints() && u.finger is .Some(f) && !u.letters.is_empty() {
+        let best: i64 = std.i64.MAX
+        for x in u.letters {
+            let off: i64 = (x.1 - f.0.to_i64()).abs()
+            if off < best {
+                best = off
+                cell = x.0
+            }
+        }
+    }
+    std.num.min(cell.saturating_sub(place.1), place.2)
+}
+
+/// Marks what is selected in a field that was drawn at a column.
+fn Ui.show_picked_text(u: Ui, mut rows: Vec<ttb59.vt.Row>, row: u64, col: u64, w: Written) {
+    if row >= rows.len() { return }
+    for k in col + w.from..std.num.min(col + w.to, rows[row].cells.len()) { if u.paints() { rows[row].cells[k].bg = TAG_PICKED } else { rows[row].cells[k].attr ^= ttb59.vt.INVERSE } }
+}
+
+/// The keys of a Doc that take a word away: Ctrl or Alt with Backspace or Delete; false for others.
+fn Doc.word_away(mut d: Doc, b: [u8], mut i: u64) -> bool {
+    for k in [("\x08", false), ("\x17", false), ("\x1b\x7f", false), ("\x1b\x08", false), ("\x1b[3;5~", true), ("\x1b[3;3~", true)] {
+        if !ttb59.server.starts(b[i..b.len()], k.0) { continue }
+        i += k.0.len()
+        d.keep(false)
+        if d.drop_marked() { return true }
+        d.mark = .Some((d.row, d.col))
+        d.by_word(k.1)
+        let _ = d.drop_marked()
+        d.mark = .None
+        return true
+    }
+    false
+}
+
+test "a line is edited at the cursor" {
+    let p: Pen = Pen {}
+    let s: str = ""
+    let out: str = ""
+    for keys in ["open the file", "\x1b[1;5D", "\x1b[1;5D", "big ", "\x1b[H", "Re", "\x1b[3~", "\x1b[F", "s"] {
+        let b: Vec<u8> = std.bytes.of_str(keys)
+        let i: u64 = 0
+        while i < b.len() { assert p.take(mut s, mut out, b, mut i) != PEN_NOT }
+    }
+    assert s == "Repen big the files"
+}

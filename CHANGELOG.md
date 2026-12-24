@@ -6,6 +6,8 @@
 - Fixed: in the window a program with kitty's keyboard protocol could miss Shift, or a letter, of keys typed quickly.
 - The window has a new look: higher rows and more room between groups, one set of line icons, smaller quiet text for details, and color only for what has a state. Everything around the terminals follows it, on dark and light themes.
 - The pointer says what a click does: a hand over tabs, rows and buttons, arrows over an edge that can be pulled, a beam over text. Boxes have a small, faint shadow, and going through a long list in one takes less work.
+- Every field takes the usual keys: Ctrl with the arrows, Backspace or Delete for words, Home and End, Shift to select, Ctrl-A, Ctrl-Z, copying, cutting and pasting, and in the window clicks and pulling with the pointer. That is Search Everywhere, forms, names, the find bar, the search in files and the one of the inbox. The editor and the message to an agent delete words too.
+- The letter of Codex is X; C is Claude.
 - Rows of the sidebar and the panel have a tint while the pointer is over them.
 - A mistake in `config.json` is told in the status line, at the start and when it is made; until it is gone, what was set before stays.
 - The Info page says what is what: names beside their values, numbers below each other. *Add a Forward…* there forwards any port by hand.

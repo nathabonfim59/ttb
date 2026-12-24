@@ -68,10 +68,29 @@ fn Ui.finder_row(u: Ui, row: u64, col: u64) -> Option<u64> {
     if i < f.hits.len() { .Some(i) } else { .None }
 }
 
+/// The text of the field that is typed into, and whether it shows as dots.
+fn Ui.field_text(u: Ui) -> (str, bool) {
+    if u.finder.mode != "form" { return (u.finder.query.clone(), u.finder.secret) }
+    let x: Field = u.finder.fields[std.num.min(u.finder.at, u.finder.fields.len() - 1)].clone()
+    (x.value.clone(), x.hidden && !u.finder.bare)
+}
+
+/// A press in it, once, twice or three times.
+fn Ui.press_field(mut u: Ui, col: u64, count: u32) {
+    let (s, hidden) = u.field_text()
+    let to: u64 = u.field_col(u.finder.pen.place, col)
+    u.finder.pen.press(s, hidden, to, count)
+}
+
 /// A click in the box: takes the row, goes to the field, or shows the tab. False to leave.
 fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     if u.finder.mode == "write" {
         u.write_click(row, col)
+        return true
+    }
+    let at: (u64, u64, u64) = u.finder.pen.place
+    if row == at.0 && col + 1 >= at.1 && at.2 > 0 && u.finder.mode != "record" && !(u.finder.mode == "form" && !u.finder.fields[std.num.min(u.finder.at, u.finder.fields.len() - 1)].choices.is_empty()) {
+        u.press_field(col, 1)
         return true
     }
     let (y, x, _, _) = u.finder_box()
@@ -105,6 +124,7 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
         return true
     }
     let .Some(i) = u.finder_row(row, col) else { return true }
+    if u.finder.mode == "form" && i != u.finder.at { u.finder.pen = Pen {} }
     u.finder.at = i
     if u.finder.mode != "form" { return u.finder_keys(mut l, [13])? }
     // A click on a field with choices takes the next one.

@@ -18,6 +18,7 @@ struct Seek {
     regex: bool = false
     /// When what is typed gets searched for, 0 when it was.
     due: u64 = 0
+    pen: Pen = Pen {}
     /// Keys edit the query; otherwise they walk the results.
     field: bool = true
     folded: Vec<str> = []
@@ -293,25 +294,29 @@ fn Ui.seek_switch(mut u: Ui, what: str) needs { std.sys.Clock } {
     u.seek_soon()
 }
 
+/// Gives a key to the field of the Search page; false when it means something else there.
+fn Ui.seek_types(mut u: Ui, b: [u8], mut i: u64) -> bool needs { std.sys.Clock } {
+    // Among the results only typing goes to it, and Left leaves the panel.
+    let j: u64 = i
+    if (!u.seek.field || u.panel.query == "") && next_key(b, mut j) is .Left { return false }
+    let q: str = u.panel.query.clone()
+    let copied: str = ""
+    let did: u8 = u.seek.pen.take(mut q, mut copied, b, mut i)
+    if copied != "" { u.to_copy = copied }
+    if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+    if did == PEN_CHANGED {
+        u.panel.query = q
+        u.seek_soon()
+    }
+    did != PEN_NOT
+}
+
 /// The keys of the Search page; false for one that means the same on every page.
 fn Ui.seek_key(mut u: Ui, mut l: Link, k: Key) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
     match k {
         .Up => if u.panel.at == 0 { u.seek.field = true } else { u.panel.at -= 1 },
         .Down => if u.seek.field && !u.panel.rows.is_empty() { u.seek.field = false } else if u.panel.at + 1 < u.panel.rows.len() { u.panel.at += 1 },
         .Enter => if u.seek.field || u.panel.rows.is_empty() { u.find_in_files(mut l) } else { u.panel_open(mut l)? },
-        .Backspace => {
-            let q: str = u.panel.query.clone()
-            if q != "" { u.panel.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
-            u.seek_soon()
-        },
-        .Clear => {
-            u.panel.query = ""
-            u.seek_soon()
-        },
-        .Text(s) => {
-            u.panel.query.push(s)
-            u.seek_soon()
-        },
         _ => return false,
     }
     true

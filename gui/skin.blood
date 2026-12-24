@@ -275,7 +275,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
     c = from
     while c < to {
         let what: u32 = r.cells[c].bg
-        if what >> 24 != 3 || what == ttb59.client.TAG_END || what == ttb59.client.TAG_QUIET || what == ttb59.client.TAG_OVER || what == ttb59.client.TAG_FIELD {
+        if what >> 24 != 3 || what == ttb59.client.TAG_END || what == ttb59.client.TAG_QUIET || what == ttb59.client.TAG_OVER || what == ttb59.client.TAG_FIELD || what == ttb59.client.TAG_PICKED {
             c += 1
             continue
         }
@@ -379,7 +379,8 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
             let (x, y) = (left + (c * cw).to_i64() - cw.to_i64(), mid - (high / 2).to_i64())
             let (long, fill) = ((end - c) * cw + cw, mixed(back, t.front, ttb59.client.TINT_HOVER))
             // The one that is typed into has an edge.
-            let here: bool = r.cells[c].bg == ttb59.client.TAG_FIELD
+            let here: bool = false
+            for k in c..end { if r.cells[k].bg == ttb59.client.TAG_FIELD { here = true } }
             p.round(x, y, long, high, corner, if here { mixed(back, t.front, ttb59.client.TINT_FOCUS) } else { fill }, 255)
             if here { p.round(x + line.to_i64(), y + line.to_i64(), long - line * 2, high - line * 2, corner - line.to_f64(), fill, 255) }
         }
@@ -389,6 +390,8 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
     let pen: f64 = 0.0
     c = from
     let caret: Option<i64> = .None
+    // Where each letter begins, for the pointer.
+    let begins: Vec<(u64, i64)> = []
     let which: Vec<u64> = []
     for k in from..to { which.push(if large { 2 } else if a.kind == ttb59.client.LINE_HEAD || a.kind == ttb59.client.LINE_LOWER || (r.cells[k].attr & ttb59.vt.DIM != 0 && !picked[k - from]) { 1 } else { 0 }) }
     while c < to {
@@ -425,6 +428,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
             let x: ttb59.vt.Cell = r.cells[k]
             if cursor == Option.Some(k) && x.base() != 0x2039 { caret = .Some(pen.to_i64()) }
             if x.width == 0 { continue }
+            begins.push((k, pen.to_i64() - PAD.to_i64()))
             let face: u64 = which[k - from]
             let style: u32 = if a.kind == ttb59.client.LINE_HEAD { if x.attr & ttb59.vt.BOLD != 0 { 1 } else { 0 } } else { style_of(x) & 1 }
             let color: u32 = rgb_of(t, x.fg, t.front)
@@ -433,6 +437,11 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
             if x.bg == ttb59.client.TAG_QUIET { color = look.muted }
             if x.attr & ttb59.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.muted } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb59.client.LINE_HEAD && x.fg == 0 && boxed { color = look.muted }
             let w: f64 = ui[face].wide(x.base(), style)
+            if x.bg == ttb59.client.TAG_PICKED {
+                let high: u64 = (ui[main].size * 1.4).to_u64()
+                let (l, e) = (pen.round().to_i64(), (pen + w * close).round().to_i64())
+                p.block(l.to_u64(), mid - (high / 2).to_i64(), (e - l).to_u64(), high, mixed(back, t.accent, 45))
+            }
             if pen + w > most {
                 p.word(mut ui[face], [0x2026], pen, base, color, style)
                 pen += dots
@@ -474,8 +483,10 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb59.vt.Row, from: u64, 
             pen += w * close
         }
         if cursor == Option.Some(end) { caret = .Some(pen.to_i64()) }
+        begins.push((end, pen.to_i64() - PAD.to_i64()))
         c = end
     }
+    if caret.is_some() { p.letters = move begins }
     if caret is .Some(x) {
         let high: u64 = (ui[main].size * 1.3).to_u64()
         p.block(std.num.max(x, 0).to_u64(), mid - (high / 2).to_i64(), line * 2, high, t.accent)
