@@ -73,7 +73,11 @@ try {
     }
     (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2; [U]::Chord(@($A)); [U]::ShowWindow($w, 9) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
   }
-  if ([U]::GetForegroundWindow() -ne $w) { At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep -Milliseconds 500 }
+  # With the Start menu ended, Windows takes a while to give anything the keys.
+  foreach ($n in 1..10) {
+    if ([U]::GetForegroundWindow() -eq $w) { break }
+    "click $n to get in front"; At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep 1
+  }
   Check "it is in front" ([U]::GetForegroundWindow() -eq $w) True
   Shot first
   Line 'echo "typed-$(40+2) @{} é"'
