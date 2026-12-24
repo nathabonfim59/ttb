@@ -1,5 +1,5 @@
 /// Dragging panes and tabs over the panes, and the lines between them.
-namespace ttb59.client
+namespace ttb.client
 
 /// What letting go would do.
 struct Landing {
@@ -7,7 +7,7 @@ struct Landing {
     side: str
     edge: bool
     /// Where it would be drawn.
-    spots: Vec<ttb59.server.Rect>
+    spots: Vec<ttb.server.Rect>
 }
 
 /// Everything the panes of the tab on screen are drawn in.
@@ -18,26 +18,26 @@ pub const FAR: u64 = 100000
 pub const SEE: u32 = 0x10eef0
 
 /// The room for the panes, in their own cells.
-fn Ui.pane_area(u: Ui) -> ttb59.server.Rect {
-    let r: ttb59.server.Rect = u.pane_room()
+fn Ui.pane_area(u: Ui) -> ttb.server.Rect {
+    let r: ttb.server.Rect = u.pane_room()
     let .Some(s) = u.sizes else { return r }
-    ttb59.server.Rect { pane: 0, row: FAR, col: FAR, rows: std.num.max(r.rows * s.1 / s.3, 1), cols: (r.cols * s.0).saturating_sub(u.inset) / s.2 }
+    ttb.server.Rect { pane: 0, row: FAR, col: FAR, rows: std.num.max((r.rows * s.1 + u.slack) / s.3, 1), cols: (r.cols * s.0).saturating_sub(u.inset) / s.2 }
 }
 
 /// The same in the cells of everything around them.
-pub fn Ui.pane_room(u: Ui) -> ttb59.server.Rect {
+pub fn Ui.pane_room(u: Ui) -> ttb.server.Rect {
     let left: u64 = u.side_width()
-    ttb59.server.Rect { pane: 0, row: u.strip(), col: left, rows: std.num.max(u.rows, 2) - 1 - u.strip(), cols: u.cols.saturating_sub(left + u.panel_width() + u.doc_room()) }
+    ttb.server.Rect { pane: 0, row: u.strip(), col: left, rows: std.num.max(u.rows, 2) - 1 - u.strip(), cols: u.cols.saturating_sub(left + u.panel_width() + u.doc_room()) }
 }
 
-fn Ui.root_of(u: Ui, tab: u64) -> Option<ttb59.server.Node> {
+fn Ui.root_of(u: Ui, tab: u64) -> Option<ttb.server.Node> {
     let .Some(tabs) = u.space.get_view("tabs") else { return .None }
-    for i in 0..tabs.len() { if tabs.at_view(i) is .Some(t) && ttb59.server.num(t, "id") == Option.Some(tab) { return if t.get_view("root") is .Some(r) { .Some(node_of(r)) } else { .None } } }
+    for i in 0..tabs.len() { if tabs.at_view(i) is .Some(t) && ttb.server.num(t, "id") == Option.Some(tab) { return if t.get_view("root") is .Some(r) { .Some(node_of(r)) } else { .None } } }
     .None
 }
 
 /// The side of `r` a spot is nearest to, or its middle.
-pub fn side_of(r: ttb59.server.Rect, row: u64, col: u64) -> str {
+pub fn side_of(r: ttb.server.Rect, row: u64, col: u64) -> str {
     let x: f64 = ((col - r.col).to_f64() + 0.5) / r.cols.to_f64()
     let y: f64 = ((row - r.row).to_f64() + 0.5) / r.rows.to_f64()
     let dx: f64 = std.f64.min(x, 1.0 - x)
@@ -49,16 +49,16 @@ pub fn side_of(r: ttb59.server.Rect, row: u64, col: u64) -> str {
 /// Where the pane or tab being dragged would go; `.None` where nothing would change.
 fn Ui.landing(u: Ui) -> Option<Landing> {
     if u.zoom || !u.over || (u.lifted == 0 && u.side_drag == 0) || u.side_drag == u.current() { return .None }
-    let all: ttb59.server.Rect = u.pane_area()
+    let all: ttb.server.Rect = u.pane_area()
     let (row, col) = (u.pointer.line, u.pointer.col)
     if row < all.row || row >= all.row + all.rows || col < all.col || col >= all.col + all.cols { return .None }
     let .Some(root) = u.root_of(u.current()) else { return .None }
-    let what: ttb59.server.Node = if u.lifted != 0 { .Leaf(u.lifted) } else { u.root_of(u.side_drag) ?? return .None }
+    let what: ttb.server.Node = if u.lifted != 0 { .Leaf(u.lifted) } else { u.root_of(u.side_drag) ?? return .None }
     let right: u64 = all.col + all.cols - 1
     let edge: str = if col < all.col + 2 { "left" } else if col + 1 >= right { "right" } else if row == all.row { "up" } else if row + 1 == all.row + all.rows { "down" } else { "" }
     let to: u64 = u.active
     let side: str = edge.clone()
-    let place: ttb59.server.Rect = all
+    let place: ttb.server.Rect = all
     if edge == "" {
         let found: bool = false
         for r in u.rects { if row >= r.row && row < r.row + r.rows && col >= r.col && col < r.col + r.cols {
@@ -71,19 +71,19 @@ fn Ui.landing(u: Ui) -> Option<Landing> {
         // A tab has nothing here to trade places with.
         if side == "middle" && u.lifted == 0 { side = if place.rows * 2 > place.cols { "down" } else { "right" } }
     }
-    let .Some(next) = ttb59.server.moved(root, what, to, side, edge != "") else { return .None }
-    let spots: Vec<ttb59.server.Rect> = []
-    ttb59.server.layout(next, all.row, all.col, all.rows, all.cols, mut spots)
+    let .Some(next) = ttb.server.moved(root, what, to, side, edge != "") else { return .None }
+    let spots: Vec<ttb.server.Rect> = []
+    ttb.server.layout(next, all.row, all.col, all.rows, all.cols, mut spots)
     if spots == u.rects { return .None }
     let ids: Vec<u64> = []
     what.panes(mut ids)
-    let mine: Vec<ttb59.server.Rect> = []
+    let mine: Vec<ttb.server.Rect> = []
     for r in spots { if ids.contains(r.pane) { mine.push(r) } }
     .Some(Landing { to, side, edge: edge != "", spots: mine })
 }
 
 /// Lets go of a dragged pane or tab; false when it isn't over the panes.
-fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let got: Option<Landing> = u.landing()
     let pane: u64 = std.mem.replace(mut u.lifted, 0)
     let was_over: bool = std.mem.replace(mut u.over, false)
@@ -106,7 +106,7 @@ fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host }
         let at: u64 = ids.len()
         for i in 0..ids.len() { if ids[i] == over { at = i } }
         let r: std.json.Value = l.call("pane.move", "{\"pane\":$pane,\"at\":$at}")?
-        let tab: u64 = ttb59.server.num(r, "tab") ?? 0
+        let tab: u64 = ttb.server.num(r, "tab") ?? 0
         if group != 0 { let _ = l.call("tab.group", "{\"tab\":$tab,\"group\":$group}")? }
         return true
     }
@@ -114,13 +114,13 @@ fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host }
 }
 
 /// Tints where the dragged thing would land, and shows the grip of the pane under the pointer.
-fn Ui.draw_landing(u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing>) {
+fn Ui.draw_landing(u: Ui, mut rows: Vec<ttb.vt.Row>, landing: Option<Landing>) {
     if landing is .Some(x) {
-        let tint: u32 = ttb59.vt.RGB | mixed(u.theme.back, u.theme.accent, 0.35)
+        let tint: u32 = ttb.vt.RGB | mixed(u.theme.back, u.theme.accent, 0.35)
         for r in x.spots { for i in r.row..r.row + r.rows { for c in r.col..r.col + r.cols { if i < rows.len() && c < rows[i].cells.len() && rows[i].cells[c].ch != PIECE { rows[i].cells[c].bg = tint } } } }
         return
     }
-    for r in u.rects { if r.pane == u.grip && u.lifted == 0 && r.cols > 6 { for c in 0..3u64 { rows[r.row].cells[r.col + r.cols / 2 - 1 + c] = ttb59.vt.Cell { ch: 0x2022, fg: ACCENT, attr: ttb59.vt.INVERSE } } } }
+    for r in u.rects { if r.pane == u.grip && u.lifted == 0 && r.cols > 6 { for c in 0..3u64 { rows[r.row].cells[r.col + r.cols / 2 - 1 + c] = ttb.vt.Cell { ch: 0x2022, fg: ACCENT, attr: ttb.vt.INVERSE } } } }
 }
 
 pub fn mixed(a: u32, b: u32, much: f64) -> u32 {
@@ -146,7 +146,7 @@ fn Ui.find_grip(mut u: Ui, row: u64, col: u64) {
 }
 
 /// Moves the line between panes that was taken hold of.
-fn Ui.pull_divider(mut u: Ui, mut l: Link, row: u64, col: u64, last: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.pull_divider(mut u: Ui, mut l: Link, row: u64, col: u64, last: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let .Some(x) = u.divider else { return }
     let at: u64 = (if x.down { row } else { col }).saturating_sub(x.from)
     let to: f64 = at.to_f64() / (x.cells - 1).to_f64()

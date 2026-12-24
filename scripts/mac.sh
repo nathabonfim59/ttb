@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The window on macOS: it opens, takes keys, shortcuts, pastes and shows them. The terminal it runs in
 # must be allowed to control the computer and record the screen.
-# Usage: scripts/mac.sh bin/ttb59 [folder for pictures] [folder with the packages]
+# Usage: scripts/mac.sh bin/ttb [folder for pictures] [folder with the packages]
 set -uo pipefail
 t=$(realpath "$1"); pics=${2:-}; dist=${3:+$(realpath "$3")}; dir=$(cd "$(mktemp -d)" && pwd -P); chmod 700 "$dir"
 [ -n "$pics" ] && mkdir -p "$pics"
-export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" TTB59_UPDATE_URL=file:///nowhere
+export TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" TTB_UPDATE_URL=file:///nowhere
 win= app= there=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $app 2>/dev/null; rm -rf "$dir"; [ -n "$there" ] && rm -rf "$there"' EXIT
 bad=0
@@ -18,7 +18,7 @@ shot() { [ -n "$pics" ] && timeout 20 screencapture -x "$pics/$1.png"; }
 mouse() { timeout 20 osascript -l JavaScript - "$@" <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
 function run(a) {
-  const p = Application('System Events').processes['ttb59'].windows[0].position()
+  const p = Application('System Events').processes['ttb'].windows[0].position()
   for (let i = 0; i + 2 < a.length; i += 3) {
     const e = $.CGEventCreateMouseEvent($(), +a[i], { x: p[0] + +a[i + 1], y: p[1] + +a[i + 2] }, 0)
     $.CGEventPost(0, e); $.usleep(60000)
@@ -45,7 +45,7 @@ events 'key code 36'; sleep 0.4
 # A screenshot is a TIFF there; `cat` stands in for the agent.
 echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg== | base64 -d > "$dir/one.png"
 sips -s format tiff -z 30 40 "$dir/one.png" --out "$dir/one.tiff" >/dev/null; osascript -e "set the clipboard to (read (POSIX file \"$dir/one.tiff\") as TIFF picture)"
-says() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"m1\"}" | TTB59_PANE=$(panes | head -1) "$t" hook claude; }
+says() { echo "{\"hook_event_name\":\"$1\",\"session_id\":\"m1\"}" | TTB_PANE=$(panes | head -1) "$t" hook claude; }
 says UserPromptSubmit; line "cat > $dir/said"; events 'keystroke "v" using command down'; sleep 1.5; events 'key code 36'; sleep 0.3; events 'keystroke "d" using control down'; sleep 0.5; says SessionEnd
 f=$(tr -d " '\n" < "$dir/said"); check "a picture is pasted to an agent as a file" "$(file -b "$f") $f" "PNG image data, 40 x 30"; printf none | pbcopy
 events 'keystroke "d" using command down'; sleep 1
@@ -70,7 +70,8 @@ printf none | pbcopy
 # The first row of the pane that has the keyboard, from its second word on.
 mouse 5 667 45 1 667 45 6 720 45 6 800 45 2 800 45; sleep 0.4; shot selected; events 'keystroke "c" using command down'; sleep 0.5
 check "the mouse selects" "$(pbpaste)" two
-mouse 5 120 80 1 120 80 2 120 80; sleep 0.8
+# The second tab, below the name of the project, its branch and the first tab, each 32 high.
+mouse 5 120 146 1 120 146 2 120 146; sleep 0.8
 check "a click goes to the other tab" "$("$t" ls --json | grep -o '"active_tab":[0-9]*' | head -1)" ':1'
 events 'keystroke "1" using command down'; sleep 0.4
 # A screen reader's view, asked twice: the first question says that something listens.
@@ -83,9 +84,9 @@ if [ -n "$win" ]; then
     reader 'New Tab'; sleep 1.2; check "a press does what a click does" "$(($(panes | wc -l) - n))" 1; events 'keystroke "w" using command down'; sleep 0.8; events 'key code 36'; sleep 0.5
     echo "panes: $n, $(panes | wc -l)"; events 'keystroke "1" using command down'; sleep 0.4
 fi
-check "there is a menu bar" "$(events 'get name of menu bar items of menu bar 1 of process "ttb59"')" Terminal
+check "there is a menu bar" "$(events 'get name of menu bar items of menu bar 1 of process "ttb"')" Terminal
 size() { "$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1; }
-was=$(size); events 'tell process "ttb59" to set size of window 1 to {1200, 700}'; sleep 1.2
+was=$(size); events 'tell process "ttb" to set size of window 1 to {1200, 700}'; sleep 1.2
 check "a new size reaches the shell" "$([ "$(size)" != "$was" ] && echo "yes" || echo "$was $(size)")" yes
 shot end
 # A real input method: Pinyin, which every Mac has.
@@ -101,14 +102,14 @@ timeout 60 swiftc -o "$dir/source" "$dir/source.swift" 2>&1 | grep error; was=$(
 "$dir/source" com.apple.inputmethod.SCIM.ITABC; sleep 2
 # Chosen by a program without a window, it only counts once another application was in front.
 open -a Finder; sleep 2; timeout 20 osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
-osascript -e 'tell application "System Events" to set frontmost of process "ttb59" to true' >/dev/null 2>&1; sleep 1.5
+osascript -e 'tell application "System Events" to set frontmost of process "ttb" to true' >/dev/null 2>&1; sleep 1.5
 events 'keystroke "u" using control down'; text nihao; sleep 1.5; shot pinyin; got=$(all); events 'key code 49'; sleep 1; shot pinyin-chosen
 [[ "$got" == *nihao* ]] && echo "typed before it was chosen"
 check "an input method gives Chinese" "$(all)" 你好
 "$dir/source" "$was"; events 'keystroke "u" using control down'; sleep 0.5
 # A file out of Finder.
 mkdir "$dir/drag"; echo x > "$dir/drag/dropped-file.txt"
-osascript -e 'tell application "System Events" to tell process "ttb59"' -e 'set position of window 1 to {0, 30}' -e 'set size of window 1 to {620, 420}' -e 'end tell' >/dev/null 2>&1
+osascript -e 'tell application "System Events" to tell process "ttb"' -e 'set position of window 1 to {0, 30}' -e 'set size of window 1 to {620, 420}' -e 'end tell' >/dev/null 2>&1
 timeout 30 osascript -e 'tell application "Finder"' -e 'activate' -e "open (POSIX file \"$dir/drag\" as alias)" -e 'delay 1' -e 'set w to front Finder window' -e 'set toolbar visible of w to false' -e 'set statusbar visible of w to false' -e 'set current view of w to icon view' -e 'set bounds of w to {640, 420, 1010, 720}' -e 'set position of item 1 of (POSIX file "'"$dir/drag"'" as alias) to {120, 90}' -e 'delay 1' -e 'get bounds of w' -e 'end tell' 2>&1
 sleep 1; shot drag-before
 timeout 30 osascript -l JavaScript - 760 540 420 200 <<'J' 2>&1
@@ -122,43 +123,43 @@ function run(a) {
 J
 sleep 1.5; shot drag-after
 check "a file dragged out of Finder leaves its path" "$(all)" dropped-file.txt
-osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; osascript -e 'tell application "System Events" to set frontmost of process "ttb59" to true' >/dev/null 2>&1; sleep 0.5; events 'keystroke "u" using control down'; sleep 0.3
+osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; osascript -e 'tell application "System Events" to set frontmost of process "ttb" to true' >/dev/null 2>&1; sleep 0.5; events 'keystroke "u" using control down'; sleep 0.3
 events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"
 if [ -n "$dist" ]; then
-    (cd "$dir" && unzip -q "$dist"/ttb59-*-macos-arm64.app.zip)
+    (cd "$dir" && unzip -q "$dist"/ttb-*-macos-arm64.app.zip)
     # The system takes a program for scripts and addresses only from where programs are kept.
-    there="$HOME/Applications/ttb59-check-$$"; mkdir -p "$there"; mv "$dir/ttb59.app" "$there/"
+    there="$HOME/Applications/ttb-check-$$"; mkdir -p "$there"; mv "$dir/ttb.app" "$there/"
     "$t" server stop >/dev/null 2>&1
     # As the Finder opens it, with only the variables of this check.
-    open -n --stderr "$dir/app.log" --env "TTB59_SOCKET=$TTB59_SOCKET" --env "TTB59_CONFIG_DIR=$TTB59_CONFIG_DIR" --env "TTB59_UPDATE_URL=$TTB59_UPDATE_URL" --env SHELL=/bin/zsh "$there/ttb59.app"
-    for _ in $(seq 20); do app=$(pgrep -f "$there/ttb59.app/Contents/MacOS/ttb59 window" | head -1); [ -n "$app" ] && break; sleep 0.5; done
+    open -n --stderr "$dir/app.log" --env "TTB_SOCKET=$TTB_SOCKET" --env "TTB_CONFIG_DIR=$TTB_CONFIG_DIR" --env "TTB_UPDATE_URL=$TTB_UPDATE_URL" --env SHELL=/bin/zsh "$there/ttb.app"
+    for _ in $(seq 20); do app=$(pgrep -f "$there/ttb.app/Contents/MacOS/ttb window" | head -1); [ -n "$app" ] && break; sleep 0.5; done
     sleep 3; line 'echo app-$((40+2)) $LANG $PWD; shopt 2>/dev/null; [[ -o login ]] && echo logged-in' 1
-    check "ttb59.app opens a window at home" "$(all)" "app-42 en_US.UTF-8 $HOME"
+    check "ttb.app opens a window at home" "$(all)" "app-42 en_US.UTF-8 $HOME"
     check "with a login shell" "$(all)" $'\nlogged-in'
     shot app
     # What the Finder and other programs hand over.
     printf '#!/bin/sh\necho script-$((20+3)) in "$PWD"\n' > "$dir/go.command"; chmod +x "$dir/go.command"
-    open -a "$there/ttb59.app" "$dir/go.command"; sleep 3; check "a script opened with it runs" "$(all)" "script-23"
-    mkdir "$dir/a place"; open -a "$there/ttb59.app" "$dir/a place"; sleep 2; check "a folder opens as a tab" "$("$t" tab ls --json)" '"label":"a place"'
-    open -a "$there/ttb59.app" "x-man-page://3/printf"; sleep 3; check "a page of the manual" "$(all)" "PRINTF(3)"
-    n=$(panes | wc -l); open -a "$there/ttb59.app" "ssh://-oProxyCommand=touch"; sleep 2; check "an address that is no machine opens nothing" "$(panes | wc -l)" "$n"
-    open -a "$there/ttb59.app" "ssh://nobody@localhost:1"; sleep 1; seen=$(ps -axo command | grep '[s]sh.*-p 1 nobody@localhost'; "$t" tab ls --json; all); check "a machine" "$seen" "localhost"
+    open -a "$there/ttb.app" "$dir/go.command"; sleep 3; check "a script opened with it runs" "$(all)" "script-23"
+    mkdir "$dir/a place"; open -a "$there/ttb.app" "$dir/a place"; sleep 2; check "a folder opens as a tab" "$("$t" tab ls --json)" '"label":"a place"'
+    open -a "$there/ttb.app" "x-man-page://3/printf"; sleep 3; check "a page of the manual" "$(all)" "PRINTF(3)"
+    n=$(panes | wc -l); open -a "$there/ttb.app" "ssh://-oProxyCommand=touch"; sleep 2; check "an address that is no machine opens nothing" "$(panes | wc -l)" "$n"
+    open -a "$there/ttb.app" "ssh://nobody@localhost:1"; sleep 1; seen=$(ps -axo command | grep '[s]sh.*-p 1 nobody@localhost'; "$t" tab ls --json; all); check "a machine" "$seen" "localhost"
     events 'keystroke "p" using command down'; sleep 0.6; text 'default terminal'; sleep 0.6; events 'key code 36'; sleep 1; shot default; sleep 1
-    defaults read com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers 2>/dev/null | grep -B4 -A4 -i 'ssh\|x-man\|ttb59' | head -40
-    check "it can be the default terminal" "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("ssh://box")).path.js' 2>&1)" "ttb59.app"
+    defaults read com.apple.LaunchServices/com.apple.launchservices.secure LSHandlers 2>/dev/null | grep -B4 -A4 -i 'ssh\|x-man\|ttb' | head -40
+    check "it can be the default terminal" "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("ssh://box")).path.js' 2>&1)" "ttb.app"
     # A notification of a tab that isn't in front, and a click on it.
-    first=$(panes | head -1); "$t" send "%$first" "printf '\\033]777;notify;ttb59;look here\\007'" --enter; sleep 2.5; shot notice
+    first=$(panes | head -1); "$t" send "%$first" "printf '\\033]777;notify;ttb;look here\\007'" --enter; sleep 2.5; shot notice
     osascript -e 'tell application "System Events" to tell process "NotificationCenter" to get entire contents of windows' 2>&1 | cut -c1-900
     # Closed, it stays in the Dock and the menu bar, and opens again.
     shown() { "$t" ls --json | grep -o '"clients":\["window"\]' || echo none; }
     osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$app"') to true' 2>&1; sleep 0.6
     events 'keystroke "w" using {command down, shift down}'; sleep 2; check "closed, the app stays without a window" "$(shown) $(kill -0 $app 2>/dev/null && echo up)" "none up"
-    kill -0 $app 2>/dev/null || { ls -t ~/Library/Logs/DiagnosticReports | head -3; f=$(ls -t ~/Library/Logs/DiagnosticReports/ttb59* 2>/dev/null | head -1); [ -n "$f" ] && grep -E '"(type|signal|indicator|symbol|asi)"' "$f" | head -30 | cut -c1-200; }
-    open -a "$there/ttb59.app"; sleep 5; check "and opens one again" "$(shown)" window; was=$app; app=$(pgrep -f "$there/ttb59.app/Contents/MacOS/ttb59 window" | tail -1); check "as a new program" "$(kill -0 $was 2>/dev/null || echo gone)" gone
+    kill -0 $app 2>/dev/null || { ls -t ~/Library/Logs/DiagnosticReports | head -3; f=$(ls -t ~/Library/Logs/DiagnosticReports/ttb* 2>/dev/null | head -1); [ -n "$f" ] && grep -E '"(type|signal|indicator|symbol|asi)"' "$f" | head -30 | cut -c1-200; }
+    open -a "$there/ttb.app"; sleep 5; check "and opens one again" "$(shown)" window; was=$app; app=$(pgrep -f "$there/ttb.app/Contents/MacOS/ttb window" | tail -1); check "as a new program" "$(kill -0 $was 2>/dev/null || echo gone)" gone
     cat "$dir/app.log"; ps -axo pid,ppid,stat,command | grep '[t]tb59' | cut -c1-200
-    [ -n "$app" ] || { timeout 8 "$there/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
+    [ -n "$app" ] || { timeout 8 "$there/ttb.app/Contents/MacOS/ttb" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb | tail -25 | cut -c1-260; }
 fi
 # A pane is a terminal of its own: the shell controls its jobs, and what is in front is known.
 "$t" new "$dir" >/dev/null; q=%$("$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2 | sort -n | tail -1); sleep 2

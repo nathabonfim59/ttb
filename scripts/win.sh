@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# A built ttb59 on Windows, run from Git's bash: the command line, the server and its shells.
-# Usage: scripts/win.sh bin/ttb59.exe [folder for pictures]
+# A built ttb on Windows, run from Git's bash: the command line, the server and its shells.
+# Usage: scripts/win.sh bin/ttb.exe [folder for pictures]
 set -uo pipefail
 t=$(realpath "$1"); pics=${2:-}; dir=$(mktemp -d); wdir=$(cygpath -m "$dir")
 [ -n "$pics" ] && mkdir -p "$pics"
 # Arguments like /c or /tmp stay as they are.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
-export TTB59_CONFIG_DIR="$wdir/conf" TTB59_SOCKET="$wdir/s.sock" TTB59_UPDATE_URL=file:///nowhere
+export TTB_CONFIG_DIR="$wdir/conf" TTB_SOCKET="$wdir/s.sock" TTB_UPDATE_URL=file:///nowhere
 mkdir -p "$dir/conf" "$dir/work"
 trap 'timeout 10 "$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0
@@ -15,14 +15,14 @@ r() { timeout 20 "$t" "$@" 2>&1; }
 # Waits until a pane shows something.
 shows() { for _ in $(seq 40); do s=$(r capture "%$1"); [[ "$s" == *"$2"* ]] && break; sleep 0.25; done; echo "$s"; }
 first() { r pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2; }
-check "version" "$(r version)" "ttb59 "
+check "version" "$(r version)" "ttb "
 r nonsense >/dev/null; check "usage errors exit 2" "$?" 2
 check "nothing runs yet" "$(r server status)" "no server"
 check "new workspace" "$(r new "$wdir/work" --name demo; r ls)" demo
 [ $bad = 0 ] || { cat "$dir"/state/*.log; }
 p=$(first)
 check "a shell's prompt" "$(shows "$p" 'work>')" 'work>'
-r send "%$p" 'echo "id=$env:TTB59_PANE" ("a"*3 + "b")' --enter
+r send "%$p" 'echo "id=$env:TTB_PANE" ("a"*3 + "b")' --enter
 check "typed lines run" "$(shows "$p" aaab)" "id=$p"
 check "the prompt's folder" "$(r send "%$p" 'cd C:\Windows' --enter; sleep 2; r pane ls --json)" '"cwd":"C:/Windows"'
 use=$(r procs "%$p" --json); mem=$(grep -o '"rss_kb":[0-9]*' <<<"$use" | head -1 | cut -d: -f2); ms=$(grep -o '"cpu_ms":[0-9]*' <<<"$use" | head -1 | cut -d: -f2)
@@ -37,8 +37,8 @@ r send "%$p" 'Start-Sleep 1; echo finished' --enter; sleep 0.4
 r wait "%$p" --until free --timeout 10; check "wait for a command" "$(r capture "%$p" --tail 4)" finished
 # An agent is a program of its own; what is built into the shell doesn't count as one.
 r send "%$p" 'ping -n 30 127.0.0.1' --enter; sleep 1.5
-printf '{"hook_event_name":"UserPromptSubmit","prompt":"count","session_id":"s1"}' | TTB59_PANE=$p timeout 20 "$t" hook claude; check "an agent reports" "$(r agents --json)" '"status":"working"'; [[ "$(r agents --json)" == *working* ]] || { r pane ls --json; r procs --json; }
-printf '{"hook_event_name":"SessionEnd"}' | TTB59_PANE=$p timeout 20 "$t" hook claude; check "and leaves" "$(r agents --json)" '"agents":[]'
+printf '{"hook_event_name":"UserPromptSubmit","prompt":"count","session_id":"s1"}' | TTB_PANE=$p timeout 20 "$t" hook claude; check "an agent reports" "$(r agents --json)" '"status":"working"'; [[ "$(r agents --json)" == *working* ]] || { r pane ls --json; r procs --json; }
+printf '{"hook_event_name":"SessionEnd"}' | TTB_PANE=$p timeout 20 "$t" hook claude; check "and leaves" "$(r agents --json)" '"agents":[]'
 r send "%$p" --key C-c; r wait "%$p" --until free --timeout 5 >/dev/null
 r send "%$p" 'Start-Sleep 30' --enter; sleep 0.6
 r wait "%$p" --until free --timeout 1 >/dev/null; check "wait times out with 124" "$?" 124

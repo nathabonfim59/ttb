@@ -1,5 +1,5 @@
 /// What is on the screen besides the terminals, by name and kind, for screen readers.
-namespace ttb59.client
+namespace ttb.client
 
 /// A thing on the screen. `kind` is "list", "item", "tab", "heading", "button", "entry", "dialog",
 /// "document" or "terminal"; `inside` is the id of what it is in, 0 for the window.
@@ -21,6 +21,9 @@ pub struct Spoken {
     pub col: u64 = 0
     pub rows: u64 = 1
     pub cols: u64 = 0
+    /// In a window whose rows have different heights: the first pixel and how many.
+    pub top: u64 = 0
+    pub high: u64 = 0
     /// How many characters of `more` are before the cursor.
     pub caret: u64 = 0
 }
@@ -37,7 +40,7 @@ fn Ui.screen_text(u: Ui) -> (str, u64) {
             if row_at(w.term, w.term.old() + r - std.num.min(w.scroll, w.term.old())) is .Some(row) { for c in 0..row.cells.len() {
                 if r == w.term.cur().row && c == w.term.cur().col { before = std.text.char_count(out) + std.text.char_count(line) }
                 let ch: u32 = row.cells[c].ch
-                if ch != ttb59.vt.HOLE { line.push(if ch < 32 { " " } else { std.text.from_scalar(ch) }) }
+                if ch != ttb.vt.HOLE { line.push(if ch < 32 { " " } else { std.text.from_scalar(ch) }) }
             } }
             // Spaces up to the cursor are kept, so that its place is right.
             let least: u64 = if r == w.term.cur().row { w.term.cur().col } else { 0 }
@@ -86,7 +89,8 @@ pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
     if side > 0 {
         out.push(Spoken { id: SPOKEN_SIDE, kind: "list", name: if u.side_agents { u.say("Agents").clone() } else { u.say("Tabs").clone() }, rows: tall, cols: side })
         for i in 0..tall {
-            let .Some(x) = u.side_row(i) else { break }
+            let .Some(x) = u.side_row(i) else { continue }
+            if u.paints() && u.side_kind(i) == LINE_NOTE { continue }
             let name: str = "${if x.agent != "" { "${x.agent} " } else { "" }}${x.label}${status_words(x.status)}${if x.branch != "" { ", ${x.branch}" } else { "" }}${if x.folded { ", folded" } else { "" }}"
             let on: bool = x.tab != 0 && x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
             out.push(Spoken { id: spoken_id(mut taken, SPOKEN_SIDE, "$name ${x.tab} ${x.pane}"), kind: if x.tab != 0 { "tab" } else if x.add { "button" } else { "heading" }, name, inside: SPOKEN_SIDE, on, acts: true, row: i, cols: side })
@@ -98,7 +102,7 @@ pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
     let keys: bool = !boxed && !u.panel.focus && !(filed && u.doc.focus)
     if right > side {
         let title: str = ""
-        for t in list_in(u.space, "tabs") { if ttb59.server.num(t, "id") == Option.Some(u.current()) { title = ttb59.server.text(t, "label") } }
+        for t in list_in(u.space, "tabs") { if ttb.server.num(t, "id") == Option.Some(u.current()) { title = ttb.server.text(t, "label") } }
         let (shown, caret) = u.screen_text()
         out.push(Spoken { id: SPOKEN_BODY, kind: "terminal", name: if title == "" { "Terminal" } else { title }, more: shown, caret, focus: keys, rows: tall, col: side, cols: right - side })
     }
@@ -109,12 +113,11 @@ pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
     if wide > 0 {
         out.push(Spoken { id: SPOKEN_PANEL, kind: "list", name: u.say(PANELS[u.panel.tab]).clone(), rows: tall, col: u.cols - wide, cols: wide })
         for r in 2..tall {
-            let i: u64 = u.panel.top + r - 2
-            if i >= u.panel.rows.len() { break }
+            let .Some(i) = u.panel_row(r) else { continue }
             let x: PanelRow = u.panel.rows[i].clone()
             if x.label.trim() == "" { continue }
             let on: bool = i == u.panel.at && u.panel.focus
-            out.push(Spoken { id: spoken_id(mut taken, SPOKEN_PANEL, "${x.label} ${x.arg}"), kind: if x.act == "" { "heading" } else { "item" }, name: "${x.label.trim()}${if x.detail != "" { ", ${x.detail}" } else { "" }}", inside: SPOKEN_PANEL, on, focus: on && !boxed, acts: x.act != "", row: r, col: u.cols - wide, cols: wide })
+            out.push(Spoken { id: spoken_id(mut taken, SPOKEN_PANEL, "${x.label} ${x.arg}"), kind: if x.act == "" { "heading" } else { "item" }, name: "${x.said().trim()}${if x.detail != "" { ", ${x.detail}" } else { "" }}", inside: SPOKEN_PANEL, on, focus: on && !boxed, acts: x.act != "", row: r, col: u.cols - wide, cols: wide })
         }
     }
     if boxed {
@@ -131,15 +134,25 @@ pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
         } else {
             let list: u64 = u.finder_list()
             let none: bool = u.finder.hits.is_empty()
-            out.push(Spoken { id: spoken_id(mut taken, SPOKEN_BOX, "\n"), kind: "entry", name: if u.finder.title == "" { u.say("Search Everywhere").clone() } else { u.say(u.finder.title).clone() }, more: if u.finder.secret { "" } else { u.finder.query.clone() }, caret: if u.finder.secret { 0 } else { std.text.char_count(u.finder.query) }, inside: SPOKEN_BOX, focus: none, row: y + 1, col: x, cols: w })
-            let from: u64 = if u.finder.at >= list && list > 0 { u.finder.at - list + 1 } else { 0 }
-            for r in 0..list {
-                let i: u64 = from + r
+            out.push(Spoken { id: spoken_id(mut taken, SPOKEN_BOX, "\n"), kind: "entry", name: if u.finder.title == "" { u.say("Search Everywhere").clone() } else { u.say(u.finder.title).clone() }, more: if u.finder.secret { "" } else { u.finder.query.clone() }, caret: if u.finder.secret { 0 } else { std.text.char_count(u.finder.query[0..u.finder.pen.at(u.finder.query)]) }, inside: SPOKEN_BOX, focus: none, row: if u.paints() && (u.finder.mode == "" || u.finder.paged) { y } else { y + 1 }, col: x, cols: w })
+            let left: u64 = if u.finder.paged { x + PAGE_COLS } else { x }
+            // What each line of the list is about.
+            let lines: Vec<(u64, u64, u64)> = []
+            if u.paints() {
+                let first: u64 = y + u.box_heads().len()
+                let shown: Vec<(u8, u64)> = u.box_shown()
+                for r in 0..shown.len() { if shown[r].0 != LINE_GAP && shown[r].0 != LINE_HEAD && shown[r].0 != LINE_LOWER { lines.push((first + r, if shown[r].0 == LINE_UPPER { 2 } else { 1 }, shown[r].1)) } }
+                if u.finder.paged { for i in 0..PAGES.len() { out.push(Spoken { id: spoken_id(mut taken, SPOKEN_BOX, "\n${PAGES[i]}"), kind: "tab", name: u.say(PAGES[i]).clone(), inside: SPOKEN_BOX, on: i == u.finder.page && u.finder.query == "", acts: true, row: y + 2 + i, col: x, cols: PAGE_COLS }) } }
+            } else {
+                let from: u64 = if u.finder.at >= list && list > 0 { u.finder.at - list + 1 } else { 0 }
+                for r in 0..list { lines.push((y + 2 + u.finder.heads() + r, 1, from + r)) }
+            }
+            for (row, rows, i) in lines {
                 if i >= u.finder.hits.len() { break }
                 let hit: Hit = u.finder.hits[i].clone()
                 let label: str = if hit.also != "" { hit.also.clone() } else { u.say(hit.label).clone() }
                 let on: bool = i == u.finder.at
-                out.push(Spoken { id: spoken_id(mut taken, SPOKEN_BOX, "${hit.label} ${hit.act} ${hit.arg}"), kind: "item", name: "$label${if hit.detail != "" { ", ${hit.detail}" } else { "" }}", inside: SPOKEN_BOX, on, focus: on, acts: true, row: y + 2 + u.finder.heads() + r, col: x, cols: w })
+                out.push(Spoken { id: spoken_id(mut taken, SPOKEN_BOX, "${hit.label} ${hit.act} ${hit.arg}"), kind: "item", name: "$label${if hit.detail != "" { ", ${hit.detail}" } else { "" }}", inside: SPOKEN_BOX, on, focus: on, acts: true, row, rows, col: left, cols: x + w - left })
             }
         }
     }
@@ -149,6 +162,12 @@ pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
         let inside: u64 = if b.over { SPOKEN_BOX } else if filed && b.from >= right && b.from < right + u.doc_cols() { SPOKEN_FILE } else if wide > 0 && b.from >= u.cols - wide { SPOKEN_PANEL } else { 0 }
         out.push(Spoken { id: spoken_id(mut taken, if inside == 0 { 6 } else { inside }, "\t$name"), kind: "button", name: name.trim(), inside, acts: true, row: b.row, col: b.from, cols: b.to - b.from })
     }
+    if u.paints() { for x in mut out {
+        let (_, top, high, _) = u.place_of(x.row, x.col)
+        let (_, last, _, room) = u.place_of(x.row + std.num.max(x.rows, 1) - 1, x.col)
+        x.top = top
+        x.high = if x.rows > 1 { last + room - top } else { high }
+    } }
     out
 }
 

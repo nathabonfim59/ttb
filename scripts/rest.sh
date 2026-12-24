@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Commands recalled by their beginning, closed tabs, tabs in their groups, and what an agent with hooks
-# shows on its screen. Usage: scripts/rest.sh bin/ttb59
+# shows on its screen. Usage: scripts/rest.sh bin/ttb
 set -uo pipefail
 mkdir -p "${TMPDIR:-/tmp}"
 . "$(dirname "$(realpath "$0")")/inside.sh"
@@ -22,7 +22,7 @@ check "scope" "$(inner scope "%$(inner pane ls w --json | grep -o '"pane":[0-9]*
 cd "$dir/repo"; seq 200 | sed 's/^/one /' > one.txt; printf 'two\n\tin\r\n' > two.txt; git init -q .; inner new "$dir/repo" --name files >/dev/null; sleep 0.5; pre w; key files; key --enter; sleep 1
 act() { pre ' '; key "$1"; sleep 0.3; key --enter; sleep 0.5; }
 act 'go to file'; key 'two.txt'; sleep 0.4; key --enter; soon "a file" "Tabs  utf-8"; act 'go to file'; key 'one.txt:120'; sleep 0.4; key --enter; soon "a file and its line" "one 120"; check "its place" "$(screen)" "120:1"; check "how it is written" "$(screen)" "Spaces: 4  utf-8  LF"
-sleep 1.6; pre d; sleep 0.6; inner server stop >/dev/null; sleep 0.8; inner ls >/dev/null; outer send $p "env -u TTB59_PANE -u TTB59_WS SHELL=/bin/bash TTB59_SOCKET=$dir/in/s.sock $t attach files" --enter; sleep 2.5
+sleep 1.6; pre d; sleep 0.6; inner server stop >/dev/null; sleep 0.8; inner ls >/dev/null; outer send $p "env -u TTB_PANE -u TTB_WS SHELL=/bin/bash TTB_SOCKET=$dir/in/s.sock $t attach files" --enter; sleep 2.5
 soon "after a restart the file is open again" "one 120"; check "and the other one beside it" "$(screen)" "two.txt"; key 'echo still-the-shell'; key --enter; soon "the keys are the shell's" "still-the-shell"
 # An agent that reports by itself, and whose screen knows more.
 mkdir "$dir/bin"; cat > "$dir/bin/claude" <<PY

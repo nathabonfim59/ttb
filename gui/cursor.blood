@@ -1,6 +1,6 @@
 /// The pointer's picture. A compositor that knows them by name shows it itself; for the others, GNOME
 /// among them, it comes from the desktop's icon theme.
-namespace ttb59.gui
+namespace ttb.gui
 
 struct Shape { name: str, surface: u32, x: i32, y: i32 }
 
@@ -49,6 +49,10 @@ fn other_name(name: str) -> str {
     match name {
         "default" => "left_ptr",
         "text" => "xterm",
+        "pointer" => "hand2",
+        "grab" => "fleur",
+        "ew-resize" => "sb_h_double_arrow",
+        "ns-resize" => "sb_v_double_arrow",
         "n-resize" => "top_side",
         "s-resize" => "bottom_side",
         "w-resize" => "left_side",
@@ -92,13 +96,26 @@ fn find_arrow(name: str, size: u64) -> Arrow needs { std.sys.Host } {
     plain_arrow()
 }
 
+/// What the pointer looks like over the window from now on.
+fn Window.look_as(mut w: Window, name: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if w.looks_as == name { return }
+    w.looks_as = name.clone()
+    if w.on_mac() { ttb.sys.set_mac_pointer(name) } else if w.on_win() { ttb.sys.set_pointer(w.win[0].hwnd, name) } else if !w.x11.is_empty() {
+        if !w.hidden { w.x11[0].show_pointer(mut w.conn, name) }
+    } else if !w.hidden && !w.bar.over { w.point_as(name) }
+}
+
 /// Gives the pointer the picture of that name.
-fn Window.point_as(mut w: Window, name: str) needs { ttb59.sys.Sys, std.sys.Host } {
+fn Window.point_as(mut w: Window, name: str) needs { ttb.sys.Sys, std.sys.Host } {
     if w.pointer == 0 || w.entry == 0 || w.pointed_as == name { return }
     w.pointed_as = name.clone()
     if w.shape != 0 {
         let n: u32 = match name {
             "text" => 9,
+            "pointer" => 4,
+            "grab" => 16,
+            "ew-resize" => 26,
+            "ns-resize" => 27,
             "e-resize" => 18,
             "n-resize" => 19,
             "ne-resize" => 20,
@@ -124,9 +141,9 @@ fn Window.point_as(mut w: Window, name: str) needs { ttb59.sys.Sys, std.sys.Host
         let a: Arrow = find_arrow(name, size * scale)
         // A theme without dense pictures gives one that is right as it is.
         let dense: u64 = if a.size >= size * scale && a.w % scale == 0 && a.h % scale == 0 { scale } else { 1 }
-        let fd: i32 = ttb59.sys.memfd("ttb59", a.px.len()) catch { _ => return }
-        defer ttb59.sys.close(fd)
-        ttb59.sys.pwrite_all(fd, a.px, 0) catch { _ => return }
+        let fd: i32 = ttb.sys.memfd("ttb", a.px.len()) catch { _ => return }
+        defer ttb.sys.close(fd)
+        ttb.sys.pwrite_all(fd, a.px, 0) catch { _ => return }
         let buffer: u32 = w.new_buffer(fd, a.px.len(), a.w, a.h) catch { _ => return }
         let on: u32 = w.conn.new_id()
         w.conn.send(w.compositor, 0, args().u32(on))

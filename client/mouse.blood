@@ -1,6 +1,6 @@
 /// What the pointer does to a workspace: focus, selection, scrolling back, or a report to the
 /// program that asked for the mouse.
-namespace ttb59.client
+namespace ttb.client
 
 @derive(Copy, Eq)
 pub struct Spot {
@@ -26,7 +26,7 @@ fn Selection.holds(s: Selection, p: Spot) -> bool {
 }
 
 /// The row of a terminal `line` rows from the oldest one.
-fn row_at(t: ttb59.vt.Term, line: u64) -> Option<ttb59.vt.Row> {
+fn row_at(t: ttb.vt.Term, line: u64) -> Option<ttb.vt.Row> {
     t.row(line)
 }
 
@@ -44,6 +44,7 @@ fn spot(u: Ui, pane: u64, row: u64, col: u64) -> Spot {
 /// The selected text; wrapped rows are joined.
 pub fn Ui.selected(u: Ui) -> str {
     if u.doc.open && (u.doc.focus || u.doc_room() == 0) {
+        if u.nvim.block != "" && u.nv_has() { return u.nvim.block.clone() }
         let t: str = u.doc.marked_text()
         if t != "" { return t }
     }
@@ -56,7 +57,7 @@ pub fn Ui.selected(u: Ui) -> str {
             let .Some(row) = row_at(v.term, line) else { break }
             let first: u64 = if line == a.line { a.col } else { 0 }
             let end: u64 = if line == b.line { std.num.min(b.col + 1, row.cells.len()) } else { row.cells.len() }
-            let part: ttb59.vt.Row = ttb59.vt.Row { cells: if first < end { row.cells.slice(first, end) } else { [] }, wrapped: row.wrapped && line != b.line }
+            let part: ttb.vt.Row = ttb.vt.Row { cells: if first < end { row.cells.slice(first, end) } else { [] }, wrapped: row.wrapped && line != b.line }
             out.push(if u.conf.trim_copy && !part.wrapped { trimmed_end(part.text()) } else { part.text() })
             if line != b.line && !row.wrapped { out.push("\n") }
         }
@@ -66,7 +67,7 @@ pub fn Ui.selected(u: Ui) -> str {
 
 /// What a double click on a cell takes: a bracket or quote and all up to its partner, an address, or
 /// the word. Without `smart`, everything between two separators.
-pub fn word(row: ttb59.vt.Row, at: u64, smart: bool, separators: str) -> (u64, u64) {
+pub fn word(row: ttb.vt.Row, at: u64, smart: bool, separators: str) -> (u64, u64) {
     if at >= row.cells.len() { return (at, at) }
     let text: Vec<u32> = []
     for c in row.cells { text.push(c.base()) }
@@ -144,7 +145,7 @@ fn wordy(c: u32) -> bool {
 }
 
 /// How a mouse event looks to the program in the pane, "" when it didn't ask for one.
-pub fn mouse_report(m: ttb59.vt.Modes, button: u32, row: u64, col: u64, press: bool, motion: bool) -> str {
+pub fn mouse_report(m: ttb.vt.Modes, button: u32, row: u64, col: u64, press: bool, motion: bool) -> str {
     if m.mouse == 0 || (motion && m.mouse < 1002) || (!press && m.mouse == 9) { return "" }
     let code: u32 = button + (if motion { 32 } else { 0 })
     if m.mouse_sgr { return "\x1b[<$code;${col + 1};${row + 1}${if press { "M" } else { "m" }}" }
@@ -161,7 +162,8 @@ pub fn mouse_report(m: ttb59.vt.Modes, button: u32, row: u64, col: u64, press: b
 
 /// The tab whose label covers a column of the status row.
 fn tab_at(u: Ui, col: u64) -> Option<u64> {
-    let x: u64 = std.text.char_count(ttb59.server.text(u.space, "name")) + 2
+    if !u.lists_below() { return .None }
+    let x: u64 = std.text.char_count(ttb.server.text(u.space, "name")) + 2
     for t in u.status_tabs() {
         let w: u64 = std.text.char_count(t.1) + 2
         if col >= x && col < x + w { return .Some(t.0) }
@@ -171,14 +173,14 @@ fn tab_at(u: Ui, col: u64) -> Option<u64> {
 }
 
 /// A press of a button: 0 left, 1 middle, 2 right. `count` is 2 for a double click.
-pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: u32, force: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: u32, force: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.dragging = false
     u.tapped = false
     if u.finder.open {
         if u.in_finder(row, col) {
             // The second click of a double one isn't meant for what the first one opened.
             let keys: str = u.button_at(row, col)
-            if button == 0 && keys != "" { if !u.finder_keys(mut l, std.bytes.of_str(keys))? { u.leaving = true } } else if button == 0 && count == 1 { if !u.finder_click(mut l, row, col)? { u.leaving = true } }
+            if button == 0 && keys != "" { if !u.finder_keys(mut l, std.bytes.of_str(keys))? { u.leaving = true } } else if button == 0 && count > 1 && !u.writes() && u.finder.pen.held_at(row, col) { u.press_field(col, count) } else if button == 0 && count == 1 { if !u.finder_click(mut l, row, col)? { u.leaving = true } }
             return
         }
         if u.writes() { u.put_away() } else { let _ = u.finder_keys(mut l, [27])? }
@@ -243,6 +245,17 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     if over && row + 1 < u.rows && u.doc.kind != "hex" && u.doc.kind != "picture" {
         u.close_offers()
         u.card.clear()
+        if u.nv_shows() && row > 0 {
+            if button == 2 && u.doc.ends().is_none() {
+                u.nv_mouse("left", "press", row, col)
+                u.nv_mouse("left", "release", row, col)
+            }
+            if button == 2 { u.doc_menu() } else {
+                u.nv_mouse(if button == 1 { "middle" } else { "left" }, "press", row, col)
+                u.doc_held = button == 0
+            }
+            return
+        }
         if button == 0 { u.press_doc(row, col, count, force) }
         if button == 2 {
             if u.doc.ends().is_none() { u.press_doc(row, col, 1, false) }
@@ -276,7 +289,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         return
     }
     let .Some(at) = pane_at(u, row, col) else {
-        if button == 0 && !u.zoom && u.root_of(u.current()) is .Some(root) { u.divider = ttb59.server.divider_at(root, u.pane_area(), row, col, "") }
+        if button == 0 && !u.zoom && u.root_of(u.current()) is .Some(root) { u.divider = ttb.server.divider_at(root, u.pane_area(), row, col, "") }
         return
     }
     if button == 0 && u.rects.len() > 1 && (u.lifting || u.on_grip(row, col)) {
@@ -322,7 +335,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
     }
 }
 
-fn Ui.word_at(u: Ui, t: ttb59.vt.Term, at: Spot) -> (Spot, Spot) {
+fn Ui.word_at(u: Ui, t: ttb.vt.Term, at: Spot) -> (Spot, Spot) {
     let (text, spots, here) = line_around(t, at)
     let (a, b) = word_in(text, here, u.conf.smart, u.conf.separators)
     if b >= spots.len() { return (at, at) }
@@ -333,7 +346,7 @@ fn Ui.word_at(u: Ui, t: ttb59.vt.Term, at: Spot) -> (Spot, Spot) {
 }
 
 /// The pointer is over a cell with no button down.
-pub fn Ui.hover(mut u: Ui, mut l: Link, row: u64, col: u64, ctrl: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.hover(mut u: Ui, mut l: Link, row: u64, col: u64, ctrl: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.mark_link(row, col, ctrl)
     u.rest_on_side(row, col)
     u.find_grip(row, col)
@@ -365,8 +378,20 @@ fn Ui.pane_menu(mut u: Ui, first: Vec<(str, str, str)>) {
 }
 
 /// The pointer moved with a button down.
-pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.pointer = Spot { line: row, col }
+    if u.finder.open && u.finder.pen.held {
+        let (s, hidden) = u.field_text()
+        let to: u64 = u.finder.pen.byte_at_col(s, hidden, u.field_col(u.finder.pen.place, col))
+        u.finder.pen.go(s, to, true)
+        return
+    }
+    if u.panel.focus && u.seek.pen.held {
+        let q: str = u.panel.query.clone()
+        let to: u64 = u.seek.pen.byte_at_col(q, false, u.field_col(u.seek.pen.place, col))
+        u.seek.pen.go(q, to, true)
+        return
+    }
     if u.carry.pressed is .Some(at) {
         let place: (u64, u64) = (at.0, at.1 + u.cols - u.panel_width())
         if place == (row, col) { return }
@@ -390,7 +415,7 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
         return
     }
     if u.doc_held {
-        if u.doc.open { u.drag_doc(row, col) }
+        if u.nv_shows() { u.nv_mouse("left", "drag", std.num.clamp(row, 1, u.rows - 1), col) } else if u.doc.open { u.drag_doc(row, col) }
         return
     }
     if u.divider.is_some() {
@@ -424,15 +449,21 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys
     }
 }
 
-pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.dragging = false
     u.pointer = Spot { line: row, col }
+    if u.finder.pen.held || u.seek.pen.held {
+        u.finder.pen.held = false
+        u.seek.pen.held = false
+        return
+    }
     if u.edge != 0 {
         u.pull_edge(mut l, col, true)?
         u.let_go_of_edge()
         return
     }
     if u.doc_held || u.look_held.is_some() {
+        if u.doc_held && u.nv_shows() { u.nv_mouse("left", "release", std.num.clamp(row, 1, u.rows - 1), col) }
         u.doc_held = false
         u.look_held = .None
         return
@@ -480,7 +511,7 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb59.sys.
 }
 
 /// Turns the wheel over a cell by whole rows.
-pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.finder.open {
         let n: u64 = u.finder.hits.len()
         if n > 0 && u.finder.mode != "form" { u.finder.at = if up { u.finder.at.saturating_sub(rows) } else { std.num.min(u.finder.at + rows, n - 1) } }
@@ -491,7 +522,7 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
         return
     }
     if col + 1 < u.side_width() {
-        u.side_top = if up { u.side_top.saturating_sub(rows) } else { std.num.min(u.side_top + rows, u.side.len().saturating_sub(1)) }
+        u.side_top = if up { u.side_top.saturating_sub(rows) } else { std.num.min(u.side_top + rows, u.side_lines().len().saturating_sub(1)) }
         return
     }
     if u.panel_width() > 0 && row < FAR && col >= u.cols - u.panel_width() {
@@ -508,6 +539,11 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
             u.pan_close(0.0, if up { 0.0 - rows.to_f64() } else { rows.to_f64() })
             return
         }
+        if u.nv_shows() && row > 0 {
+            // Neovim goes three lines at a time.
+            for _ in 0..std.num.clamp(rows / 3, 1, 20) { u.nv_mouse("wheel", if up { "up" } else { "down" }, row, col) }
+            return
+        }
         let (x, w) = u.half()
         let there: u64 = u.doc_spot(row, col).1
         let beside: bool = u.side().is_some() && (there < x || there >= x + w)
@@ -519,7 +555,7 @@ pub fn Ui.wheel(mut u: Ui, mut l: Link, row: u64, col: u64, up: bool, rows: u64)
     let .Some(at) = pane_at(u, row, col) else { return }
     for i in 0..u.views.len() {
         if u.views[i].id != at.0 { continue }
-        let m: ttb59.vt.Modes = u.views[i].term.modes()
+        let m: ttb.vt.Modes = u.views[i].term.modes()
         let one: str = if u.conf.mouse_apps { mouse_report(m, if up { 64 } else { 65 }, at.1, at.2, true, false) } else { "" }
         // A full-screen program without the mouse scrolls with its arrow keys.
         if one == "" && m.alternate { one = if up { if m.cursor_keys { "\x1bOA" } else { "\x1b[A" } } else if m.cursor_keys { "\x1bOB" } else { "\x1b[B" } }
@@ -552,7 +588,7 @@ pub fn Ui.scroll(mut u: Ui, pane: u64, up: bool, rows: u64) {
 
 /// Text on its way into the active pane. A program that knows pastes gets it marked as one, and the
 /// text can't end the mark early.
-pub fn Ui.paste(mut u: Ui, mut l: Link, text: str) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.paste(mut u: Ui, mut l: Link, text: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let marked: bool = false
     for v in u.views { if v.id == u.active { marked = v.term.modes().bracketed_paste } }
     send_keys(u, mut l, std.bytes.of_str(paste_text(text, marked)))?
@@ -591,7 +627,7 @@ pub fn mouse_event(b: [u8], mut at: u64) -> Option<MouseEvent> {
 }
 
 /// What the terminal around the client said about the mouse.
-fn Ui.mouse(mut u: Ui, mut l: Link, e: MouseEvent, mut clicks: (u64, u64, u64, u32)) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.mouse(mut u: Ui, mut l: Link, e: MouseEvent, mut clicks: (u64, u64, u64, u32)) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let kind: u32 = e.button & 3
     if e.button & 64 != 0 && e.button & 16 != 0 && u.over_picture(e.row, e.col) { u.wheel_look(kind == 0, e.row, e.col) } else if e.button & 64 != 0 { u.wheel(mut l, e.row, e.col, kind == 0, 3)? } else if e.button & 32 != 0 { u.drag(mut l, e.row, e.col)? } else if e.press {
         let now: u64 = std.sys.Clock.now()
@@ -606,7 +642,7 @@ fn Ui.mouse(mut u: Ui, mut l: Link, e: MouseEvent, mut clicks: (u64, u64, u64, u
     } else {
         u.release(mut l, e.row, e.col)?
         // The terminal outside has the clipboard.
-        let s: str = u.copied()
+        let s: str = if u.nv_shows() { "" } else { u.copied() }
         if s != "" {
             write_tty("\x1b]52;c;${std.enc.base64_str(std.bytes.of_str(s), .Standard)}\x07")
             u.note = "copied"

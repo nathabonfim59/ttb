@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SSH machines in the window: adding, editing, defaults, port forwards, importing and saving the one
-# a tab is on. A stand-in shows what ssh would be given. Usage: scripts/hosts.sh bin/ttb59
+# a tab is on. A stand-in shows what ssh would be given. Usage: scripts/hosts.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); real=$(realpath "$1"); fake=$(mktemp -d); mkdir "$fake/bin"; own=$(command -v ssh)
-printf '#!/bin/bash\nfor a; do [ "$a" = -G ] && exec %s "$@"; done\ncase "$*" in *"echo ttb59-signed-in") case "$*" in *"@10.0.0.5 "*) sleep 0.3; echo ttb59-signed-in;; *) echo "me@x: Permission denied (publickey,password)." >&2; exit 255;; esac; exit;; esac\n[ -t 0 ] || exit 1\nfor a; do case "$a" in -oControl*|"exec sh -c"*|-t) ;; *) echo "[$a]";; esac; done | tr "\\n" " " | fold -w 100; exec -a "ssh ${*: -1}" sleep 30\n' "$own" > "$fake/bin/ssh"
-chmod +x "$fake/bin/ssh"; ln -s "$real" "$fake/bin/ttb59"; export PATH="$fake/bin:$PATH"
+printf '#!/bin/bash\nfor a; do [ "$a" = -G ] && exec %s "$@"; done\ncase "$*" in *"echo ttb-signed-in") case "$*" in *"@10.0.0.5 "*) sleep 0.3; echo ttb-signed-in;; *) echo "me@x: Permission denied (publickey,password)." >&2; exit 255;; esac; exit;; esac\n[ -t 0 ] || exit 1\nfor a; do case "$a" in -oControl*|"exec sh -c"*|-t) ;; *) echo "[$a]";; esac; done | tr "\\n" " " | fold -w 100; exec -a "ssh ${*: -1}" sleep 30\n' "$own" > "$fake/bin/ssh"
+chmod +x "$fake/bin/ssh"; ln -s "$real" "$fake/bin/ttb"; export PATH="$fake/bin:$PATH"
 . "$here/inside.sh"
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT
 act() { pre ' '; key "$1"; key --key enter; }
@@ -17,7 +17,7 @@ tabs 3; key --key backspace; key --key C-t; sleep 0.8; check "a machine can be t
 key '1'; check "a change takes the answer away" "$(screen | grep -c 'signed in')" 0; tabs 18; key 9; key --key C-t; sleep 0.6; check "or why it can't be used" "$(screen)" "It wants a password"; check "nothing is saved by that" "[$(cat "$dir/conf/servers.json" 2>&1 | grep -c 10.0.0)]" "[0]"; key --key escape
 act 'ssh machines'; key 'add a' --enter; key 'dev'; tabs 1; key '10.0.0.5'; tabs 1; key 'me'; tabs 1; key '2222'; tabs 4; key 'jump' --enter; check "a machine is saved" "$(file)" '"host":"me@10.0.0.5:2222","options":["-o","ProxyJump=jump"]'
 act 'ssh machines'; key 'defaults' --enter; tabs 7; key '30' --enter; check "defaults" "$(file)" '"defaults":["-o","ServerAliveInterval=30"]'; key --key escape
-act 'ssh machines'; key 'dev' --enter; check "a machine has a menu" "$(screen)" "Port Forwards"; key 'port' --enter; key 'add' --enter; tabs 1; key '3000'; tabs 1; key '80' --enter; check "a forward" "$(screen)" "Port 3000 here reaches localhost:80 there"; key --key escape
+act 'ssh machines'; key 'dev' --enter; check "a machine has a menu" "$(screen)" "Port Forwards"; key 'port' --enter; key 'add' --enter; key '3000'; tabs 1; key '80' --enter; check "a forward" "$(screen)" "Port 3000 here reaches localhost:80 there"; key --key escape
 act 'ssh machines'; key 'dev' --enter; key 'connect' --enter; sleep 0.8; s=$(screen); check "ssh gets all of it" "$s" "[ProxyJump=jump] [-L] [3000:localhost:80]"; check "with the defaults after" "$s" "ServerAliveInterval=30"; check "and the address" "$s" "[2222] [me@10.0.0."
 act 'ssh machines'; key 'import' --enter; check "what ssh knows" "$(screen)" "All of them (1)"; key 'box' --enter; sleep 0.4; f=$(file); check "is brought in" "$f" '"host":"me@10.0.0.9:2200"'; check "with its options" "$f" 'Compression=yes'; check "and forwards" "$f" '"-L","3000:'
 echo '{"verify_host_keys": false}' > "$dir/conf/config.json"; sleep 1.2; pre ' '; key 'you@other.example:2022' --enter; sleep 0.8; s=$(screen); check "an address as typed" "$s" "[2022] [you@other.example]"; check "without a look at the key" "$s" "StrictHostKeyChecking=no"

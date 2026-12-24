@@ -1,0 +1,353 @@
+/// Our half inside of Neovim: it tells which file is in front, what changes in it and where the cursor
+/// is, and does what we ask. Names of files are arguments of functions here, never parts of a command.
+namespace ttb.client
+
+const NV_LUA: str = r#"
+local chan, windowed, back = ...
+local M = { keys = {}, at = {}, heard = {}, mod = {}, old = {}, back = back }
+package.loaded['ttb'] = M
+local api, fn = vim.api, vim.fn
+local function tell(...) pcall(vim.rpcnotify, chan, 'ttb', ...) end
+vim.o.background = back
+
+-- Text that isn't UTF-8 would end the conversation.
+local function clean(s)
+  if not s:find('[\128-\255]') then return s end
+  local left = s:gsub('[\194-\223][\128-\191]', ''):gsub('[\225-\236\238\239][\128-\191][\128-\191]', '')
+    :gsub('\224[\160-\191][\128-\191]', ''):gsub('\237[\128-\159][\128-\191]', '')
+    :gsub('[\241-\243][\128-\191][\128-\191][\128-\191]', ''):gsub('\240[\144-\191][\128-\191][\128-\191]', '')
+    :gsub('\244[\128-\143][\128-\191][\128-\191]', '')
+  if left:find('[\128-\255]') then return (s:gsub('[\128-\255]', '?')) end
+  return s
+end
+local function lines(b, from, to)
+  local out = api.nvim_buf_get_lines(b, from, to, false)
+  for i, s in ipairs(out) do out[i] = clean(s) end
+  return out
+end
+local function how(b)
+  local o = vim.bo[b]
+  return o.fileformat == 'dos', o.endofline or o.fixendofline
+end
+function M.whole(b)
+  if not api.nvim_buf_is_loaded(b) then return end
+  local dos, last = how(b)
+  M.mod[b] = vim.bo[b].modified
+  tell('text', b, lines(b, 0, -1), M.mod[b], dos, last)
+end
+local function watch(b)
+  if M.heard[b] or not api.nvim_buf_is_loaded(b) then return end
+  M.heard[b] = api.nvim_buf_attach(b, false, {
+    on_lines = function(_, buf, _, first, last, now)
+      if not M.keys[buf] then M.heard[buf] = nil return true end
+      M.mod[buf] = vim.bo[buf].modified
+      tell('lines', buf, first, last, lines(buf, first, now), M.mod[buf])
+    end,
+    on_reload = function() end,
+    on_detach = function(_, buf) M.heard[buf] = nil end,
+  }) or nil
+  M.whole(b)
+end
+
+local function where()
+  local b = api.nvim_get_current_buf()
+  if not M.keys[b] then return end
+  local mode, at = api.nvim_get_mode().mode, api.nvim_win_get_cursor(0)
+  local v, kind, region = fn.getpos('v'), '', ''
+  local c = mode:sub(1, 1)
+  if c == 'v' or c == 's' then kind = 'v' elseif c == 'V' or c == 'S' then kind = 'V' elseif c == '\22' or c == '\19' then kind = 'b' end
+  if kind == 'b' and fn.getregion then region = clean(table.concat(fn.getregion(v, fn.getpos('.'), { type = '\22' }), '\n')) end
+  tell('at', b, at[1] - 1, at[2], kind, v[2] - 1, math.max(v[3] - 1, 0), region)
+end
+
+M.where = where
+local function path_of(b)
+  local name = api.nvim_buf_get_name(b)
+  if name == '' then return '' end
+  name = fn.fnamemodify(name, ':p')
+  if fn.has('win32') == 1 then name = name:gsub('\\', '/') end
+  return name
+end
+local group = api.nvim_create_augroup('ttb', { clear = true })
+local function on(what, call, pattern) api.nvim_create_autocmd(what, { group = group, pattern = pattern, callback = call }) end
+local function entered()
+  local b = api.nvim_get_current_buf()
+  if api.nvim_win_get_config(0).relative ~= '' then return end
+  if not M.keys[b] then
+    local name = path_of(b)
+    if vim.bo[b].buftype ~= '' or name == '' or name:find('^%a[%w+.-]+://') or fn.isdirectory(name) == 1 then return end
+    if api.nvim_buf_line_count(b) > 200000 then return end
+    M.keys[b] = name
+  end
+  tell('enter', b, M.keys[b])
+  watch(b)
+  where()
+end
+on({ 'BufEnter', 'WinEnter' }, entered)
+on({ 'CursorMoved', 'CursorMovedI', 'ModeChanged' }, where)
+on('BufReadPost', function(a) if M.keys[a.buf] then if M.heard[a.buf] then M.whole(a.buf) else watch(a.buf) end end end)
+on('FileChangedShellPost', function(a) if M.keys[a.buf] then M.whole(a.buf) end end)
+local function changed()
+  for b in pairs(M.keys) do
+    local now = api.nvim_buf_is_valid(b) and vim.bo[b].modified
+    if M.mod[b] ~= now then
+      M.mod[b] = now
+      tell('changed', b, now)
+    end
+  end
+end
+-- Its name before 0.13, and since.
+if fn.exists('##BufModifiedSet') == 1 then on('BufModifiedSet', changed) else on('OptionSet', changed, 'modified') end
+on('BufWritePost', function(a)
+  local name = api.nvim_buf_get_name(a.buf)
+  local old = M.old[name]
+  if old and not vim.bo[a.buf].modified then
+    M.old[name] = nil
+    if fn.fnamemodify(fn.swapname(a.buf), ':p') ~= fn.fnamemodify(old, ':p') then os.remove(fn.fnamemodify(old, ':p')) end
+  end
+end)
+on('BufWritePost', function(a) if M.keys[a.buf] and not vim.bo[a.buf].modified then tell('wrote', a.buf) end end)
+on('OptionSet', function() local b = api.nvim_get_current_buf() if M.keys[b] then tell('how', b, how(b)) end end, { 'fileformat', 'endofline', 'fixendofline' })
+on('BufFilePost', function(a)
+  if not M.keys[a.buf] or vim.bo[a.buf].buftype ~= '' then return end
+  M.keys[a.buf] = path_of(a.buf)
+  tell('named', a.buf, M.keys[a.buf])
+end)
+on({ 'BufDelete', 'BufWipeout' }, function(a)
+  if M.keys[a.buf] then M.keys[a.buf] = nil tell('gone', a.buf) end
+end)
+on('VimEnter', function()
+  -- After Neovim's own, which would take back what this one chooses.
+  on('SwapExists', M.found)
+  vim.schedule(function() tell('ready') end)
+end)
+on('VimLeavePre', function() if vim.v.dying == 0 then tell('leaving') end end)
+
+-- `:q` in the only window closes the file rather than Neovim: for that moment there is another one.
+on('QuitPre', function()
+  local n = 0
+  for _, w in ipairs(api.nvim_list_wins()) do if api.nvim_win_get_config(w).relative == '' then n = n + 1 end end
+  local win, b, here = api.nvim_get_current_win(), api.nvim_get_current_buf(), api.nvim_get_current_tabpage()
+  if n > 1 or not M.keys[b] then return end
+  local hidden = vim.bo[b].bufhidden
+  -- A changed buffer isn't let go without `!` then.
+  if hidden == '' then vim.bo[b].bufhidden = 'unload' end
+  M.leaving = b
+  vim.cmd('noautocmd tabnew')
+  local home = api.nvim_get_current_win()
+  vim.bo.bufhidden = 'wipe'
+  vim.cmd('noautocmd tabprevious')
+  api.nvim_set_current_tabpage(here)
+  vim.schedule(function()
+    M.leaving = nil
+    if api.nvim_buf_is_valid(b) then vim.bo[b].bufhidden = hidden end
+    if api.nvim_win_is_valid(win) then
+      if api.nvim_win_is_valid(home) then vim.cmd('noautocmd call nvim_win_close(' .. home .. ', v:true)') end
+      return
+    end
+    tell('left', b, api.nvim_buf_is_loaded(b) and vim.bo[b].modified)
+  end)
+end)
+
+-- Neovim or the computer went down with unsaved text in this file. When the client has that text there
+-- is nothing to ask.
+local function found(a)
+  if not M.showing or vim.v.swapchoice ~= '' then return end
+  if M.showing.held then vim.v.swapchoice = 'd' return end
+  local n = fn.confirm('Unsaved text of ' .. fn.fnamemodify(a.file, ':t') .. ' was found, from ' .. fn.strftime('%c', fn.getftime(vim.v.swapname)),
+    '&Recover it\n&Leave it and open the file\n&Delete it', 1, 'Question')
+  -- Neovim keeps what it recovered from, and would ask again each time; it goes once the text is saved.
+  if n == 1 then M.old[fn.fnamemodify(a.file, ':p')] = vim.v.swapname end
+  vim.v.swapchoice = ({ 'r', 'e', 'd' })[n] or 'q'
+end
+
+M.found = found
+
+-- Files that aren't on this computer are read and written by the client.
+on('BufReadCmd', function(a)
+  local r = vim.rpcrequest(chan, 'read', a.buf)
+  if type(r) ~= 'table' then api.nvim_echo({ { tostring(r), 'ErrorMsg' } }, true, {}) return end
+  M.fill(a.buf, r)
+  vim.bo[a.buf].modified = false
+  M.whole(a.buf)
+end, 'ttb://*')
+on('BufWriteCmd', function(a)
+  local dos, last = how(a.buf)
+  local err = vim.rpcrequest(chan, 'write', a.buf, dos, last, vim.v.cmdbang == 1)
+  if err ~= '' then
+    if M.leaving == a.buf then vim.bo[a.buf].bufhidden = 'hide' end
+    api.nvim_echo({ { err, 'ErrorMsg' } }, true, {})
+    return
+  end
+  vim.bo[a.buf].modified = false
+  tell('wrote', a.buf)
+end, 'ttb://*')
+
+function M.fill(b, all)
+  local was = vim.bo[b].undolevels
+  vim.bo[b].undolevels = -1
+  api.nvim_buf_set_lines(b, 0, -1, false, all)
+  vim.bo[b].undolevels = was
+end
+
+-- The window that a file goes to: not a list or a help page beside it.
+local function room()
+  local function fits(w)
+    local b = api.nvim_win_get_buf(w)
+    return api.nvim_win_get_config(w).relative == '' and (M.keys[b] or vim.bo[b].buftype == '')
+  end
+  if fits(0) then return api.nvim_get_current_win() end
+  for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do if fits(w) then return w end end
+  vim.cmd('new')
+  return api.nvim_get_current_win()
+end
+
+-- As the command, so that everybody's autocommands run.
+local function into(w, b)
+  api.nvim_set_current_win(w)
+  vim.cmd('buffer ' .. b)
+end
+
+local function show(o)
+  local b = M.at[o.key]
+  if o.buf then b = o.buf end
+  if o.root ~= '' and M.root ~= o.root then
+    M.root = o.root
+    pcall(api.nvim_set_current_dir, o.root)
+  end
+  if b and api.nvim_buf_is_valid(b) and M.keys[b] then
+    local w = fn.win_findbuf(b)[1]
+    if w then api.nvim_set_current_win(w) else
+      w = room()
+      into(w, b)
+    end
+  elseif o.far then
+    b = api.nvim_create_buf(true, false)
+    api.nvim_buf_set_name(b, 'ttb://' .. o.key)
+    M.keys[b] = o.key
+    vim.bo[b].swapfile = false
+    vim.bo[b].buftype = 'acwrite'
+    M.fill(b, o.lines)
+    vim.bo[b].fileformat = o.dos and 'dos' or 'unix'
+    vim.bo[b].fixendofline = false
+    vim.bo[b].endofline = o.last
+    vim.bo[b].modified = o.dirty
+    local w = room()
+    into(w, b)
+    local kind = vim.filetype.match({ buf = b, filename = o.path })
+    if kind then vim.bo[b].filetype = kind end
+  else
+    -- Taken literally, whatever is in the name.
+    b = fn.bufadd(o.path)
+    vim.bo[b].buflisted = true
+    if not M.keys[b] then M.keys[b] = o.key end
+    local w = room()
+    into(w, b)
+    if o.code ~= '' then vim.cmd('edit ++enc=' .. o.code) end
+    if o.dirty then api.nvim_buf_set_lines(b, 0, -1, false, o.lines) end
+  end
+  M.at[o.key] = b
+  if o.row > 0 or o.col > 0 then M.go(b, o.row, o.col) end
+  watch(b)
+  if o.text then M.whole(b) end
+  where()
+  return b
+end
+function M.show(o)
+  M.showing = o
+  local ok, r = pcall(show, o)
+  M.showing = nil
+  if not ok then error(r, 0) end
+  return r
+end
+
+function M.go(b, row, col)
+  if api.nvim_get_current_buf() ~= b then return end
+  local n = api.nvim_buf_line_count(b)
+  vim.cmd("normal! m'")
+  pcall(api.nvim_win_set_cursor, 0, { math.min(row + 1, n), col })
+  vim.cmd('normal! zv')
+  where()
+end
+
+-- `false` when the text isn't what the client thought.
+function M.put(b, count, first, old, new, row, col, saved)
+  local last = first + #old
+  if api.nvim_buf_line_count(b) ~= count or not vim.deep_equal(api.nvim_buf_get_lines(b, first, last, false), old) then M.whole(b) return false end
+  api.nvim_buf_set_lines(b, first, last, false, new)
+  if saved then vim.bo[b].modified = false end
+  if row >= 0 then M.go(b, row, col) end
+  return true
+end
+
+function M.save()
+  -- A key the user gave another meaning keeps it.
+  local mode = api.nvim_get_mode().mode:sub(1, 1)
+  local map = fn.maparg('<C-s>', mode == 'i' and 'i' or (mode == 'v' or mode == 'V' or mode == '\22') and 'x' or 'n', false, true)
+  if next(map) and not tostring(map.desc or ''):find('signature_help') then api.nvim_input('<C-s>') return '-' end
+  if vim.bo.buftype ~= '' and vim.bo.buftype ~= 'acwrite' then return 'this is no file' end
+  local ok, err = pcall(vim.cmd.write)
+  if ok and not vim.bo.modified then return '' end
+  return ok and '-' or (tostring(err):gsub('^.-(E%d+:)', '%1'))
+end
+
+function M.check(b) if api.nvim_buf_is_valid(b) then vim.cmd('checktime ' .. b) end end
+
+function M.drop(b)
+  M.keys[b] = nil
+  M.heard[b] = nil
+  for k, x in pairs(M.at) do if x == b then M.at[k] = nil end end
+  if api.nvim_buf_is_valid(b) then pcall(vim.cmd, { cmd = 'bdelete', count = b, bang = true }) end
+end
+
+function M.light(to)
+  if vim.o.background == M.back then vim.o.background = to end
+  M.back = to
+end
+
+function M.set(b, what, value)
+  if what == 'ends' then vim.bo[b].fileformat = vim.bo[b].fileformat == 'dos' and 'unix' or 'dos' return end
+  vim.bo[b].bomb = value == 'utf-8-bom' or value:find('^utf%-16') ~= nil
+  vim.bo[b].fileencoding = value == 'utf-8-bom' and 'utf-8' or value == 'windows-1252' and 'cp1252' or value
+end
+
+function M.ask(what)
+  if what == 'diagnostics' then vim.diagnostic.setloclist() return '' end
+  if #vim.lsp.get_clients({ bufnr = 0 }) == 0 then return 'no language server runs in Neovim for this file' end
+  vim.lsp.buf[what]()
+  return ''
+end
+
+function M.unsaved()
+  for _, b in ipairs(api.nvim_list_bufs()) do if vim.bo[b].modified and vim.bo[b].buftype == '' then return true end end
+  return false
+end
+-- Unsaved text of local files stays in their swap files, and Neovim offers it the next time.
+function M.leave()
+  tell = function() end
+  if M.unsaved() then vim.cmd('silent! preserve') else vim.cmd('silent! qall!') end
+end
+
+-- The clipboard is the client's. In a terminal the programs Neovim knows are better, as they can also read it.
+local env = vim.env
+local function has(x) return fn.executable(x) == 1 end
+local tools = fn.has('mac') == 1 or fn.has('win32') == 1 or (env.WAYLAND_DISPLAY and (has('wl-copy') or has('waycopy')))
+  or (env.DISPLAY and (has('xsel') or has('xclip'))) or (env.TMUX and has('tmux'))
+if windowed or not tools then
+  local last = { '', 'v' }
+  local function copy(all, kind)
+    last = { table.concat(all, '\n'), kind }
+    tell('copy', clean(last[1]))
+  end
+  local function paste()
+    local s = last[1]
+    if windowed then
+      local ok, got = pcall(vim.rpcrequest, chan, 'paste')
+      if ok and type(got) == 'string' then s = got end
+    end
+    local kind = s == last[1] and last[2] or (s:sub(-1) == '\n' and 'V' or 'v')
+    return { vim.split(s, '\n', { plain = true }), kind }
+  end
+  vim.g.clipboard = { name = 'ttb', copy = { ['+'] = copy, ['*'] = copy }, paste = { ['+'] = paste, ['*'] = paste }, cache_enabled = 0 }
+end
+"#

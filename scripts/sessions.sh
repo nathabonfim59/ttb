@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Past sessions of each agent, from files as they keep them, in the search and resumed from there.
-# Usage: scripts/sessions.sh bin/ttb59
+# Usage: scripts/sessions.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); real=$(realpath "$1"); fake=$(mktemp -d); mkdir "$fake/bin"
 for a in claude codex qwen qodercli codebuddy droid pi omp copilot gemini cursor-agent kimi; do printf '#!/bin/sh\necho "[%s $*]"; exec sleep 30\n' $a > "$fake/bin/$a"; done
-printf '#!/bin/sh\n[ "$1 $2" = "session list" ] && { sleep 1; cat "$HOME/opencode.json"; exit; }\necho "[opencode $*]"; exec sleep 30\n' > "$fake/bin/opencode"; chmod +x "$fake/bin/"*; ln -s "$real" "$fake/bin/ttb59"; export PATH="$fake/bin:$PATH"
+printf '#!/bin/sh\n[ "$1 $2" = "session list" ] && { sleep 1; cat "$HOME/opencode.json"; exit; }\necho "[opencode $*]"; exec sleep 30\n' > "$fake/bin/opencode"; chmod +x "$fake/bin/"*; ln -s "$real" "$fake/bin/ttb"; export PATH="$fake/bin:$PATH"
 . "$here/inside.sh"
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT
 unset CLAUDE_CONFIG_DIR CODEX_HOME QODER_CONFIG_DIR PI_CODING_AGENT_DIR KIMI_CODE_HOME COPILOT_HOME

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# End-to-end check of a built ttb59 with its own socket. Usage: scripts/smoke.sh bin/ttb59
+# End-to-end check of a built ttb with its own socket. Usage: scripts/smoke.sh bin/ttb
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"
-export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh
+export TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh
 trap '"$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in '$2'"; bad=1; fi; }
@@ -10,7 +10,7 @@ r() { timeout 20 "$t" "$@" 2>&1; }
 ws=$(r new /tmp --name demo); check "new workspace" "$(r ls)" demo
 p=$(r pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 check "starts in the folder" "$(r send %$p 'pwd' --enter; sleep 0.4; r capture %$p)" /tmp
-check "environment" "$(r send %$p 'echo id=$TTB59_PANE' --enter; sleep 0.4; r capture %$p)" "id=$p"
+check "environment" "$(r send %$p 'echo id=$TTB_PANE' --enter; sleep 0.4; r capture %$p)" "id=$p"
 q=$(r split %$p --h); check "split" "$q" %
 check "split shows in the tree" "$(r ls --json)" '"Split"'
 check "run streams output" "$(r run -- sh -c 'echo hi; exit 7')" hi

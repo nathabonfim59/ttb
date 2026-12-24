@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The switcher looking at one machine, the menu of new tabs and long names.
-# The other machine is a stand-in ssh. Usage: scripts/places.sh bin/ttb59
+# The other machine is a stand-in ssh. Usage: scripts/places.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); real=$(realpath "$1"); fake=$(mktemp -d); chmod 700 "$fake"; mkdir -m 700 "$fake/bin" "$fake/far"
 cat > "$fake/bin/ssh" <<S
@@ -9,17 +9,17 @@ cat > "$fake/bin/ssh" <<S
 [ "\$1" = -S ] && exit 1
 [ -e "$fake/off" ] && { echo "ssh: connect to host box port 22: No route to host" >&2; exit 255; }
 case "\${@: -1}" in
-  *bridge) TTB59_SOCKET="$fake/far/s.sock" exec "$real" server bridge;;
-  *"ls --json") TTB59_SOCKET="$fake/far/s.sock" exec "$real" ls --json;;
+  *bridge) TTB_SOCKET="$fake/far/s.sock" exec "$real" server bridge;;
+  *"ls --json") TTB_SOCKET="$fake/far/s.sock" exec "$real" ls --json;;
   *) echo "a shell on box"; exec sleep 30;;
 esac
 S
-printf '#!/bin/sh\nsleep 30\n' > "$fake/bin/claude"; cp "$fake/bin/claude" "$fake/bin/codex"; chmod +x "$fake/bin/"*; ln -s "$real" "$fake/bin/ttb59"; export PATH="$fake/bin:$PATH"
+printf '#!/bin/sh\nsleep 30\n' > "$fake/bin/claude"; cp "$fake/bin/claude" "$fake/bin/codex"; chmod +x "$fake/bin/"*; ln -s "$real" "$fake/bin/ttb"; export PATH="$fake/bin:$PATH"
 . "$here/inside.sh"
-trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; TTB59_SOCKET="$fake/far/s.sock" "$real" server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT
+trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; TTB_SOCKET="$fake/far/s.sock" "$real" server stop >/dev/null 2>&1; rm -rf "$dir" "$fake"' EXIT
 hides() { check "$1" "$(grep -c -- "$3" <<<"$2")" 0; }
 sw() { pre w; sleep 0.6; }
-TTB59_SOCKET="$fake/far/s.sock" "$real" new "$fake" --name over-there >/dev/null
+TTB_SOCKET="$fake/far/s.sock" "$real" new "$fake" --name over-there >/dev/null
 inner machine add box me@box.test >/dev/null; inner machine add other me@other.test >/dev/null
 inner new "$dir" --name second >/dev/null; sleep 0.5
 sw; s=$(screen); check "the machines are in a row" "$s" "This Computer ●"; check "one that nobody asked is empty" "$s" "box ○"; check "it opens on all" "$s" "New Workspace on box"

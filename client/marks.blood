@@ -1,6 +1,6 @@
 /// What is selected in the editor, by keys and by the pointer, and files that change on disk while
 /// they are open.
-namespace ttb59.client
+namespace ttb.client
 
 fn earlier(a: (u64, u64), b: (u64, u64)) -> bool { a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) }
 
@@ -96,7 +96,7 @@ fn Ui.doc_select(mut u: Ui, b: [u8], mut i: u64) -> bool {
         u.doc.col = u.doc.lines[u.doc.row].len()
         return true
     }
-    if i + 5 >= b.len() || !ttb59.server.starts(b[i..b.len()], "\x1b[1;") { return false }
+    if i + 5 >= b.len() || !ttb.server.starts(b[i..b.len()], "\x1b[1;") { return false }
     let shift: bool = b[i + 4] == '2' || b[i + 4] == '6'
     let ctrl: bool = b[i + 4] == '5' || b[i + 4] == '6'
     let k: u8 = b[i + 5]
@@ -179,15 +179,20 @@ fn Ui.drag_doc(mut u: Ui, row: u64, col: u64) {
 }
 
 /// What the file of a path is like now, "" when it is gone or was never there.
-fn stamp_of(mut l: Link, path: str) -> str needs { ttb59.sys.Sys, std.sys.Host } { ttb59.server.text(l.call("file.stat", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return "" }, "stamp") }
+fn stamp_of(mut l: Link, path: str) -> str needs { ttb.sys.Sys, std.sys.Host } { ttb.server.text(l.call("file.stat", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return "" }, "stamp") }
 
 /// Reads the open file again when another program changed it, and says so when that can't be done
 /// without losing what was typed.
-fn Ui.watch_doc(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.watch_doc(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let now: u64 = std.sys.Clock.now()
     if u.doc.open && (u.doc.kind == "diff" || u.doc.kind == "split") { u.watch_diff(mut l) }
     if !u.doc.open || u.doc.path == "" || !u.doc.far.is_empty() || now < u.doc_seen + 1000 * MS { return }
     u.doc_seen = now
+    if u.nv_has() && u.nvim.on {
+        if now > u.doc.base_at + 6000 * MS { u.learn_base(mut l) }
+        u.nv_watch(mut l)
+        return
+    }
     let path: str = u.doc.path.clone()
     // Something may have been staged or committed elsewhere.
     if u.doc.kind == "file" && now > u.doc.base_at + 6000 * MS { u.learn_base(mut l) }
@@ -223,7 +228,7 @@ fn Ui.watch_doc(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fa
 }
 
 /// Whether saving now would write over somebody else's change. Asked twice, it goes ahead.
-fn Ui.would_overwrite(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.would_overwrite(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     if !u.doc.far.is_empty() || u.doc.stamp == "" { return false }
     let now: str = stamp_of(mut l, u.doc.path)
     if now == "" || now == u.doc.stamp { return false }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Paths that a program prints without saying where it was, clicked with Ctrl; and the key that lets
-# an open file fill the window. Usage: scripts/paths.sh bin/ttb59
+# an open file fill the window. Usage: scripts/paths.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); . "$here/inside.sh"
 mkdir -p "$dir/repo/sub/deep/src" "$dir/repo/sub/work" "$dir/next/lib" "$dir/home/x" "$dir/repo/node_modules/pkg/only"

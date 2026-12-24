@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Pictures in the cells of a text, moving pictures, and programs that copy, in the window.
-# Needs sway, grim and wl-paste. Usage: scripts/pictures.sh bin/ttb59 [folder for pictures]
+# Needs sway, grim and wl-paste. Usage: scripts/pictures.sh bin/ttb [folder for pictures]
 set -uo pipefail
 t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 win= sway=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 mkdir "$dir/conf"; echo '{}' > "$dir/conf/config.json"
@@ -39,7 +39,7 @@ while select.select([0], [], [], 1)[0] and not got.endswith(b"\033\\"): got += o
 termios.tcsetattr(0, termios.TCSANOW, old)
 print("\r\nnamed says", got.decode().strip("\033\\_"))
 Q
-python3 -c 'import sys; w = sys.stdout.buffer.write; w(b"junk" + bytes([0, 200, 255]) * 64 + b"more")' > raw; shm=ttb59-check-$$; tail -c +5 raw > "/dev/shm/$shm"; trap 'rm -f "/dev/shm/$shm"; "$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
+python3 -c 'import sys; w = sys.stdout.buffer.write; w(b"junk" + bytes([0, 200, 255]) * 64 + b"more")' > raw; shm=ttb-check-$$; tail -c +5 raw > "/dev/shm/$shm"; trap 'rm -f "/dev/shm/$shm"; "$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 tail -c +5 raw > "$dir/tty-graphics-protocol-x"; cp "$dir/tty-graphics-protocol-x" keep
 named() { "$t" send $p clear --enter; sleep 0.3; "$t" send $p "$1" --enter; sleep 1.3; "$t" capture $p | grep -a 'named says' | tail -1; }
 check "a picture by the name of its file" "$(named "python3 named.py f $dir/raw ,S=192,O=4") $(colors 00c8ff)" "Gi=31;OK 00c8ff"

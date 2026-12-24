@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # A real input method in a window of an X server: Chinese through IBus. Needs Xvfb, openbox, xdotool,
-# ibus and ibus-libpinyin. Usage: scripts/ibus.sh bin/ttb59 [picture.png]
+# ibus and ibus-libpinyin. Usage: scripts/ibus.sh bin/ttb [picture.png]
 set -uo pipefail
 t=$(realpath "$1"); pic=${2:-}; dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/work"
-unset WAYLAND_DISPLAY TTB59_PANE TTB59_WS XMODIFIERS
-export HOME="$dir" XDG_RUNTIME_DIR="$dir" XDG_CONFIG_HOME="$dir/.config" XDG_CACHE_HOME="$dir/.cache" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/bus" GSETTINGS_BACKEND=memory
+unset WAYLAND_DISPLAY TTB_PANE TTB_WS XMODIFIERS
+export HOME="$dir" XDG_RUNTIME_DIR="$dir" XDG_CONFIG_HOME="$dir/.config" XDG_CACHE_HOME="$dir/.cache" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/bus" GSETTINGS_BACKEND=memory
 x= wm= win= bus= imd=
 # The bus starts parts of IBus by itself; they have this folder in their environment.
 parts() { grep -lzxF "XDG_RUNTIME_DIR=$dir" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 | grep -vx "$$"; }
@@ -21,7 +21,7 @@ openbox >"$dir/wm.log" 2>&1 & wm=$!
 ibus-daemon >"$dir/ibus.log" 2>&1 & imd=$!
 soon "IBus runs" xkb ibus list-engine --name-only
 cd "$dir/work"; "$t" window >"$dir/win.log" 2>&1 & win=$!
-id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
+id=; for _ in $(seq 50); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }
 sleep 1.5; p=%$("$t" pane ls --all --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 screen() { "$t" capture $p; }

@@ -1,6 +1,6 @@
 /// Search Everywhere, and the two smaller questions that look like it: a name to type and a theme
 /// to pick.
-namespace ttb59.client
+namespace ttb.client
 
 const TABS: [str; 5] = ["All", "Actions", "Terminals", "Sessions", "Hosts"]
 const PER_TAB: u64 = 5
@@ -19,6 +19,9 @@ pub struct Hit {
     often: f64 = 0.0
     /// Shown as a patch before the detail.
     color: Option<u32> = .None
+    /// Of a setting: how it is changed, and the page it is on.
+    kind: str = ""
+    page: u64 = 0
     /// Found by this too, though it doesn't show.
     keys: str = ""
     /// Its name in the other languages and in the shortcuts file, found only by a part of it.
@@ -48,6 +51,11 @@ pub struct Finder {
     /// Follows the typed text of an "ask".
     extra: str = ""
     pub query: str = ""
+    /// Edits the query, or the field of a form that is typed into.
+    pub pen: Pen = Pen {}
+    /// The settings in a window: one of `PAGES` at a time, all of them once something is typed.
+    paged: bool = false
+    page: u64 = 0
     /// Of a "form".
     fields: Vec<Field> = []
     /// What came of trying what is in a form.
@@ -146,6 +154,7 @@ pub fn Finder.filter(mut f: Finder) {
         // Workspaces first; their tabs once something is typed.
         if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
+        if f.paged && f.query == "" && h.page != f.page && h.page != EVERY_PAGE { continue }
         let s: i64 = scored(mut m, wanted, "${h.label} ${h.also} ${h.detail} ${h.keys}")
         if s < 0 && f.query.len() > 1 && h.others.contains(std.text.ascii_lower_str(f.query)) { s = 1 }
         if s < 0 { continue }
@@ -207,19 +216,19 @@ fn Ui.pick_theme(mut u: Ui) needs { std.sys.Host } {
 }
 
 /// Opens Search Everywhere on one of its tabs with everything there is to find.
-fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let all: Vec<Hit> = []
     let r: std.json.Value = l.call("ws.list", "{}")?
     if r.get_view("workspaces") is .Some(ws) { for i in 0..ws.len() {
         let .Some(w) = ws.at_view(i) else { break }
-        let id: u64 = ttb59.server.num(w, "id") ?? 0
-        let name: str = ttb59.server.text(w, "name")
+        let id: u64 = ttb.server.num(w, "id") ?? 0
+        let name: str = ttb.server.text(w, "name")
         let v: std.json.Value = l.call("ws.view", "{\"ws\":\"$id\"}")?
         if v.get_view("tabs") is .Some(tabs) { for j in 0..tabs.len() {
             let .Some(t) = tabs.at_view(j) else { break }
-            let tid: u64 = ttb59.server.num(t, "id") ?? 0
+            let tid: u64 = ttb.server.num(t, "id") ?? 0
             if "$id" == u.ws && tid == u.current() { continue }
-            all.push(Hit { label: ttb59.server.text(t, "label"), detail: "$name  ${ttb59.server.text(t, "cwd")}", tab: 2, act: "GoTab", arg: "$id $tid" })
+            all.push(Hit { label: ttb.server.text(t, "label"), detail: "$name  ${ttb.server.text(t, "cwd")}", tab: 2, act: "GoTab", arg: "$id $tid" })
         } }
         if "$id" != u.ws { all.push(Hit { label: name, detail: "workspace", tab: 2, act: "GoWorkspace", arg: "$id" }) }
     } }
@@ -243,11 +252,11 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb59.sys.Sys, std.sys.Ho
     while k > 0 {
         k -= 1
         let x: view std.json.Value = more[k]
-        let id: str = ttb59.server.text(x, "id")
+        let id: str = ttb.server.text(x, "id")
         if past.any({ h => h.arg.split("\t")[0] == id }) { continue }
-        let title: str = ttb59.server.text(x, "title")
-        let cwd: str = ttb59.server.text(x, "cwd")
-        let h: Hit = Hit { label: if title == "" { "Session $id" } else { title }, detail: "${ttb59.server.text(x, "agent")}  ${ago(now.saturating_sub(ttb59.server.num(x, "at") ?? now))}  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd\t${ttb59.server.text(x, "agent")}\t${ttb59.server.text(x, "resume")}\t${ttb59.server.text(x, "fork")}" }
+        let title: str = ttb.server.text(x, "title")
+        let cwd: str = ttb.server.text(x, "cwd")
+        let h: Hit = Hit { label: if title == "" { "Session $id" } else { title }, detail: "${ttb.server.text(x, "agent")}  ${ago(now.saturating_sub(ttb.server.num(x, "at") ?? now))}  $cwd", tab: 3, act: "ResumeSession", arg: "$id\t$cwd\t${ttb.server.text(x, "agent")}\t${ttb.server.text(x, "resume")}\t${ttb.server.text(x, "fork")}" }
         if here != "" && cwd == here { past.insert(0, h) catch { _ => {} } } else { past.push(h) }
     }
     for h in past { all.push(h.clone()) }
@@ -280,12 +289,12 @@ pub fn session_of(id: str, head: str) -> Option<Hit> {
         // The last line may be cut off.
         let v: std.json.Value = std.json.Value.parse(l) catch { std.json.Bad { .. } => continue }
         if boolean(v, "isSidechain", false) { return .None }
-        if cwd == "" { cwd = ttb59.server.text(v, "cwd") }
-        if ttb59.server.text(v, "type") == "summary" { title = ttb59.server.text(v, "summary") }
-        if title != "" || ttb59.server.text(v, "type") != "user" || boolean(v, "isMeta", false) { continue }
+        if cwd == "" { cwd = ttb.server.text(v, "cwd") }
+        if ttb.server.text(v, "type") == "summary" { title = ttb.server.text(v, "summary") }
+        if title != "" || ttb.server.text(v, "type") != "user" || boolean(v, "isMeta", false) { continue }
         let .Some(m) = v.get_view("message") else { continue }
-        let said: str = ttb59.server.text(m, "content")
-        if m.get_view("content") is .Some(c) { for i in 0..c.len() { if said == "" && c.is_array() && c.at_view(i) is .Some(x) { said = ttb59.server.text(x, "text") } } }
+        let said: str = ttb.server.text(m, "content")
+        if m.get_view("content") is .Some(c) { for i in 0..c.len() { if said == "" && c.is_array() && c.at_view(i) is .Some(x) { said = ttb.server.text(x, "text") } } }
         if said != "" && !said.starts_with("<") { title = said.replace("\n", " ") }
     }
     if cwd == "" || title == "" { return .None }
@@ -301,13 +310,13 @@ pub fn codex_session_of(head: str) -> Option<Hit> {
     for l in head.lines() {
         let v: std.json.Value = std.json.Value.parse(l) catch { std.json.Bad { .. } => continue }
         let .Some(p) = v.get_view("payload") else { continue }
-        match ttb59.server.text(v, "type") {
+        match ttb.server.text(v, "type") {
             "session_meta" => if id == "" {
-                id = ttb59.server.text(p, "id")
-                cwd = ttb59.server.text(p, "cwd")
+                id = ttb.server.text(p, "id")
+                cwd = ttb.server.text(p, "cwd")
             },
             // Only what was typed; the messages sent along with it are not questions.
-            "event_msg" => if title == "" && ttb59.server.text(p, "type") == "user_message" { title = ttb59.server.text(p, "message").trim().replace("\n", " ") },
+            "event_msg" => if title == "" && ttb.server.text(p, "type") == "user_message" { title = ttb.server.text(p, "message").trim().replace("\n", " ") },
             _ => {},
         }
     }
@@ -328,13 +337,16 @@ pub fn branch_in(text: str) -> str {
 }
 
 /// The same from the machine the shells are on, when that is another one. Asked at most once a minute.
-fn Ui.past_sessions(mut u: Ui, mut l: Link, here: str) -> Vec<Hit> needs { ttb59.sys.Sys, std.sys.Host } {
+fn Ui.past_sessions(mut u: Ui, mut l: Link, here: str) -> Vec<Hit> needs { ttb.sys.Sys, std.sys.Host } {
     if !l.far { return agent_sessions(here) }
     let now: u64 = std.sys.Clock.now()
     if u.far_past_at != 0 && now < u.far_past_at + 60000 * MS { return u.far_past.clone() }
     let all: Vec<Hit> = []
-    let v: std.json.Value = std.json.Value.parse(u.run(mut l, ["@self", "past", here.clone()], "").out) catch { std.json.Bad { .. } => std.json.Value.Null }
-    for x in list_in(v, "sessions") { all.push(Hit { label: ttb59.server.text(x, "label"), detail: ttb59.server.text(x, "detail"), tab: 3, act: "ResumeSession", arg: ttb59.server.text(x, "arg") }) }
+    let r: ttb.sys.Done = u.run(mut l, ["@self", "past", here.clone()], "")
+    // No answer isn't one to remember.
+    if r.code != 0 { return u.far_past.clone() }
+    let v: std.json.Value = std.json.Value.parse(r.out) catch { std.json.Bad { .. } => std.json.Value.Null }
+    for x in list_in(v, "sessions") { all.push(Hit { label: ttb.server.text(x, "label"), detail: ttb.server.text(x, "detail"), tab: 3, act: "ResumeSession", arg: ttb.server.text(x, "arg") }) }
     u.far_past_at = now
     u.far_past = all.clone()
     all
@@ -344,7 +356,7 @@ fn Ui.past_sessions(mut u: Ui, mut l: Link, here: str) -> Vec<Hit> needs { ttb59
 /// The switcher, whose first rows have numbers.
 fn Finder.numbered(f: Finder) -> bool { f.only.starts_with("GoWorkspace") }
 
-fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.finder.mode == "write" {
         u.write_keys(mut l, b)?
         return true
@@ -384,6 +396,24 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             u.finder.bare = !u.finder.bare
             continue
         }
+        let copied: str = ""
+        let was: u64 = u.finder.query.len()
+        let did: u8 = u.finder.typed(b, mut i, mut copied)
+        if copied != "" { u.to_copy = copied.clone() }
+        if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+        if did != PEN_NOT && u.finder.mode == "form" {
+            // An answer was about what stood there then.
+            if did == PEN_CHANGED && u.finder.said != "" {
+                u.finder.said = ""
+                u.drop_trial()
+            }
+            continue
+        }
+        if did != PEN_NOT {
+            if did == PEN_CHANGED && !(u.finder.query.len() > was && u.named_place()) { u.filter_hits() }
+            u.after_finder_key(mut l)
+            continue
+        }
         let k: Key = next_key(b, mut i)
         if u.finder.mode == "form" {
             // An answer was about what stood there then.
@@ -413,6 +443,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
                 u.finder.open = false
                 if count > 0 { let _ = u.act(mut l, "RunPast", u.finder.hits[u.finder.at].arg.clone())? }
             },
+            .Tab | .BackTab if u.finder.paged => u.turn_page((u.finder.page + (if k is .Tab { 1 } else { PAGES.len() - 1 })) % PAGES.len()),
             .Tab | .BackTab => if u.finder.mode == "" {
                 u.finder.only = ""
                 u.finder.tab = (u.finder.tab + (if k is .Tab { 1 } else { 4 })) % 5
@@ -435,50 +466,81 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
             },
             _ => {},
         }
-        u.peek_name(mut l)
-        if u.finder.open && u.finder.mode == "theme" && u.finder.at < u.finder.hits.len() && u.finder.hits[u.finder.at].act == "ChangeTheme" { u.theme = theme_named(u.finder.hits[u.finder.at].arg) }
+        u.after_finder_key(mut l)
     }
     true
 }
 
+/// Shows what the row in front means: a name in the file, or a theme.
+fn Ui.after_finder_key(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.peek_name(mut l)
+    if u.finder.open && u.finder.mode == "theme" && u.finder.at < u.finder.hits.len() && u.finder.hits[u.finder.at].act == "ChangeTheme" { u.theme = theme_named(u.finder.hits[u.finder.at].arg) }
+}
+
+/// Gives a key to what is typed into; `PEN_NOT` when it means something else here.
+fn Finder.typed(mut f: Finder, b: [u8], mut i: u64, mut copied: str) -> u8 {
+    if f.mode == "record" { return PEN_NOT }
+    let j: u64 = i
+    let k: Key = next_key(b, mut j)
+    let plain: bool = (k is .Left || k is .Right) && j == i + 3
+    let s: str = f.query.clone()
+    let hidden: bool = f.secret
+    let at: u64 = 0
+    if f.mode == "form" {
+        if f.fields.is_empty() { return PEN_NOT }
+        at = std.num.min(f.at, f.fields.len() - 1)
+        if !f.fields[at].choices.is_empty() { return PEN_NOT }
+        s = f.fields[at].value.clone()
+        hidden = f.fields[at].hidden
+        // Left and Right go through what is offered until something else is typed.
+        if plain && !f.fields[at].offers.is_empty() && (s == "" || f.fields[at].offers.contains(s)) { return PEN_NOT }
+    } else if s == "" && (plain || k is .Backspace) { return PEN_NOT }
+    let did: u8 = f.pen.take(mut s, mut copied, b, mut i)
+    if hidden { copied = "" }
+    if did == PEN_CHANGED { if f.mode == "form" { f.fields[at].value = s } else { f.query = s } }
+    did
+}
+
 /// An empty box with a title.
-fn Ui.frame(u: Ui, mut rows: Vec<ttb59.vt.Row>, y: u64, x: u64, h: u64, w: u64, title: str) {
+fn Ui.frame(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, h: u64, w: u64, title: str) {
     let line: str = ""
     for _ in 0..w.saturating_sub(2) { line.push("─") }
     for r in 0..h {
-        for c in x..x + w { rows[y + r].cells[c] = ttb59.vt.Cell {} }
+        for c in x..x + w { rows[y + r].cells[c] = ttb.vt.Cell {} }
         put(mut rows, y + r, x, 1, if r == 0 { "╭" } else if r + 1 == h { "╰" } else { "│" }, ACCENT, 0)
         put(mut rows, y + r, x + w - 1, 1, if r == 0 { "╮" } else if r + 1 == h { "╯" } else { "│" }, ACCENT, 0)
         if r == 0 || r + 1 == h { put(mut rows, y + r, x + 1, w - 2, line, ACCENT, 0) }
     }
-    if title != "" { let _ = put(mut rows, y, x + 2, w - 4, " ${u.say(title)} ", ACCENT, ttb59.vt.BOLD) }
+    let kinds: Vec<u8> = [if title == "" { LINE_EDGE } else { LINE_TABS }]
+    for _ in 2..h { kinds.push(LINE_TEXT) }
+    kinds.push(LINE_EDGE)
+    if !u.finder.open { u.lay_lane(y, x, w, kinds, true) }
+    if title != "" { let _ = put(mut rows, y, x + 2, w - 4, " ${u.say(title)} ", ACCENT, ttb.vt.BOLD) }
 }
 
 /// Draws the finder over everything else; answers where the cursor goes.
-fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
+fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     if u.finder.mode == "form" { return u.draw_form(mut rows) }
     if u.finder.mode == "write" { return u.draw_writing(mut rows) }
+    if u.paints() { return u.draw_box_roomy(mut rows) }
+    let (y, x, h, w) = u.finder_box()
+    let written: Written = u.finder.pen.show(u.finder.query, u.finder.secret, y + 1, x + 4, w.saturating_sub(6))
     let f: view Finder = u.finder
     let list: u64 = u.finder_list()
-    let (y, x, h, w) = u.finder_box()
     u.frame(mut rows, y, x, h, w, if f.mode == "" { "" } else { f.title.clone() })
     if f.mode == "" {
         let c: u64 = x + 2
         for i in 0..5 {
             let label: str = " ${u.say(TABS[i])} "
-            put(mut rows, y, c, x + w - c - 1, label, if i == f.tab { ACCENT } else { 0 }, if i == f.tab { ttb59.vt.INVERSE } else { ttb59.vt.DIM })
+            put(mut rows, y, c, x + w - c - 1, label, if i == f.tab { ACCENT } else { 0 }, if i == f.tab { ttb.vt.INVERSE } else { ttb.vt.DIM })
             c += breadth(label)
             if c + 12 > x + w { break }
         }
     }
-    // A long query shows its end.
-    let q: str = if f.secret { "•".repeat(std.text.char_count(f.query)) } else { f.query.clone() }
-    while std.text.char_count(q) + 6 > w && q != "" {
-        let first: u64 = std.text.decode_char(q, 0).len
-        q = q[first..q.len()].clone()
-    }
+    let q: str = written.text.clone()
     put(mut rows, y + 1, x + 2, w - 4, if f.mode == "record" && q == "" { u.say("Press the keys…") } else { "› $q" }, 0, 0)
-    if f.mode == "record" && h > 3 { put(mut rows, y + 2, x + 2, w - 4, u.say("Esc keeps the old ones, Backspace takes one back or leaves none"), 0, ttb59.vt.DIM) }
+    u.show_picked_text(mut rows, y + 1, x + 4, written)
+    if f.mode == "record" && h > 3 { put(mut rows, y + 2, x + 2, w - 4, u.say("Esc keeps the old ones, Backspace takes one back or leaves none"), 0, ttb.vt.DIM) }
     let heads: u64 = f.heads()
     if heads > 0 { u.draw_places(mut rows, y + 2) }
     let from: u64 = if f.at >= list && list > 0 { f.at - list + 1 } else { 0 }
@@ -486,20 +548,20 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
         let i: u64 = from + r
         if i >= f.hits.len() { break }
         let at: u64 = y + 2 + heads + r
-        let attr: u16 = if i == f.at { ttb59.vt.INVERSE } else { 0 }
+        let attr: u16 = if i == f.at { ttb.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
         let nth: u64 = if f.numbered() && w > 20 { 2 } else { 0 }
-        if nth > 0 && i < 9 { put(mut rows, at, x + 2, 1, "${i + 1}", 0, attr | ttb59.vt.DIM) }
+        if nth > 0 && i < 9 { put(mut rows, at, x + 2, 1, "${i + 1}", 0, attr | ttb.vt.DIM) }
         let used: u64 = nth + put(mut rows, at, x + 2 + nth, w - 4 - nth, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" || f.hits[i].act == "MachineLook" || f.hits[i].act == "LookAt" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
-        if f.hits[i].color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb59.vt.RGB | c, 0) + 1 }
+        if f.hits[i].color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb.vt.RGB | c, 0) + 1 }
         if used + 6 < w {
             let detail: str = u.words.exact(f.hits[i].detail)
             // Painted, it stands at the other end.
             let long: u64 = std.num.min(breadth(detail), w - 6 - used)
             let c: u64 = if u.windowed && u.conf.painted { x + w - 2 - long } else { x + 4 + used }
-            let _ = put(mut rows, at, c, long, detail, 0, if i == f.at { attr } else { ttb59.vt.DIM })
+            let _ = put(mut rows, at, c, long, detail, 0, if i == f.at { attr } else { ttb.vt.DIM })
         }
     }
-    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2 + heads, x + 2, w - 4, u.say("Nothing matches"), 0, ttb59.vt.DIM) }
-    (y + 1, std.num.min(x + 4 + std.text.char_count(q), x + w - 2))
+    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2 + heads, x + 2, w - 4, u.say("Nothing matches"), 0, ttb.vt.DIM) }
+    (y + 1, std.num.min(x + 4 + written.caret, x + w - 2))
 }

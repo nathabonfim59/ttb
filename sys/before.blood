@@ -1,0 +1,81 @@
+/// The name this program had up to 0.1.0, and what still goes by it: folders, variables, programs.
+namespace ttb.sys
+
+pub const BEFORE: str = "ttb59"
+const VARS: str = "TTB_"
+const VARS_BEFORE: str = "TTB59_"
+
+/// A folder or file by its new name, or by the one from before while only that is there.
+pub fn one_of(now: str, was: str) -> str needs { std.sys.Host } { if !(std.sys.Fs.exists(now) ?? false) && (std.sys.Fs.exists(was) ?? false) { was.clone() } else { now.clone() } }
+
+/// Gives a folder from before its new name. A link stays, so that a program of before finds it too.
+/// Where that can't be done, `one_of` goes on with the old one.
+pub fn bring_over(now: str, was: str) needs { std.sys.Host } {
+    if (try std.sys.Fs.lstat(now)).is_ok() { return }
+    // A link is somebody's own arrangement.
+    let st: std.sys.Stat = std.sys.Fs.lstat(was) catch { std.sys.IoError { .. } => return }
+    if st.kind != .Dir { return }
+    std.sys.Fs.rename(was, now) catch { std.sys.IoError { .. } => return }
+    if !std.os.windows() { std.sys.Fs.symlink(now, was) catch { std.sys.IoError { .. } => {} } }
+}
+
+/// Whether this was started by the name from before.
+pub fn called_before() -> bool needs { std.sys.Host } {
+    let Option.Some(b) = std.sys.Env.arg0_bytes() else { return false }
+    let name: str = std.text.from_utf8_lossy(b.view_of()).replace("\\", "/")
+    let parts: Vec<str> = name.split("/")
+    name = parts[parts.len() - 1].clone()
+    name == BEFORE || name == "$BEFORE.exe"
+}
+
+/// The version in what `ttb version` says, by either name; "" when it is another program.
+pub fn version_in(said: str) -> str {
+    for name in ["ttb", BEFORE] { if said.starts_with("$name ") { return said[name.len() + 1..said.len()].trim() } }
+    ""
+}
+
+/// The variables by their new names, or none when all of the old ones have one.
+pub fn renamed_vars(all: Vec<(str, str)>) -> Option<Vec<(str, str)>> {
+    let have: Set<str> = Set.new()
+    for (k, _) in all { let _ = have.insert(k.clone()) }
+    // A pane of this version has both, and whoever takes one away there means it.
+    let ours: bool = all.contains(("TERM_PROGRAM", "ttb"))
+    let any: bool = false
+    let out: Vec<(str, str)> = []
+    for (k, v) in all {
+        let rest: str = if k.starts_with(VARS_BEFORE) { k[VARS_BEFORE.len()..k.len()].clone() } else { "" }
+        if rest == "" || (ours && (rest == "PANE" || rest == "WS" || rest == "SOCKET")) {
+            out.push((k.clone(), v.clone()))
+            continue
+        }
+        let now: str = "$VARS$rest"
+        if have.contains(now) { continue }
+        any = true
+        out.push((now, v.clone()))
+    }
+    if any { .Some(out) } else { .None }
+}
+
+/// Settings, scripts and panes from before say TTB59_ where this program reads TTB_. It starts itself again with
+/// both made one, so that nothing else has to know.
+pub fn take_vars() needs { Sys, std.sys.Host } {
+    let all: Vec<(str, str)> = []
+    for (k, v) in std.sys.Env.vars() { all.push((k.clone(), v.clone())) }
+    let .Some(now) = renamed_vars(all) else { return }
+    if std.os.target() is .Windows {
+        for (k, v) in now { if k.starts_with(VARS) { let _ = Sys.w_set_env(wide(k), wide(v)) } }
+        return
+    }
+    // By this name the kernel finds it even when its file was replaced.
+    let program: str = if std.os.macos() { own_program() } else { "/proc/self/exe" }
+    if program == "" { return }
+    let name: str = match std.sys.Env.arg0_bytes() {
+        .Some(b) => std.text.from_utf8_lossy(b.view_of()),
+        .None => "ttb",
+    }
+    let argv: Vec<str> = [name]
+    for a in std.os.args() { argv.push(a.clone()) }
+    let env: Vec<str> = []
+    for (k, v) in now { env.push("$k=$v") }
+    replace(program, argv, env)
+}

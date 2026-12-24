@@ -1,9 +1,10 @@
 /// The mouse in the box of menus, questions and forms.
-namespace ttb59.client
+namespace ttb.client
 
 /// Where the box is: its first row and column, its height and width.
 pub fn Ui.finder_box(u: Ui) -> (u64, u64, u64, u64) {
     if u.finder.mode == "write" { return u.writing_box() }
+    if u.paints() && u.finder.mode != "form" { return u.box_place() }
     let f: view Finder = u.finder
     let w: u64 = std.num.min(u.cols.saturating_sub(2), 76)
     let h: u64 = std.num.min(u.finder_list() + f.heads() + 4, u.rows)
@@ -25,6 +26,7 @@ fn Ui.most_listed(u: Ui) -> u64 { if u.finder.mode == "ask" || u.finder.mode == 
 
 /// How many rows of a list show.
 fn Ui.finder_list(u: Ui) -> u64 {
+    if u.paints() && u.finder.mode != "form" && u.finder.mode != "write" { return u.box_shown().len() }
     if u.finder.mode == "ask" || u.finder.mode == "record" { return 0 }
     let most: u64 = std.num.min(u.rows.saturating_sub(6 + u.finder.heads()), 16)
     if u.finder.mode == "pick" { std.num.min(most, std.num.max(u.finder.all.len(), 1)) } else if u.paints() { std.num.min(most, std.num.max(u.finder.hits.len(), 1)) } else { most }
@@ -34,7 +36,7 @@ fn Ui.finder_list(u: Ui) -> u64 {
 fn Ui.outer_cell(u: Ui, row: u64, col: u64) -> (u64, u64) {
     if row < FAR { return (row, col) }
     let .Some(s) = u.sizes else { return (0, 0) }
-    let r: ttb59.server.Rect = u.pane_room()
+    let r: ttb.server.Rect = u.pane_room()
     (r.row + (row - FAR) * s.3 / s.1, r.col + ((col - FAR) * s.2 + u.inset) / s.0)
 }
 
@@ -58,6 +60,7 @@ fn Ui.finder_row(u: Ui, row: u64, col: u64) -> Option<u64> {
         let i: u64 = from + (row - y - 1) / step
         return if i < f.fields.len() { .Some(i) } else { .None }
     }
+    if u.paints() { return if u.box_row(row, col) is .Some(p) && !p.0 { .Some(p.1) } else { .None } }
     let list: u64 = u.finder_list()
     let y: u64 = y + f.heads()
     if row < y + 2 || row >= y + 2 + list { return .None }
@@ -65,14 +68,45 @@ fn Ui.finder_row(u: Ui, row: u64, col: u64) -> Option<u64> {
     if i < f.hits.len() { .Some(i) } else { .None }
 }
 
+/// The text of the field that is typed into, and whether it shows as dots.
+fn Ui.field_text(u: Ui) -> (str, bool) {
+    if u.finder.mode != "form" { return (u.finder.query.clone(), u.finder.secret) }
+    let x: Field = u.finder.fields[std.num.min(u.finder.at, u.finder.fields.len() - 1)].clone()
+    (x.value.clone(), x.hidden && !u.finder.bare)
+}
+
+/// A press in it, once, twice or three times.
+fn Ui.press_field(mut u: Ui, col: u64, count: u32) {
+    let (s, hidden) = u.field_text()
+    let to: u64 = u.field_col(u.finder.pen.place, col)
+    u.finder.pen.press(s, hidden, to, count)
+}
+
 /// A click in the box: takes the row, goes to the field, or shows the tab. False to leave.
-fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.finder.mode == "write" {
         u.write_click(row, col)
         return true
     }
+    let at: (u64, u64, u64) = u.finder.pen.place
+    if row == at.0 && col + 1 >= at.1 && at.2 > 0 && u.finder.mode != "record" && !(u.finder.mode == "form" && !u.finder.fields[std.num.min(u.finder.at, u.finder.fields.len() - 1)].choices.is_empty()) {
+        u.press_field(col, 1)
+        return true
+    }
     let (y, x, _, _) = u.finder_box()
-    if u.finder.mode == "" && row == y {
+    if u.paints() && u.finder.mode == "" && row == y + 1 {
+        for c in u.box_tabs() { if col >= c.1 && col < c.2 {
+            u.finder.only = ""
+            u.finder.tab = c.0
+            u.filter_hits()
+        } }
+        return true
+    }
+    if u.paints() && u.finder.paged && u.box_row(row, col) is .Some(p) && p.0 {
+        u.turn_page(p.1)
+        return true
+    }
+    if !u.paints() && u.finder.mode == "" && row == y {
         let c: u64 = x + 2
         for i in 0..5 {
             let n: u64 = breadth(" ${u.say(TABS[i])} ")
@@ -85,11 +119,12 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
         }
         return true
     }
-    if u.finder.heads() > 0 && row == y + 2 {
+    if u.finder.heads() > 0 && row == y + (if u.paints() { u.box_heads().len() - 1 } else { 2 }) {
         for c in u.place_chips() { if col >= c.1 && col < c.2 { u.look_at(c.0) } }
         return true
     }
     let .Some(i) = u.finder_row(row, col) else { return true }
+    if u.finder.mode == "form" && i != u.finder.at { u.finder.pen = Pen {} }
     u.finder.at = i
     if u.finder.mode != "form" { return u.finder_keys(mut l, [13])? }
     // A click on a field with choices takes the next one.
@@ -99,6 +134,8 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
 
 /// The row under the pointer is the one that Enter takes, as long as that doesn't move the list.
 fn Ui.finder_hover(mut u: Ui, row: u64, col: u64) {
-    if u.finder.mode == "write" || u.finder.mode == "form" || u.finder.mode == "theme" || u.finder.at >= u.finder_list() { return }
+    if u.finder.mode == "write" || u.finder.mode == "form" || u.finder.mode == "theme" || (!u.paints() && u.finder.at >= u.finder_list()) { return }
+    // As long as that doesn't move the list.
+    if u.paints() && !u.finder.hits.is_empty() && u.box_shown().len() < u.box_lines().len() && u.box_shown()[0].1 != 0 { return }
     if u.finder_row(row, col) is .Some(i) { u.finder.at = i }
 }

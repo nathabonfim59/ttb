@@ -1,9 +1,10 @@
 /// Finding text in a pane's screen and scrollback.
-namespace ttb59.client
+namespace ttb.client
 
 pub struct Find {
     pub open: bool = false
     pub query: str = ""
+    pen: Pen = Pen {}
     pub cased: bool = false
     pane: u64 = 0
     pub hits: Vec<Spot> = []
@@ -15,7 +16,7 @@ pub struct Find {
 fn folded(c: u32, cased: bool) -> u32 { if !cased && c >= 'A' && c <= 'Z' { c + 32 } else { c } }
 
 /// Every place `query` starts, oldest first.
-pub fn find_all(t: ttb59.vt.Term, query: str, cased: bool) -> Vec<Spot> {
+pub fn find_all(t: ttb.vt.Term, query: str, cased: bool) -> Vec<Spot> {
     let want: Vec<u32> = []
     for c in query.chars() { want.push(folded(c, cased)) }
     let out: Vec<Spot> = []
@@ -41,13 +42,13 @@ pub fn find_all(t: ttb59.vt.Term, query: str, cased: bool) -> Vec<Spot> {
 fn pattern_in(q: str) -> str { if q.len() > 2 && q.starts_with("/") && q.ends_with("/") { q[1..q.len() - 1].clone() } else { "" } }
 
 /// Every place the query matches, and how many columns it covers.
-pub fn find_places(t: ttb59.vt.Term, query: str, cased: bool) -> (Vec<Spot>, Vec<u64>) {
+pub fn find_places(t: ttb.vt.Term, query: str, cased: bool) -> (Vec<Spot>, Vec<u64>) {
     let lens: Vec<u64> = []
     let p: str = pattern_in(query)
     if p == "" {
         let hits: Vec<Spot> = find_all(t, query, cased)
         let n: u64 = 0
-        for c in query.chars() { n += std.num.max(ttb59.vt.char_width(c).to_u64(), 1) }
+        for c in query.chars() { n += std.num.max(ttb.vt.char_width(c).to_u64(), 1) }
         for _ in hits { lens.push(n) }
         return (hits, lens)
     }
@@ -60,7 +61,7 @@ pub fn find_places(t: ttb59.vt.Term, query: str, cased: bool) -> (Vec<Spot>, Vec
         let cols: Vec<u64> = []
         for col in 0..row.cells.len() {
             if row.cells[col].width == 0 || row.cells[col].ch == 0 { continue }
-            ttb59.vt.push_utf8(mut s, row.cells[col].base())
+            ttb.vt.push_utf8(mut s, row.cells[col].base())
             while cols.len() < s.len() { cols.push(col) }
         }
         cols.push(row.cells.len())
@@ -115,25 +116,22 @@ fn Ui.find_step(mut u: Ui, next: bool) {
 fn Ui.find_keys(mut u: Ui, b: [u8]) {
     let i: u64 = 0
     while i < b.len() && u.find.open {
+        let q: str = u.find.query.clone()
+        let copied: str = ""
+        let did: u8 = u.find.pen.take(mut q, mut copied, b, mut i)
+        if copied != "" { u.to_copy = copied }
+        if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+        if did == PEN_CHANGED {
+            u.find.query = q
+            u.find_again()
+        }
+        if did != PEN_NOT { continue }
         match next_key(b, mut i) {
             .Escape => u.find = Find {},
             .Enter | .Up => u.find_step(false),
             .Down => u.find_step(true),
             .Tab => {
                 u.find.cased = !u.find.cased
-                u.find_again()
-            },
-            .Backspace => {
-                let q: str = u.find.query.clone()
-                if q != "" { u.find.query = q[0..q.floor_char_boundary(q.len() - 1)].clone() }
-                u.find_again()
-            },
-            .Clear => {
-                u.find.query = ""
-                u.find_again()
-            },
-            .Text(s) => {
-                u.find.query.push(s)
                 u.find_again()
             },
             _ => {},
@@ -143,18 +141,28 @@ fn Ui.find_keys(mut u: Ui, b: [u8]) {
 
 fn Ui.find_text(u: Ui) -> str {
     let n: u64 = u.find.hits.len()
-    " Find: ${u.find.query}▏ ${if u.find.query == "" { "" } else if n == 0 { "no match" } else { "${u.find.at + 1}/$n" }}   Enter older  ↓ newer  Tab ${if u.find.cased { "any case" } else { "match case" }}  /…/ regex  Esc close"
+    " Find: ${u.find.query[0..u.find.pen.at(u.find.query)]}▏${u.find.query[u.find.pen.at(u.find.query)..u.find.query.len()]} ${if u.find.query == "" { "" } else if n == 0 { "no match" } else { "${u.find.at + 1}/$n" }}   Enter older  ↓ newer  Tab ${if u.find.cased { "any case" } else { "match case" }}  /…/ regex  Esc close"
+}
+
+/// Marks what is selected in the text of the bar.
+fn Ui.show_picked_find(u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    let (from, to) = u.find.pen.ends(u.find.query)
+    if from == to { return }
+    // The cursor stands at one end of it and has a column of its own.
+    let before: u64 = if u.find.pen.at(u.find.query) == from { 1 } else { 0 }
+    let start: u64 = breadth(" Find: ") + breadth(u.find.query[0..from]) + before
+    u.show_picked_text(mut rows, 0, start, Written { text: "", caret: 0, from: 0, to: breadth(u.find.query[from..to]) })
 }
 
 /// Marks the matches of a pane drawn at `x`, whose top row is `top`.
-fn Ui.draw_hits(u: Ui, mut rows: Vec<ttb59.vt.Row>, x: ttb59.server.Rect, top: u64) {
+fn Ui.draw_hits(u: Ui, mut rows: Vec<ttb.vt.Row>, x: ttb.server.Rect, top: u64) {
     if !u.find.open || u.find.pane != x.pane { return }
     for i in 0..u.find.hits.len() {
         let s: Spot = u.find.hits[i]
         if s.line < top || s.line >= top + x.rows { continue }
         for c in s.col..std.num.min(s.col + u.find.lens[i], x.cols) {
-            rows[x.row + s.line - top].cells[x.col + c].fg = ttb59.vt.PALETTE
-            rows[x.row + s.line - top].cells[x.col + c].bg = ttb59.vt.PALETTE + (if i == u.find.at { 11 } else { 3 })
+            rows[x.row + s.line - top].cells[x.col + c].fg = ttb.vt.PALETTE
+            rows[x.row + s.line - top].cells[x.col + c].bg = ttb.vt.PALETTE + (if i == u.find.at { 11 } else { 3 })
         }
     }
 }

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Emoji in the window: in color, joined, and whole again when copied.
-# Needs sway, grim and a font with colors. Usage: scripts/emoji.sh bin/ttb59 [picture.png]
+# Needs sway, grim and a font with colors. Usage: scripts/emoji.sh bin/ttb [picture.png]
 set -uo pipefail
 t=$(realpath "$1"); pic=${2:-}; dir=$(mktemp -d); chmod 700 "$dir"
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 win= sway=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 mkdir "$dir/conf"; echo '{"cursor_blink": false, "font_size": 26}' > "$dir/conf/config.json"

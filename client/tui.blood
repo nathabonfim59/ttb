@@ -1,11 +1,11 @@
 /// The interactive client: draws one workspace in the terminal it runs in. Ctrl-B starts a command.
-namespace ttb59.client
+namespace ttb.client
 
 const HELP: str = " ^B then: space search  c new tab  n/p next/previous  % \" split  o next pane  z zoom  x close  / find  b sidebar  e files  g git  w workspaces  d leave "
 
 struct View {
     id: u64
-    term: ttb59.vt.Term
+    term: ttb.vt.Term
     /// Rows scrolled back.
     scroll: u64 = 0
     /// Pixels scrolled back on top of that, less than a row.
@@ -42,7 +42,7 @@ struct Ui {
     rows: u64
     cols: u64
     space: std.json.Value
-    rects: Vec<ttb59.server.Rect> = []
+    rects: Vec<ttb.server.Rect> = []
     views: Vec<View> = []
     active: u64 = 0
     prefix: bool = false
@@ -63,6 +63,8 @@ struct Ui {
     rests_at: u64 = 0
     /// The row of the sidebar that the pointer is on, since when, and what its card says.
     side_on: Option<u64> = .None
+    /// The line of the panel the pointer is over.
+    panel_on: Option<u64> = .None
     /// OpenCode, while it says which sessions it had.
     opencode: Vec<Other> = []
     side_on_at: u64 = 0
@@ -98,6 +100,13 @@ struct Ui {
     pics: Vec<Shown> = []
     /// The size of a cell around the panes and in them, in pixels, when those differ.
     pub sizes: Option<(u64, u64, u64, u64)> = .None
+    /// One's own folder, which is shown as `~`.
+    home: str = ""
+    /// Pixels left over below the last whole row, a length of `look.blood` on this screen, and the
+    /// rows that have heights of their own.
+    pub slack: u64 = 0
+    pub unit: f64 = 0.0
+    pub lanes: Vec<Lane> = []
     /// Pixels between what is left of the terminals and them.
     pub inset: u64 = 0
     /// The height of a pane's cell in pixels, 0 in a terminal.
@@ -133,8 +142,10 @@ struct Ui {
     /// pixels; and where the pointer is in them.
     pub glass: Option<(u64, u64, u64, u64)> = .None
     pub finger: Option<(u64, u64)> = .None
+    /// Where the letters of the field with the cursor begin in the window: their cell and pixel.
+    pub letters: Vec<(u64, i64)> = []
     /// That text as it is drawn, and its cursor.
-    pub glass_rows: Vec<ttb59.vt.Row> = []
+    pub glass_rows: Vec<ttb.vt.Row> = []
     pub glass_cursor: Option<(u64, u64)> = .None
     /// The dots of agents that work are paler every other moment.
     paler: bool = false
@@ -210,13 +221,13 @@ struct Ui {
     pub badges: u8 = 0
     prefix_at: u64 = 0
     /// Where the panes were laid out.
-    laid: ttb59.server.Rect = ttb59.server.Rect { pane: 0, row: 0, col: 0, rows: 0, cols: 0 }
+    laid: ttb.server.Rect = ttb.server.Rect { pane: 0, row: 0, col: 0, rows: 0, cols: 0 }
     /// The pane whose grip shows.
     grip: u64 = 0
     /// Alt is down, so a press takes hold of the whole pane.
     pub lifting: bool = false
     /// The line between panes being dragged.
-    divider: Option<ttb59.server.Divider> = .None
+    divider: Option<ttb.server.Divider> = .None
     /// The share its first side has while it is held.
     divided: Option<f64> = .None
     /// A shortcut being recorded, and whether the settings page lists only what was changed.
@@ -248,6 +259,7 @@ struct Ui {
     /// where their names were drawn.
     files: Vec<Doc> = []
     file_at: u64 = 0
+    pub nvim: Nvim = Nvim {}
     doc_chips: Vec<(u64, u64, u64)> = []
     fill: Option<bool> = .None
     divided_to: u64 = 0
@@ -300,41 +312,41 @@ pub fn ui(space: std.json.Value, rows: u64, cols: u64) -> Ui needs { std.sys.Hos
     let words: Words = words(conf.language)
     let panel: Panel = Panel { open: conf.panel_open }
     for i in 0..5 { if std.text.ascii_lower_str(PANELS[i]) == conf.panel_tab { panel.tab = i } }
-    Ui { ws: "${ttb59.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words, panel }
+    Ui { ws: "${ttb.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words, panel, home: std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? "" }
 }
 
-fn node_of(v: std.json.Value) -> ttb59.server.Node {
-    if v.get_view("Leaf") is .Some(l) { return .Leaf(ttb59.server.num(l, "pane") ?? 0) }
+fn node_of(v: std.json.Value) -> ttb.server.Node {
+    if v.get_view("Leaf") is .Some(l) { return .Leaf(ttb.server.num(l, "pane") ?? 0) }
     let .Some(s) = v.get_view("Split") else { return .Leaf(0) }
     let .Some(a) = s.get_view("a") else { return .Leaf(0) }
     let .Some(b) = s.get_view("b") else { return .Leaf(0) }
     let ratio: f64 = if s.get_view("ratio") is .Some(r) { r.as_f64() ?? 0.5 } else { 0.5 }
-    ttb59.server.Node.Split { down: ttb59.server.text(s, "axis") == "Vertical", ratio, a: node_of(a), b: node_of(b) }
+    ttb.server.Node.Split { down: ttb.server.text(s, "axis") == "Vertical", ratio, a: node_of(a), b: node_of(b) }
 }
 
-fn write_tty(s: str) needs { ttb59.sys.Sys } {
+fn write_tty(s: str) needs { ttb.sys.Sys } {
     let bytes: Vec<u8> = std.bytes.of_str(s)
     let at: u64 = 0
     while at < bytes.len() {
-        let .Some(n) = ttb59.sys.write_some(1, bytes.view_of()[at..bytes.len()]) else { return }
-        if n == 0 { let _ = ttb59.sys.wait_one(1, ttb59.sys.POLLOUT, 100) }
+        let .Some(n) = ttb.sys.write_some(1, bytes.view_of()[at..bytes.len()]) else { return }
+        if n == 0 { let _ = ttb.sys.wait_one(1, ttb.sys.POLLOUT, 100) }
         at += n
     }
 }
 
 /// Shows workspace `ws` until the user leaves or its last shell ends.
-pub fn attach(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } fails { Fail } {
-    let .Some(old) = ttb59.sys.raw_mode(0) else { fail Fail { msg: "attach needs a terminal" } }
+pub fn attach(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Host } fails { Fail } {
+    let .Some(old) = ttb.sys.raw_mode(0) else { fail Fail { msg: "attach needs a terminal" } }
     write_tty("\x1b[?1049h\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[2J")
     let why: Fail = try { session(mut l, ws)?; Fail { msg: "" } } catch { Fail { msg, code, lost } => Fail { msg, code, lost } }
     write_tty("\x1b[0 q\x1b[0m\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?25h\x1b[?1049l")
-    ttb59.sys.restore(0, old)
+    ttb.sys.restore(0, old)
     if why.msg != "" { fail why }
 }
 
-fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } fails { Fail } {
+fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Host } fails { Fail } {
     let first: std.json.Value = l.call("attach", l.showing(ws, false))?
-    let (rows, cols) = ttb59.sys.tty_size(1)
+    let (rows, cols) = ttb.sys.tty_size(1)
     let u: Ui = ui(first, rows, cols)
     u.host = l.host.clone()
     let fresh: bool = true
@@ -342,6 +354,7 @@ fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
         let why: Fail = try {
             if fresh { arrange(mut u, mut l)? } else { u.resume(mut l)? }
             steps(mut l, mut u)?
+            u.hush_nvim()
             return
         } catch { Fail { msg, code, lost } => Fail { msg, code, lost } }
         if why.lost && l.renewed() {
@@ -349,26 +362,29 @@ fn session(mut l: Link, ws: str) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
             u.anew()
             continue
         }
-        if !why.lost || !l.far { fail why }
+        if !why.lost || !l.far {
+            u.hush_nvim()
+            fail why
+        }
         fresh = false
         u.note = "Lost the connection. Trying again; Ctrl-C leaves. ${why.msg.replace("\n", " ")}"
         draw(mut u)
         while !l.again() {
-            let fds: Vec<ttb59.sys.PollFd> = [ttb59.sys.PollFd { fd: 0, events: ttb59.sys.POLLIN, revents: 0 }]
-            let _ = ttb59.sys.wait(mut fds, 200)
+            let fds: Vec<ttb.sys.PollFd> = [ttb.sys.PollFd { fd: 0, events: ttb.sys.POLLIN, revents: 0 }]
+            let _ = ttb.sys.wait(mut fds, 200)
             if fds[0].revents == 0 { continue }
             let got: std.bytes.Bytes = std.bytes.Bytes.new()
-            if ttb59.sys.read_some(0, mut got, 65536) is .Closed { return }
+            if ttb.sys.read_some(0, mut got, 65536) is .Closed { return }
             for b in got.view_of() { if b == 3 { return } }
         }
     }
 }
 
 /// Runs until the user leaves or the last shell ends.
-fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sys.Host } fails { Fail } {
+fn steps(mut l: Link, mut u: Ui) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Host } fails { Fail } {
     let clicks: (u64, u64, u64, u32) = (0, 0, 0, 0)
     loop {
-        let (r, c) = ttb59.sys.tty_size(1)
+        let (r, c) = ttb.sys.tty_size(1)
         if r != u.rows || c != u.cols {
             u.rows = r
             u.cols = c
@@ -383,19 +399,21 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
             u.ring = false
             write_tty("\x07")
         }
-        let fds: Vec<ttb59.sys.PollFd> = [
-            ttb59.sys.PollFd { fd: 0, events: ttb59.sys.POLLIN, revents: 0 },
-            ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
+        let fds: Vec<ttb.sys.PollFd> = [
+            ttb.sys.PollFd { fd: 0, events: ttb.sys.POLLIN, revents: 0 },
+            ttb.sys.PollFd { fd: l.fd, events: ttb.sys.POLLIN, revents: 0 },
+            // A negative one is passed over.
+            ttb.sys.PollFd { fd: u.nv_fd(), events: ttb.sys.POLLIN, revents: 0 },
         ]
-        if l.events.is_empty() { let _ = ttb59.sys.wait(mut fds, u.nap(250)) }
+        if l.events.is_empty() { let _ = ttb.sys.wait(mut fds, u.nap(250)) }
         if fds[0].revents != 0 {
             let got: std.bytes.Bytes = std.bytes.Bytes.new()
-            if ttb59.sys.read_some(0, mut got, 65536) is .Closed { return }
+            if ttb.sys.read_some(0, mut got, 65536) is .Closed { return }
             let typed: std.bytes.Bytes = std.bytes.Bytes.new()
             let at: u64 = 0
             let raw: [u8] = got.view_of()
             while at < raw.len() {
-                if mouse_event(raw, mut at) is .Some(e) { u.mouse(mut l, e, mut clicks) catch { why => u.survive(why)? } } else if ttb59.server.starts(raw[at..raw.len()], "\x1b[I") || ttb59.server.starts(raw[at..raw.len()], "\x1b[O") {
+                if mouse_event(raw, mut at) is .Some(e) { u.mouse(mut l, e, mut clicks) catch { why => u.survive(why)? } } else if ttb.server.starts(raw[at..raw.len()], "\x1b[I") || ttb.server.starts(raw[at..raw.len()], "\x1b[O") {
                     u.focused = raw[at + 2] == 'I'
                     at += 3
                 } else {
@@ -412,7 +430,7 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb59.sys.Sys, ttb59.sys.TtySys, std.sy
         }
         if u.to_copy != "" { write_tty("\x1b]52;c;${std.enc.base64_str(std.bytes.of_str(std.mem.replace(mut u.to_copy, "")), .Standard)}\x07") }
         u.notice_panes.clear()
-        for n in std.mem.replace(mut u.notices, []) { write_tty("\x1b]777;notify;ttb59;$n\x07") }
+        for n in std.mem.replace(mut u.notices, []) { write_tty("\x1b]777;notify;ttb;$n\x07") }
         while l.next(0)? is .Some(v) { l.events.push(v) }
     }
 }
@@ -426,7 +444,7 @@ pub fn Ui.survive(mut u: Ui, why: Fail) fails { Fail } {
     u.side_stale = true
 }
 
-fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.gone { return false }
     u.space = l.call("attach", l.showing(u.ws, u.windowed)) catch { Fail { msg, code, lost } => {
         if lost { fail Fail { msg, code, lost } }
@@ -439,15 +457,15 @@ fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb59.sys.Sys, std.sys.Host }
 }
 
 fn drop_output(mut l: Link, pane: u64) {
-    l.events.retain { v => ttb59.server.num(v, "pane") != Option.Some(pane) || ttb59.server.text(v, "event") != "output" }
+    l.events.retain { v => ttb.server.num(v, "pane") != Option.Some(pane) || ttb.server.text(v, "event") != "output" }
 }
 
 /// Gives every pane of the current tab its place.
-fn lay_out(mut u: Ui) -> Vec<ttb59.server.Rect> needs { ttb59.sys.Sys, std.sys.Host } {
+fn lay_out(mut u: Ui) -> Vec<ttb.server.Rect> needs { ttb.sys.Sys, std.sys.Host } {
     u.change_doc()
     u.room = u.doc_room()
-    let rects: Vec<ttb59.server.Rect> = []
-    let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
+    let rects: Vec<ttb.server.Rect> = []
+    let current: u64 = ttb.server.num(u.space, "active_tab") ?? 0
     u.laid = u.pane_area()
     u.recent.retain { t => t != current }
     let _ = try u.recent.insert(0, current)
@@ -455,16 +473,16 @@ fn lay_out(mut u: Ui) -> Vec<ttb59.server.Rect> needs { ttb59.sys.Sys, std.sys.H
     if u.inbox.open {
         active = u.inbox.at
         u.shown_pane = active
-        if active != 0 && !u.inbox.board && u.laid.cols > 0 { ttb59.server.layout(.Leaf(active), u.laid.row, u.laid.col, u.laid.rows, u.laid.cols, mut rects) }
+        if active != 0 && !u.inbox.board && u.laid.cols > 0 { ttb.server.layout(.Leaf(active), u.laid.row, u.laid.col, u.laid.rows, u.laid.cols, mut rects) }
     } else if u.space.get_view("tabs") is .Some(tabs) {
         for i in 0..tabs.len() {
             let .Some(t) = tabs.at_view(i) else { break }
-            if ttb59.server.num(t, "id") != Option.Some(current) { continue }
-            active = ttb59.server.num(t, "active") ?? 0
+            if ttb.server.num(t, "id") != Option.Some(current) { continue }
+            active = ttb.server.num(t, "active") ?? 0
             let .Some(root) = t.get_view("root") else { continue }
-            let node: ttb59.server.Node = if u.zoom { .Leaf(active) } else { node_of(root) }
-            if u.divider is .Some(x) { if u.divided is .Some(to) { node = ttb59.server.with_ratio(node, x.path, to) } }
-            ttb59.server.layout(node, u.laid.row, u.laid.col, u.laid.rows, u.laid.cols, mut rects)
+            let node: ttb.server.Node = if u.zoom { .Leaf(active) } else { node_of(root) }
+            if u.divider is .Some(x) { if u.divided is .Some(to) { node = ttb.server.with_ratio(node, x.path, to) } }
+            ttb.server.layout(node, u.laid.row, u.laid.col, u.laid.rows, u.laid.cols, mut rects)
         }
     }
     u.active = active
@@ -474,8 +492,8 @@ fn lay_out(mut u: Ui) -> Vec<ttb59.server.Rect> needs { ttb59.sys.Sys, std.sys.H
 
 /// While an edge is dragged: only the copies here take the new size. The programs hear of it once,
 /// when the edge is let go.
-fn arrange_here(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
-    let rects: Vec<ttb59.server.Rect> = lay_out(mut u)
+fn arrange_here(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    let rects: Vec<ttb.server.Rect> = lay_out(mut u)
     u.selection = .None
     for r in rects { for v in mut u.views { if v.id == r.pane && (v.term.rows != r.rows || v.term.cols != r.cols) {
         v.term.resize(r.rows, r.cols)
@@ -486,8 +504,8 @@ fn arrange_here(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
 }
 
 /// The same, with a fresh copy of each pane.
-fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
-    let rects: Vec<ttb59.server.Rect> = lay_out(mut u)
+fn arrange(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let rects: Vec<ttb.server.Rect> = lay_out(mut u)
     u.side_stale = true
     u.views.clear()
     u.selection = .None
@@ -496,8 +514,8 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
         let got: std.json.Value = l.call("pane.capture", "{\"pane\":${r.pane},\"replay\":true}") catch { Fail { .. } => continue }
         // The copy already holds everything that was printed before it.
         drop_output(mut l, r.pane)
-        let term: ttb59.vt.Term = ttb59.vt.Term.keeping(r.rows, r.cols, u.conf.scrollback)
-        term.feed_str(ttb59.server.text(got, "text"))
+        let term: ttb.vt.Term = ttb.vt.Term.keeping(r.rows, r.cols, u.conf.scrollback)
+        term.feed_str(ttb.server.text(got, "text"))
         term.replies.clear()
         term.events.clear()
         u.views.push(View { id: r.pane, term })
@@ -507,10 +525,10 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails {
 
 /// Takes one event in; true when the layout has to be read again.
 fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
-    let kind: str = ttb59.server.text(v, "event")
+    let kind: str = ttb.server.text(v, "event")
     if kind == "output" {
-        let id: u64 = ttb59.server.num(v, "pane") ?? 0
-        let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb59.server.text(v, "data")), .Standard) catch { std.Malformed { .. } => [] }
+        let id: u64 = ttb.server.num(v, "pane") ?? 0
+        let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(v, "data")), .Standard) catch { std.Malformed { .. } => [] }
         let told: Vec<str> = []
         for w in mut u.views {
             if w.id != id { continue }
@@ -531,12 +549,12 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
         }
         for x in told { u.take(id, x) }
     }
-    if kind == "agent" && ttb59.server.text(v, "status") == "waiting" { u.step_aside(ttb59.server.num(v, "pane") ?? 0) }
+    if kind == "agent" && ttb.server.text(v, "status") == "waiting" { u.step_aside(ttb.server.num(v, "pane") ?? 0) }
     u.notice(kind, v)
     if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" || kind == "handled" { u.side_stale = true }
     if kind == "command_end" { u.past_stale = true }
     if kind == "detached" { u.gone = true }
-    if kind == "exit" { u.move_ended(ttb59.server.num(v, "pane") ?? 0, ttb59.server.num(v, "code") ?? 1) }
+    if kind == "exit" { u.move_ended(ttb.server.num(v, "pane") ?? 0, ttb.server.num(v, "code") ?? 1) }
     if kind == "raise" { u.to_front = true }
     kind == "layout" || kind == "detached"
 }
@@ -544,12 +562,12 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
 /// Keeps what is worth telling: an agent that waits or is done, a long command that ended, or
 /// what a program asked to be told.
 fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
-    let pane: u64 = ttb59.server.num(v, "pane") ?? 0
+    let pane: u64 = ttb.server.num(v, "pane") ?? 0
     if kind == "bell" {
         if u.conf.bell == "visual" || u.conf.bell == "both" { u.flash_until = std.sys.Clock.now() + 150 * MS }
         if u.conf.bell == "audible" || u.conf.bell == "both" { u.ring = true }
     }
-    if kind == "bell" || kind == "command_end" || (kind == "agent" && (ttb59.server.text(v, "status") == "waiting" || ttb59.server.text(v, "status") == "done")) {
+    if kind == "bell" || kind == "command_end" || (kind == "agent" && (ttb.server.text(v, "status") == "waiting" || ttb.server.text(v, "status") == "done")) {
         let tab: u64 = u.tab_with(pane)
         if tab != 0 && tab != u.current() && !u.unread.contains(tab) { u.unread.push(tab) }
     }
@@ -557,8 +575,8 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
     let took: u64 = 0
     if kind == "command_end" { if u.began.remove(pane) is .Some(t) { took = (std.sys.Clock.now() - t) / (1000 * MS) } }
     if u.conf.notify == "never" || (u.conf.notify == "unfocused" && u.focused && !(kind == "notify" && !u.rects.any({ r => r.pane == pane }))) { return }
-    let status: str = ttb59.server.text(v, "status")
-    let clean: str = if kind == "command_end" && took >= u.conf.notify_after { "a command ended after ${took}s${if (ttb59.server.num(v, "exit") ?? 0) == 0 { "" } else { ", with an error" }}" } else { told_of(v) }
+    let status: str = ttb.server.text(v, "status")
+    let clean: str = if kind == "command_end" && took >= u.conf.notify_after { "a command ended after ${took}s${if (ttb.server.num(v, "exit") ?? 0) == 0 { "" } else { ", with an error" }}" } else { told_of(v) }
     if kind == "agent" { u.soon.retain { x => x.1 != pane } }
     if clean != "" && kind == "agent" && status == "done" {
         // Its next turn may begin at once.
@@ -574,8 +592,8 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
 /// What an event says that somebody may want to know: an agent waits or is done, or a program has a
 /// message.
 pub fn told_of(v: std.json.Value) -> str {
-    let (kind, who, status) = (ttb59.server.text(v, "event"), ttb59.server.text(v, "agent"), ttb59.server.text(v, "status"))
-    let s: str = if kind == "agent" && status == "waiting" { "$who needs you: ${ttb59.server.text(v, "message")}" } else if kind == "agent" && status == "done" { "$who is done" } else if kind == "notify" { ttb59.server.text(v, "text") } else { "" }
+    let (kind, who, status) = (ttb.server.text(v, "event"), ttb.server.text(v, "agent"), ttb.server.text(v, "status"))
+    let s: str = if kind == "agent" && status == "waiting" { "$who needs you: ${ttb.server.text(v, "message")}" } else if kind == "agent" && status == "done" { "$who is done" } else if kind == "notify" { ttb.server.text(v, "text") } else { "" }
     // Control characters would end the sequence that carries it.
     let clean: str = ""
     for c in s.chars() { if c >= 32 && c != 127 { clean.push(std.text.from_scalar(c)) } }
@@ -587,7 +605,7 @@ fn Ui.tab_with(u: Ui, pane: u64) -> u64 {
     if u.space.get_view("tabs") is .Some(tabs) { for i in 0..tabs.len() { if tabs.at_view(i) is .Some(t) && t.get_view("root") is .Some(root) {
         let ids: Vec<u64> = []
         node_of(root).panes(mut ids)
-        if ids.contains(pane) { return ttb59.server.num(t, "id") ?? 0 }
+        if ids.contains(pane) { return ttb.server.num(t, "id") ?? 0 }
     } } }
     0
 }
@@ -606,12 +624,14 @@ pub fn Ui.set_dark(mut u: Ui, dark: bool) needs { std.sys.Host } {
 
 /// Whether the cursor blinks: as the program asked, or the setting.
 pub fn Ui.blinks(u: Ui) -> bool {
+    if u.nv_typing() && u.nv_shows() { return u.nv_cursor().1 }
     if !u.covered() { for v in u.views { if v.id == u.active && v.term.modes().shape != 0 { return v.term.modes().shape % 2 == 1 } } }
     u.conf.blink
 }
 
 /// "block", "bar" or "underline": what the program asked for, or the setting.
 pub fn Ui.cursor_shape(u: Ui) -> str {
+    if u.nv_typing() && u.nv_shows() { return u.nv_cursor().0 }
     if !u.finder.open && !(u.doc.open && u.doc.focus) && !u.panel.focus {
         for v in u.views { if v.id == u.active { match v.term.modes().shape {
             0 => if u.conf.at_prompt != "follow" && v.term.input_at().is_some() { return u.conf.at_prompt.clone() },
@@ -630,13 +650,13 @@ pub fn Ui.covered(u: Ui) -> bool { u.finder.open || u.find.open || u.panel.focus
 /// The size of the terminals' text.
 pub fn Ui.text_size(u: Ui) -> f64 { std.f64.clamp(u.conf.font_size + u.zoomed_by, 4.0, 256.0) }
 
-fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if bytes.len() == 0 { return }
     let _ = l.call("pane.send", "{\"pane\":${u.active},\"data\":\"${std.enc.base64_str(bytes, .Standard)}\"}")?
 }
 
 /// False when the user leaves.
-fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.note = ""
     if !u.switching.is_empty() {
         if bytes.len() > 0 && bytes[0] == 27 { u.switching.clear() }
@@ -678,7 +698,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
         if u.prefix {
             u.prefix = false
             from = i + 1
-            if bytes[i] == start { send_keys(u, mut l, [start])? } else {
+            if bytes[i] == start { if u.nv_typing() { u.nv_typed([start]) } else { send_keys(u, mut l, [start])? } } else {
                 let at: u64 = i
                 let name: str = prefixed_action(bytes, mut at)
                 from = at
@@ -708,7 +728,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb59.sys.Sys, s
 fn prefixed_action(b: [u8], mut i: u64) -> str {
     let c: u8 = b[i]
     // Ctrl and an arrow.
-    if ttb59.server.starts(b[i..b.len()], "\x1b[1;5") && b.len() > i + 5 && b[i + 5] >= 'A' && b[i + 5] <= 'D' {
+    if ttb.server.starts(b[i..b.len()], "\x1b[1;5") && b.len() > i + 5 && b[i + 5] >= 'A' && b[i + 5] <= 'D' {
         i += 6
         return match b[i - 1] {
             'A' => "ResizePaneUp",
@@ -770,7 +790,7 @@ fn prefixed_action(b: [u8], mut i: u64) -> str {
 }
 
 fn tab_label(t: std.json.Value, i: u64) -> str {
-    let name: str = ttb59.server.text(t, "name")
+    let name: str = ttb.server.text(t, "name")
     if name == "" { "${i + 1}" } else { "${i + 1} $name" }
 }
 
@@ -779,25 +799,46 @@ fn Ui.status_tabs(u: Ui) -> Vec<(u64, str)> {
     let out: Vec<(u64, str)> = []
     let ids: Vec<u64> = u.tabs_seen()
     let all: Vec<std.json.Value> = list_in(u.space, "tabs")
-    for i in 0..ids.len() { for t in all { if ttb59.server.num(t, "id") == Option.Some(ids[i]) { out.push((ids[i], tab_label(t, i))) } } }
+    for i in 0..ids.len() { for t in all { if ttb.server.num(t, "id") == Option.Some(ids[i]) { out.push((ids[i], tab_label(t, i))) } } }
     out
 }
 
-fn status_row(u: Ui) -> ttb59.vt.Row {
-    let s: str = " ${ttb59.server.text(u.space, "name")} ${if u.host == "" { "" } else { "· ${u.host} " }}"
-    let current: u64 = ttb59.server.num(u.space, "active_tab") ?? 0
-    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.doc.open && u.doc.focus && u.doc.kind == "hex" && u.note == "" { s = " ${u.doc.worth()}" } else if u.fault_text() != "" { s = " ${u.fault_text()}" } else if u.strip() == 0 { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
-    let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(1, u.cols)
-    for c in mut rows[0].cells { c.attr = ttb59.vt.INVERSE }
-    put(mut rows, 0, 0, u.cols, s, 0, ttb59.vt.INVERSE)
+/// Whether the last row lists the tabs: not in a window that has them beside it.
+fn Ui.lists_below(u: Ui) -> bool { u.strip() == 0 && !(u.paints() && u.side_width() > 0) }
+
+/// The branch of the tab in front, for a status row without tabs.
+fn Ui.branch_here(u: Ui) -> str {
+    if !u.paints() || u.lists_below() { return "" }
+    for x in u.side { if x.tab == u.current() && x.tab != 0 { return x.branch.clone() } }
+    u.tab_row(u.current()).branch
+}
+
+fn status_row(u: Ui) -> ttb.vt.Row {
+    let s: str = " ${ttb.server.text(u.space, "name")} ${if u.host == "" { "" } else { "· ${u.host} " }}"
+    let current: u64 = ttb.server.num(u.space, "active_tab") ?? 0
+    if u.find.open { s = u.find_text() } else if u.note != "" { s = " ${u.say(u.note)}" } else if u.prefix { s = HELP } else if u.doc.open && u.doc.focus && u.doc.kind == "hex" && u.note == "" { s = " ${u.doc.worth()}" } else if u.fault_text() != "" { s = " ${u.fault_text()}" } else if u.lists_below() { for x in u.status_tabs() { s.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) } }
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(1, u.cols)
+    for c in mut rows[0].cells { c.attr = ttb.vt.INVERSE }
+    put(mut rows, 0, 0, u.cols, s, 0, ttb.vt.INVERSE)
+    if u.find.open { u.show_picked_find(mut rows) }
     let need: str = u.needy_text()
+    if u.paints() && !u.find.open && u.note == "" && !u.prefix && u.fault_text() == "" && !(u.doc.open && u.doc.focus && u.doc.kind == "hex") {
+        let name: str = ttb.server.text(u.space, "name")
+        for c in 1..std.num.min(1 + breadth(name), u.cols) { rows[0].cells[c].attr |= ttb.vt.BOLD }
+        let on: str = u.branch_here()
+        if on != "" { s = "$s  $on    " }
+        if on != "" { let _ = put(mut rows, 0, breadth(s) - breadth(on) - 4, u.cols - std.num.min(u.cols, breadth(s)), "${std.text.from_scalar(SIGN_BRANCH)}  $on", 0, ttb.vt.INVERSE | ttb.vt.DIM) }
+    }
     if u.doc.open && u.doc.focus && u.doc.kind == "file" {
         // How the file is written, before the agents that wait.
-        let how: str = "${if u.glass is .Some(_) { "${u.text_zoom()} %  " } else { "" }}${u.doc.manner_text()} "
+        let how: str = "${if u.text_zoom() != 100 { "${u.text_zoom()} %  " } else { "" }}${u.doc.manner_text()} "
         let end: u64 = u.cols - (if need == "" { 0 } else { std.num.min(breadth(need) + 1, u.cols) })
-        if breadth(s) + breadth(how) + 2 < end { put(mut rows, 0, end - breadth(how), breadth(how), how, 0, ttb59.vt.INVERSE) }
+        if breadth(s) + breadth(how) + 2 < end { put(mut rows, 0, end - breadth(how), breadth(how), how, 0, ttb.vt.INVERSE) }
     }
-    if need != "" && breadth(s) + breadth(need) + 2 < u.cols { put(mut rows, 0, u.cols - breadth(need), breadth(need), need, 0, ttb59.vt.INVERSE | ttb59.vt.BOLD) }
+    if need != "" && breadth(s) + breadth(need) + 2 < u.cols {
+        put(mut rows, 0, u.cols - breadth(need), breadth(need), need, 0, ttb.vt.INVERSE | ttb.vt.BOLD)
+        if u.paints() { tag(mut rows, 0, u.cols - breadth(need), u.cols - 1, TAG_END) }
+    }
     rows[0].clone()
 }
 
@@ -805,14 +846,14 @@ fn status_row(u: Ui) -> ttb59.vt.Row {
 /// one that shows above them.
 @derive(Eq)
 pub struct Peek {
-    pub at: ttb59.server.Rect
+    pub at: ttb.server.Rect
     pub part: u64
-    pub above: ttb59.vt.Row
+    pub above: ttb.vt.Row
 }
 
 /// The terminals, when they have cells of another size than what is around them.
 pub struct Under {
-    pub rows: Vec<ttb59.vt.Row>
+    pub rows: Vec<ttb.vt.Row>
     pub cursor: Option<(u64, u64)>
 }
 
@@ -820,23 +861,23 @@ pub struct Under {
 fn Ui.apart(u: Ui) -> bool { u.sizes is .Some(_) }
 
 /// The whole picture as cells, and where the cursor is when it shows.
-pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
+pub fn compose(mut u: Ui) -> (Vec<ttb.vt.Row>, Option<(u64, u64)>) {
     u.few_pictures()
     u.peeks.clear()
     u.under.clear()
     u.glass_rows.clear()
     u.glass_cursor = .None
-    let rows: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(u.rows, u.cols)
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
     let cursor: Option<(u64, u64)> = .None
     if u.apart() {
-        let area: ttb59.server.Rect = u.pane_area()
+        let area: ttb.server.Rect = u.pane_area()
         // A setting can change the room a moment before the panes are laid out for it.
         let (tall, wide) = (area.rows, area.cols)
         for r in u.rects {
             tall = std.num.max(tall, r.row + r.rows - FAR)
             wide = std.num.max(wide, r.col + r.cols - FAR)
         }
-        let deep: Vec<ttb59.vt.Row> = ttb59.vt.blank_rows(tall, wide)
+        let deep: Vec<ttb.vt.Row> = ttb.vt.blank_rows(tall, wide)
         // For a moment everything is counted from the first of their own cells.
         let landing: Option<Landing> = u.landing()
         for r in mut u.rects {
@@ -844,8 +885,8 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
             r.col -= FAR
         }
         if landing is .Some(x) {
-            let near: Vec<ttb59.server.Rect> = []
-            for r in x.spots { near.push(ttb59.server.Rect { pane: r.pane, row: r.row - FAR, col: r.col - FAR, rows: r.rows, cols: r.cols }) }
+            let near: Vec<ttb.server.Rect> = []
+            for r in x.spots { near.push(ttb.server.Rect { pane: r.pane, row: r.row - FAR, col: r.col - FAR, rows: r.rows, cols: r.cols }) }
             landing = .Some(Landing { to: x.to, side: x.side.clone(), edge: x.edge, spots: near })
         }
         cursor = u.draw_panes(mut deep, landing)
@@ -858,9 +899,9 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
         if cursor is .Some(c) { if c.0 >= area.rows || c.1 >= area.cols { cursor = .None } }
         u.under.push(Under { rows: deep, cursor })
         if cursor.is_some() { cursor = .Some((FAR, FAR)) }
-        for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }
-        let room: ttb59.server.Rect = u.pane_room()
-        for r in room.row..room.row + room.rows { for c in room.col..room.col + room.cols { rows[r].cells[c] = ttb59.vt.Cell { ch: SEE } } }
+        for r in mut rows { for c in mut r.cells { c = ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } } }
+        let room: ttb.server.Rect = u.pane_room()
+        for r in room.row..room.row + room.rows { for c in room.col..room.col + room.cols { rows[r].cells[c] = ttb.vt.Cell { ch: SEE } } }
     } else {
         let landing: Option<Landing> = u.landing()
         cursor = u.draw_panes(mut rows, landing)
@@ -872,12 +913,25 @@ pub fn compose(mut u: Ui) -> (Vec<ttb59.vt.Row>, Option<(u64, u64)>) {
 }
 
 /// The panes with what is drawn on them, and where the cursor is.
-fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing>) -> Option<(u64, u64)> {
+fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb.vt.Row>, landing: Option<Landing>) -> Option<(u64, u64)> {
     // Every cell no pane covers is a divider. With no pane at all, as in the inbox before an agent is picked, nothing is.
     if u.rects.is_empty() { return .None }
-    for r in mut rows { for c in mut r.cells { c = ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } }
-    for x in u.rects { if x.row > 0 { for c in x.col..(x.col + x.cols) { rows[x.row - 1].cells[c] = ttb59.vt.Cell { ch: 0x2500, attr: ttb59.vt.DIM } } } }
+    // Painted it is quiet: what is in the terminals is what one looks at.
+    let wall: ttb.vt.Cell = if u.paints() { ttb.vt.Cell { ch: 0x2502, fg: ttb.vt.RGB | mixed(u.theme.back, u.theme.front, TINT_EDGE.to_f64() / 100.0) } } else { ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } }
+    for r in mut rows { for c in mut r.cells { c = wall.clone() } }
+    wall.ch = 0x2500
+    for x in u.rects { if x.row > 0 { for c in x.col..(x.col + x.cols) { rows[x.row - 1].cells[c] = wall.clone() } } }
     let cursor: Option<(u64, u64)> = .None
+    // Without an agent there is no terminal to show.
+    if u.rects.is_empty() && u.inbox.open && !u.inbox.board {
+        for r in mut rows { for c in mut r.cells { c = ttb.vt.Cell {} } }
+        let (from, to) = if u.apart() { (0u64, if rows.is_empty() { 0 } else { rows[0].cells.len() }) } else { (u.side_width(), u.cols) }
+        for t in [("No agent chosen", 0u64, ttb.vt.BOLD), ("Choose one on the left to see its terminal", 1, ttb.vt.DIM)] {
+            let n: u64 = breadth(u.say(t.0))
+            if n < to - from { put(mut rows, rows.len() * 2 / 5 + t.1, from + (to - from - n) / 2, n, u.say(t.0), 0, t.2) }
+        }
+        return .None
+    }
     for x in u.rects {
         for w in u.views {
             if w.id != x.pane { continue }
@@ -886,10 +940,10 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing
                 let line: u64 = w.term.old() + r - std.num.min(w.scroll, w.term.old())
                 let .Some(row) = row_at(w.term, line) else { continue }
                 for c in 0..x.cols {
-                    let cell: ttb59.vt.Cell = if c < row.cells.len() { row.cells[c] } else { ttb59.vt.Cell {} }
-                    if cell.ch != ttb59.vt.HOLE && u.selection is .Some(s) && s.pane == x.pane && s.holds(Spot { line, col: c }) { if u.windowed && u.theme.select is .Some(tint) { cell.bg = ttb59.vt.RGB | tint } else { cell.attr ^= ttb59.vt.INVERSE } }
-                    if u.marked_in == x.pane && u.marked.contains(Spot { line, col: c }) { cell.attr = if u.marked_faint { (cell.attr & 0xf0ff) | ttb59.vt.UNDERLINE | 0x300 } else { cell.attr | ttb59.vt.UNDERLINE } }
-                    if dim { cell.attr |= ttb59.vt.DIM }
+                    let cell: ttb.vt.Cell = if c < row.cells.len() { row.cells[c] } else { ttb.vt.Cell {} }
+                    if cell.ch != ttb.vt.HOLE && u.selection is .Some(s) && s.pane == x.pane && s.holds(Spot { line, col: c }) { if u.windowed && u.theme.select is .Some(tint) { cell.bg = ttb.vt.RGB | tint } else { cell.attr ^= ttb.vt.INVERSE } }
+                    if u.marked_in == x.pane && u.marked.contains(Spot { line, col: c }) { cell.attr = if u.marked_faint { (cell.attr & 0xf0ff) | ttb.vt.UNDERLINE | 0x300 } else { cell.attr | ttb.vt.UNDERLINE } }
+                    if dim { cell.attr |= ttb.vt.DIM }
                     rows[x.row + r].cells[x.col + c] = cell
                 }
             }
@@ -897,9 +951,9 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing
             u.draw_hits(mut rows, x, w.term.old() - std.num.min(w.scroll, w.term.old()))
             let top: u64 = w.term.old() - std.num.min(w.scroll, w.term.old())
             if w.part > 0 && top > 0 && !u.covered() && row_at(w.term, top - 1) is .Some(row) {
-                let above: Vec<ttb59.vt.Row> = [ttb59.vt.Row { cells: row.cells.slice(0, std.num.min(x.cols, row.cells.len())) }]
-                while above[0].cells.len() < x.cols { above[0].cells.push(ttb59.vt.Cell {}) }
-                u.lay_pictures(w.term, mut above, ttb59.server.Rect { pane: x.pane, row: 0, col: 0, rows: 1, cols: x.cols }, top - 1)
+                let above: Vec<ttb.vt.Row> = [ttb.vt.Row { cells: row.cells.slice(0, std.num.min(x.cols, row.cells.len())) }]
+                while above[0].cells.len() < x.cols { above[0].cells.push(ttb.vt.Cell {}) }
+                u.lay_pictures(w.term, mut above, ttb.server.Rect { pane: x.pane, row: 0, col: 0, rows: 1, cols: x.cols }, top - 1)
                 u.peeks.push(Peek { at: x, part: w.part, above: above[0].clone() })
             }
             if x.pane == u.active && !w.back() { u.draw_typed(x.pane, w.term, mut rows, x) }
@@ -913,9 +967,10 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, landing: Option<Landing
 }
 
 /// Everything around the panes and over them; `at` is where the cursor is so far.
-fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, at: Option<(u64, u64)>) -> Option<(u64, u64)> {
+fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb.vt.Row>, at: Option<(u64, u64)>) -> Option<(u64, u64)> {
     let cursor: Option<(u64, u64)> = at
     u.buttons.clear()
+    u.lanes.clear()
     u.draw_strip(mut rows)
     if u.inbox.open {
         u.draw_inbox(mut rows)
@@ -934,18 +989,19 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, at: Option<(u64, u64)>
     if u.panel.focus && u.panel_width() > 0 { cursor = .None }
     if u.draw_panel(mut rows) is .Some(p) { cursor = .Some(p) }
     rows[u.rows - 1] = status_row(u)
-    if u.flash { for c in mut rows[u.rows - 1].cells { c.attr ^= ttb59.vt.INVERSE } }
+    if u.flash { for c in mut rows[u.rows - 1].cells { c.attr ^= ttb.vt.INVERSE } }
     u.draw_told(mut rows)
     if u.finder.open { cursor = .Some(u.draw_finder(mut rows)) }
     if !u.switching.is_empty() {
         u.draw_switcher(mut rows)
         cursor = .None
     }
+    u.settle_lanes()
     cursor
 }
 
 /// Draws the rows that differ from what the terminal already shows.
-fn draw(mut u: Ui) needs { ttb59.sys.Sys, std.sys.Host } {
+fn draw(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     let (rows, at) = compose(mut u)
     u.blocks(mut rows)
     let shape: (u8, u8) = match u.cursor_shape() { "bar" => (5, 6), "underline" => (3, 4), _ => (1, 2) }

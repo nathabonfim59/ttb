@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Tabs on top, the scrollbar, the sign of a zoomed pane, shortcuts within groups and a prefix of
-# one's own, through the terminal client. Usage: scripts/strip.sh bin/ttb59
+# one's own, through the terminal client. Usage: scripts/strip.sh bin/ttb
 set -uo pipefail
-t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf"; export SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf"
-outer() { TTB59_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
-inner() { TTB59_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf"; export SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf"
+outer() { TTB_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
+inner() { TTB_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 echo '{"tab_bar_position": "top", "prefix": "ctrl-a"}' > "$dir/conf/config.json"
@@ -15,7 +15,7 @@ key() { outer send $p "$@"; sleep 0.35; }
 m() { key $'\e[<'"$1;$2;$3$4"; }
 front() { inner ls --json | grep -o '"active_tab":[0-9]*' | cut -d: -f2; }
 tabs() { inner ls --json | grep -o '"id":[0-9]*,"name"' | cut -d: -f2 | cut -d, -f1 | tr '\n' ' '; }
-key "cd $dir; env -u TTB59_PANE -u TTB59_WS TTB59_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.3
+key "cd $dir; env -u TTB_PANE -u TTB_WS TTB_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.3
 key --key C-a; key c; sleep 0.5; key --key C-a; key ','; key 'second' --enter; sleep 0.8
 check "tabs show on top, with a prefix of one's own" "$(screen | head -1)" "second"
 check "and there is no sidebar" "$(screen | grep -c 'Agents')" 0

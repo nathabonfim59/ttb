@@ -34,8 +34,8 @@ jobs:
           fi
       - run: scripts/release-version.sh "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME"
       - run: blood pkg fetch
-      - run: blood build -o bin/ttb59
-      - run: ${{ matrix.pack }} bin/ttb59 dist
+      - run: blood build -o bin/ttb
+      - run: ${{ matrix.pack }} bin/ttb dist
       - uses: actions/upload-artifact@v4
         with: { name: "${{ matrix.build }}", path: dist }
   # Compiled on Linux, linked on Windows. The program for Linux goes along for WSL.
@@ -81,8 +81,8 @@ jobs:
         with: { name: "linux-${{ matrix.cpu }}", path: linux }
       - run: scripts/windows-link.ps1 objects bin ${{ matrix.cpu }}
       - shell: bash
-        run: mkdir one && tar -xzf linux/ttb59-*-linux-${{ matrix.cpu }}.tar.gz -C one --strip-components=1
-      - run: scripts/package-win.ps1 bin dist one/ttb59 ${{ matrix.cpu }}
+        run: mkdir one && tar -xzf linux/ttb-*-linux-${{ matrix.cpu }}.tar.gz -C one --strip-components=1
+      - run: scripts/package-win.ps1 bin dist one/ttb ${{ matrix.cpu }}
       - uses: actions/upload-artifact@v4
         with: { name: "windows-${{ matrix.cpu }}", path: dist }
   publish:
@@ -102,14 +102,16 @@ jobs:
           mkdir dist; cat built/*/SHA256SUMS > dist/SHA256SUMS
           find built -type f ! -name SHA256SUMS -exec mv -t dist {} +
           (cd dist && sha256sum -c SHA256SUMS)
-          f=$(basename dist/*-linux-x86_64.tar.gz -linux-x86_64.tar.gz); echo "V=${f#ttb59-}" >> "$GITHUB_ENV"
+          f=$(basename dist/*-linux-x86_64.tar.gz -linux-x86_64.tar.gz); echo "V=${f#ttb-}" >> "$GITHUB_ENV"
+          # So that a build from before the program got its name finds its next version.
+          bash scripts/package-before.sh dist "${f#ttb-}"
       - name: Draft release
         if: github.ref_type == 'tag'
         run: |
           awk -v v="$V" '/^## /{on = index($0, "## " v) == 1; next} on' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "ttb59 $V" --notes-file notes.md dist/*
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "ttb $V" --notes-file notes.md dist/*
       - name: Nightly
         if: github.ref_type == 'branch' && github.ref_name == 'main'
         run: |
           gh release delete nightly --cleanup-tag --yes || true
-          gh release create nightly --prerelease --target "$GITHUB_SHA" --title "ttb59 $V" --notes "Built from $GITHUB_SHA. Newer than the last release and not tested like one." dist/*
+          gh release create nightly --prerelease --target "$GITHUB_SHA" --title "ttb $V" --notes "Built from $GITHUB_SHA. Newer than the last release and not tested like one." dist/*

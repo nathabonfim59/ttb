@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The window on an X server: keys, clipboard, pointer, size and closing. Needs Xvfb, openbox, xdotool,
-# xclip, x11-utils and imagemagick. Usage: scripts/x11.sh bin/ttb59 [folder for pictures]
+# xclip, x11-utils and imagemagick. Usage: scripts/x11.sh bin/ttb [folder for pictures]
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}; mkdir -p "$dir/conf" "$pics"
-unset WAYLAND_DISPLAY TTB59_PANE TTB59_WS
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+unset WAYLAND_DISPLAY TTB_PANE TTB_WS
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 x= wm= win= own=
 # Another machine: this one, through an ssh that starts the real sftp server, or reads one line.
 mkdir "$dir/bin"; export PATH="$dir/bin:$PATH"; cat > "$dir/bin/ssh" <<'S'
@@ -24,22 +24,38 @@ n=$(cat "$dir/number"); export DISPLAY=:$n
 xauth -q add ":$n" . "$key"
 openbox >"$dir/wm.log" 2>&1 & wm=$!; sleep 0.5
 cd "$dir"; "$t" window >"$dir/win.log" 2>&1 & win=$!
-id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
+id=; for _ in $(seq 50); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }; echo "ok   a window opens"
 sleep 0.8; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 screen() { "$t" capture $p; }
-check "it is named" "$(xprop -id "$id" _NET_WM_NAME WM_CLASS)" '"ttb59"'
+for _ in $(seq 150); do [[ "$(screen)" == *'$'* && "$(xdotool getwindowfocus 2>/dev/null)" == "$id" ]] && break; sleep 0.1; done
+check "it is named" "$(xprop -id "$id" _NET_WM_NAME WM_CLASS)" '"ttb"'
 xdotool type --delay 12 'echo "Shift: AbC ~ {} $((40+2))"'; xdotool key Return; sleep 0.4
 check "and has an icon" "$(xprop -id "$id" -notype 32c _NET_WM_ICON | head -c 60)" "64, 64"
 check "typed keys arrive" "$(screen)" 'Shift: AbC ~ {} 42'
 xdotool type --delay 30 'echo caf'; xdotool type --delay 60 'é ñ'; xdotool key Return; sleep 0.4; check "also those of another layout" "$(screen)" 'café ñ'
 xdotool key --delay 20 a b c BackSpace BackSpace BackSpace; xdotool type 'echo held'; xdotool keydown x; sleep 0.8; xdotool keyup x; xdotool key Return; sleep 0.3; check "a held key repeats" "$(screen)" heldxxx
-# Rows are 22 high, from 6: a right click on the tab, a row of its menu, one of the next and a name.
+# What the server shows as the pointer: a beam over text, a hand over a tab, arrows over the edge of the sidebar.
+shape() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.25; python3 -I - <<'P'
+import ctypes as c
+class Image(c.Structure): _fields_ = [("x", c.c_short), ("y", c.c_short), ("w", c.c_ushort), ("h", c.c_ushort), ("hx", c.c_ushort), ("hy", c.c_ushort), ("serial", c.c_ulong), ("px", c.POINTER(c.c_ulong))]
+x, f = c.CDLL("libX11.so.6"), c.CDLL("libXfixes.so.3"); x.XOpenDisplay.restype = c.c_void_p; f.XFixesGetCursorImage.restype = c.POINTER(Image); f.XFixesGetCursorImage.argtypes = [c.c_void_p]
+i = f.XFixesGetCursorImage(x.XOpenDisplay(None)).contents; print(i.w, i.h, i.hx, i.hy, hash(tuple(i.px[k] & 0xffffffff for k in range(i.w * i.h))))
+P
+}
+beam=$(shape 600 300); hand=$(shape 60 17); edge=$(shape 208 300); none=$(shape 60 300)
+check "the pointer is another one over a tab" "$([ -n "$hand" ] && [ "$beam" != "$hand" ] && echo so)" so; check "over the edge of the sidebar" "$([ "$edge" != "$hand" ] && [ "$edge" != "$beam" ] && [ "$edge" != "$none" ] && echo so)" so
+check "and below the tabs" "$([ "$none" != "$hand" ] && [ "$none" != "$beam" ] && echo so)" so; check "a beam again over text" "$(shape 600 300)" "$beam"
+# Rows are 32 high, from 6; the menu has a title and a field above its rows: a right click on the tab, a row of its menu, one of the next and a name.
 tap() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.15; xdotool click "$3"; sleep 0.5; }
-tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 105 1; tap 120 83 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
+tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 148 1; tap 120 115 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
 check "a group is made with the pointer alone" "$("$t" tab ls --json)" '"name":"Pointed"'
-tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 501 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
+tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 468 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
 check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
+# A row gets a tint under the pointer and loses it again; the one picked has its own.
+spots() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.3; import -window "$id" "$dir/h.png"; for y in 17 52 125; do convert "$dir/h.png" -crop "1x1+9+$y" -depth 8 txt:- | grep -oE '#[0-9A-F]{6}' | head -1; done; }
+away=$(spots 600 300); tinted=0; for y in 17 52 125; do [ "$(spots 60 $y)" = "$away" ] || tinted=$((tinted + 1)); done
+check "a row shows that the pointer is over it" "$tinted" 1; check "and nothing stays of it" "$(spots 600 300)" "$away"
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
 xdotool type 'clear; cat > got'; xdotool key Return; sleep 0.2
@@ -64,7 +80,7 @@ xdotool key Escape; sleep 0.2; xdotool key ctrl+comma; sleep 0.4; xdotool type '
 xdotool key Return; sleep 0.3; xdotool key BackSpace; sleep 0.4; check "and taken away" "$(tr -d ' \n' < "$dir/conf/config.json")" '"ClosePane":[]'; xdotool key Escape; sleep 0.2
 xdotool key F11; sleep 0.6; check "full screen" "$(xprop -id "$id" _NET_WM_STATE)" FULLSCREEN; xdotool key F11; sleep 0.5; check "and back" "$(xprop -id "$id" _NET_WM_STATE | grep -c FULLSCREEN)" 0
 # A message to an agent, which `cat` stands in for: Shift-Enter is a line of it and Enter sends it.
-"$t" send $p 'clear; cat > said' --enter; sleep 0.3; says() { TTB59_PANE=${p#%} "$t" hook claude <<<"{\"hook_event_name\":\"$1\",\"session_id\":\"m1\"}"; sleep 0.4; }
+"$t" send $p 'clear; cat > said' --enter; sleep 0.3; says() { TTB_PANE=${p#%} "$t" hook claude <<<"{\"hook_event_name\":\"$1\",\"session_id\":\"m1\"}"; sleep 0.4; }
 says UserPromptSubmit; xdotool key ctrl+shift+i; sleep 0.3; xdotool type 'one'; xdotool key shift+Return; xdotool type 'two'; sleep 0.2; import -window "$id" "$pics/message.png"
 xdotool key ctrl+shift+i; sleep 0.2; check "the message isn't sent before it is asked for" "$(wc -c < "$dir/said")" 0; xdotool key ctrl+shift+i; sleep 0.2; xdotool type ' three'; xdotool key Return; sleep 0.6; xdotool key ctrl+d; sleep 0.3
 # A picture on the clipboard becomes a file, and its path is what an agent gets.
@@ -72,7 +88,7 @@ convert -size 40x30 xc:red "$dir/red.png"; xclip -selection clipboard -t image/p
 xdotool key ctrl+shift+v; sleep 0.6; xdotool key ctrl+shift+i; sleep 0.3; xdotool type 'see '; xdotool key ctrl+shift+v; sleep 0.5; xdotool key Return; sleep 0.6; xdotool key ctrl+d; sleep 0.3
 read -r first _ second < "$dir/said2"; check "a picture is pasted as a file" "$(identify "$first" 2>&1)" "PNG 40x30"; check "also into a message" "$([ "$first" != "$second" ] && identify "$second" 2>&1)" "PNG 40x30"; rm -rf "$(dirname "${first:-/none/x}")" "$(dirname "${second:-/none/x}")" 2>/dev/null
 "$t" send $p 'clear; ssh me@box.test' --enter; sleep 0.6; xdotool key ctrl+shift+v; sleep 1.2; xdotool key Return; sleep 0.4; f=$(tr -d ' \n' < "$dir/over")
-check "over ssh it is copied there" "$f $(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "/tmp/ttb59-"; check "for its user alone" "$(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "sRGB"; check "in a folder of its own" "$(stat -c %a "$(dirname "$f")")" 700; case "$f" in /tmp/ttb59-*) rm -rf "$(dirname "$f")" ;; esac
+check "over ssh it is copied there" "$f $(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "/tmp/ttb-"; check "for its user alone" "$(identify "$f" 2>&1) $(stat -c %a "$(dirname "$f")")" "sRGB"; check "in a folder of its own" "$(stat -c %a "$(dirname "$f")")" 700; case "$f" in /tmp/ttb-*) rm -rf "$(dirname "$f")" ;; esac
 check "a message of two lines, kept while the box was away" "$(tr '\n' '|' < "$dir/said")" "one|two three|"; says SessionEnd
 # The sidebar's edge stays under the pointer, also where that is over a terminal; programs hear of the new size once.
 xdotool windowsize --sync "$id" 1000 600; sleep 0.8; mkdir -p "$dir/bin"; "$t" send $p "clear; trap 'echo sized' WINCH" --enter; sleep 0.4
@@ -94,7 +110,7 @@ mkdir "$dir/w"; git init -q "$dir/w"; cp "$pics/menu.png" "$dir/w/pic.png"; "$t"
 palette 'copy the picture'; check "a picture that is shown is copied" "$(timeout 5 xclip -o -selection clipboard -t image/png | file -)" "PNG image data"
 mkdir "$dir/one" "$dir/two"; "$t" "$dir/one" "$dir/two" >/dev/null; check "several places at once" "$("$t" tab ls --json | grep -o '"label":"\(one\|two\)"' | sort -u | tr '\n' ' ')" '"label":"one" "label":"two"'
 xdotool windowclose "$id" 2>/dev/null || true; sleep 0.1; "$t" window >"$dir/win.log" 2>&1 & win=$!; sleep 1.5
-id=$(xdotool search --class ttb59 | tail -1); wmctl() { xprop -id "$id" WM_PROTOCOLS; }
+id=$(xdotool search --class ttb | tail -1); wmctl() { xprop -id "$id" WM_PROTOCOLS; }
 check "it can be asked to close" "$(wmctl)" WM_DELETE_WINDOW
 xdotool windowactivate --sync "$id" key --clearmodifiers alt+F4; for _ in $(seq 20); do kill -0 $win 2>/dev/null || break; sleep 0.1; done
 check "and closes" "$(kill -0 $win 2>/dev/null && echo still || echo closed; cat "$dir/win.log")" closed

@@ -1,6 +1,6 @@
 /// What lies over and above the panes: tabs in a strip, the switcher for recent tabs, the
 /// scrollbar and the sign of a zoomed pane.
-namespace ttb59.client
+namespace ttb.client
 
 const CHIP: u64 = 26
 
@@ -11,21 +11,21 @@ fn Ui.strip(u: Ui) -> u64 { if !u.inbox.open && u.conf.tabs_top && u.rows > 4 { 
 fn Ui.tab_row(u: Ui, tab: u64) -> SideRow {
     if u.names.lookup(tab) is .Some(x) { return x }
     let label: str = ""
-    if u.space.get_view("tabs") is .Some(tabs) { for i in 0..tabs.len() { if tabs.at_view(i) is .Some(t) && ttb59.server.num(t, "id") == Option.Some(tab) { label = tab_label(t, i) } } }
+    if u.space.get_view("tabs") is .Some(tabs) { for i in 0..tabs.len() { if tabs.at_view(i) is .Some(t) && ttb.server.num(t, "id") == Option.Some(tab) { label = tab_label(t, i) } } }
     SideRow { tab, label }
 }
 
 /// The tabs that fit, and the columns of each; the one in front is always among them.
 fn Ui.chips(u: Ui) -> Vec<(u64, u64, u64)> {
-    let all: ttb59.server.Rect = u.pane_room()
+    let all: ttb.server.Rect = u.pane_room()
     let room: u64 = all.cols.saturating_sub(4)
     let wide: Vec<(u64, u64)> = []
     let first: u64 = 0
     let used: u64 = 0
     let done: bool = false
     for t in u.tab_ids() {
-        let n: u64 = if u.tab_row(t).agent == "" { 0 } else { 2 }
-        for c in u.tab_row(t).label.chars() { n += ttb59.vt.char_width(c).to_u64() }
+        let n: u64 = (if u.tab_row(t).agent == "" { 0 } else if u.paints() { 3 } else { 2 }) + (if u.paints() { 1 } else { 0 })
+        for c in u.tab_row(t).label.chars() { n += ttb.vt.char_width(c).to_u64() }
         let w: u64 = std.num.min(std.num.min(n + 4, CHIP), room)
         wide.push((t, w))
         if done { continue }
@@ -48,35 +48,38 @@ fn Ui.chips(u: Ui) -> Vec<(u64, u64, u64)> {
 
 fn status_color(status: str) -> u32 {
     match status {
-        "working" => ttb59.vt.PALETTE + 4,
-        "waiting" => ttb59.vt.PALETTE + 3,
-        "done" => ttb59.vt.PALETTE + 2,
+        "working" => ttb.vt.PALETTE + 4,
+        "waiting" => ttb.vt.PALETTE + 3,
+        "done" => ttb.vt.PALETTE + 2,
         _ => 0,
     }
 }
 
-fn Ui.draw_strip(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+fn Ui.draw_strip(u: Ui, mut rows: Vec<ttb.vt.Row>) {
     if u.strip() == 0 { return }
-    let all: ttb59.server.Rect = u.pane_room()
-    for c in all.col..all.col + all.cols { rows[0].cells[c] = ttb59.vt.Cell {} }
+    let all: ttb.server.Rect = u.pane_room()
+    for c in all.col..all.col + all.cols { rows[0].cells[c] = ttb.vt.Cell {} }
     let end: u64 = all.col
     let order: Vec<u64> = u.tab_ids()
+    // Painted, a tab has an edge around what it says.
+    let pad: u64 = if u.paints() { 1 } else { 0 }
     for x in u.chips() {
         let t: SideRow = u.tab_row(x.0)
         let news: bool = u.unread.contains(x.0)
-        let attr: u16 = if x.0 == u.current() { ttb59.vt.INVERSE } else { 0 }
-        if x.0 != u.current() && u.picked.contains(x.0) { attr = ttb59.vt.INVERSE | ttb59.vt.DIM }
+        let attr: u16 = if x.0 == u.current() { ttb.vt.INVERSE } else { 0 }
+        if x.0 != u.current() && u.picked.contains(x.0) { attr = ttb.vt.INVERSE | ttb.vt.DIM }
         for c in x.1..x.2 { rows[0].cells[c].attr = attr }
-        if t.status != "" { put(mut rows, 0, x.1, 1, "●", status_color(t.status), if u.paler && t.status == "working" { attr | ttb59.vt.DIM } else { attr }) } else if news { put(mut rows, 0, x.1, 1, "•", ACCENT, attr) }
+        if t.status != "" { put(mut rows, 0, x.1 + pad, 1, "●", status_color(t.status), if u.paler && t.status == "working" { attr | ttb.vt.DIM } else { attr }) } else if news { put(mut rows, 0, x.1 + pad, 1, "•", ACCENT, attr) }
         let mark: bool = t.agent != "" && x.2 - x.1 > 8
-        if mark { put(mut rows, 0, x.1 + 2, 1, agent_letter(t.agent), agent_color(t.agent), ttb59.vt.INVERSE | ttb59.vt.BOLD) }
-        let from: u64 = if mark { x.1 + 4 } else { x.1 + 2 }
-        put(mut rows, 0, from, x.2 - from - 1, t.label, 0, if news { attr | ttb59.vt.BOLD } else { attr })
+        if mark { put(mut rows, 0, x.1 + pad + 2, 1, agent_letter(t.agent), if u.paints() { 0 } else { agent_color(t.agent) }, if u.paints() { attr } else { ttb.vt.INVERSE | ttb.vt.BOLD }) }
+        if mark && u.paints() { tag(mut rows, 0, x.1 + pad + 2, x.1 + pad + 3, TAG_LETTER) }
+        let from: u64 = if mark { x.1 + (if u.paints() { 6 } else { 4 }) } else { x.1 + pad + 2 }
+        put(mut rows, 0, from, x.2 - from - 1, if u.paints() { clipped(t.label, x.2 - from - 1) } else { t.label.clone() }, 0, if news { attr | ttb.vt.BOLD } else { attr })
         if u.hides(x.0) { put(mut rows, 0, x.2 - 1, 1, "▣", ACCENT, attr) }
-        if u.badges == 3 { for k in 0..std.num.min(order.len(), 9) { if order[k] == x.0 { put(mut rows, 0, x.1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } } }
+        if u.badges == 3 { for k in 0..std.num.min(order.len(), 9) { if order[k] == x.0 { put(mut rows, 0, x.1 + pad, 1, "${k + 1}", ACCENT, ttb.vt.INVERSE) } } }
         end = x.2
     }
-    let _ = put(mut rows, 0, end + 1, 1, "+", 0, ttb59.vt.DIM)
+    let _ = put(mut rows, 0, end + 1, 1, "+", 0, ttb.vt.DIM)
 }
 
 fn Ui.chip_at(u: Ui, col: u64) -> u64 {
@@ -84,7 +87,7 @@ fn Ui.chip_at(u: Ui, col: u64) -> u64 {
     0
 }
 
-fn Ui.strip_click(mut u: Ui, mut l: Link, button: u32, col: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.strip_click(mut u: Ui, mut l: Link, button: u32, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let tab: u64 = u.chip_at(col)
     if tab != 0 {
         u.tab_click(mut l, button, u.tab_row(tab))?
@@ -117,7 +120,7 @@ fn Ui.recent_tabs(u: Ui) -> Vec<u64> {
 
 /// Goes on in the list of recent tabs. A window shows it until the keys are let go of; a terminal
 /// can't tell when that is and goes to the tab.
-fn Ui.next_recent(mut u: Ui, mut l: Link, back: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.next_recent(mut u: Ui, mut l: Link, back: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.switching.is_empty() {
         let all: Vec<u64> = u.recent_tabs()
         if all.len() < 2 { return }
@@ -133,42 +136,46 @@ fn Ui.next_recent(mut u: Ui, mut l: Link, back: bool) needs { ttb59.sys.Sys, std
 }
 
 /// The keys were let go of: goes to the tab that was picked.
-pub fn Ui.pick_recent(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+pub fn Ui.pick_recent(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.switching.is_empty() { return }
     let all: Vec<u64> = std.mem.replace(mut u.switching, [])
     u.go(mut l, all[u.switch_at])?
 }
 
 /// An empty box with a border, in the middle of the screen.
-fn Ui.box(u: Ui, mut rows: Vec<ttb59.vt.Row>, w: u64, h: u64) -> (u64, u64) {
+fn Ui.box(mut u: Ui, mut rows: Vec<ttb.vt.Row>, w: u64, h: u64) -> (u64, u64) {
     let x: u64 = (u.cols - w) / 2
     let y: u64 = (u.rows - h) / 3
     let line: str = ""
     for _ in 0..w.saturating_sub(2) { line.push("─") }
     for r in 0..h {
-        for c in x..x + w { rows[y + r].cells[c] = ttb59.vt.Cell {} }
+        for c in x..x + w { rows[y + r].cells[c] = ttb.vt.Cell {} }
         let ends: (str, str) = if r == 0 { ("╭", "╮") } else if r + 1 == h { ("╰", "╯") } else { ("│", "│") }
         put(mut rows, y + r, x, 1, ends.0, ACCENT, 0)
         put(mut rows, y + r, x + w - 1, 1, ends.1, ACCENT, 0)
         if r == 0 || r + 1 == h { put(mut rows, y + r, x + 1, w - 2, line, ACCENT, 0) }
     }
+    let kinds: Vec<u8> = [LINE_TABS]
+    for _ in 2..h { kinds.push(LINE_ITEM) }
+    kinds.push(LINE_EDGE)
+    u.lay_lane(y, x, w, kinds, true)
     (x, y)
 }
 
-fn Ui.draw_switcher(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+fn Ui.draw_switcher(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
     if u.switching.is_empty() || u.rows < 8 || u.cols < 20 { return }
     let w: u64 = std.num.min(u.cols - 2, 52)
-    let shown: u64 = std.num.min(u.switching.len(), u.rows - 5)
+    let shown: u64 = std.num.min(u.switching.len(), if u.paints() { std.num.max(u.high_from(2) / std.num.max(u.px(ITEM_HIGH), 1), 3) - 2 } else { u.rows - 5 })
     let first: u64 = (u.switch_at + 1).saturating_sub(shown)
     let (x, y) = u.box(mut rows, w, shown + 2)
-    put(mut rows, y, x + 2, w - 4, " ${u.say("Recent Tabs")} ", ACCENT, ttb59.vt.BOLD)
+    put(mut rows, y, x + 2, w - 4, " ${u.say("Recent Tabs")} ", ACCENT, ttb.vt.BOLD)
     for i in 0..shown {
         let t: SideRow = u.tab_row(u.switching[first + i])
-        let attr: u16 = if first + i == u.switch_at { ttb59.vt.INVERSE } else { 0 }
+        let attr: u16 = if first + i == u.switch_at { ttb.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[y + 1 + i].cells[c].attr = attr }
         if t.status != "" { put(mut rows, y + 1 + i, x + 2, 1, "●", status_color(t.status), attr) }
         let used: u64 = put(mut rows, y + 1 + i, x + 4, w - 6, t.label, 0, attr)
-        if t.branch != "" && used + 12 < w { put(mut rows, y + 1 + i, x + 6 + used, w - 8 - used, t.branch, 0, attr | ttb59.vt.DIM) }
+        if t.branch != "" && used + 12 < w { put(mut rows, y + 1 + i, x + 6 + used, w - 8 - used, t.branch, 0, attr | ttb.vt.DIM) }
     }
 }
 
@@ -180,13 +187,13 @@ pub fn thumb(rows: u64, old: u64, scroll: u64) -> (u64, u64) {
     ((old - std.num.min(scroll, old)) * (rows - len) / old, len)
 }
 
-fn Ui.draw_bar(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+fn Ui.draw_bar(u: Ui, mut rows: Vec<ttb.vt.Row>) {
     for r in u.rects {
         if r.pane != u.bar_pane || r.cols < 4 { continue }
         for v in u.views {
             if v.id != r.pane || v.term.old() == 0 { continue }
             let (at, len) = thumb(r.rows, v.term.old(), v.scroll)
-            for i in at..at + len { rows[r.row + i].cells[r.col + r.cols - 1] = ttb59.vt.Cell { ch: 0x2590, fg: if u.bar_held { ACCENT } else { ttb59.vt.PALETTE + 8 } } }
+            for i in at..at + len { rows[r.row + i].cells[r.col + r.cols - 1] = ttb.vt.Cell { ch: 0x2590, fg: if u.bar_held { ACCENT } else { ttb.vt.PALETTE + 8 } } }
         }
     }
 }
@@ -247,7 +254,7 @@ pub fn Ui.slides(u: Ui, row: u64, col: u64) -> u64 {
     if u.covered() || (u.doc.open && u.doc_room() == 0) || !u.switching.is_empty() { return 0 }
     let .Some(at) = pane_at(u, row, col) else { return 0 }
     for v in u.views { if v.id == at.0 {
-        let m: ttb59.vt.Modes = v.term.modes()
+        let m: ttb.vt.Modes = v.term.modes()
         return if m.alternate || (u.conf.mouse_apps && m.mouse != 0) { 0 } else { at.0 }
     } }
     0
@@ -284,9 +291,9 @@ fn Ui.badge_at(u: Ui) -> (u64, u64) {
     (0, 0)
 }
 
-fn Ui.draw_badge(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+fn Ui.draw_badge(u: Ui, mut rows: Vec<ttb.vt.Row>) {
     let (at, n) = u.badge_at()
-    if n > 0 { let _ = put(mut rows, if u.apart() { 0 } else { u.strip() }, at, n, u.badge(), ACCENT, ttb59.vt.INVERSE) }
+    if n > 0 { let _ = put(mut rows, if u.apart() { 0 } else { u.strip() }, at, n, u.badge(), ACCENT, ttb.vt.INVERSE) }
 }
 
 /// The tabs of each group of the sidebar, with what remembers that it is folded.
@@ -303,7 +310,7 @@ fn Ui.tab_groups(u: Ui) -> Vec<(str, Vec<u64>)> {
 }
 
 /// Goes to the group `n`, counted from 1: to the tab of it used last, or its first.
-fn Ui.go_group(mut u: Ui, mut l: Link, n: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.go_group(mut u: Ui, mut l: Link, n: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let all: Vec<(str, Vec<u64>)> = u.tab_groups()
     if n == 0 || n > all.len() { return }
     let g: (str, Vec<u64>) = all[n - 1].clone()

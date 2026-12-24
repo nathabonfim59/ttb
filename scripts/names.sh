@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Names in a file: where the cursor is, a look at each before going there, those of the project, and
-# the tree showing a file of another project. Usage: scripts/names.sh bin/ttb59
+# the tree showing a file of another project. Usage: scripts/names.sh bin/ttb
 set -uo pipefail
 here=$(dirname "$(realpath "$0")"); . "$here/inside.sh"
 soon() { for _ in $(seq 40); do s=$(screen); [[ "$s" == *"$2"* ]] && break; sleep 0.2; done; check "$1" "$s" "$2"; }

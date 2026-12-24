@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Dragging panes, tabs and the lines between panes, long lines in the editor, and links with a
-# command, through the terminal client. Usage: scripts/drag.sh bin/ttb59
+# command, through the terminal client. Usage: scripts/drag.sh bin/ttb
 set -uo pipefail
-t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/bin" "$dir/w"; export SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf"
-outer() { TTB59_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
-inner() { TTB59_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
+t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/bin" "$dir/w"; export SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf"
+outer() { TTB_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
+inner() { TTB_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
 trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 printf '#!/bin/sh\necho "$@" > %s/opened\n' "$dir" > "$dir/bin/myedit"; chmod +x "$dir/bin/myedit"
@@ -24,7 +24,7 @@ m() { key $'\e[<'"$1;$2;$3$4"; }
 drag() { m "$1" "$2" "$3" M; m $(($1 + 32)) "$4" "$5" M; m $(($1 + 32)) "$4" "$5" M; at=$(screen); m "$1" "$4" "$5" m; sleep 0.4; }
 # Every pane as rows x columns, in the order they were made.
 sizes() { inner pane ls --json | grep -o '"pane":[0-9]*\|"rows":[0-9]*\|"cols":[0-9]*' | cut -d: -f2 | paste -d' ' - - - | sort -n | awk '{printf "%s%sx%s", (NR > 1 ? " " : ""), $2, $3}'; }
-key "cd $dir/w; env -u TTB59_PANE -u TTB59_WS PATH=$dir/bin:\$PATH TTB59_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.3
+key "cd $dir/w; env -u TTB_PANE -u TTB_WS PATH=$dir/bin:\$PATH TTB_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.3
 key --key C-b; key '%'; sleep 0.4
 check "two panes side by side" "$(sizes)" "29x50 29x49"
 # The panes go from column 27 to 126. 8 is Alt.

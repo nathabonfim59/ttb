@@ -1,23 +1,24 @@
-/// One git checkout per task, under `.ttb59/worktrees` in the repository.
-namespace ttb59.cli
+/// One git checkout per task, under `.ttb/worktrees` in the repository.
+namespace ttb.cli
 
-const HOME: str = ".ttb59/worktrees"
+const HOME: str = ".ttb/worktrees"
+const HOME_BEFORE: str = ".ttb59/worktrees"
 
-fn git(dir: str, args: Vec<str>) -> ttb59.sys.Done needs { ttb59.sys.Sys, std.sys.Host } { git_with(dir, args, [], 60000) }
+fn git(dir: str, args: Vec<str>) -> ttb.sys.Done needs { ttb.sys.Sys, std.sys.Host } { git_with(dir, args, [], 60000) }
 
-fn git_with(dir: str, args: Vec<str>, env: Vec<str>, limit: u64) -> ttb59.sys.Done needs { ttb59.sys.Sys, std.sys.Host } {
+fn git_with(dir: str, args: Vec<str>, env: Vec<str>, limit: u64) -> ttb.sys.Done needs { ttb.sys.Sys, std.sys.Host } {
     let argv: Vec<str> = ["git"]
     for a in args { argv.push(a.clone()) }
     // A prompt for a password would have nobody to answer it.
     let more: Vec<str> = ["GIT_TERMINAL_PROMPT=0"]
     for e in env { more.push(e.clone()) }
-    ttb59.sys.finish(argv, dir, more, limit)
+    ttb.sys.finish(argv, dir, more, limit)
 }
 
 /// What git printed, or its complaint as our failure.
-fn git_ok(dir: str, args: Vec<str>) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let r: ttb59.sys.Done = git(dir, args)
-    if r.code != 0 { fail ttb59.client.Fail { msg: "git ${args[0]}: ${r.err.trim()}" } }
+fn git_ok(dir: str, args: Vec<str>) -> str needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let r: ttb.sys.Done = git(dir, args)
+    if r.code != 0 { fail ttb.client.Fail { msg: "git ${args[0]}: ${r.err.trim()}" } }
     r.out.trim()
 }
 
@@ -31,19 +32,19 @@ pub fn port_for(path: str) -> u64 {
 }
 
 /// The main checkout of the repository `dir` is in.
-fn main_checkout(dir: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let start: str = std.path.resolve(if dir == "" { "." } else { dir }) catch { _ => fail ttb59.client.Fail { msg: "there is no folder $dir" } }
+fn main_checkout(dir: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let start: str = std.path.resolve(if dir == "" { "." } else { dir }) catch { _ => fail ttb.client.Fail { msg: "there is no folder $dir" } }
     let common: str = git_ok(start, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
-    if !common.ends_with("/.git") { fail ttb59.client.Fail { msg: "$start is not in a repository with a checkout" } }
+    if !common.ends_with("/.git") { fail ttb.client.Fail { msg: "$start is not in a repository with a checkout" } }
     common[0..common.len() - 5].clone()
 }
 
-fn worktree(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn worktree(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let root: str = main_checkout(w.value("--repo"))?
     // In a tab of its own, a complaint has to stay to be read.
     if w.has("--stay") {
-        try { if w.word(1) == "new" { worktree_new(w, root, json)? } else { worktree_rm(w, root, json)? } } catch { ttb59.client.Fail { msg, .. } => {
-            say("ttb59: $msg\n\nEnter closes this tab.")
+        try { if w.word(1) == "new" { worktree_new(w, root, json)? } else { worktree_rm(w, root, json)? } } catch { ttb.client.Fail { msg, .. } => {
+            say("ttb: $msg\n\nEnter closes this tab.")
             let none: std.bytes.Bytes = std.bytes.Bytes.new()
             let _ = std.sys.Stdio.read_in(mut none) catch { std.sys.IoError { .. } => 0 }
         } }
@@ -57,19 +58,19 @@ fn worktree(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { 
     }
 }
 
-fn taken(root: str, name: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
-    if present("$root/$HOME/$name") { return true }
-    for r in ["refs/heads/$name", "refs/ttb59/trash/$name"] { if git(root, ["show-ref", "--verify", "--quiet", r.clone()]).code == 0 { return true } }
+fn taken(root: str, name: str) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    if present("$root/$HOME/$name") || present("$root/$HOME_BEFORE/$name") { return true }
+    for r in ["refs/heads/$name", "refs/ttb/trash/$name", "refs/ttb59/trash/$name"] { if git(root, ["show-ref", "--verify", "--quiet", r.clone()]).code == 0 { return true } }
     false
 }
 
 /// Copies the ignored files `.worktreeinclude` asks for; answers how many.
-fn bring_files(root: str, path: str) -> u64 needs { ttb59.sys.Sys, std.sys.Host } {
+fn bring_files(root: str, path: str) -> u64 needs { ttb.sys.Sys, std.sys.Host } {
     if !present("$root/.worktreeinclude") { return 0 }
     let wanted: Vec<str> = git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-from=.worktreeinclude"]).out.split("\0")
     let ignored: Set<str> = Set.new()
     for f in git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]).out.split("\0") { let _ = ignored.insert(f.clone()) }
-    wanted.retain { f => f != "" && !f.starts_with(".ttb59/worktrees/") && ignored.contains(f) }
+    wanted.retain { f => f != "" && !f.starts_with(".ttb/worktrees/") && !f.starts_with(".ttb59/worktrees/") && ignored.contains(f) }
     let done: u64 = 0
     let at: u64 = 0
     while at < wanted.len() {
@@ -77,31 +78,31 @@ fn bring_files(root: str, path: str) -> u64 needs { ttb59.sys.Sys, std.sys.Host 
         // cp shares the blocks where the file system can.
         let argv: Vec<str> = ["cp", "-a", "--reflink=auto", "--parents", "-t", path.clone(), "--"]
         for f in wanted.slice(at, end) { argv.push(f.clone()) }
-        if ttb59.sys.finish(argv, root, [], 120000).code == 0 { done += end - at }
+        if ttb.sys.finish(argv, root, [], 120000).code == 0 { done += end - at }
         at = end
     }
     done
 }
 
-fn worktree_new(w: Words, root: str, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn worktree_new(w: Words, root: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let name: str = w.word(2)
     if name == "" {
         let seed: u64 = std.sys.Clock.now() / 1000
         for i in 0..144 {
-            name = ttb59.client.tree_name(seed + i)
+            name = ttb.client.tree_name(seed + i)
             if !taken(root, name) { break }
         }
     }
     if name.contains("/") || name.starts_with(".") || name.starts_with("-") { fail usage("$name can't name a folder") }
-    if present("$root/$HOME/$name") { fail ttb59.client.Fail { msg: "there is already a worktree $name" } }
+    if present("$root/$HOME/$name") { fail ttb.client.Fail { msg: "there is already a worktree $name" } }
     let agent: str = w.value("--agent")
-    if agent != "" && ttb59.server.agent_named(agent) == "" { fail usage("$agent is not an agent I know") }
+    if agent != "" && ttb.server.agent_named(agent) == "" { fail usage("$agent is not an agent I know") }
     let task: str = w.value("--task")
     if task != "" && agent != "claude" && agent != "codex" && agent != "gemini" { fail usage("--task needs --agent claude, codex or gemini") }
     let branch: str = if w.value("--branch") == "" { name.clone() } else { w.value("--branch") }
     let base: str = w.value("--from")
     if base == "" {
-        let far: ttb59.sys.Done = git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        let far: ttb.sys.Done = git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
         if far.code == 0 {
             base = far.out.trim()
             // Offline, the last fetch has to do.
@@ -116,37 +117,43 @@ fn worktree_new(w: Words, root: str, json: bool) needs { ttb59.sys.Sys, std.sys.
         try {
             std.sys.Fs.make_dir_all("$root/.git/info")?
             std.sys.Fs.write_atomic(exclude, std.bytes.of_str("$old$gap/$HOME/\n"))?
-        } catch { std.sys.IoError { .. } => fail ttb59.client.Fail { msg: "can't write $exclude" } }
+        } catch { std.sys.IoError { .. } => fail ttb.client.Fail { msg: "can't write $exclude" } }
     }
     let path: str = "$root/$HOME/$name"
     let _ = git_ok(root, ["worktree", "add", "--quiet", "--no-track", "-b", branch.clone(), path.clone(), base.clone()])?
     let copied: u64 = bring_files(root, path)
     let port: u64 = port_for(path)
-    let setup: bool = !w.has("--no-setup") && present("$path/.ttb59/setup")
+    // A repository may have its script where it was before.
+    let script: str = if present("$path/.ttb/setup") { "./.ttb/setup" } else { "./.ttb59/setup" }
+    let setup: bool = !w.has("--no-setup") && present("$path/$script")
     let parts: Vec<str> = []
-    if setup { parts.push("TTB59_ROOT_PATH=${shell_quote(root)} TTB59_WORKTREE_PATH=${shell_quote(path)} TTB59_WORKTREE_NAME=${shell_quote(name)} TTB59_PORT=$port ./.ttb59/setup") }
+    if setup {
+        let vars: str = ""
+        for v in ["TTB", "TTB59"] { vars.push("${v}_ROOT_PATH=${shell_quote(root)} ${v}_WORKTREE_PATH=${shell_quote(path)} ${v}_WORKTREE_NAME=${shell_quote(name)} ${v}_PORT=$port ") }
+        parts.push("$vars$script")
+    }
     // The scripts are for `sh`, whatever shell the tab has.
-    if setup && std.os.windows() { parts[0] = "& ${ttb59.server.typed(ttb59.sys.which("sh"))} -lc ${ttb59.server.typed("cd ${shell_quote(path)} && ${parts[0]}")}" }
+    if setup && std.os.windows() { parts[0] = "& ${ttb.server.typed(ttb.sys.which("sh"))} -lc ${ttb.server.typed("cd ${shell_quote(path)} && ${parts[0]}")}" }
     if w.value("--setup") != "" { parts.push(w.value("--setup")) }
     if agent != "" {
-        let start: str = if agent == "gemini" && task != "" { "gemini -i" } else { ttb59.server.agent_program(agent) }
-        parts.push(if task == "" { start } else { "$start ${if std.os.windows() { ttb59.server.typed(task.replace("\n", " ")) } else { shell_quote(task.replace("\n", " ")) }}" })
+        let start: str = if agent == "gemini" && task != "" { "gemini -i" } else { ttb.server.agent_program(agent) }
+        parts.push(if task == "" { start } else { "$start ${if std.os.windows() { ttb.server.typed(task.replace("\n", " ")) } else { shell_quote(task.replace("\n", " ")) }}" })
     }
     let line: str = std.text.join(parts, if std.os.windows() { "; " } else { " && " })
-    let l: ttb59.client.Link = ttb59.client.open(true)?
-    defer ttb59.sys.close(l.fd)
-    let ws: str = if w.value("--ws") != "" { w.value("--ws") } else { std.sys.Env.var("TTB59_WS") ?? "" }
+    let l: ttb.client.Link = ttb.client.open(true)?
+    defer ttb.sys.close(l.fd)
+    let ws: str = if w.value("--ws") != "" { w.value("--ws") } else { std.sys.Env.var("TTB_WS") ?? "" }
     let none: bool = items(l.call("ws.list", "{}")?, "workspaces").is_empty()
     let r: std.json.Value = if none && ws == "" { l.call("ws.new", "{\"cwd\":${q(path)},\"name\":${q(name)}}")? } else { l.call("tab.new", "{\"ws\":${q(ws)},\"cwd\":${q(path)},\"group\":${group_asked(w)?}}")? }
-    let tab: u64 = ttb59.server.num(r, "tab") ?? 0
-    let pane: u64 = ttb59.server.num(r, "pane") ?? 0
+    let tab: u64 = ttb.server.num(r, "tab") ?? 0
+    let pane: u64 = ttb.server.num(r, "pane") ?? 0
     let _ = l.call("tab.rename", "{\"tab\":$tab,\"name\":${q(name)}}")?
     if line != "" {
         // A shell still reading its startup files can lose what is typed at it.
         for _ in 0..50 {
             let st: std.json.Value = l.call("pane.state", "{\"pane\":$pane}")?
             if st.get_view("at_prompt") is .Some(x) && x.as_bool() == Option.Some(true) { break }
-            ttb59.sys.pause(60)
+            ttb.sys.pause(60)
         }
         type_in(mut l, pane, "$line\r")?
     }
@@ -165,12 +172,12 @@ struct Checkout {
     managed: bool
 }
 
-fn checkouts(root: str) -> Vec<Checkout> needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn checkouts(root: str) -> Vec<Checkout> needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let out: Vec<Checkout> = []
     for l in git_ok(root, ["worktree", "list", "--porcelain"])?.lines() {
         if l.starts_with("worktree ") {
             let path: str = l[9..l.len()].clone()
-            out.push(Checkout { path: path.clone(), branch: "", main: out.is_empty(), managed: path.starts_with("$root/$HOME/") })
+            out.push(Checkout { path: path.clone(), branch: "", main: out.is_empty(), managed: path.starts_with("$root/$HOME/") || path.starts_with("$root/$HOME_BEFORE/") })
         }
         if l.starts_with("branch refs/heads/") && !out.is_empty() {
             let last: u64 = out.len() - 1
@@ -181,21 +188,21 @@ fn checkouts(root: str) -> Vec<Checkout> needs { ttb59.sys.Sys, std.sys.Host } f
 }
 
 /// The panes whose folder is inside `path`; none when no server runs.
-fn panes_in(path: str) -> Vec<u64> needs { ttb59.sys.Sys, std.sys.Host } {
+fn panes_in(path: str) -> Vec<u64> needs { ttb.sys.Sys, std.sys.Host } {
     try {
-        let l: ttb59.client.Link = ttb59.client.open(false)?
+        let l: ttb.client.Link = ttb.client.open(false)?
         let all: Vec<std.json.Value> = items(l.call("pane.list", "{}")?, "panes")
-        ttb59.sys.close(l.fd)
+        ttb.sys.close(l.fd)
         let out: Vec<u64> = []
         for p in all {
-            let cwd: str = ttb59.server.text(p, "cwd")
-            if cwd == path || cwd.starts_with("$path/") { out.push(ttb59.server.num(p, "pane") ?? 0) }
+            let cwd: str = ttb.server.text(p, "cwd")
+            if cwd == path || cwd.starts_with("$path/") { out.push(ttb.server.num(p, "pane") ?? 0) }
         }
         out
-    } catch { ttb59.client.Fail { .. } => [] }
+    } catch { ttb.client.Fail { .. } => [] }
 }
 
-fn worktree_ls(root: str, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn worktree_ls(root: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let out: Vec<str> = []
     if !json { say("BRANCH\tMINE\tPANES\tPATH") }
     for c in checkouts(root)? {
@@ -206,39 +213,39 @@ fn worktree_ls(root: str, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fail
     if json { say("{\"worktrees\":[${std.text.join(out, ",")}]}") }
 }
 
-/// Saves everything in a checkout, untracked files too, as a commit under `refs/ttb59/trash`.
-fn snapshot(root: str, path: str, name: str) -> str needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
-    let index: str = "$root/.git/ttb59-snapshot-$name"
-    let env: Vec<str> = ["GIT_INDEX_FILE=$index", "GIT_AUTHOR_NAME=ttb59", "GIT_AUTHOR_EMAIL=ttb59@localhost", "GIT_COMMITTER_NAME=ttb59", "GIT_COMMITTER_EMAIL=ttb59@localhost"]
+/// Saves everything in a checkout, untracked files too, as a commit under `refs/ttb/trash`.
+fn snapshot(root: str, path: str, name: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let index: str = "$root/.git/ttb-snapshot-$name"
+    let env: Vec<str> = ["GIT_INDEX_FILE=$index", "GIT_AUTHOR_NAME=ttb", "GIT_AUTHOR_EMAIL=ttb@localhost", "GIT_COMMITTER_NAME=ttb", "GIT_COMMITTER_EMAIL=ttb@localhost"]
     defer std.sys.Fs.remove(index) catch { std.sys.IoError { .. } => {} }
     let tree: str = ""
     for step in ["read-tree HEAD", "add -A", "write-tree"] {
-        let r: ttb59.sys.Done = git_with(path, step.split(" "), env, 120000)
-        if r.code != 0 { fail ttb59.client.Fail { msg: "couldn't save the worktree first, so it stays: ${r.err.trim()}" } }
+        let r: ttb.sys.Done = git_with(path, step.split(" "), env, 120000)
+        if r.code != 0 { fail ttb.client.Fail { msg: "couldn't save the worktree first, so it stays: ${r.err.trim()}" } }
         tree = r.out.trim()
     }
-    let c: ttb59.sys.Done = git_with(path, ["commit-tree", tree, "-p", "HEAD", "-m", "ttb59: worktree $name before removal"], env, 60000)
-    if c.code != 0 { fail ttb59.client.Fail { msg: "couldn't save the worktree first, so it stays: ${c.err.trim()}" } }
-    let at: str = "refs/ttb59/trash/$name"
+    let c: ttb.sys.Done = git_with(path, ["commit-tree", tree, "-p", "HEAD", "-m", "ttb: worktree $name before removal"], env, 60000)
+    if c.code != 0 { fail ttb.client.Fail { msg: "couldn't save the worktree first, so it stays: ${c.err.trim()}" } }
+    let at: str = "refs/ttb/trash/$name"
     let _ = git_ok(root, ["update-ref", at.clone(), c.out.trim()])?
     at
 }
 
-fn worktree_rm(w: Words, root: str, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+fn worktree_rm(w: Words, root: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let key: str = w.word(2)
     if key == "" { fail usage("name the worktree to remove") }
     let found: Option<Checkout> = .None
-    for c in checkouts(root)? { if c.managed && (c.path == key || c.path == "$root/$HOME/$key") { found = .Some(c.clone()) } }
-    let .Some(c) = found else { fail ttb59.client.Fail { msg: "no ttb59 worktree $key (see `ttb59 worktree ls`)" } }
-    let name: str = c.path[root.len() + HOME.len() + 2..c.path.len()].clone()
+    for c in checkouts(root)? { if c.managed && (c.path == key || c.path == "$root/$HOME/$key" || c.path == "$root/$HOME_BEFORE/$key") { found = .Some(c.clone()) } }
+    let .Some(c) = found else { fail ttb.client.Fail { msg: "no ttb worktree $key (see `ttb worktree ls`)" } }
+    let name: str = ttb.client.last_part(c.path)
     let panes: Vec<u64> = panes_in(c.path)
-    if !panes.is_empty() && !w.has("--close-panes") { fail ttb59.client.Fail { msg: "${panes.len()} panes are still in there: --close-panes closes them" } }
-    if git_ok(c.path, ["status", "--porcelain"])? != "" && !w.has("--force") { fail ttb59.client.Fail { msg: "$name has uncommitted changes: --force removes it (a copy stays under refs/ttb59/trash/$name)" } }
+    if !panes.is_empty() && !w.has("--close-panes") { fail ttb.client.Fail { msg: "${panes.len()} panes are still in there: --close-panes closes them" } }
+    if git_ok(c.path, ["status", "--porcelain"])? != "" && !w.has("--force") { fail ttb.client.Fail { msg: "$name has uncommitted changes: --force removes it (a copy stays under refs/ttb/trash/$name)" } }
     let saved: str = snapshot(root, c.path, name)?
     if !panes.is_empty() {
-        let l: ttb59.client.Link = ttb59.client.open(false)?
+        let l: ttb.client.Link = ttb.client.open(false)?
         for p in panes { let _ = l.call("pane.close", "{\"pane\":$p}")? }
-        ttb59.sys.close(l.fd)
+        ttb.sys.close(l.fd)
     }
     let _ = git_ok(root, ["worktree", "remove", "--force", c.path.clone()])?
     // -d refuses a branch that isn't merged, which is the point.

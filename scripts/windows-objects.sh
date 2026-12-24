@@ -15,5 +15,5 @@ rm -f "$out"/*.obj
 export cc flags out
 find "$work/ir" -name '*.ll' -print0 | xargs -0 -P "$(nproc)" -n 1 bash -c '$cc $flags -c "$0" -o "$out/$(basename "$0" .ll).obj"'
 [ "$(ls "$work/ir" | grep -c '\.ll$')" = "$(ls "$out" | grep -c '\.obj$')" ]
-(cd packaging && "$rc" /fo "$out/ttb59.res" ttb59.rc >/dev/null)
+(cd packaging && "$rc" /fo "$out/ttb.res" ttb.rc >/dev/null)
 du -sh "$out"

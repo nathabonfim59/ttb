@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Agent detection, status and hooks, with a stand-in agent. Usage: scripts/agents.sh bin/ttb59
+# Agent detection, status and hooks, with a stand-in agent. Usage: scripts/agents.sh bin/ttb
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home" "$dir/bin"
-export TTB59_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home" CLAUDE_CONFIG_DIR="$dir/claude"
+export TTB_SOCKET="$dir/s.sock" SHELL=/bin/bash HOME="$dir/home" CLAUDE_CONFIG_DIR="$dir/claude"
 trap '"$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
-ln -s "$t" "$dir/bin/ttb59"
+ln -s "$t" "$dir/bin/ttb"
 cat > "$dir/bin/claude" <<A
 #!$(command -v python3)
 import subprocess, time
@@ -57,19 +57,19 @@ r send $p "bash -c 'exec -a goose bash $dir/bin/goose'" --enter; check "a progre
 printf '#!%s\nimport subprocess, time\nsubprocess.run(["%s", "hook", "muse"], input=b"{\\"hook_event_name\\":\\"UserPromptSubmit\\",\\"session_id\\":\\"m-1\\"}", env={"PATH": "/usr/bin"})\ntime.sleep(20)\n' "$(command -v python3)" "$t" > "$dir/bin/muse"; chmod +x "$dir/bin/muse"
 r send $p "$dir/bin/muse" --enter; check "a hook without variables finds its pane" "$(r wait $p --until working --timeout 5 --json; r agents --json)" '"session_id":"m-1"'; r send $p --key C-c; r wait $p --until free --timeout 5
 check "and is quiet elsewhere" "$(echo '{"hook_event_name":"Stop"}' | env -i "$t" hook muse 2>&1; echo "code $?")" "code 0"
-r send $p "bash -c 'exec -a jcode-linux-x86_64.bin sleep 20'" --enter; sleep 0.5; J() { env TTB59_PANE=999 JCODE_HOOK_EVENT=$1 JCODE_HOOK_SESSION_ID=j-1 JCODE_HOOK_CWD="$dir/home" "$t" hook jcode; }
-J turn_start; check "a hook from a shared server finds the pane" "$(r agents --json)" '"session_id":"j-1"'; env -u TTB59_PANE JCODE_HOOK_EVENT=turn_end JCODE_HOOK_SESSION_ID=j-1 "$t" hook jcode; check "and tells that it is done" "$(r agents --json)" '"status":"done"'; J session_end; r send $p --key C-c; r wait $p --until free --timeout 5
-check "Empryo is told to pass our variables on" "$(r send $p 'echo "[$EMPRYO_HOOK_ENV]"' --enter; sleep 0.4; r capture $p)" '[TTB59_*]'
+r send $p "bash -c 'exec -a jcode-linux-x86_64.bin sleep 20'" --enter; sleep 0.5; J() { env TTB_PANE=999 JCODE_HOOK_EVENT=$1 JCODE_HOOK_SESSION_ID=j-1 JCODE_HOOK_CWD="$dir/home" "$t" hook jcode; }
+J turn_start; check "a hook from a shared server finds the pane" "$(r agents --json)" '"session_id":"j-1"'; env -u TTB_PANE JCODE_HOOK_EVENT=turn_end JCODE_HOOK_SESSION_ID=j-1 "$t" hook jcode; check "and tells that it is done" "$(r agents --json)" '"status":"done"'; J session_end; r send $p --key C-c; r wait $p --until free --timeout 5
+check "Empryo is told to pass our variables on" "$(r send $p 'echo "[$EMPRYO_HOOK_ENV]"' --enter; sleep 0.4; r capture $p)" '[TTB_* TTB59_*]'
 mkdir -p "$dir/h1" "$dir/h2/.codex" "$dir/h2/.gemini" "$dir/h2/.copilot" "$dir/h2/.kimi-code" "$dir/h2/.trae/cli" "$dir/h2/.empryo" "$dir/h2/.config/muse" "$dir/h2/.jcode" "$dir/h2/.prime/agent"; echo "model = 1" > "$dir/h2/.kimi-code/config.toml"; hooks() { env -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CODEX_HOME HOME="$1" "$t" hooks install all 2>&1; echo "code $?"; }
 check "hooks for all says when there are no agents" "$(hooks "$dir/h1")" "found none"
 check "and works when there are" "$(hooks "$dir/h2"; ls "$dir/h2/.codex" "$dir/h2/.gemini")" "code 0"
-check "the newer ones too" "$(cd "$dir/h2" && grep -l "ttb59.*hook" .trae/cli/hooks.json .empryo/hooks.json .config/muse/settings.json .jcode/config.toml .prime/agent/extensions/ttb59.ts | wc -l)" 5
+check "the newer ones too" "$(cd "$dir/h2" && grep -l "ttb.*hook" .trae/cli/hooks.json .empryo/hooks.json .config/muse/settings.json .jcode/config.toml .prime/agent/extensions/ttb.ts | wc -l)" 5
 check "for each of them" "$(cat "$dir/h2/.codex/hooks.json" "$dir/h2/.gemini/settings.json")" BeforeAgent
 python3 -I - "$dir/h2" > "$dir/parsed" 2>&1 <<'P'
 import json, sys, tomllib
 d = sys.argv[1]
-t = tomllib.load(open(d + "/.kimi-code/config.toml", "rb")); c = json.load(open(d + "/.copilot/hooks/ttb59.json"))
+t = tomllib.load(open(d + "/.kimi-code/config.toml", "rb")); c = json.load(open(d + "/.copilot/hooks/ttb.json"))
 print(t["model"], len(t["hooks"]), t["hooks"][0]["command"], c["version"], c["hooks"]["Stop"][0]["bash"])
 P
-check "and what copilot and kimi read is valid" "$(cat "$dir/parsed")" "1 9 ttb59 hook kimi 1 ttb59 hook copilot"
+check "and what copilot and kimi read is valid" "$(cat "$dir/parsed")" "1 9 ttb hook kimi 1 ttb hook copilot"
 exit $bad

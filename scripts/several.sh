@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Several tabs picked with Ctrl and Shift: moved and closed together, with one question about their
-# worktrees; and what programs hear about the theme. Usage: scripts/several.sh bin/ttb59
+# worktrees; and what programs hear about the theme. Usage: scripts/several.sh bin/ttb
 set -uo pipefail
 here=$(realpath "$(dirname "$0")"); . "$here/inside.sh"
 git init -q -b main .; git commit -qm one --allow-empty

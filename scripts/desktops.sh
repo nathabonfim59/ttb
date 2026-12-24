@@ -3,10 +3,10 @@
 # dark mode. Not part of check.sh, as it takes a gigabyte of packages: gnome-shell with
 # gjs and gnome-shell-extension-appindicator, or plasma-workspace with plasma-desktop,
 # kwin-wayland, qtwayland5, kdialog and kde-spectacle. With ibus-libpinyin, Chinese is typed too.
-# Usage: scripts/desktops.sh bin/ttb59 gnome|kde [picture.png]
+# Usage: scripts/desktops.sh bin/ttb gnome|kde [picture.png]
 set -uo pipefail
 t=$(realpath "$1"); which=$2; pic=${3:-/dev/null}; dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/home" "$dir/work"
-export HOME="$dir/home" XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/bus" LIBGL_ALWAYS_SOFTWARE=1
+export HOME="$dir/home" XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/bus" LIBGL_ALWAYS_SOFTWARE=1
 unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
 # What a desktop starts by itself has this folder in its environment too.
 ours() { grep -lzxF "XDG_RUNTIME_DIR=$dir" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 | grep -vx "$$"; }
@@ -78,14 +78,14 @@ if [ $which = gnome ]; then
 fi
 if [ $which = gnome ]; then
   mouse m $((x + w - 85)) $((y + 17)) d u; soon "a button puts it away" minimized frame
-  "$t" send $p "printf '\\033]777;notify;From ttb59;look here\\007'" --enter
-  soon "a notification arrives" "From ttb59" notes
+  "$t" send $p "printf '\\033]777;notify;From ttb;look here\\007'" --enter
+  soon "a notification arrives" "From ttb" notes
   js 'global.get_window_actors()[0].meta_window.unminimize(); global.get_window_actors()[0].meta_window.activate(0)' >/dev/null; sleep 1
 fi
 if [ $which = kde ]; then
   # Another window in front, as nobody is told about what they look at.
   kdialog --title other --msgbox other >/dev/null 2>&1 & sleep 2
-  "$t" send $p "printf '\\033]777;notify;From ttb59;look here\\007'" --enter; sleep 1.5
+  "$t" send $p "printf '\\033]777;notify;From ttb;look here\\007'" --enter; sleep 1.5
 fi
 shot "$pic"
 check "nothing went wrong" "$(cat "$dir/win.log"; kill -0 $win && echo up)" up

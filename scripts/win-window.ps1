@@ -1,9 +1,9 @@
 # The window on Windows: it opens, takes keys, shortcuts, the mouse and the clipboard, and shows them.
-# Needs a desktop nobody uses meanwhile. Usage: scripts/win-window.ps1 bin\ttb59.exe pics
+# Needs a desktop nobody uses meanwhile. Usage: scripts/win-window.ps1 bin\ttb.exe pics
 param($Exe, $Pics)
 $t = (Resolve-Path $Exe).Path; $dir = Join-Path ([IO.Path]::GetTempPath()) ("w" + [IO.Path]::GetRandomFileName().Substring(0, 6))
 New-Item -Type Directory -Force "$dir\conf", "$dir\work", $Pics | Out-Null; $Pics = (Resolve-Path $Pics).Path
-$env:TTB59_CONFIG_DIR = "$dir\conf"; $env:TTB59_SOCKET = "$dir\s.sock"; $env:TTB59_UPDATE_URL = "file:///nowhere"
+$env:TTB_CONFIG_DIR = "$dir\conf"; $env:TTB_SOCKET = "$dir\s.sock"; $env:TTB_UPDATE_URL = "file:///nowhere"
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new(); $script:bad = 0
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
@@ -67,7 +67,7 @@ function At($x, $y) { $p = [long]0; [U]::ClientToScreen($w, [ref]$p) | Out-Null;
 $C = 0x11; $S = 0x10; $A = 0x12
 $p = Start-Process $t -ArgumentList window -WorkingDirectory "$dir\work" -PassThru -RedirectStandardError "$dir\err" -RedirectStandardOutput "$dir\out" -WindowStyle Normal
 try {
-  foreach ($i in 1..40) { Start-Sleep -Milliseconds 250; $w = [U]::FindWindowW("ttb59", [NullString]::Value); if ($w -ne 0) { break } }
+  foreach ($i in 1..40) { Start-Sleep -Milliseconds 250; $w = [U]::FindWindowW("ttb", [NullString]::Value); if ($w -ne 0) { break } }
   Start-Sleep 3
   Check "the window stays open" "$(if ($p.HasExited) { "ended $($p.ExitCode)" } else { "up" }) $(Get-Content -Raw "$dir\err")" up
   if ($w -eq 0) { Shot none; throw "no window" }
@@ -100,15 +100,15 @@ try {
   # A copied screen, to an agent that a program reading one line stands in for.
   # Again when something of Windows' own took the keys in between.
   foreach ($try in 1..3) {
-    Line "cmd /v:on /c 'set /p x=&echo !x!>%TTB59_CONFIG_DIR%\said'"
-    $env:TTB59_PANE = @(Panes)[0]; '{"hook_event_name":"UserPromptSubmit","session_id":"m1"}' | & $t hook claude
+    Line "cmd /v:on /c 'set /p x=&echo !x!>%TTB_CONFIG_DIR%\said'"
+    $env:TTB_PANE = @(Panes)[0]; '{"hook_event_name":"UserPromptSubmit","session_id":"m1"}' | & $t hook claude
     $i = [Drawing.Bitmap]::new(40, 30); $g = [Drawing.Graphics]::FromImage($i); $g.Clear([Drawing.Color]::Red); $g.Dispose(); [Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()
     "before: $(T agents --json)"; Keys $C $S 0x56; Start-Sleep 1; Shot picture; Keys 13; foreach ($i in 1..20) { if (Test-Path "$dir\conf\said") { break }; Start-Sleep -Milliseconds 500 }; if (!(Test-Path "$dir\conf\said")) { "the keys went elsewhere, $try"; Keys $C 0x43; continue }; $f = "$(Get-Content -Raw "$dir\conf\said")".Trim().Trim("'")
     break
   }
   Check "a picture is pasted to an agent as a file" "$f $(try { $i = [Drawing.Bitmap]::new($f); "$($i.RawFormat) $($i.Width) $($i.GetPixel(5, 5).Name)"; $i.Dispose() } catch { $_ })" "Png 40 ffff0000"
   if (!(Test-Path $f)) { "agents: $(T agents --json)"; "has a picture: $([Windows.Forms.Clipboard]::ContainsImage()) $([Windows.Forms.Clipboard]::GetDataObject().GetFormats())"; All }
-  '{"hook_event_name":"SessionEnd","session_id":"m1"}' | & $t hook claude; $env:TTB59_PANE = $null; Set-Clipboard none
+  '{"hook_event_name":"SessionEnd","session_id":"m1"}' | & $t hook claude; $env:TTB_PANE = $null; Set-Clipboard none
   Keys $C $S 0x44; Check "ctrl-shift-d splits" (T ls --json) '"Split"'
   Keys $C $S 0x54; Check "ctrl-shift-t makes a tab" @(Panes).Count 3
   Start-Sleep 1; Line 'echo copy-me; Start-Sleep 1; Clear-Host; echo word-one'
@@ -183,13 +183,13 @@ $l = Get-WinUserLanguageList; $l.Add('zh-Hans-CN'); Set-WinUserLanguageList $l -
   Check "closing the window leaves its icon" "$($p.HasExited) $((T ls --json) -match '"clients":\["window"')" "False False"
   Check "the shells stay" (@(Panes).Count -eq $n) True
   # A click on the icon, as the system tells it.
-  $w = [U]::FindWindowW("ttb59", [NullString]::Value); [U]::PostMessageW($w, 0x8001, 1, 0x202) | Out-Null; Start-Sleep 4
+  $w = [U]::FindWindowW("ttb", [NullString]::Value); [U]::PostMessageW($w, 0x8001, 1, 0x202) | Out-Null; Start-Sleep 4
   Check "a click on it opens a window again" "$($p.HasExited) $((T ls --json) -match '"clients":\["window"')" "True True"
-  Get-Process ttb59 | Where-Object { $_.CommandLine -match ' window' } | Stop-Process; Start-Sleep 1
+  Get-Process ttb | Where-Object { $_.CommandLine -match ' window' } | Stop-Process; Start-Sleep 1
   # As from the Start menu, and seen through.
   Set-Content "$dir\conf\config.json" '{"theme_preset": "nord", "window_opacity": 0.6, "window_backdrop": "acrylic"}'
-  $q = Start-Process (Join-Path (Split-Path $t) ttb59w.exe) -PassThru; Start-Sleep 4; $w = [U]::FindWindowW("ttb59", [NullString]::Value)
-  Check "ttb59w opens a window without a console" "$(if ($q.HasExited) { "ended $($q.ExitCode)" } else { "up" }) $($w -ne 0)" "up True"; Shot again
+  $q = Start-Process (Join-Path (Split-Path $t) ttbw.exe) -PassThru; Start-Sleep 4; $w = [U]::FindWindowW("ttb", [NullString]::Value)
+  Check "ttbw opens a window without a console" "$(if ($q.HasExited) { "ended $($q.ExitCode)" } else { "up" }) $($w -ne 0)" "up True"; Shot again
 } catch { "FAIL $_"; $script:bad = 1 } finally {
   Get-Content "$dir\err", "$dir\out" -ErrorAction Ignore | Select-Object -First 30
   Get-ChildItem "$dir\state" -Filter crash* -ErrorAction Ignore | Get-Content | Select-Object -First 30

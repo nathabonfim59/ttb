@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Files of this computer pasted to a program on another machine, links marked under a resting
-# pointer, and `ttb59` by its name in a pane. Needs sway, wtype, wl-clipboard and grim.
-# Usage: scripts/handed.sh bin/ttb59 [folder for pictures]
+# pointer, and `ttb` by its name in a pane. Needs sway, wtype, wl-clipboard and grim.
+# Usage: scripts/handed.sh bin/ttb [folder for pictures]
 set -uo pipefail
 t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}; cp "$t" "$dir/another-name"; t=$dir/another-name
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 win= sway=; trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 mkdir "$dir/conf" "$dir/bin" "$dir/home" "$dir/w"; export HOME="$dir/home" PATH="$dir/bin:$PATH"; echo '{"ui_style": "cells", "theme_preset": "nord"}' > "$dir/conf/config.json"
 # Another machine: this one, through an ssh that starts the real sftp server, or keeps what is typed.
@@ -22,11 +22,11 @@ check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: want
 paste() { wtype -s 200 -M ctrl -M shift -s 50 v -m shift -m ctrl; }
 cd "$dir/w"; mkdir -p 'my things/in' src; echo deep > 'my things/in/x'; head -c 30000000 /dev/zero > big.bin; echo one > src/real.txt
 "$t" window >"$dir/win.log" 2>&1 & win=$!; sleep 1.8; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
-"$t" send $p 'command -v ttb59; ttb59 version' --enter; sleep 0.6; s=$("$t" capture $p); check "ttb59 is there by its name in a pane" "$s" "/bin/ttb59"; check "and runs" "$s" "ttb59 0."
-old=$HOME/.cache/ttb59/pasted; mkdir -p "$old/1000-5/deep" "$old/mine"; echo x > "$old/1000-5/deep/y"
+"$t" send $p 'command -v ttb; ttb version' --enter; sleep 0.6; s=$("$t" capture $p); check "ttb is there by its name in a pane" "$s" "/bin/ttb"; check "and runs" "$s" "ttb 0."
+old=$HOME/.cache/ttb/pasted; mkdir -p "$old/1000-5/deep" "$old/mine"; echo x > "$old/1000-5/deep/y"
 printf '%s\n%s\n' "$dir/w/my things" "$dir/w/big.bin" | wl-copy; "$t" send $p 'clear; ssh me@box.test' --enter; sleep 0.8; paste
 for _ in $(seq 40); do s=$("$t" capture $p); [[ "$s" == *big.bin* ]] && break; sleep 0.2; done
-"$t" send $p '' --enter; sleep 0.4; f=$(cat over); check "a folder and a large file get there" "$f" ".cache/ttb59/pasted/"; eval "set -- $f"
+"$t" send $p '' --enter; sleep 0.4; f=$(cat over); check "a folder and a large file get there" "$f" ".cache/ttb/pasted/"; eval "set -- $f"
 check "the folder whole" "$(cat "$1/in/x" 2>&1)" deep; check "the file whole" "$(stat -c %s "$2" 2>&1)" 30000000; check "for this user alone" "$(stat -c %a "$(dirname "$2")" 2>&1)" 700
 sleep 1; check "what is older than a week goes" "$(ls "$old")" mine; check "and nothing else" "$(ls "$old" | grep -c 1000-5; ls "$old" | wc -l)" "0
 2"

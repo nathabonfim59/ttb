@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Files dragged in and out of the window, to and from a GTK program, on an X server and on a Wayland
-# compositor, side by side. Needs Xvfb, openbox, xdotool, sway, python3-gi and GTK 3. Usage: scripts/carry.sh bin/ttb59 [x11|wayland]
+# compositor, side by side. Needs Xvfb, openbox, xdotool, sway, python3-gi and GTK 3. Usage: scripts/carry.sh bin/ttb [x11|wayland]
 set -uo pipefail
 if [ $# = 1 ]; then
     out=$(mktemp); trap 'rm -f "$out"' EXIT; "$0" "$1" wayland >"$out" 2>&1 & "$0" "$1" x11; a=$?; wait $!; b=$?; cat "$out"; exit $((a + b))
 fi
 t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); dir=$(mktemp -d); chmod 700 "$dir"
-unset WAYLAND_DISPLAY DISPLAY TTB59_PANE TTB59_WS
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none" GTK_A11Y=none NO_AT_BRIDGE=1
+unset WAYLAND_DISPLAY DISPLAY TTB_PANE TTB_WS
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" HOME="$dir" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none" GTK_A11Y=none NO_AT_BRIDGE=1
 x= wm= win= other= sway=
 trap '"$t" server stop >/dev/null 2>&1; kill $win $other $wm $x $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
@@ -31,7 +31,7 @@ openbox >/dev/null 2>&1 & wm=$!; sleep 0.4; export GDK_BACKEND=x11; start
 kill -0 $other 2>/dev/null || { echo "FAIL the other program: $(cat "$dir/other.log")"; exit 1; }
 o=$(xdotool search --name '^other$' | tail -1)
 "$t" new "$dir/w" --name w >/dev/null; p=$(pane); "$t" window w >"$dir/win.log" 2>&1 & win=$!
-for _ in $(seq 200); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
+for _ in $(seq 200); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 xdotool windowsize --sync "$id" 980 620; xdotool windowmove "$id" 310 30; xdotool windowmove "$o" 0 30; xdotool windowsize "$o" 300 600; sleep 0.8
 # xdotool counts the frame twice.
 corner() { xwininfo -id "$1" | awk '/Absolute/ { printf "%s ", $NF }'; }
@@ -42,7 +42,7 @@ drag() { xdotool mousemove $(at $1 $2) sleep 0.1 mousedown 1; local a=($(at $1 $
 keys() { xdotool windowactivate --sync "$id" key ctrl+shift+e; }
 things x11
 drag 150 450 1020 400; sleep 0.7; xdotool windowactivate --sync "$id"; xdotool type --delay 20 'keep'; xdotool key Return; sleep 0.8; check "a taken name can be kept beside" "$(ls -A "$dir/w" | tr '\n' ' ')" "it's (2).txt"
-printf new2 > "$dir/from/it's.txt"; drag 150 450 1020 400; sleep 0.7; xdotool windowactivate --sync "$id"; xdotool type --delay 20 'replace'; xdotool key Return; sleep 0.8; check "or replaced" "$(cat "$dir/w/it's.txt") $(ls -A "$dir/w" | grep -c ttb59)" "new2 0"
+printf new2 > "$dir/from/it's.txt"; drag 150 450 1020 400; sleep 0.7; xdotool windowactivate --sync "$id"; xdotool type --delay 20 'replace'; xdotool key Return; sleep 0.8; check "or replaced" "$(cat "$dir/w/it's.txt") $(ls -A "$dir/w" | grep -c ttb)" "new2 0"
 drag 1020 47 700 300; sleep 0.6; check "a folder dragged to our own terminal" "$("$t" capture $p)" "$dir/w/sub"
 mkdir "$dir/from/dir"; echo deep > "$dir/from/dir/x"; kill $other; python3 -I "$here/carry.py" "$dir/from/dir" "$dir/got" >"$dir/other.log" 2>&1 & other=$!; sleep 1.5; o=$(xdotool search --name '^other$' | tail -1); xdotool windowmove "$o" 0 30; xdotool windowsize "$o" 300 600; sleep 0.4; read -r OX OY < <(corner "$o"; echo)
 drag 150 450 1020 400; sleep 0.8; check "a folder comes in whole" "$(cat "$dir/w/dir/x" 2>&1)" deep
@@ -50,16 +50,17 @@ drag 150 450 340 300; sleep 0.8; check "on the sidebar a folder becomes a group"
 kill $other $win; wait $other $win 2>/dev/null; echo new3 > "$dir/from/it's.txt"; start; o=$(xdotool search --name '^other$' | tail -1)
 # The same on another machine, for which a stand-in ssh is enough.
 mkdir -m 700 "$dir/far" "$dir/bin"; mkdir "$dir/there"; echo faraway > "$dir/there/z.txt"
-printf '#!/bin/sh\n[ "$1" = -G ] && exit; for a; do c=$a; done; case $c in *bridge*) exec env -u TTB59_MACHINE TTB59_SOCKET=%s/far/s.sock %s server bridge;; esac; exit 1\n' "$dir" "$t" > "$dir/bin/ssh"; chmod +x "$dir/bin/ssh"
-TTB59_SOCKET="$dir/far/s.sock" "$t" new "$dir/there" --name f >/dev/null; PATH="$dir/bin:$PATH" TTB59_MACHINE=box "$t" window f >"$dir/win.log" 2>&1 & win=$!; sleep 1.8
-id=$(xdotool search --class ttb59 | tail -1); xdotool windowsize --sync "$id" 980 620; xdotool windowmove "$id" 310 30; xdotool windowmove "$o" 0 30; xdotool windowsize "$o" 300 600; sleep 0.8; read -r WX WY < <(corner "$id"; echo); read -r OX OY < <(corner "$o"; echo)
+printf '#!/bin/sh\n[ "$1" = -G ] && exit; for a; do c=$a; done; case $c in *bridge*) exec env -u TTB_MACHINE TTB_SOCKET=%s/far/s.sock %s server bridge;; esac; exit 1\n' "$dir" "$t" > "$dir/bin/ssh"; chmod +x "$dir/bin/ssh"
+TTB_SOCKET="$dir/far/s.sock" "$t" new "$dir/there" --name f >/dev/null; PATH="$dir/bin:$PATH" TTB_MACHINE=box "$t" window f >"$dir/win.log" 2>&1 & win=$!; sleep 1.8
+id=$(xdotool search --class ttb | tail -1); xdotool windowsize --sync "$id" 980 620; xdotool windowmove "$id" 310 30; xdotool windowmove "$o" 0 30; xdotool windowsize "$o" 300 600; sleep 0.8; read -r WX WY < <(corner "$id"; echo); read -r OX OY < <(corner "$o"; echo)
 keys; sleep 0.8; drag 150 450 1020 400; sleep 1; check "a file dropped into a far folder" "$(cat "$dir/there/it's.txt" 2>&1)" new3
 rm -f "$dir/got"; drag 1020 65 150 150; sleep 1.2; g=$(sed 's|^file://||' "$dir/got" 2>&1); check "and one dragged from there" "$g $(cat "$g" 2>&1)" "z.txt faraway"
-TTB59_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1
+# The window first: while it runs it would start that server again.
+kill $win 2>/dev/null; wait $win 2>/dev/null; TTB_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1
 cat "$dir/win.log"; exit $bad
 fi
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 GDK_BACKEND=wayland
-printf 'output HEADLESS-1 resolution 1300x620\ndefault_border none\nworkspace_layout default\nfor_window [title="other"] floating enable, resize set 300 600, move position 0 0\nfor_window [title="ttb59"] floating enable, resize set 980 600, move position 310 0\n' > "$dir/cfg"
+printf 'output HEADLESS-1 resolution 1300x620\ndefault_border none\nworkspace_layout default\nfor_window [title="other"] floating enable, resize set 300 600, move position 0 0\nfor_window [title="ttb"] floating enable, resize set 980 600, move position 310 0\n' > "$dir/cfg"
 sway -c "$dir/cfg" >"$dir/sway.log" 2>&1 & sway=$!
 for _ in $(seq 200); do s=$(ls "$dir" | grep -m1 -E '^wayland-[0-9]+$') && break; sleep 0.1; done; export WAYLAND_DISPLAY=$s
 start; "$t" new "$dir/w" --name w >/dev/null; p=$(pane); "$t" window w >"$dir/win.log" 2>&1 & win=$!; sleep 1.8

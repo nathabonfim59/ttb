@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The editor's text in a size of its own: the keys, what is remembered, and that a press lands where
-# the letters are. Needs sway and wtype. Usage: scripts/zoom.sh bin/ttb59 [folder for pictures]
+# the letters are. Needs sway and wtype. Usage: scripts/zoom.sh bin/ttb [folder for pictures]
 set -uo pipefail
 t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}
-export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
+export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 win= sway=; trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 mkdir "$dir/conf" "$dir/demo"; printf 'output HEADLESS-1 resolution 1300x640\ndefault_border none\n' > "$dir/cfg"
 set_to() { echo "{\"document_ratio\":0.7,\"editor_lsp\":false$1}" > "$dir/conf/config.json"; }; set_to ""
