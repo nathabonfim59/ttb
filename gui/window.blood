@@ -64,6 +64,8 @@ struct Window {
     hidden: bool = false
     /// The picture the pointer has, and those made for it at a density.
     pointed_as: str = ""
+    /// What it is over the window.
+    looks_as: str = "text"
     made: Vec<Shape> = []
     shapes_for: u64 = 0
     bar: Bar = Bar {}
@@ -230,12 +232,12 @@ fn Window.unhide(mut w: Window) needs { ttb59.sys.Sys, std.sys.Host } {
         return
     }
     if !w.x11.is_empty() {
-        if w.hidden { w.x11[0].show_pointer(mut w.conn, true) }
+        if w.hidden { w.x11[0].show_pointer(mut w.conn, w.looks_as) }
         w.hidden = false
         return
     }
     w.hidden = false
-    w.point_as("text")
+    w.point_as(w.looks_as)
 }
 
 fn Window.hide(mut w: Window) needs { ttb59.sys.Sys } {
@@ -250,7 +252,7 @@ fn Window.hide(mut w: Window) needs { ttb59.sys.Sys } {
         return
     }
     if !w.x11.is_empty() {
-        if !w.hidden { w.x11[0].show_pointer(mut w.conn, false) }
+        if !w.hidden { w.x11[0].show_pointer(mut w.conn, "") }
         w.hidden = true
         return
     }
@@ -322,15 +324,16 @@ fn Window.spot(w: Window, u: ttb59.client.Ui, f: Face, cv: Canvas) -> (u64, u64)
     let px: u64 = (w.x.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD)
     let py: u64 = (w.y.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD)
     let at: (u64, u64) = (py / f.cell_h, px / f.cell_w)
+    let painted: bool = !cv.skin.is_empty()
     if !cv.around.is_empty() {
         let (cw, ch) = (cv.around[0].cell_w, cv.around[0].cell_h)
-        let row: u64 = py / ch
         let col: u64 = px / cw
+        let row: u64 = if painted { u.row_under(py, col) } else { py / ch }
         let seen: bool = row < cv.top.shown.len() && col < cv.top.shown[row].cells.len() && cv.top.shown[row].cells[col].ch == ttb59.client.SEE
         for s in cv.skin { seen = row < s.shown.len() && col < s.shown[row].cells.len() && s.shown[row].cells[col].ch == ttb59.client.SEE }
         if u.pulls_edge() || (!seen && !u.pulls()) { return (row, col) }
         let r: ttb59.server.Rect = u.pane_room()
-        let down: u64 = std.num.clamp(py, r.row * ch, (r.row + r.rows) * ch - 1) - r.row * ch
+        let down: u64 = std.num.clamp(py, r.row * ch, (r.row + r.rows) * ch + u.slack - 1) - r.row * ch
         let right: u64 = std.num.clamp(px, r.col * cw + u.inset, (r.col + r.cols) * cw - 1) - r.col * cw - u.inset
         py = down
         at = (ttb59.client.FAR + down / f.cell_h, ttb59.client.FAR + right / f.cell_w)
@@ -364,11 +367,18 @@ fn Window.act(mut w: Window, mut u: ttb59.client.Ui, mut l: ttb59.client.Link, f
                     u.press(mut l, b, row, col, clicks.3, w.keys.shifted())?
                 }
             },
-            .Move => u.drag(mut l, row, col)?,
-            .Hover => u.hover(mut l, row, col, w.keys.chief())?,
+            .Move => {
+                u.drag(mut l, row, col)?
+                w.look_as(u.pointer_over(row, col, w.keys.chief()))
+            },
+            .Hover => {
+                u.hover(mut l, row, col, w.keys.chief())?
+                w.look_as(u.pointer_over(row, col, w.keys.chief()))
+            },
             .Release => {
                 u.release(mut l, row, col)?
                 if u.conf.copy_on_select { w.give(u.copied())? }
+                w.look_as(u.pointer_over(row, col, w.keys.chief()))
             },
             .Slide(by) if u.slides(row, col) != 0 && !w.zooms(u) => {
                 w.wheel += by * scale.to_f64() * u.conf.scroll
@@ -850,13 +860,15 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
         if cursor is .Some(c) && c.0 < rows.len() {
             if w.ime.text != "" { cursor = .Some((c.0, draw_composed(w.ime.text, mut rows[c.0], c.1))) }
             let (cw, ch) = if !g.is_empty() { (g[0].cell_w, g[0].cell_h) } else { (f.cell_w, f.cell_h) }
-            if w.on_win() { ttb59.sys.place_input(w.win[0].hwnd, PAD + c.1 * cw, PAD + c.0 * ch) }
-            if !w.x11.is_empty() { w.place_ibus(PAD + c.1 * cw, PAD + c.0 * ch, cw, ch)? }
-            w.ime.place(mut w.conn, (PAD + c.1 * cw) / cv.scale, (PAD + c.0 * ch) / cv.scale, cw / cv.scale, ch / cv.scale)
+            let down: u64 = PAD + (if cv.skin.is_empty() { c.0 * ch } else { u.place_of(c.0, c.1).1 })
+            if w.on_win() { ttb59.sys.place_input(w.win[0].hwnd, PAD + c.1 * cw, down) }
+            if !w.x11.is_empty() { w.place_ibus(PAD + c.1 * cw, down, cw, ch)? }
+            w.ime.place(mut w.conn, (PAD + c.1 * cw) / cv.scale, down / cv.scale, cw / cv.scale, ch / cv.scale)
         }
         if w.voice.on() || w.voice.asked_for {
             let (cw, ch) = if !g.is_empty() { (g[0].cell_w, g[0].cell_h) } else { (f.cell_w, f.cell_h) }
             w.voice.cell = (cw.to_f64() / cv.scale.to_f64(), ch.to_f64() / cv.scale.to_f64())
+            w.voice.dot = 1.0 / cv.scale.to_f64()
             w.voice.pad = PAD.to_f64() / cv.scale.to_f64()
             w.voice.size = (w.w.to_i32(), w.h.to_i32())
             let all: Vec<ttb59.client.Spoken> = u.spoken()
@@ -875,8 +887,8 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
             let skins: Vec<Skin> = std.mem.replace(mut cv.skin, [])
             let glass: Vec<Face> = std.mem.replace(mut cv.glass, [])
             if skins.is_empty() { changed = cv.both(mut u, mut f, mut g[0], move below, move rows, cursor) } else { changed = cv.skinned(mut skins[0], mut u, mut f, mut g[0], mut glass, move below, move rows, cursor) }
-            let gaps: bool = !skins.is_empty() && !skins[0].ui.missing.is_empty()
-            if gaps { skins[0].ui.fill_gaps() }
+            let gaps: bool = !skins.is_empty() && skins[0].text.any({ x => !x.missing.is_empty() })
+            if gaps { for x in mut skins[0].text { if !x.missing.is_empty() { x.fill_gaps() } } }
             cv.skin = skins
             for one in mut glass { if !one.missing.is_empty() {
                 one.fill_gaps()
@@ -948,12 +960,19 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             let (cw, ch) = (f.cell_w, f.cell_h)
             u.sizes = .None
             u.inset = 0
+            u.slack = 0
+            u.unit = 0.0
             for g in mut cv.around {
-                let size: f64 = (if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else if cv.skin.is_empty() { u.text_size() } else { u.text_size() * 0.88 }) * cv.scale.to_f64() * w.density()
+                let size: f64 = (if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else { u.text_size() }) * cv.scale.to_f64() * w.density()
+                // Painted, all lengths are those of `look.blood`.
+                if !cv.skin.is_empty() {
+                    u.unit = if u.conf.ui_font_size > 0.0 { size / ttb59.client.TEXT_SIZE } else { size / 15.0 }
+                    size = u.unit * ttb59.client.TEXT_SIZE
+                }
                 g.resize(size)
-                g.spread(if cv.skin.is_empty() { u.conf.line_height } else { u.conf.line_height.max(1.72) })
+                g.spread(if cv.skin.is_empty() { u.conf.line_height } else { (u.px(ttb59.client.ROW_HIGH).to_f64() + 0.1) / size })
                 for s in mut cv.skin {
-                    s.ui.resize(size)
+                    for k in 0..3u64 { s.text[k].resize([ttb59.client.TEXT_SIZE, ttb59.client.SMALL_SIZE, ttb59.client.LARGE_SIZE][k] * u.unit) }
                     s.shown = []
                 }
                 cw = g.cell_w
@@ -962,7 +981,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
                 if !cv.skin.is_empty() { u.inset = cw * 3 / 4 }
             }
             u.glass = .None
-            if !cv.skin.is_empty() && !cv.around.is_empty() && u.text_zoom() != 100 {
+            if !cv.skin.is_empty() && !cv.around.is_empty() && u.unit > 0.0 {
                 if cv.glass.is_empty() {
                     let fonts: Vec<Font> = load(u.conf.font_family)
                     if !fonts.is_empty() {
@@ -972,9 +991,8 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
                     }
                 }
                 for g in mut cv.glass {
-                    let size: f64 = (if u.conf.ui_font_size > 0.0 { u.conf.ui_font_size } else { u.text_size() * 0.88 }) * u.text_zoom().to_f64() / 100.0
-                    g.resize(size * cv.scale.to_f64() * w.density())
-                    g.spread(u.conf.line_height.max(1.72))
+                    g.resize(ttb59.client.FILE_SIZE * u.unit * u.text_zoom().to_f64() / 100.0)
+                    g.spread(u.conf.line_height.max(ttb59.client.FILE_LINE))
                     u.glass = .Some((cw, ch, g.cell_w, g.cell_h))
                 }
             }
@@ -986,6 +1004,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             u.cell_px = f.cell_h
             let rows: u64 = std.num.max((w.h * cv.scale - 2 * PAD) / ch, 2)
             let cols: u64 = std.num.max((w.w * cv.scale - 2 * PAD) / cw, 4)
+            if u.unit > 0.0 { u.slack = (w.h * cv.scale).saturating_sub(2 * PAD + rows * ch) }
             if cv.p.w != w.w * cv.scale || cv.p.h != w.h * cv.scale || rows != u.rows || cols != u.cols || cv.low.shown.is_empty() {
                 cv.p = scene(w.w * cv.scale, w.h * cv.scale, u.theme, ((if u.conf.opacity > 0.0 { u.conf.opacity } else { u.theme.opacity ?? 1.0 }) * 255.0).to_u32())
                 cv.again()

@@ -19,6 +19,9 @@ pub struct Hit {
     often: f64 = 0.0
     /// Shown as a patch before the detail.
     color: Option<u32> = .None
+    /// Of a setting: how it is changed, and the page it is on.
+    kind: str = ""
+    page: u64 = 0
     /// Found by this too, though it doesn't show.
     keys: str = ""
     /// Its name in the other languages and in the shortcuts file, found only by a part of it.
@@ -48,6 +51,9 @@ pub struct Finder {
     /// Follows the typed text of an "ask".
     extra: str = ""
     pub query: str = ""
+    /// The settings in a window: one of `PAGES` at a time, all of them once something is typed.
+    paged: bool = false
+    page: u64 = 0
     /// Of a "form".
     fields: Vec<Field> = []
     /// What came of trying what is in a form.
@@ -146,6 +152,7 @@ pub fn Finder.filter(mut f: Finder) {
         // Workspaces first; their tabs once something is typed.
         if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
+        if f.paged && f.query == "" && h.page != f.page && h.page != EVERY_PAGE { continue }
         let s: i64 = scored(mut m, wanted, "${h.label} ${h.also} ${h.detail} ${h.keys}")
         if s < 0 && f.query.len() > 1 && h.others.contains(std.text.ascii_lower_str(f.query)) { s = 1 }
         if s < 0 { continue }
@@ -333,7 +340,10 @@ fn Ui.past_sessions(mut u: Ui, mut l: Link, here: str) -> Vec<Hit> needs { ttb59
     let now: u64 = std.sys.Clock.now()
     if u.far_past_at != 0 && now < u.far_past_at + 60000 * MS { return u.far_past.clone() }
     let all: Vec<Hit> = []
-    let v: std.json.Value = std.json.Value.parse(u.run(mut l, ["@self", "past", here.clone()], "").out) catch { std.json.Bad { .. } => std.json.Value.Null }
+    let r: ttb59.sys.Done = u.run(mut l, ["@self", "past", here.clone()], "")
+    // No answer isn't one to remember.
+    if r.code != 0 { return u.far_past.clone() }
+    let v: std.json.Value = std.json.Value.parse(r.out) catch { std.json.Bad { .. } => std.json.Value.Null }
     for x in list_in(v, "sessions") { all.push(Hit { label: ttb59.server.text(x, "label"), detail: ttb59.server.text(x, "detail"), tab: 3, act: "ResumeSession", arg: ttb59.server.text(x, "arg") }) }
     u.far_past_at = now
     u.far_past = all.clone()
@@ -413,6 +423,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
                 u.finder.open = false
                 if count > 0 { let _ = u.act(mut l, "RunPast", u.finder.hits[u.finder.at].arg.clone())? }
             },
+            .Tab | .BackTab if u.finder.paged => u.turn_page((u.finder.page + (if k is .Tab { 1 } else { PAGES.len() - 1 })) % PAGES.len()),
             .Tab | .BackTab => if u.finder.mode == "" {
                 u.finder.only = ""
                 u.finder.tab = (u.finder.tab + (if k is .Tab { 1 } else { 4 })) % 5
@@ -442,7 +453,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb59.sys.Sys
 }
 
 /// An empty box with a title.
-fn Ui.frame(u: Ui, mut rows: Vec<ttb59.vt.Row>, y: u64, x: u64, h: u64, w: u64, title: str) {
+fn Ui.frame(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, y: u64, x: u64, h: u64, w: u64, title: str) {
     let line: str = ""
     for _ in 0..w.saturating_sub(2) { line.push("─") }
     for r in 0..h {
@@ -451,6 +462,10 @@ fn Ui.frame(u: Ui, mut rows: Vec<ttb59.vt.Row>, y: u64, x: u64, h: u64, w: u64, 
         put(mut rows, y + r, x + w - 1, 1, if r == 0 { "╮" } else if r + 1 == h { "╯" } else { "│" }, ACCENT, 0)
         if r == 0 || r + 1 == h { put(mut rows, y + r, x + 1, w - 2, line, ACCENT, 0) }
     }
+    let kinds: Vec<u8> = [if title == "" { LINE_EDGE } else { LINE_TABS }]
+    for _ in 2..h { kinds.push(LINE_TEXT) }
+    kinds.push(LINE_EDGE)
+    if !u.finder.open { u.lay_lane(y, x, w, kinds, true) }
     if title != "" { let _ = put(mut rows, y, x + 2, w - 4, " ${u.say(title)} ", ACCENT, ttb59.vt.BOLD) }
 }
 
@@ -458,6 +473,7 @@ fn Ui.frame(u: Ui, mut rows: Vec<ttb59.vt.Row>, y: u64, x: u64, h: u64, w: u64, 
 fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
     if u.finder.mode == "form" { return u.draw_form(mut rows) }
     if u.finder.mode == "write" { return u.draw_writing(mut rows) }
+    if u.paints() { return u.draw_box_roomy(mut rows) }
     let f: view Finder = u.finder
     let list: u64 = u.finder_list()
     let (y, x, h, w) = u.finder_box()

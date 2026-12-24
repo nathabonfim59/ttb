@@ -70,7 +70,8 @@ printf none | pbcopy
 # The first row of the pane that has the keyboard, from its second word on.
 mouse 5 667 45 1 667 45 6 720 45 6 800 45 2 800 45; sleep 0.4; shot selected; events 'keystroke "c" using command down'; sleep 0.5
 check "the mouse selects" "$(pbpaste)" two
-mouse 5 120 80 1 120 80 2 120 80; sleep 0.8
+# The first tab, below the name of the project and its branch, each 32 high.
+mouse 5 120 114 1 120 114 2 120 114; sleep 0.8
 check "a click goes to the other tab" "$("$t" ls --json | grep -o '"active_tab":[0-9]*' | head -1)" ':1'
 events 'keystroke "1" using command down'; sleep 0.4
 # A screen reader's view, asked twice: the first question says that something listens.

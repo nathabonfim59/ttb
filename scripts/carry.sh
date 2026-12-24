@@ -55,7 +55,8 @@ TTB59_SOCKET="$dir/far/s.sock" "$t" new "$dir/there" --name f >/dev/null; PATH="
 id=$(xdotool search --class ttb59 | tail -1); xdotool windowsize --sync "$id" 980 620; xdotool windowmove "$id" 310 30; xdotool windowmove "$o" 0 30; xdotool windowsize "$o" 300 600; sleep 0.8; read -r WX WY < <(corner "$id"; echo); read -r OX OY < <(corner "$o"; echo)
 keys; sleep 0.8; drag 150 450 1020 400; sleep 1; check "a file dropped into a far folder" "$(cat "$dir/there/it's.txt" 2>&1)" new3
 rm -f "$dir/got"; drag 1020 65 150 150; sleep 1.2; g=$(sed 's|^file://||' "$dir/got" 2>&1); check "and one dragged from there" "$g $(cat "$g" 2>&1)" "z.txt faraway"
-TTB59_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1
+# The window first: while it runs it would start that server again.
+kill $win 2>/dev/null; wait $win 2>/dev/null; TTB59_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1
 cat "$dir/win.log"; exit $bad
 fi
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 GDK_BACKEND=wayland

@@ -21,6 +21,9 @@ pub struct Spoken {
     pub col: u64 = 0
     pub rows: u64 = 1
     pub cols: u64 = 0
+    /// In a window whose rows have different heights: the first pixel and how many.
+    pub top: u64 = 0
+    pub high: u64 = 0
     /// How many characters of `more` are before the cursor.
     pub caret: u64 = 0
 }
@@ -86,7 +89,8 @@ pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
     if side > 0 {
         out.push(Spoken { id: SPOKEN_SIDE, kind: "list", name: if u.side_agents { u.say("Agents").clone() } else { u.say("Tabs").clone() }, rows: tall, cols: side })
         for i in 0..tall {
-            let .Some(x) = u.side_row(i) else { break }
+            let .Some(x) = u.side_row(i) else { continue }
+            if u.paints() && u.side_kind(i) == LINE_NOTE { continue }
             let name: str = "${if x.agent != "" { "${x.agent} " } else { "" }}${x.label}${status_words(x.status)}${if x.branch != "" { ", ${x.branch}" } else { "" }}${if x.folded { ", folded" } else { "" }}"
             let on: bool = x.tab != 0 && x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
             out.push(Spoken { id: spoken_id(mut taken, SPOKEN_SIDE, "$name ${x.tab} ${x.pane}"), kind: if x.tab != 0 { "tab" } else if x.add { "button" } else { "heading" }, name, inside: SPOKEN_SIDE, on, acts: true, row: i, cols: side })
@@ -109,8 +113,7 @@ pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
     if wide > 0 {
         out.push(Spoken { id: SPOKEN_PANEL, kind: "list", name: u.say(PANELS[u.panel.tab]).clone(), rows: tall, col: u.cols - wide, cols: wide })
         for r in 2..tall {
-            let i: u64 = u.panel.top + r - 2
-            if i >= u.panel.rows.len() { break }
+            let .Some(i) = u.panel_row(r) else { continue }
             let x: PanelRow = u.panel.rows[i].clone()
             if x.label.trim() == "" { continue }
             let on: bool = i == u.panel.at && u.panel.focus
@@ -149,6 +152,12 @@ pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
         let inside: u64 = if b.over { SPOKEN_BOX } else if filed && b.from >= right && b.from < right + u.doc_cols() { SPOKEN_FILE } else if wide > 0 && b.from >= u.cols - wide { SPOKEN_PANEL } else { 0 }
         out.push(Spoken { id: spoken_id(mut taken, if inside == 0 { 6 } else { inside }, "\t$name"), kind: "button", name: name.trim(), inside, acts: true, row: b.row, col: b.from, cols: b.to - b.from })
     }
+    if u.paints() { for x in mut out {
+        let (_, top, high, _) = u.place_of(x.row, x.col)
+        let (_, last, _, room) = u.place_of(x.row + std.num.max(x.rows, 1) - 1, x.col)
+        x.top = top
+        x.high = if x.rows > 1 { last + room - top } else { high }
+    } }
     out
 }
 

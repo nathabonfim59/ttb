@@ -1,0 +1,556 @@
+/// The sidebar, the panel and the boxes as the window paints them: rows of different heights, small
+/// details, shortcuts and switches at the end of a row. `look.blood` has their measures. A terminal
+/// draws the same things in its cells elsewhere.
+namespace ttb59.client
+
+/// How many pixels a list between a first row and the status line has.
+fn Ui.high_from(u: Ui, row: u64) -> u64 { u.grid_top(u.rows).saturating_sub(u.grid_top(row)) }
+
+/// The rows of the sidebar: what each is, and the entry of `side` it is about. In a terminal there is
+/// one for every entry.
+fn Ui.side_lines(u: Ui) -> Vec<(u8, u64)> {
+    let out: Vec<(u8, u64)> = []
+    let painted: bool = u.paints()
+    let high: u64 = 0
+    for i in 0..u.side.len() {
+        let head: bool = painted && u.side[i].tab == 0 && !u.side[i].add
+        if !head {
+            out.push((LINE_ROW, i))
+            continue
+        }
+        if i > 0 { out.push((LINE_GAP, i)) }
+        out.push((LINE_HEAD, i))
+        if !u.side[i].folded && shared_branch(u.side, i, 1) != "" { out.push((LINE_NOTE, i)) }
+    }
+    if painted {
+        for x in out { high += u.px(line_high(x.0)) }
+        // A long list has no room to give away.
+        if high + u.px(line_high(LINE_FOOT)) > u.high_from(0) { out.retain { x => x.0 != LINE_GAP } }
+    }
+    out
+}
+
+/// What the sidebar has at a line of the screen.
+fn Ui.side_kind(u: Ui, row: u64) -> u8 {
+    let all: Vec<(u8, u64)> = u.side_lines()
+    if row + u.side_top < all.len() { all[row + u.side_top].0 } else { LINE_GAP }
+}
+
+/// `main +4 −2` with the changes at the end, in the colors of what they are.
+fn put_branch(mut rows: Vec<ttb59.vt.Row>, row: u64, from: u64, end: u64, branch: str, counts: str, attr: u16) {
+    let at: u64 = end
+    let parts: Vec<str> = counts.split(" ")
+    let i: u64 = parts.len()
+    while i > 0 && counts != "" {
+        i -= 1
+        at = put_end(mut rows, row, at, parts[i], ttb59.vt.PALETTE + (if parts[i].starts_with("+") { 2 } else { 1 }), attr | ttb59.vt.DIM)
+        if i > 0 { at = at.saturating_sub(1) }
+    }
+    if at > from + 2 { let _ = put(mut rows, row, from, at - from - (if counts == "" { 0 } else { 1 }), elided(branch, at - from - (if counts == "" { 0 } else { 1 })), 0, attr | ttb59.vt.DIM) }
+}
+
+/// Where a tab in the painted sidebar ends, before its agent and what it hides.
+fn Ui.tab_end(u: Ui, x: SideRow) -> u64 {
+    let w: u64 = u.side_width()
+    (w - 2) - (if x.agent != "" && x.pane == 0 && w > 12 { 2 } else { 0 }) - (if x.pane == 0 && u.hides(x.tab) { 2 } else { 0 })
+}
+
+/// Whether a tab says its own branch: when those beside it are on others, and there is room.
+fn Ui.own_branch(u: Ui, at: u64) -> bool {
+    let x: view SideRow = u.side[at]
+    x.branch != "" && std.num.min(breadth(x.label), u.tab_end(x) - 4) + 12 < u.tab_end(x) && shared_branch(u.side, at, 1) == ""
+}
+
+/// The first column of the counts of the tab at a row, 0 when it doesn't show them.
+fn Ui.counts_at(u: Ui, row: u64) -> u64 {
+    let all: Vec<(u8, u64)> = u.side_lines()
+    let i: u64 = row + u.side_top
+    if i >= all.len() || all[i].0 != LINE_ROW || !u.own_branch(all[i].1) { return 0 }
+    let x: view SideRow = u.side[all[i].1]
+    if x.counts == "" { 0 } else { u.tab_end(x) - breadth(x.counts) }
+}
+
+fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+    let w: u64 = u.side_width()
+    let height: u64 = u.rows - 1
+    for r in 0..height { for c in 0..w - 1 { rows[r].cells[c] = ttb59.vt.Cell {} } }
+    let all: Vec<(u8, u64)> = u.side_lines()
+    let foot: bool = u.conf.agent_switch && height > 2
+    let kinds: Vec<u8> = []
+    for r in 0..height { kinds.push(if foot && r + 1 == height { LINE_FOOT } else if r + u.side_top < all.len() { all[r + u.side_top].0 } else { LINE_ROW }) }
+    u.lay_lane(0, 0, w, kinds, false)
+    if foot {
+        let used: u64 = put(mut rows, height - 1, 1, w - 3, " ${u.say("Terminal")} ", 0, if u.side_agents { 0 } else { ttb59.vt.INVERSE })
+        let more: u64 = put(mut rows, height - 1, used + 1, w - 3 - used, " ${u.say("Agents")} ", 0, if u.side_agents { ttb59.vt.INVERSE } else { 0 })
+        tag(mut rows, height - 1, 1, 1 + used + more, TAG_TAB)
+    }
+    let (nth, agents) = (0u64, 0u64)
+    let inside: Vec<u64> = []
+    if u.badges == 1 { for g in u.tab_groups() { if g.1.contains(u.current()) { inside = g.1.clone() } } }
+    let counted: Vec<u64> = if u.badges == 3 && u.agents_seen().is_empty() { u.tabs_seen() } else { [] }
+    for k in 0..std.num.min(u.side_top, all.len()) {
+        if all[k].0 == LINE_HEAD { nth += 1 }
+        if all[k].0 == LINE_ROW && u.side[all[k].1].pane != 0 { agents += 1 }
+    }
+    for i in 0..height - (if foot { 1 } else { 0 }) {
+        if i + u.side_top >= all.len() { break }
+        let (kind, at) = all[i + u.side_top]
+        let x: SideRow = u.side[at].clone()
+        if kind == LINE_GAP { continue }
+        if kind == LINE_NOTE {
+            put(mut rows, i, 1, 1, std.text.from_scalar(SIGN_BRANCH), 0, ttb59.vt.DIM)
+            let (branch, counts) = branch_parts(shared_branch(u.side, at, 1))
+            put_branch(mut rows, i, 4, w - 2, branch, counts, 0)
+            continue
+        }
+        if kind == LINE_HEAD {
+            let c: u64 = 1
+            if x.group != 0 { c += put(mut rows, i, c, 2, "◆ ", ACCENT, 0) }
+            if x.folded { c += put(mut rows, i, c, 3, "▸  ", 0, ttb59.vt.DIM) }
+            put(mut rows, i, c, w - 4 - c, elided(u.say(if x.label == "Ungrouped" { "Other tabs" } else { x.label }), w - 4 - c), 0, ttb59.vt.BOLD)
+            nth += 1
+            if u.badges == 2 && nth < 10 { put(mut rows, i, w - 3, 1, "$nth", ACCENT, ttb59.vt.INVERSE) } else { put(mut rows, i, w - 3, 1, std.text.from_scalar(SIGN_PLUS), 0, ttb59.vt.DIM) }
+            continue
+        }
+        if x.add {
+            put(mut rows, i, 1, 1, std.text.from_scalar(SIGN_PLUS), 0, ttb59.vt.DIM)
+            put(mut rows, i, 4, w - 6, u.say("New Tab"), 0, ttb59.vt.DIM)
+            continue
+        }
+        let on: bool = x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
+        let attr: u16 = if on { ttb59.vt.INVERSE } else if u.picked.contains(x.tab) { ttb59.vt.INVERSE | ttb59.vt.DIM } else { 0 }
+        for c in 0..w - 1 { rows[i].cells[c].attr = attr }
+        let news: bool = u.unread.contains(x.tab)
+        if x.status != "" { put(mut rows, i, 1, 1, "●", status_color(x.status), if u.paler && x.status == "working" { attr | ttb59.vt.DIM } else { attr }) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) } else if x.asleep { put(mut rows, i, 1, 1, "z", 0, attr | ttb59.vt.DIM) }
+        let end: u64 = w - 2
+        if x.agent != "" && x.pane == 0 && w > 12 {
+            put(mut rows, i, end - 1, 1, agent_letter(x.agent), 0, attr)
+            tag(mut rows, i, end - 1, end, TAG_LETTER)
+            end -= 2
+        }
+        if x.pane == 0 && u.hides(x.tab) {
+            put(mut rows, i, end - 1, 1, "▣", ACCENT, attr)
+            end -= 2
+        }
+        let loud: bool = news || x.status == "waiting" || x.status == "done"
+        let used: u64 = put(mut rows, i, 4, end - 4, elided(x.label, end - 4), 0, if loud { attr | ttb59.vt.BOLD } else if x.asleep { attr | ttb59.vt.DIM } else { attr })
+        if u.own_branch(at) { put_branch(mut rows, i, 4 + used + 2, end, x.branch, x.counts, attr) }
+        if u.badges == 3 && x.pane != 0 {
+            agents += 1
+            if agents < 10 { put(mut rows, i, 1, 1, "$agents", ACCENT, ttb59.vt.INVERSE) }
+        }
+        for k in 0..std.num.min(counted.len(), 9) { if counted[k] == x.tab { put(mut rows, i, 1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } }
+        for k in 0..std.num.min(inside.len(), 9) { if inside[k] == x.tab { put(mut rows, i, 1, 1, "${k + 1}", ACCENT, ttb59.vt.INVERSE) } }
+    }
+}
+
+/// `main +4 −2` as the branch and what changed.
+fn branch_parts(s: str) -> (str, str) {
+    let at: u64 = s.find(" ") catch { NotFound { .. } => return (s.clone(), "") }
+    (s[0..at].clone(), s[at + 1..s.len()].clone())
+}
+
+/// Buttons at the end of the panel's page, as `buttons.blood` reads them.
+fn Ui.panel_foot(u: Ui) -> str {
+    match u.panel.tab {
+        3 if u.panel.repo != "" => "c commit  s stage  x discard  p push",
+        4 if u.hub.slug() != "" => "b web  u remote  r retry",
+        _ => "",
+    }
+}
+
+/// Which list the page shows, what of it, and by which label.
+fn Ui.hub_head(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
+    let c: u64 = x
+    for b in [("Issues", "i", !u.hub.pulls), ("Pulls", "p", u.hub.pulls), (if u.hub.closed { "Closed" } else { "Open" }, "o", false), (if u.hub.label == "" { "Label" } else { "× ${clipped(u.hub.label, 8)}" }, "l", u.hub.label != "")] {
+        let word: str = " ${u.say(b.0)} "
+        let n: u64 = breadth(word)
+        if c + n > x + w { break }
+        put(mut rows, 1, c, n, word, 0, if b.2 { ttb59.vt.INVERSE } else { 0 })
+        tag(mut rows, 1, c, c + n, TAG_BUTTON)
+        u.buttons.push(Button { row: 1, from: c, to: c + n, keys: b.1.clone(), name: u.say(b.0).clone() })
+        c += n + 1
+    }
+}
+
+/// The rows of the panel from the first that shows: what each is, and which of `rows` it is about.
+fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
+    let out: Vec<(u8, u64)> = []
+    let count: u64 = u.rows.saturating_sub(3)
+    if !u.paints() {
+        for i in u.panel.top..std.num.min(u.panel.top + count, u.panel.rows.len()) { out.push((LINE_ROW, i)) }
+        return out
+    }
+    let foot: bool = u.panel_foot() != ""
+    if foot { count = count.saturating_sub(1) }
+    let room: u64 = u.high_from(2).saturating_sub(if foot { u.px(line_high(LINE_FOOT)) } else { 0 })
+    let high: u64 = 0
+    for i in u.panel.top..u.panel.rows.len() {
+        let x: view PanelRow = u.panel.rows[i]
+        let some: Vec<u8> = []
+        let hub: bool = u.panel.tab == 4
+        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb59.vt.PALETTE + 8))) || x.act == "group" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = [LINE_UPPER] } else { some = [LINE_ROW] }
+        for k in some { high += u.px(line_high(k)) }
+        if high > room || out.len() + some.len() > count { break }
+        for k in some { out.push((k, i)) }
+    }
+    out
+}
+
+/// The entry of the panel at a line of the screen.
+fn Ui.panel_row(u: Ui, row: u64) -> Option<u64> {
+    if row < 2 { return .None }
+    let all: Vec<(u8, u64)> = u.panel_lines()
+    if row - 2 < all.len() && all[row - 2].0 != LINE_GAP { .Some(all[row - 2].1) } else { .None }
+}
+
+/// Moves the list so that the entry picked shows.
+fn Ui.show_picked(mut u: Ui) {
+    if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
+    while u.panel.top < u.panel.at {
+        let all: Vec<(u8, u64)> = u.panel_lines()
+        if !all.is_empty() && all[all.len() - 1].1 >= u.panel.at { return }
+        u.panel.top += 1
+    }
+}
+
+fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
+    let h: u64 = u.rows - 1
+    u.show_picked()
+    let all: Vec<(u8, u64)> = u.panel_lines()
+    let foot: str = u.panel_foot()
+    let kinds: Vec<u8> = [LINE_ROW, LINE_ROW]
+    for l in all { kinds.push(l.0) }
+    while kinds.len() < h { kinds.push(LINE_ROW) }
+    if foot != "" && h > 3 {
+        kinds[h - 1] = LINE_FOOT
+        u.hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), 0, 0, false)
+        // What one came for.
+        if u.panel.tab == 3 { for b in u.buttons { if b.row == h - 1 && b.keys == "c" { tag(mut rows, h - 1, b.from, b.to, TAG_MAIN) } } }
+    }
+    u.lay_lane(0, x - 1, w, kinds, false)
+    let end: u64 = u.cols - 2
+    for r in 0..all.len() {
+        let (kind, i) = all[r]
+        if kind == LINE_GAP { continue }
+        let row: PanelRow = u.panel.rows[i].clone()
+        let on: bool = (u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field)) || i == u.carry.over
+        // The lines about one issue are one row.
+        if (kind == LINE_UPPER || kind == LINE_LOWER) && u.panel.focus && u.panel.at < u.panel.rows.len() && u.panel.rows[u.panel.at].arg == row.arg && u.panel.rows[u.panel.at].act != "patch" { on = true }
+        let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
+        if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
+        if kind == LINE_HEAD {
+            put(mut rows, r + 2, x + 2, w - 9, u.words.exact(row.label), 0, attr | ttb59.vt.BOLD)
+            if row.detail != "" { put_end(mut rows, r + 2, end, row.detail, 0, attr) }
+            continue
+        }
+        if kind == LINE_LOWER {
+            let quiet: bool = row.color == ttb59.vt.PALETTE + 8
+            put(mut rows, r + 2, x + 5, w - 8, clipped(if quiet { "#${row.arg}  ${row.label}".replace("  ", " · ") } else { row.label }, w - 8), if quiet { 0 } else { row.color }, attr | ttb59.vt.DIM)
+            continue
+        }
+        if kind == LINE_UPPER {
+            // The state, and the title without its number.
+            let at: u64 = row.label.find(" #") catch { NotFound { .. } => 0 }
+            let (_, title) = branch_parts(row.label[at + 1..row.label.len()].clone())
+            let marks: str = row.label[0..at].clone().replace("○", std.text.from_scalar(SIGN_OPEN)).replace("✓", std.text.from_scalar(SIGN_CLOSED))
+            let c: u64 = x + 2 + put(mut rows, r + 2, x + 2, w - 4, marks, row.color, attr) + 2
+            put(mut rows, r + 2, c, u.cols - 2 - c, clipped(title, u.cols - 2 - c), 0, attr)
+            continue
+        }
+        let file: bool = (row.act == "staged" || row.act == "changed" || row.act == "new" || row.act == "merge") && !row.arg.contains("\n")
+        if file && row.label.len() > 2 {
+            // The name first, then where it is, and at the end what happened to it.
+            let mark: str = row.label[0..1].clone()
+            let path: str = row.arg.clone()
+            let dir: str = std.path.parent(path) catch { NotFound { .. } => "" }
+            let c: u64 = x + 2 + std.num.min(row.depth, 12) * 2
+            put(mut rows, r + 2, c, 1, std.text.from_scalar(PAGE), 0, attr)
+            let used: u64 = put(mut rows, r + 2, c + 3, (end - 3).saturating_sub(c + 3), elided(last_part(path), (end - 3).saturating_sub(c + 3)), 0, attr)
+            let at: u64 = c + 3 + used + 1
+            if dir != "" && dir != "." && !u.conf.change_tree && at + 6 < end { put(mut rows, r + 2, at, end - 3 - at, elided(dir, end - 3 - at), 0, attr | ttb59.vt.DIM) }
+            put_end(mut rows, r + 2, end, mark, row.color, attr | ttb59.vt.BOLD)
+            continue
+        }
+        let pad: u64 = 2 + std.num.min(if u.panel.tab == 0 { row.depth.saturating_sub(1) } else { row.depth }, 12) * 2
+        let (drawn, icon) = if u.panel.tab == 1 { with_icon(row) } else { (u.words.exact(row.label), 0u32) }
+        if row.arg == "ScmCheckoutBranch" || row.act == "remotes" { drawn = "${std.text.from_scalar(SIGN_BRANCH)}  $drawn" }
+        if row.act == "info-folder" { drawn = homely(drawn, u.home) }
+        // A button that stands in the list.
+        if row.arg == "ScmPush" || row.act == "again" || row.act == "more" || row.arg == "ScmInit" {
+            let n: u64 = put(mut rows, r + 2, x + 1, w - 3, " $drawn ", 0, attr)
+            tag(mut rows, r + 2, x + 1, x + 1 + n, TAG_BUTTON)
+            continue
+        }
+        let more: u64 = if row.detail == "" { 0 } else { std.num.min(breadth(row.detail), w / 2) + 2 }
+        // What git thinks of a file is said by its letter.
+        let color: u32 = if row.color == ACCENT || u.panel.tab == 1 && row.color != ttb59.vt.PALETTE + 8 { 0 } else { row.color }
+        let used: u64 = put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 2 + more), clipped(drawn, w.saturating_sub(pad + 2 + more)), color, if row.act == "history" { attr | ttb59.vt.BOLD } else { attr })
+        if icon != 0 && used > 2 { rows[r + 2].cells[x + pad + 2].fg = 0 }
+        for c in row.hit..row.hit + row.hits { if c < used { rows[r + 2].cells[x + pad + c].attr |= ttb59.vt.BOLD } }
+        if row.detail != "" { put_end(mut rows, r + 2, end, elided(row.detail, more), if u.panel.tab == 1 { row.color } else { 0 }, attr | ttb59.vt.DIM) }
+    }
+}
+
+/// The rows of the list in a box: what each is, and which of `hits` it is about.
+fn Ui.box_lines(u: Ui) -> Vec<(u8, u64)> {
+    let out: Vec<(u8, u64)> = []
+    let f: view Finder = u.finder
+    let kind: u8 = if f.beside.is_some() { LINE_ROW } else { LINE_ITEM }
+    for i in 0..f.hits.len() {
+        if f.mode == "" && (i == 0 || f.hits[i].tab != f.hits[i - 1].tab) {
+            if i > 0 { out.push((LINE_GAP, i)) }
+            out.push((LINE_HEAD, i))
+        }
+        if f.hits[i].act == "Setting" && f.paged {
+            out.push((LINE_UPPER, i))
+            out.push((LINE_LOWER, i))
+        } else { out.push((kind, i)) }
+    }
+    out
+}
+
+/// What stands above that list.
+fn Ui.box_heads(u: Ui) -> Vec<u8> {
+    let f: view Finder = u.finder
+    if f.mode == "" { return [LINE_FIELD, LINE_TABS] }
+    if f.paged { return [LINE_FIELD, LINE_EDGE] }
+    let out: Vec<u8> = if f.beside.is_some() { [LINE_HEAD, LINE_ROW] } else { [LINE_TABS, LINE_ITEM] }
+    if f.mode == "record" { out.push(LINE_ROW) }
+    if f.heads() > 0 { out.push(LINE_ITEM) }
+    out
+}
+
+/// Pixels that the list of a box may have.
+fn Ui.box_room(u: Ui) -> u64 {
+    let used: u64 = u.px(line_high(LINE_EDGE)) * 2
+    for k in u.box_heads() { used += u.px(line_high(k)) }
+    std.num.min(u.px(LIST_HIGH), u.high_from(1).saturating_sub(used))
+}
+
+/// The part of the list that shows, always with the row picked.
+fn Ui.box_shown(u: Ui) -> Vec<(u8, u64)> {
+    if u.finder.mode == "ask" || u.finder.mode == "record" { return [] }
+    let all: Vec<(u8, u64)> = u.box_lines()
+    let kinds: Vec<u8> = []
+    let last: u64 = 0
+    for i in 0..all.len() {
+        kinds.push(all[i].0)
+        if all[i].1 == u.finder.at { last = i }
+    }
+    let room: u64 = u.box_room()
+    let most: u64 = u.rows.saturating_sub(u.box_heads().len() + 3)
+    let from: u64 = 0
+    let n: u64 = std.num.min(u.fitting(kinds, 0, room), most)
+    while from + n <= last && from < last {
+        from += 1
+        n = std.num.min(u.fitting(kinds, from, room), most)
+    }
+    // Never one half of a setting.
+    if n > 1 && all[from + n - 1].0 == LINE_UPPER { n -= 1 }
+    if n > 1 && all[from].0 == LINE_LOWER {
+        from += 1
+        n -= 1
+    }
+    all.slice(from, from + n)
+}
+
+/// Where a painted box is, in cells: its first row and column, its height and width.
+fn Ui.box_place(u: Ui) -> (u64, u64, u64, u64) {
+    let f: view Finder = u.finder
+    let rows: u64 = u.box_heads().len() + std.num.max(u.box_shown().len(), if f.mode == "ask" || f.mode == "record" { 0 } else { 1 }) + 1
+    if f.paged { rows = std.num.max(rows, PAGES.len() + 3) }
+    let wide: u64 = std.num.min(u.cols.saturating_sub(2), if f.paged { PAGED_COLS } else { BOX_COLS })
+    let high: u64 = u.px(line_high(LINE_EDGE))
+    for k in u.box_heads() { high += u.px(line_high(k)) }
+    for l in u.box_shown() { high += u.px(line_high(l.0)) }
+    let cell: u64 = std.num.max(u.px(ROW_HIGH), 1)
+    if f.mode == "pick" && f.beside is .Some(at) {
+        let most: u64 = breadth(u.say(f.title)) + 6
+        for x in f.all { most = std.num.max(most, breadth(if x.also != "" { x.also } else { u.say(x.label) }) + (if x.detail == "" { 8 } else { breadth(x.detail) + 11 })) }
+        wide = std.num.min(std.num.max(most, 26), wide)
+        let tall: u64 = std.num.max((high + cell - 1) / cell, rows)
+        return (std.num.min(at.0 + 1, (u.rows - 1).saturating_sub(tall)), std.num.min(at.1, u.cols - wide), rows, wide)
+    }
+    // A short list doesn't move the box, only its end.
+    let full: u64 = high - std.num.min(high, high) + u.box_room()
+    for k in u.box_heads() { full += u.px(line_high(k)) }
+    let y: u64 = std.num.min(u.high_from(0).saturating_sub(full) / cell / 2, 4)
+    (std.num.min(y, (u.rows - 1).saturating_sub(rows)), (u.cols - wide) / 2, rows, wide)
+}
+
+/// The row of the list, or the page of the settings (`true`), at a place.
+fn Ui.box_row(u: Ui, row: u64, col: u64) -> Option<(bool, u64)> {
+    let (y, x, h, w) = u.box_place()
+    if col <= x || col + 1 >= x + w || row <= y || row >= y + h { return .None }
+    if u.finder.paged && col < x + PAGE_COLS {
+        return if row >= y + 2 && row - y - 2 < PAGES.len() { .Some((true, row - y - 2)) } else { .None }
+    }
+    let at: u64 = y + u.box_heads().len()
+    let all: Vec<(u8, u64)> = u.box_shown()
+    if row < at || row - at >= all.len() || all[row - at].0 == LINE_GAP || all[row - at].0 == LINE_HEAD { return .None }
+    .Some((false, all[row - at].1))
+}
+
+/// `ctrl-shift-w` as its keys, each shown as one, ending before a column.
+fn put_keys(mut rows: Vec<ttb59.vt.Row>, row: u64, end: u64, keys: str, attr: u16) -> u64 {
+    let said: Vec<str> = []
+    for k in keys.split("-") { said.push(if k == "" { "-" } else { "${std.text.ascii_upper_str(k[0..k.floor_char_boundary(1)].clone())}${k[k.floor_char_boundary(1)..k.len()]}" }) }
+    let text: str = std.text.join(said, " ")
+    let from: u64 = put_end(mut rows, row, end, text, 0, attr)
+    tag(mut rows, row, from, end, TAG_KEY)
+    from
+}
+
+fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> (u64, u64) {
+    let (y, x, h, w) = u.box_place()
+    let f: Finder = u.finder.clone()
+    let heads: Vec<u8> = u.box_heads()
+    let shown: Vec<(u8, u64)> = u.box_shown()
+    u.frame(mut rows, y, x, h, w, "")
+    let end: u64 = x + w - 3
+    let left: u64 = if f.paged { x + PAGE_COLS } else { x }
+    let kinds: Vec<u8> = heads.clone()
+    for l in shown { kinds.push(l.0) }
+    if shown.is_empty() && f.mode != "ask" && f.mode != "record" { kinds.push(LINE_ITEM) }
+    let field: u64 = y
+    let from: u64 = x + 6
+    if f.mode != "" && !f.paged {
+        put(mut rows, y, x + 3, w - 6, clipped(u.say(f.title), w - 5), 0, ttb59.vt.BOLD)
+        field = y + 1
+        if f.mode == "ask" || f.mode == "record" { from = x + 3 }
+    }
+    if f.paged {
+        while kinds.len() < h { kinds.push(LINE_EDGE) }
+        let pages: Vec<u8> = [LINE_FIELD, LINE_EDGE]
+        for i in 0..PAGES.len() {
+            pages.push(LINE_PAGE)
+            let on: bool = f.query == "" && !u.only_changed && i == f.page
+            if on { for c in x..x + PAGE_COLS { rows[y + 2 + i].cells[c].attr = ttb59.vt.INVERSE } }
+            put(mut rows, y + 2 + i, x + 3, PAGE_COLS - 5, u.say(PAGES[i]), 0, if on { ttb59.vt.INVERSE } else { 0 })
+        }
+        while pages.len() < h { pages.push(LINE_EDGE) }
+        u.lay_lane(y, x, PAGE_COLS, pages, true)
+        u.lay_lane(y, left, w - PAGE_COLS, kinds, true)
+    } else {
+        kinds.push(LINE_EDGE)
+        u.lay_lane(y, x, w, kinds, true)
+    }
+    let room: u64 = end - from
+    let q: str = if f.secret { "•".repeat(std.text.char_count(f.query)) } else { f.query.clone() }
+    while std.text.char_count(q) + 2 > room && q != "" {
+        let first: u64 = std.text.decode_char(q, 0).len
+        q = q[first..q.len()].clone()
+    }
+    if f.mode == "ask" || f.mode == "record" { for c in from..end { rows[field].cells[c].attr = ttb59.vt.UNDERLINE } } else { put(mut rows, field, x + 3, 1, std.text.from_scalar(SIGN_FIND), 0, ttb59.vt.DIM) }
+    let empty: str = if f.mode == "record" { "Press the keys…" } else if f.mode == "ask" { "" } else if f.paged { "Search settings" } else if f.mode == "" { "Search Everywhere" } else { "Type to search" }
+    put(mut rows, field, from, room, if q == "" { u.say(empty) } else { q }, 0, (if q == "" { ttb59.vt.DIM } else { 0 }) | (if f.mode == "ask" || f.mode == "record" { ttb59.vt.UNDERLINE } else { 0 }))
+    if f.mode == "record" { put(mut rows, y + 2, x + 3, w - 6, u.say("Esc keeps the old ones, Backspace takes one back or leaves none"), 0, ttb59.vt.DIM) }
+    if f.mode == "" {
+        for c in u.box_tabs() {
+            put(mut rows, y + 1, c.1, c.2 - c.1, " ${u.say(TABS[c.0])} ", 0, if c.0 == f.tab { ttb59.vt.INVERSE } else { 0 })
+            tag(mut rows, y + 1, c.1, c.2, TAG_TAB)
+        }
+    }
+    if f.heads() > 0 { u.draw_places(mut rows, y + heads.len() - 1) }
+    let top: u64 = y + heads.len()
+    if shown.is_empty() && f.mode != "ask" && f.mode != "record" { put(mut rows, top, left + 3, end - left - 3, u.say("Nothing matches"), 0, ttb59.vt.DIM) }
+    for r in 0..shown.len() {
+        let (kind, i) = shown[r]
+        let at: u64 = top + r
+        let it: Hit = f.hits[i].clone()
+        if kind == LINE_GAP { continue }
+        if kind == LINE_HEAD {
+            put(mut rows, at, x + 3, w - 6, u.say(TABS[it.tab]), 0, ttb59.vt.BOLD)
+            continue
+        }
+        let on: bool = i == f.at
+        let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
+        if on { for c in left..x + w { rows[at].cells[c].attr = attr } }
+        if kind == LINE_LOWER {
+            put(mut rows, at, left + 3, end - left - 3, clipped(u.say(about(it.arg)), end - left - 3), 0, attr | ttb59.vt.DIM)
+            continue
+        }
+        let label: str = if it.also != "" { it.also.clone() } else if it.act == "Connect" || it.act == "MachineLook" || it.act == "LookAt" || f.paged { u.say(it.label).clone() } else { it.label.clone() }
+        let c: u64 = left + 3
+        if f.numbered() && w > 20 {
+            if i < 9 { put(mut rows, at, c, 1, "${i + 1}", 0, attr | ttb59.vt.DIM) }
+            c += 2
+        }
+        let stop: u64 = end
+        let detail: str = u.words.exact(it.detail)
+        let own: bool = false
+        if detail.ends_with("  ●") {
+            own = true
+            detail = detail[0..detail.len() - "  ●".len()].clone()
+        }
+        if it.act == "Setting" && f.paged {
+            // A switch, or the value on a button.
+            if it.detail.starts_with("on") && it.kind == "switch" { tag(mut rows, at, end - 4, end, TAG_ON) } else if it.kind == "switch" { tag(mut rows, at, end - 4, end, TAG_OFF) } else {
+                let said: str = " ${clipped(detail, 24)} "
+                stop = put_end(mut rows, at, end, said, 0, attr)
+                tag(mut rows, at, stop, end, TAG_BUTTON)
+            }
+            if it.kind == "switch" { stop = end - 4 }
+        } else if it.act == "Shortcut" {
+            if detail == "—" || detail == "" { stop = put_end(mut rows, at, end, "—", 0, attr | ttb59.vt.DIM) } else {
+                let all: Vec<str> = detail.split("  ")
+                let k: u64 = all.len()
+                while k > 0 {
+                    k -= 1
+                    stop = put_keys(mut rows, at, stop, all[k], attr).saturating_sub(2)
+                }
+            }
+        } else if f.mode == "" && it.tab == 1 {
+            let all: Vec<str> = detail.split("  ")
+            if all.len() > 1 { stop = put_keys(mut rows, at, end, all[1], attr) }
+            detail = if f.tab == 1 { all[0].clone() } else { "" }
+            if detail != "" && c + breadth(label) + breadth(detail) + 4 < stop { put(mut rows, at, c + breadth(label) + 1, breadth(detail), detail, 0, attr | ttb59.vt.DIM) }
+        } else if detail != "" {
+            detail = homely(detail, u.home).replace(" ${u.home}/", " ~/").replace("  ", " · ")
+            let long: u64 = std.num.min(breadth(detail), (end - c).saturating_sub(std.num.min(breadth(label), (end - c) / 2) + 2))
+            stop = put_end(mut rows, at, end, elided(detail, long), 0, attr | ttb59.vt.DIM)
+        }
+        let used: u64 = put(mut rows, at, c, stop.saturating_sub(c + 1), clipped(label, stop.saturating_sub(c + 1)), 0, attr)
+        if own && c + used + 2 < stop { put(mut rows, at, c + used + 1, 1, "•", ACCENT, attr) }
+        if it.color is .Some(k) && c + used + 5 < stop { put(mut rows, at, c + used + 2, 2, "██", ttb59.vt.RGB | k, 0) }
+    }
+    (field, std.num.min(from + std.text.char_count(q), end))
+}
+
+/// The tabs of Search Everywhere with the columns they take.
+fn Ui.box_tabs(u: Ui) -> Vec<(u64, u64, u64)> {
+    let (_, x, _, w) = u.box_place()
+    let out: Vec<(u64, u64, u64)> = []
+    let c: u64 = x + 2
+    for i in 0..5u64 {
+        let n: u64 = breadth(u.say(TABS[i])) + 2
+        if c + n + 1 > x + w { break }
+        out.push((i, c, c + n))
+        c += n + 1
+    }
+    out
+}
+
+/// Text that is cut at its end, with a sign that there is more.
+fn clipped(s: str, room: u64) -> str {
+    if breadth(s) <= room || room < 4 { return s.clone() }
+    let out: str = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        n += ttb59.vt.char_width(c).to_u64()
+        if n + 1 > room { break }
+        out.push(std.text.from_scalar(c))
+    }
+    "${trimmed_end(out)}…"
+}
+
+/// A path with one's own folder as `~`.
+fn homely(path: str, home: str) -> str {
+    if home.len() > 1 && (path == home || path.starts_with("$home/")) { "~${path[home.len()..path.len()]}" } else { path.clone() }
+}
+
+test "text ends with a sign that there is more" {
+    assert clipped("Payment form", 12) == "Payment form" && clipped("Payment form loses", 13) == "Payment form…" && branch_parts("main +4 −2") == ("main", "+4 −2") && branch_parts("main") == ("main", "")
+    assert homely("/home/sam/shop", "/home/sam") == "~/shop" && homely("/home/samuel", "/home/sam") == "/home/samuel" && homely("/a", "") == "/a"
+}

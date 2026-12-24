@@ -62,8 +62,8 @@ fn column_of(status: str) -> u64 {
 /// Those that need someone first, the longest waiting on top, then finished turns, then the rest.
 pub fn sort_entries(mut all: Vec<Entry>) {
     all.sort_by { a, b => {
-        let x: u64 = if !a.needs() { 2 } else if a.status == "waiting" { 0 } else { 1 }
-        let y: u64 = if !b.needs() { 2 } else if b.status == "waiting" { 0 } else { 1 }
+        let x: u64 = if !a.needs() { if a.status == "working" { 2 } else { 3 } } else if a.status == "waiting" { 0 } else { 1 }
+        let y: u64 = if !b.needs() { if b.status == "working" { 2 } else { 3 } } else if b.status == "waiting" { 0 } else { 1 }
         if x != y { x.cmp(y) } else if x < 2 && a.secs != b.secs { b.secs.cmp(a.secs) } else { a.pane.cmp(b.pane) }
     } }
 }
@@ -131,6 +131,8 @@ fn Ui.needy(u: Ui) -> u64 {
 /// What the status line says about them, "" when there is nothing to say.
 fn Ui.needy_text(u: Ui) -> str {
     let n: u64 = u.needy()
+    // There is room for which one it is.
+    if n == 1 && u.paints() { for e in u.inbox.all { if e.needs() { return " ●  ${u.say("${clipped(e.title, 40)} needs you")} " } } }
     if n == 0 { "" } else if n == 1 { " ${u.say("1 agent needs you")} " } else { " ${u.say("$n agents need you")} " }
 }
 
@@ -339,29 +341,62 @@ fn Ui.draw_entry(u: Ui, mut rows: Vec<ttb59.vt.Row>, row: u64, x: u64, w: u64, e
     for r in row..std.num.min(row + 2, u.rows - 1) { for c in x..x + w { rows[r].cells[c].attr = attr } }
     let age: str = if e.status == "waiting" || e.status == "done" { aged(e.secs) } else { "" }
     if row + 1 >= u.rows { return }
-    put(mut rows, row, x + 1, 1, "●", if on { 0 } else if e.status == "exited" { ttb59.vt.PALETTE + 8 } else { status_color(e.status) }, attr)
-    put(mut rows, row, x + 3, w.saturating_sub(5 + age.len()), e.title, 0, if e.needs() { attr | ttb59.vt.BOLD } else { attr })
-    put(mut rows, row, x + w - 1 - age.len(), age.len(), age, 0, if on { attr } else { ttb59.vt.DIM })
+    put(mut rows, row, x + 1, 1, "●", if on && !u.paints() { 0 } else if e.status == "exited" { ttb59.vt.PALETTE + 8 } else { status_color(e.status) }, attr)
+    put(mut rows, row, x + 3, w.saturating_sub(5 + age.len()), clipped(e.title, w.saturating_sub(5 + age.len())), 0, if e.needs() { attr | ttb59.vt.BOLD } else { attr })
+    put(mut rows, row, x + w - 1 - age.len(), age.len(), age, 0, if on && !u.paints() { attr } else { attr | ttb59.vt.DIM })
     if row + 2 >= u.rows { return }
     let what: str = if e.reason != "" { e.reason.clone() } else { e.status.clone() }
-    let _ = put(mut rows, row + 1, x + 3, w.saturating_sub(4), if w < 34 && e.reason != "" { what } else { "${e.agent}${if e.of > 1 { " · pane ${e.nth}/${e.of}" } else { "" }} · $what" }, 0, if on { attr } else { ttb59.vt.DIM })
+    let _ = put(mut rows, row + 1, x + 3, w.saturating_sub(4), clipped(if w < 34 && e.reason != "" { what } else { "${e.agent}${if e.of > 1 { " · pane ${e.nth}/${e.of}" } else { "" }} · $what" }, w.saturating_sub(5)), 0, if on && !u.paints() { attr } else { attr | ttb59.vt.DIM })
 }
 
-fn Ui.draw_inbox(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
+/// The rows of the list of agents as the window paints it, below its head: under what they need.
+fn Ui.agent_lines(u: Ui, all: Vec<Entry>) -> Vec<(u8, u64)> {
+    let out: Vec<(u8, u64)> = []
+    for i in u.first_entry(all)..all.len() {
+        if out.is_empty() || need_of(all[i]) != need_of(all[i - 1]) {
+            if !out.is_empty() { out.push((LINE_GAP, i)) }
+            out.push((LINE_HEAD, i))
+        }
+        out.push((LINE_UPPER, i))
+        out.push((LINE_LOWER, i))
+    }
+    out
+}
+
+fn need_of(e: Entry) -> str { if !e.needs() { if e.status == "working" { "Working" } else { "Other" } } else if e.status == "waiting" { "Needs you" } else { "Done" } }
+
+/// The heights of the rows in the agents' views.
+fn Ui.lay_inbox(mut u: Ui) {
+    if !u.paints() { return }
+    let (left, wide) = u.inbox_columns()
+    let h: u64 = u.rows - 1
+    let kinds: Vec<u8> = [LINE_ROW]
+    if u.inbox.board {
+        kinds = [LINE_ROW, LINE_GAP, LINE_HEAD, LINE_GAP]
+        while kinds.len() + 3 <= h { for k in [LINE_UPPER, LINE_LOWER, LINE_GAP] { kinds.push(k) } }
+    } else { for l in u.agent_lines(u.inbox.listed().0) { if kinds.len() < h { kinds.push(l.0) } } }
+    while kinds.len() < h { kinds.push(LINE_ROW) }
+    u.lay_lane(0, left, wide, kinds, false)
+}
+
+fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     if !u.inbox.open || u.rows < 6 || u.cols < 40 { return }
     let (left, wide) = u.inbox_columns()
     let end: u64 = std.num.min(left + wide, u.cols)
+    u.lay_inbox()
     for r in 0..u.rows - 1 { for c in 0..end { rows[r].cells[c] = if (c + 1 == left || c + 1 == end) && !u.inbox.board { ttb59.vt.Cell { ch: 0x2502, attr: ttb59.vt.DIM } } else { ttb59.vt.Cell {} } } }
     // The head: which view, and the search.
     let c: u64 = left + 1
     for name in ["Inbox", "Kanban"] {
         let on: bool = (name == "Kanban") == u.inbox.board
-        c += put(mut rows, 0, c, 16, u.say(name), 0, if on { ttb59.vt.BOLD | ttb59.vt.UNDERLINE } else { ttb59.vt.DIM }) + 2
+        let from: u64 = c - 1
+        c += if u.paints() { put(mut rows, 0, c - 1, 18, " ${u.say(name)} ", 0, if on { ttb59.vt.INVERSE } else { 0 }) } else { put(mut rows, 0, c, 16, u.say(name), 0, if on { ttb59.vt.BOLD | ttb59.vt.UNDERLINE } else { ttb59.vt.DIM }) + 2 }
+        if u.paints() { tag(mut rows, 0, from, c - 1, TAG_TAB) }
     }
-    let hint: str = if u.inbox.typing { "/${u.inbox.query}█" } else if u.inbox.query != "" { "/${u.inbox.query}" } else { u.say("/ search") }
+    let hint: str = if u.inbox.typing { "/${u.inbox.query}█" } else if u.inbox.query != "" { "/${u.inbox.query}" } else { if u.paints() { "${std.text.from_scalar(SIGN_FIND)} ${u.say("Search")}" } else { u.say("/ search") } }
     put(mut rows, 0, c + 1, end.saturating_sub(c + 3), hint, if u.inbox.typing { ACCENT } else { 0 }, if u.inbox.typing { 0 } else { ttb59.vt.DIM })
     if left > 0 {
-        put(mut rows, 0, 1, left - 3, u.say("Projects"), 0, ttb59.vt.BOLD)
+        put(mut rows, 0, 1, left - 3, u.say("Projects"), 0, if u.paints() { ttb59.vt.BOLD | ttb59.vt.DIM } else { ttb59.vt.BOLD })
         for i in 0..u.inbox.projects.len() + 1 {
             if i + 2 >= u.rows { break }
             let name: str = if i == 0 { "" } else { u.inbox.projects[i - 1].clone() }
@@ -379,18 +414,30 @@ fn Ui.draw_inbox(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     }
     let (all, more) = u.inbox.listed()
     let r: u64 = 1
-    for i in u.first_entry(all)..all.len() {
+    if u.paints() { for l in u.agent_lines(all) {
+        if r + 1 >= u.rows { break }
+        let e: view Entry = all[l.1]
+        if l.0 == LINE_HEAD {
+            let n: u64 = 0
+            for x in all { if need_of(x) == need_of(e) { n += 1 } }
+            put(mut rows, r, left + 1, wide - 7, u.say(need_of(e)), 0, ttb59.vt.BOLD)
+            put_end(mut rows, r, end - 2, "$n", 0, 0)
+        }
+        if l.0 == LINE_UPPER { u.draw_entry(mut rows, r, left, wide - 1, e) }
+        r += 1
+    } } else { for i in u.first_entry(all)..all.len() {
         if r + 2 >= u.rows { break }
         u.draw_entry(mut rows, r, left, wide - 1, all[i])
         r += 2
-    }
+    } }
     if all.is_empty() { put(mut rows, r, left + 1, wide - 3, u.say(if u.inbox.all.is_empty() { "No agent is running" } else { "No agent needs you" }), 0, ttb59.vt.DIM) }
     if r + 3 < u.rows && (more > 0 || u.inbox.others) { let _ = put(mut rows, if all.is_empty() { r + 2 } else { r + 1 }, left + 1, wide - 3, u.say(if u.inbox.others { "▾ Other agents" } else { "▸ Other agents ($more)" }), 0, ttb59.vt.DIM) }
 }
 
 /// The first entry on screen, so that the one picked shows.
 fn Ui.first_entry(u: Ui, all: Vec<Entry>) -> u64 {
-    let room: u64 = std.num.max((u.rows - 2) / 2, 1)
+    // Painted there are headings between them.
+    let room: u64 = std.num.max((u.rows - 2).saturating_sub(if u.paints() { 6 } else { 0 }) / 2, 1)
     for i in 0..all.len() { if all[i].pane == u.inbox.at { return (i + 1).saturating_sub(room) } }
     0
 }
@@ -401,7 +448,11 @@ fn Ui.draw_board(u: Ui, mut rows: Vec<ttb59.vt.Row>) {
     for k in 0..5u64 {
         let cards: Vec<Entry> = []
         for e in all { if column_of(e.status) == k { cards.push(e.clone()) } }
-        put(mut rows, 2, k * w + 1, w - 2, "${u.say(COLUMNS.split(" ")[k])} ${cards.len()}", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { 0 }, ttb59.vt.BOLD)
+        if u.paints() {
+            // The dot has the color, the name doesn't need it.
+            put(mut rows, 2, k * w + 1, 1, "●", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { ttb59.vt.PALETTE + 8 }, 0)
+            put(mut rows, 2, k * w + 3, w - 4, "${u.say(COLUMNS.split(" ")[k])} ${cards.len()}", 0, ttb59.vt.BOLD)
+        } else { put(mut rows, 2, k * w + 1, w - 2, "${u.say(COLUMNS.split(" ")[k])} ${cards.len()}", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { 0 }, ttb59.vt.BOLD) }
         let room: u64 = std.num.max(u.rows.saturating_sub(5) / 3, 1)
         let first: u64 = 0
         for i in 0..cards.len() { if cards[i].pane == u.inbox.at { first = (i + 1).saturating_sub(room) } }
@@ -444,7 +495,14 @@ fn Ui.inbox_click(mut u: Ui, mut l: Link, row: u64, col: u64, twice: bool) needs
         return
     }
     let (all, _) = u.inbox.listed()
-    let i: u64 = (row - 1) / 2 + u.first_entry(all)
+    let i: u64 = if row == 0 { 0 } else { (row - 1) / 2 + u.first_entry(all) }
+    if u.paints() && row > 0 {
+        let lines: Vec<(u8, u64)> = u.agent_lines(all)
+        if row - 1 < lines.len() {
+            if lines[row - 1].0 == LINE_GAP || lines[row - 1].0 == LINE_HEAD { return }
+            i = lines[row - 1].1
+        } else { i = all.len() }
+    }
     if i < all.len() { u.pick(mut l, all[i].pane, false)? } else {
         u.inbox.others = !u.inbox.others
         u.settle_inbox(mut l)?

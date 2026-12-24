@@ -1,0 +1,85 @@
+namespace ttb59.client
+
+fn painted() -> Ui {
+    let u: Ui = Ui { ws: "1", rows: 24, cols: 120, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.conf.sidebar = true
+    u.conf.tabs_top = false
+    u.conf.side_cols = 40
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    u
+}
+
+test "a line of the sidebar is the entry that is painted there" {
+    let u: Ui = painted()
+    u.side = [
+        SideRow { tab: 0, label: "shop", key: "a" },
+        SideRow { tab: 1, label: "One", branch: "main", counts: "+4 −2" },
+        SideRow { tab: 2, label: "Two", branch: "main", counts: "+4 −2" },
+        SideRow { tab: 0, label: "other", key: "b" },
+        SideRow { tab: 3, label: "Three", branch: "left", counts: "+1", agent: "claude" },
+        SideRow { tab: 4, label: "Four", branch: "right" },
+    ]
+    let kinds: Vec<u8> = []
+    for x in u.side_lines() { kinds.push(x.0) }
+    assert kinds == [LINE_HEAD, LINE_NOTE, LINE_ROW, LINE_ROW, LINE_GAP, LINE_HEAD, LINE_ROW, LINE_ROW]
+    assert u.side_row(2) is .Some(x) && x.tab == 1
+    assert u.side_row(4).is_none() && u.side_row(9).is_none()
+    // One branch is said once above its tabs; different ones with each tab, and counts can be clicked there.
+    assert u.counts_at(2) == 0 && u.counts_at(6) == 40 - 2 - 2 - 2
+    u.conf.painted = false
+    assert u.side_row(3) is .Some(y) && y.label == "other"
+}
+
+test "Search Everywhere groups what it found, and a click finds it" {
+    let u: Ui = painted()
+    let all: Vec<Hit> = []
+    for i in 0..30u64 { all.push(Hit { label: "row $i", act: "x", arg: "$i", tab: if i < 20 { 1 } else { 2 } }) }
+    u.finder = Finder { open: true, hits: all.clone(), all }
+    let (y, x, h, w) = u.box_place()
+    assert y + h < u.rows && x + w <= u.cols
+    let shown: Vec<(u8, u64)> = u.box_shown()
+    assert shown[0].0 == LINE_HEAD && shown[1] == (LINE_ITEM, 0)
+    assert u.box_row(y + 2, x + 5).is_none() && u.box_row(y + 3, x + 5) == .Some((false, 0)) && u.box_row(y + 3, x).is_none()
+    // The one picked always shows.
+    for i in 0..30u64 {
+        u.finder.at = i
+        assert u.box_shown().any({ l => l.1 == i && l.0 == LINE_ITEM })
+    }
+}
+
+test "the settings have pages until something is typed" {
+    let u: Ui = painted()
+    let all: Vec<Hit> = [Hit { label: "Theme", act: "Setting", arg: "theme_preset" }, Hit { label: "Bell", act: "Setting", arg: "bell", page: page_named("Notifications") }, Hit { label: "Changed", act: "SettingsChanged", page: EVERY_PAGE }]
+    u.finder = Finder { open: true, mode: "pick", title: "Settings", all, paged: true }
+    u.filter_hits()
+    assert u.finder.hits.len() == 2 && u.finder.hits[0].label == "Theme"
+    u.turn_page(page_named("Notifications"))
+    assert u.finder.hits.len() == 2 && u.finder.hits[0].label == "Bell"
+    let (y, x, _, _) = u.box_place()
+    assert u.box_row(y + 3, x + 4) == .Some((true, 1)) && u.box_row(y + 2, x + PAGE_COLS + 4) == .Some((false, 0)) && u.box_row(y + 3, x + PAGE_COLS + 4) == .Some((false, 0)) && u.box_row(y + 4, x + PAGE_COLS + 4) == .Some((false, 1))
+    u.finder.query = "e"
+    u.filter_hits()
+    assert u.finder.hits.len() == 3
+}
+
+test "the pointer is a hand where a click does something" {
+    let u: Ui = painted()
+    u.side = [SideRow { tab: 0, label: "shop", key: "a" }, SideRow { tab: 1, label: "One" }, SideRow { tab: 0, label: "other", key: "b" }, SideRow { tab: 2, label: "Two" }]
+    // A header, a tab, the gap above the next group, its header, and below all of them.
+    assert u.pointer_over(0, 5, false) == HAND && u.pointer_over(1, 5, false) == HAND && u.pointer_over(2, 5, false) == ARROW && u.pointer_over(3, 5, false) == HAND && u.pointer_over(9, 5, false) == ARROW
+    assert u.pointer_over(5, 39, false) == "ew-resize"
+    u.panel.open = true
+    u.panel.rows = [PanelRow { label: "a.txt", act: "file", arg: "a.txt" }, PanelRow { label: "nothing here" }]
+    let right: u64 = u.cols - u.panel_width()
+    assert right < u.cols && u.panel_tabs().len() == 5
+    for t in u.panel_tabs() { assert u.pointer_over(0, right + t.1, false) == HAND && right + t.2 <= u.cols }
+    assert u.pointer_over(2, right + 4, false) == HAND && u.pointer_over(3, right + 4, false) == ARROW && u.pointer_over(8, right + 4, false) == ARROW
+    // Over a box it is what the box has there, and beside it nothing.
+    let all: Vec<Hit> = [Hit { label: "New Tab", act: "NewTab", tab: 1 }]
+    u.finder = Finder { open: true, hits: all.clone(), all }
+    let (y, x, _, _) = u.box_place()
+    assert u.pointer_over(y, x + 8, false) == BEAM && u.pointer_over(y + 1, x + 3, false) == HAND && u.pointer_over(y + 2, x + 8, false) == ARROW && u.pointer_over(y + 3, x + 8, false) == HAND && u.pointer_over(1, 5, false) == ARROW
+}
