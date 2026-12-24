@@ -28,8 +28,9 @@ press() { xdotool key --delay 40 "$@"; sleep 0.3; }
 file() { for _ in $(seq 20); do [[ "$(cat "$2")" == *"$3"* ]] && break; sleep 0.15; done; check "$1" "$(cat "$2")" "$3"; }
 shot() { import -window "$id" "$pics/nvimwin-$1.png"; }
 open() { press ctrl+shift+p; type "go to file"; press Return; type "$1"; sleep 0.4; press Return; sleep 1; }
+# xdotool changes the layout for a letter that isn't on it, and back: that needs time.
 up; open a.txt; check "Neovim runs for a file" "$(count)" 1; shot open
-type 'iAb é{ '; press Escape; type ':w'; press Return; file "typed text is saved" a.txt "Ab é{ one two"
+type 'iAb '; xdotool type --delay 250 'é'; sleep 0.3; type '{ '; press Escape; type ':w'; press Return; file "typed text is saved" a.txt "Ab é{ one two"
 type '0cwQuick'; xdotool key --delay 0 Escape j; sleep 0.3; type 'x:w'; press Return; file "a key right after escape is one of its own" a.txt "Quick é{ one two
 thre"
 type 'ggdGiline 1'; press Return; type 'line 2'; press Escape ctrl+s; file "ctrl-s saves" a.txt "line 1
