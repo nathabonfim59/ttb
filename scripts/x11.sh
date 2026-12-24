@@ -28,6 +28,7 @@ id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }; echo "ok   a window opens"
 sleep 0.8; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 screen() { "$t" capture $p; }
+for _ in $(seq 30); do [[ "$(screen)" == *'$'* && "$(xdotool getwindowfocus 2>/dev/null)" == "$id" ]] && break; sleep 0.1; done
 check "it is named" "$(xprop -id "$id" _NET_WM_NAME WM_CLASS)" '"ttb59"'
 xdotool type --delay 12 'echo "Shift: AbC ~ {} $((40+2))"'; xdotool key Return; sleep 0.4
 check "and has an icon" "$(xprop -id "$id" -notype 32c _NET_WM_ICON | head -c 60)" "64, 64"
@@ -51,6 +52,10 @@ tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 148 1; tap 120 115 1
 check "a group is made with the pointer alone" "$("$t" tab ls --json)" '"name":"Pointed"'
 tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 468 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
 check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
+# A row gets a tint under the pointer and loses it again; the one picked has its own.
+spots() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.3; import -window "$id" "$dir/h.png"; for y in 17 52 125; do convert "$dir/h.png" -crop "1x1+9+$y" -depth 8 txt:- | grep -oE '#[0-9A-F]{6}' | head -1; done; }
+away=$(spots 600 300); tinted=0; for y in 17 52 125; do [ "$(spots 60 $y)" = "$away" ] || tinted=$((tinted + 1)); done
+check "a row shows that the pointer is over it" "$tinted" 1; check "and nothing stays of it" "$(spots 600 300)" "$away"
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
 xdotool type 'clear; cat > got'; xdotool key Return; sleep 0.2

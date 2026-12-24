@@ -83,3 +83,31 @@ test "the pointer is a hand where a click does something" {
     let (y, x, _, _) = u.box_place()
     assert u.pointer_over(y, x + 8, false) == BEAM && u.pointer_over(y + 1, x + 3, false) == HAND && u.pointer_over(y + 2, x + 8, false) == ARROW && u.pointer_over(y + 3, x + 8, false) == HAND && u.pointer_over(1, 5, false) == ARROW
 }
+
+test "a screen reader's press takes the row it was told" {
+    let u: Ui = painted()
+    let all: Vec<Hit> = [Hit { label: "New Tab", act: "NewTab", tab: 1 }, Hit { label: "Close Tab", act: "CloseTab", tab: 1 }, Hit { label: "one", act: "Tab", tab: 2 }]
+    u.finder = Finder { open: true, hits: all.clone(), all }
+    let n: u64 = 0
+    for x in u.spoken() { if x.inside == SPOKEN_BOX && x.acts && x.kind == "item" {
+        assert u.finder_row(x.row, x.col + x.cols / 2) == .Some(n)
+        n += 1
+    } }
+    assert n == 3
+    // The settings have pages beside them, and rows of two lines.
+    let some: Vec<Hit> = [Hit { label: "Theme", act: "Setting", arg: "theme_preset" }, Hit { label: "Language", act: "Setting", arg: "language" }]
+    u.finder = Finder { open: true, mode: "pick", title: "Settings", all: some, paged: true }
+    u.filter_hits()
+    let (rows, pages) = (0u64, 0u64)
+    for x in u.spoken() { if x.inside == SPOKEN_BOX && x.acts {
+        let there: Option<(bool, u64)> = u.box_row(x.row, x.col + x.cols / 2)
+        if x.kind == "tab" {
+            assert there == .Some((true, pages))
+            pages += 1
+        } else if x.kind == "item" {
+            assert there == .Some((false, rows))
+            rows += 1
+        }
+    } }
+    assert rows == 2 && pages == PAGES.len()
+}
