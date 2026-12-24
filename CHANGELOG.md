@@ -21,6 +21,7 @@
 - Screen readers are told what is in the window: tabs, panels, menus, forms, buttons, the open file and the text of the terminal, on Linux, macOS and Windows. They can press what can be clicked.
 - Hooks for TraeCode, Empryo, Muse, jcode and Prime Agent (up to 0.9), and going on with their sessions.
 - `ttb59 send --key` knows F1 to F12.
+- Input methods work on X11 too, through IBus or Fcitx.
 - On GNOME, which leaves both to the program, the window has a title bar to move, resize, minimize, maximize and close it by, and the pointer is no longer invisible over it.
 - Fixed: a notification with a title and a text (OSC 777) showed the `;` between them.
 - Fixed: after a restart of the server, a new shell wrote over the old screen instead of below it.

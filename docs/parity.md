@@ -16,7 +16,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 
 ## Platforms
 
-- [x] X11, except for input methods
+- [x] X11, with input methods
 - [x] macOS on Apple silicon, Linux on arm64
 - [x] Windows on x86-64 and arm64
 - [x] Packages (tarball, Debian, Arch, `ttb59.app`, AppImage, a zip and a setup program for Windows) and updates

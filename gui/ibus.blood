@@ -1,0 +1,153 @@
+/// Input methods in a window of an X server: IBus, or Fcitx, which answers to the same name on the
+/// session bus. Each key goes there first, and what it doesn't want is typed as always.
+namespace ttb59.gui
+
+const IBUS: str = "org.freedesktop.portal.IBus"
+const CONTEXT: str = "org.freedesktop.IBus.InputContext"
+/// Longer than this no key waits for an answer.
+const PATIENCE: u64 = 1000000000
+
+struct KeySent { serial: u32, event: Vec<u8>, at: u64, answer: Option<bool> }
+
+struct Ibus {
+    /// The input context, "" without one, and the call that asked for it.
+    path: str = ""
+    call: u32 = 0
+    /// Keys whose answer isn't there yet, in order; only the first one was sent.
+    waits: Vec<KeySent> = []
+    at: Vec<u64> = []
+}
+
+/// The text in a serialized IBusText.
+pub fn text_in(v: Val) -> str {
+    if v is .List(all) && all.len() > 2 && all[0].str() == "IBusText" { all[2].str() } else { "" }
+}
+
+/// Asks for an input context, unless there is one or it is said that there is none.
+fn Window.want_ibus(mut w: Window) needs { std.sys.Host } {
+    if w.x11.is_empty() || w.desk.bus.fd < 0 || w.ibus.path != "" || w.ibus.call != 0 { return }
+    if (std.sys.Env.var("XMODIFIERS") ?? "") == "@im=none" { return }
+    let p: Pack = pack()
+    p.text("ttb59")
+    w.ibus.call = w.desk.bus.call(IBUS, "/org/freedesktop/IBus", "org.freedesktop.IBus.Portal.CreateInputContext", "s", p)
+}
+
+fn Window.tell_ibus(mut w: Window, member: str, sig: str, body: Pack) -> u32 { w.desk.bus.call(IBUS, w.ibus.path, "$CONTEXT.$member", sig, body) }
+
+fn Window.focus_ibus(mut w: Window, on: bool) needs { std.sys.Host } {
+    if on { w.want_ibus() }
+    if w.ibus.path == "" { return }
+    let _ = w.tell_ibus(if on { "FocusIn" } else { "FocusOut" }, "", no_args())
+    if !on { w.ime.text = "" }
+}
+
+/// Offers a key to the input method; false when it is to be typed right away.
+fn Window.offer_key(mut w: Window, m: Vec<u8>, now: u64) -> bool {
+    if w.ibus.path == "" || w.recording { return false }
+    w.ibus.waits.push(KeySent { serial: 0, event: m.clone(), at: now, answer: .None })
+    w.send_key(now)
+    true
+}
+
+/// Sends the key at the front of the line. Never two at once: IBus may mix them up while an input
+/// method is still starting.
+fn Window.send_key(mut w: Window, now: u64) {
+    if w.ibus.path == "" || w.ibus.waits.is_empty() || w.ibus.waits[0].serial != 0 { return }
+    let m: Vec<u8> = w.ibus.waits[0].event.clone()
+    let code: u32 = m[1].to_u32().saturating_sub(8)
+    // What was held down when it was pressed counts.
+    let (mods, group) = (w.keys.mods, w.keys.group)
+    let state: u32 = short_at(m, 28)
+    w.keys.modifiers(state & 255, (state >> 13) & 3)
+    let p: Pack = pack()
+    p.u32(w.keys.raw.lookup(w.keys.symbol(code)) ?? 0)
+    p.u32(code)
+    // Bit 30 says that it goes up.
+    p.u32((state & 0x1fff) | (if m[0] & 127 == 3 { 0x40000000 } else { 0 }))
+    w.keys.modifiers(mods, group)
+    w.ibus.waits[0].serial = w.tell_ibus("ProcessKeyEvent", "uuu", p)
+    w.ibus.waits[0].at = now
+}
+
+/// Takes what the input method says, and types the keys it left.
+fn Window.hear_ibus(mut w: Window, now: u64) needs { ttb59.sys.Sys, std.sys.Host } {
+    for m in std.mem.replace(mut w.desk.others, []) {
+        if m.kind == 2 || m.kind == 3 {
+            if m.reply == w.ibus.call && w.ibus.call != 0 {
+                // An error leaves the call noted, so that it isn't asked for with every key.
+                if m.kind == 3 { continue }
+                w.ibus.call = 0
+                w.ibus.path = m.arg(0).str()
+                w.ibus.at.clear()
+                if w.ibus.path == "" { continue }
+                let p: Pack = pack()
+                // It shows what is composed, and tells when it has the keyboard.
+                p.u32(9)
+                let _ = w.tell_ibus("SetCapabilities", "u", p)
+                if w.focused { w.focus_ibus(true) }
+            } else {
+                let lost: bool = false
+                for k in mut w.ibus.waits { if k.serial == m.reply {
+                    k.answer = .Some(m.kind == 2 && m.arg(0).num() == 1)
+                    lost = m.kind == 3
+                } }
+                // It was started again, or ended.
+                if lost { w.lose_ibus() }
+            }
+        } else if m.kind == 4 && m.path == w.ibus.path && m.path != "" {
+            match m.member {
+                "CommitText" => {
+                    w.type_left(now, false)
+                    w.typed.push(text_in(m.arg(0)))
+                },
+                "UpdatePreeditText" => w.ime.text = if m.arg(2).num() == 1 { text_in(m.arg(0)) } else { "" },
+                "HidePreeditText" => w.ime.text = "",
+                "ForwardKeyEvent" => if m.arg(2).num() & 0x40000000 == 0 {
+                    // A key the input method had, as if it were pressed now.
+                    let code: u32 = m.arg(1).num().to_u32()
+                    if code < 248 { w.typed.push(w.keys.bytes(code, w.cursor_keys)) }
+                },
+                _ => {},
+            }
+        }
+    }
+    w.type_left(now, true)
+}
+
+fn Window.lose_ibus(mut w: Window) {
+    w.ibus.path = ""
+    w.ibus.call = 0
+    w.ime.text = ""
+    for k in mut w.ibus.waits { if k.answer.is_none() { k.answer = .Some(false) } }
+}
+
+/// Types the keys at the front of the line that the input method didn't take.
+fn Window.type_left(mut w: Window, now: u64, late: bool) needs { ttb59.sys.Sys, std.sys.Host } {
+    if late && !w.ibus.waits.is_empty() && w.ibus.waits[0].answer.is_none() && now > w.ibus.waits[0].at + PATIENCE { w.lose_ibus() }
+    while !w.ibus.waits.is_empty() {
+        let taken: bool = false
+        let answer: Option<bool> = w.ibus.waits[0].answer.clone()
+        if answer is .Some(x) { taken = x } else { break }
+        let k: KeySent = w.ibus.waits.remove(0) catch { _ => break }
+        if !taken { w.x_key(k.event.clone(), now) }
+    }
+    w.send_key(now)
+}
+
+/// Says where on the screen the cursor is, so that the choices open beside it.
+fn Window.place_ibus(mut w: Window, x: u64, y: u64, wide: u64, high: u64) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let at: Vec<u64> = [x, y, wide, high]
+    // Where the window is counts too, and only matters while something is composed.
+    if w.ibus.path == "" || (at == w.ibus.at && w.ime.text == "") { return }
+    w.ibus.at = at
+    let b: std.bytes.Bytes = words(40, 0, [w.x11[0].win, w.x11[0].root])
+    b.push_u16_le(x.to_u16())
+    b.push_u16_le(y.to_u16())
+    let .Some(m) = w.x11[0].answer(mut w.conn, b)? else { return }
+    let p: Pack = pack()
+    p.i32(signed_at(m, 12).to_i32())
+    p.i32(signed_at(m, 14).to_i32())
+    p.i32(wide.to_i32())
+    p.i32(high.to_i32())
+    let _ = w.tell_ibus("SetCursorLocation", "iiii", p)
+}

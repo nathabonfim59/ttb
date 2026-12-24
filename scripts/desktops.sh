@@ -2,7 +2,7 @@
 # The window in a real GNOME Shell or KDE Plasma that has no screen: tray icon, notification, keys and
 # dark mode. Not part of check.sh, as it takes a gigabyte of packages: gnome-shell with
 # gjs and gnome-shell-extension-appindicator, or plasma-workspace with plasma-desktop,
-# kwin-wayland, qtwayland5, kdialog and kde-spectacle.
+# kwin-wayland, qtwayland5, kdialog and kde-spectacle. With ibus-libpinyin, Chinese is typed too.
 # Usage: scripts/desktops.sh bin/ttb59 gnome|kde [picture.png]
 set -uo pipefail
 t=$(realpath "$1"); which=$2; pic=${3:-/dev/null}; dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf" "$dir/home" "$dir/work"
@@ -20,13 +20,14 @@ echo '{"theme_follow_system": true, "theme_preset_light": "light", "theme_preset
 if [ "$which" = gnome ]; then
   export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland
   gsettings set org.gnome.shell enabled-extensions "['ubuntu-appindicators@ubuntu.com']"; gsettings set org.gnome.shell welcome-dialog-last-shown-version 99; gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+  [ -x /usr/libexec/ibus-engine-libpinyin ] && gsettings set org.gnome.desktop.input-sources sources "[('xkb', 'us'), ('ibus', 'libpinyin')]"
   gnome-shell --headless --wayland --no-x11 --virtual-monitor 1280x800 --unsafe-mode >"$dir/desk.log" 2>&1 &
   js() { bus call org.gnome.Shell /org/gnome/Shell org.gnome.Shell Eval s "$1"; }
   up() { js 'Main.layoutManager._startingUp'; }; ready='false'
-  shot() { bus call org.gnome.Shell /org/gnome/Shell/Screenshot org.gnome.Shell.Screenshot Screenshot bbs true false "$1" >/dev/null; }
+  shot() { [ "$pic" = /dev/null ] || bus call org.gnome.Shell /org/gnome/Shell/Screenshot org.gnome.Shell.Screenshot Screenshot bbs true false "$1" >/dev/null; }
   windows() { js 'global.get_window_actors().map(a => a.meta_window.get_wm_class() + (a.meta_window.has_focus() ? " focused" : "")).join()'; }
   # A keyboard of the shell's own.
-  type() { js "const k = imports.gi.Clutter.get_default_backend().get_default_seat().create_virtual_device(1); let n = 0; for (const c of '$1\\n') { const v = c == '\\n' ? 0xff0d : c.charCodeAt(0); for (const s of [1, 0]) imports.gi.GLib.timeout_add(0, 20 * ++n, () => { k.notify_keyval(global.get_current_time() * 1000, v, s); return false; }); }; globalThis.keep = k; 1" >/dev/null; }
+  type() { js "const k = imports.gi.Clutter.get_default_backend().get_default_seat().create_virtual_device(1); let n = 0; for (const c of '$1${2-\\n}') { const v = c == '\\n' ? 0xff0d : c.charCodeAt(0); for (const s of [1, 0]) imports.gi.GLib.timeout_add(0, 20 * ++n, () => { k.notify_keyval(global.get_current_time() * 1000, v, s); return false; }); }; globalThis.keep = k; 1" >/dev/null; }
   # Its mouse: \"m X Y\", \"d\" and \"u\" for the button, one after the other.
   mouse() { js "const t = '$*'.split(' '); const p = globalThis.mouse ??= imports.gi.Clutter.get_default_backend().get_default_seat().create_virtual_device(0); let n = 0; for (let i = 0; i < t.length; i++) { const a = t[i]; const at = a == 'm' ? [+t[++i], +t[++i]] : null; imports.gi.GLib.timeout_add(0, 60 * ++n, () => { const now = global.get_current_time() * 1000; if (at) p.notify_absolute_motion(now, at[0], at[1]); else p.notify_button(now, 1, a == 'd' ? 1 : 0); return false; }); } 1" >/dev/null; sleep 1; }
   frame() { js 'global.get_window_actors().map(a => { const r = a.meta_window.get_frame_rect(); return [r.x, r.y, r.width, r.height].join(" ") + (a.meta_window.minimized ? " minimized" : "") + (a.meta_window.get_maximized() ? " large" : ""); }).join()' | grep -o '[0-9-]* [0-9-]* [0-9]* [0-9]*[a-z ]*' | head -1; }
@@ -39,7 +40,7 @@ else
   for _ in $(seq 50); do [ -S "$dir/wayland-kde" ] && break; sleep 0.1; done
   export WAYLAND_DISPLAY=wayland-kde; dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR HOME KDE_FULL_SESSION KDE_SESSION_VERSION LIBGL_ALWAYS_SOFTWARE QT_QUICK_BACKEND QT_QPA_PLATFORM=wayland; QT_QPA_PLATFORM=wayland plasmashell >"$dir/shell.log" 2>&1 &
   up() { bus --no-pager list | grep -o 'org.kde.plasmashell\|org.kde.StatusNotifierWatcher' | LC_ALL=C sort -u | tr '\n' ' '; }; ready='org.kde.StatusNotifierWatcher org.kde.plasmashell'
-  shot() { spectacle -b -n -f -o "$1" >/dev/null 2>&1; }
+  shot() { [ "$pic" = /dev/null ] || spectacle -b -n -f -o "$1" >/dev/null 2>&1; }
 fi
 soon "$which starts" "$ready" up; sleep 2
 # GNOME starts in its overview, where typing searches.
@@ -50,6 +51,13 @@ items() { bus get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher 
 soon "its tray takes the icon" StatusNotifierItem items
 p=%$("$t" pane ls --all --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 [ $which = gnome ] && { soon "and shows it" "$mark" tray; soon "the window has the keys" "focused" windows; type 'echo typed-ok'; soon "typing reaches the shell" "typed-ok" "$t" capture $p; }
+if [ $which = gnome ] && [ -x /usr/libexec/ibus-engine-libpinyin ]; then
+  src() { js 'const m = Main.panel.statusArea.keyboard._inputSourceManager; Object.keys(m.inputSources).map(k => m.inputSources[k].type + ":" + m.inputSources[k].id).join() + " now " + m.currentSource?.id + " ready " + m._ibusReady + " dis " + m._disableIBus'; }
+  soon "an input method is ready" "ready true" src
+  js 'Main.panel.statusArea.keyboard._inputSourceManager.inputSources[1].activate(true)' >/dev/null; sleep 3
+  type nihao ''; sleep 2; shot "${pic%.png}-pinyin.png"; type ' '; soon "nihao gives Chinese" 你好 "$t" capture $p
+  js 'Main.panel.statusArea.keyboard._inputSourceManager.inputSources[0].activate(true)' >/dev/null; sleep 1
+fi
 if [ $which = gnome ]; then
   # What GNOME itself has to say would lie over the title bar.
   js 'Main.messageTray.getSources().forEach(s => s.destroy())' >/dev/null; sleep 1.5

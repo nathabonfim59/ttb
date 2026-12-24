@@ -54,6 +54,7 @@ struct Window {
     fancy: bool = false
     clip: Clipboard = Clipboard {}
     ime: Composer = Composer {}
+    ibus: Ibus = Ibus {}
     serial: u32 = 0
     pointer: u32 = 0
     shapes: u32 = 0
@@ -850,6 +851,7 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
             if w.ime.text != "" { cursor = .Some((c.0, draw_composed(w.ime.text, mut rows[c.0], c.1))) }
             let (cw, ch) = if !g.is_empty() { (g[0].cell_w, g[0].cell_h) } else { (f.cell_w, f.cell_h) }
             if w.on_win() { ttb59.sys.place_input(w.win[0].hwnd, PAD + c.1 * cw, PAD + c.0 * ch) }
+            if !w.x11.is_empty() { w.place_ibus(PAD + c.1 * cw, PAD + c.0 * ch, cw, ch)? }
             w.ime.place(mut w.conn, (PAD + c.1 * cw) / cv.scale, (PAD + c.0 * ch) / cv.scale, cw / cv.scale, ch / cv.scale)
         }
         if w.voice.on() || w.voice.asked_for {
@@ -867,7 +869,7 @@ fn Window.paint(mut w: Window, mut u: ttb59.client.Ui, mut f: Face, mut cv: Canv
             if below.cursor is .Some(c) && c.0 < below.rows.len() {
                 if w.ime.text != "" { below.cursor = .Some((c.0, draw_composed(w.ime.text, mut below.rows[c.0], c.1))) }
                 let r: ttb59.server.Rect = u.pane_room()
-                if w.on_mac() { w.caret_mac((PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) } else if w.on_win() { ttb59.sys.place_input(w.win[0].hwnd, PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w, PAD + r.row * g[0].cell_h + c.0 * f.cell_h) } else { w.ime.place(mut w.conn, (PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) }
+                if w.on_mac() { w.caret_mac((PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) } else if w.on_win() { ttb59.sys.place_input(w.win[0].hwnd, PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w, PAD + r.row * g[0].cell_h + c.0 * f.cell_h) } else if !w.x11.is_empty() { w.place_ibus(PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w, PAD + r.row * g[0].cell_h + c.0 * f.cell_h, f.cell_w, f.cell_h)? } else { w.ime.place(mut w.conn, (PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) }
             }
             if !u.lit { below.cursor = .None }
             let skins: Vec<Skin> = std.mem.replace(mut cv.skin, [])
@@ -1027,7 +1029,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             ttb59.sys.PollFd { fd: w.desk.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
             ttb59.sys.PollFd { fd: w.voice.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
         ]
-        if l.events.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let ms: i32 = u.nap(if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })
+        if l.events.is_empty() && w.desk.others.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let ms: i32 = u.nap(if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })
             if w.on_mac() { w.wait_mac(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now())? } else if w.on_win() { w.wait_win(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now()) } else { let _ = ttb59.sys.wait(mut fds, ms) }
         }
         let now: u64 = std.sys.Clock.now()
@@ -1106,6 +1108,7 @@ fn Window.steps(mut w: Window, mut l: ttb59.client.Link, mut u: ttb59.client.Ui,
             } } }
         }
         if !stay { break }
+        w.hear_ibus(now)
         for p in std.mem.replace(mut w.presses, []) {
             for v in u.views { if v.id == u.active { w.typed.push(w.keys.kitty(p.0, v.term.e, p.1)) } }
         }

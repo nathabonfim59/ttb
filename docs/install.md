@@ -48,8 +48,8 @@ The window runs on Wayland, or on X11 when there is no Wayland session. The desk
 where the desktop leaves it to programs, as GNOME does: drag it to move the window, double-click it for the whole screen,
 right-click it for the desktop's menu, and drag the edges and corners to resize. To have it use X11 (or XWayland) in a
 Wayland session, start it with `WAYLAND_DISPLAY= ttb59 window`. Without either, `ttb59` works in any terminal.
-On X11, letters come from the keyboard layout and accent keys; an input method (as for Chinese or Japanese) works
-on Wayland only.
+On X11, letters come from the keyboard layout and accent keys, and from an input method (as for Chinese or Japanese)
+that runs as IBus does; Fcitx can. `XMODIFIERS=@im=none` leaves it out.
 
 ## Update
 
