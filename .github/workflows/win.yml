@@ -45,8 +45,15 @@ jobs:
       - run: timeout 240 bash scripts/win.sh bin/ttb59.exe pics
         shell: bash
       # The arm64 machines greet with Windows' own questions about privacy, over everything else.
-      - if: always()
-        run: Stop-Process -Name WWAHost, UserOOBEBroker, CloudExperienceHost* -Force -ErrorAction Ignore; Start-Sleep 3; exit 0
+      - if: always() && matrix.cpu == 'arm64'
+        run: |
+          Stop-Process -Name WWAHost, UserOOBEBroker, CloudExperienceHost* -Force -ErrorAction Ignore
+          foreach ($i in 1..25) {
+            Start-Sleep 2
+            $on = Get-Process | Where-Object MainWindowTitle; "$i $(($on | ForEach-Object { "$($_.Name)=$($_.MainWindowTitle)" }) -join ', ')"
+            $on | Where-Object { $_.MainWindowTitle -in 'Get Started', 'Microsoft account' } | Stop-Process -Force -ErrorAction Continue
+          }
+          exit 0
       - if: always()
         run: scripts/win-window.ps1 bin/ttb59.exe pics
         timeout-minutes: 4
@@ -59,7 +66,7 @@ jobs:
         shell: bash
         run: |
           curl -fsSL -o base.tar.gz https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-${{ matrix.cpu == 'arm64' && 'arm64' || 'amd64' }}.tar.gz || true
-          INSTALLS=60 timeout 500 bash scripts/win-install.sh dist base.tar.gz
+          timeout 500 bash scripts/win-install.sh dist base.tar.gz
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures-${{ matrix.cpu }}", path: pics, if-no-files-found: ignore }
