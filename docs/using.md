@@ -231,7 +231,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   offset. The last row says what the bytes at the cursor are as numbers. Files of up to 4 GiB open this way, a part at a
   time, and saving writes only the bytes you changed; on another machine reached with ssh alone the limit is 16 MB.
   *Save to Downloads* and *Copy the Picture* (in the window) are in the right-click menu.
-- **Info:** the shell, folder, branch, changes, processes and ports of the pane, with the processor and memory each process takes. Enter copies a branch or host, opens
+- **Info:** the shell, folder, branch, changes, processes and ports of the pane, with the processor and memory each process takes. *Add a Forward…* below the ports (or `+`) opens a form: a port is enough. In a pane on this machine it asks which saved machine it is for. Enter copies a branch or host, opens
   the changes, or offers what can be done with the folder.
 - **Search:** searches as you type, in the repositories of every pane, this one's first. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as
   does text between slashes, like `/fn \w+/`. Down goes to the results, and Enter on a file folds it. Hidden files

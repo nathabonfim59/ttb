@@ -155,6 +155,7 @@ fn Ui.panel_foot(u: Ui) -> str {
     match u.panel.tab {
         3 if u.panel.repo != "" => "c commit  s stage  x discard  p push",
         4 if u.hub.slug() != "" => "b web  u remote  r retry",
+        0 => if u.panel.rows.any({ x => x.act == "forward" }) { "space on/off  s keep  x remove" } else { "" },
         _ => "",
     }
 }
@@ -189,7 +190,7 @@ fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
         let x: view PanelRow = u.panel.rows[i]
         let some: Vec<u8> = []
         let hub: bool = u.panel.tab == 4
-        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb59.vt.PALETTE + 8))) || x.act == "group" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = [LINE_UPPER] } else { some = [LINE_ROW] }
+        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb59.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = [LINE_UPPER] } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [LINE_ROW] }
         for k in some { high += u.px(line_high(k)) }
         if high > room || out.len() + some.len() > count { break }
         for k in some { out.push((k, i)) }
@@ -219,7 +220,10 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
     u.show_picked()
     let all: Vec<(u8, u64)> = u.panel_lines()
     let foot: str = u.panel_foot()
-    let kinds: Vec<u8> = [LINE_ROW, LINE_ROW]
+    // Nothing stands above the Info page.
+    let kinds: Vec<u8> = [LINE_ROW, if u.panel.tab == 0 { LINE_GAP } else { LINE_ROW }]
+    let names: u64 = 8
+    for x in u.panel.rows { names = std.num.max(names, breadth(x.about)) }
     for l in all { kinds.push(l.0) }
     while kinds.len() < h { kinds.push(LINE_ROW) }
     if foot != "" && h > 3 {
@@ -241,7 +245,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
         if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
         if kind == LINE_HEAD {
             put(mut rows, r + 2, x + 2, w - 9, u.words.exact(row.label), 0, attr | ttb59.vt.BOLD)
-            if row.detail != "" { put_end(mut rows, r + 2, end, row.detail, 0, attr) }
+            if row.detail != "" { put_end(mut rows, r + 2, end, row.detail, 0, attr | ttb59.vt.DIM) }
             continue
         }
         if kind == LINE_LOWER {
@@ -276,8 +280,25 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb59.vt.Row>, x: u64, w: u64) {
         let (drawn, icon) = if u.panel.tab == 1 { with_icon(row) } else { (u.words.exact(row.label), 0u32) }
         if row.arg == "ScmCheckoutBranch" || row.act == "remotes" { drawn = "${std.text.from_scalar(SIGN_BRANCH)}  $drawn" }
         if row.act == "info-folder" { drawn = homely(drawn, u.home) }
+        if row.about != "" {
+            // A name, and what it is where all the others are.
+            let c: u64 = x + 2 + std.num.min(names, w / 3) + 2
+            let _ = put(mut rows, r + 2, x + 2, c - x - 3, clipped(row.about, c - x - 3), 0, attr)
+            tag(mut rows, r + 2, x + 2, c - 1, TAG_QUIET)
+            if row.act == "info-folder" { drawn = homely(row.label, u.home) } else { drawn = row.label.clone() }
+            put(mut rows, r + 2, c, end - std.num.min(c, end), clipped(drawn, end - std.num.min(c, end)), 0, attr)
+            continue
+        }
+        if u.panel.tab == 0 && row.detail.contains("%  ") {
+            // Numbers below each other; what is in front stands out.
+            let front: bool = drawn.ends_with(" *")
+            put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 23), clipped(if front { drawn[0..drawn.len() - 2].clone() } else { drawn.clone() }, w.saturating_sub(pad + 23)), 0, if front { attr | ttb59.vt.BOLD } else { attr })
+            let parts: Vec<str> = row.detail.split("  ")
+            for k in 0..std.num.min(parts.len(), 3) { put_end(mut rows, r + 2, end - [16u64, 9, 0][k], parts[k], 0, attr | ttb59.vt.DIM) }
+            continue
+        }
         // A button that stands in the list.
-        if row.arg == "ScmPush" || row.act == "again" || row.act == "more" || row.arg == "ScmInit" {
+        if row.arg == "ScmPush" || row.act == "again" || row.act == "more" || row.act == "forward-add" || row.arg == "ScmInit" {
             let n: u64 = put(mut rows, r + 2, x + 1, w - 3, " $drawn ", 0, attr)
             tag(mut rows, r + 2, x + 1, x + 1 + n, TAG_BUTTON)
             continue
