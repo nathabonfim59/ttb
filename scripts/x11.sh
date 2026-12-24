@@ -34,11 +34,11 @@ check "and has an icon" "$(xprop -id "$id" -notype 32c _NET_WM_ICON | head -c 60
 check "typed keys arrive" "$(screen)" 'Shift: AbC ~ {} 42'
 xdotool type --delay 30 'echo caf'; xdotool type --delay 60 'é ñ'; xdotool key Return; sleep 0.4; check "also those of another layout" "$(screen)" 'café ñ'
 xdotool key --delay 20 a b c BackSpace BackSpace BackSpace; xdotool type 'echo held'; xdotool keydown x; sleep 0.8; xdotool keyup x; xdotool key Return; sleep 0.3; check "a held key repeats" "$(screen)" heldxxx
-# Rows are 22 high, from 6: a right click on the tab, a row of its menu, one of the next and a name.
+# Rows are 32 high, from 6; the menu has a title and a field above its rows: a right click on the tab, a row of its menu, one of the next and a name.
 tap() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.15; xdotool click "$3"; sleep 0.5; }
-tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 105 1; tap 120 83 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
+tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 148 1; tap 120 115 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
 check "a group is made with the pointer alone" "$("$t" tab ls --json)" '"name":"Pointed"'
-tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 501 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
+tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 468 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
 check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'

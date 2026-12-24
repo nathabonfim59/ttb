@@ -55,33 +55,33 @@ id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }
 xdotool windowmove "$id" 0 0; xdotool windowsize --sync "$id" "${size%x*}" "${size#*x}"; xdotool windowfocus "$id"; sleep 1
 W=${size%x*}; H=${size#*x}
-shot() { import -window "$id" "$pics/$theme-$1.png"; }
+shot() { kill -0 "$win" 2>/dev/null || { echo "FAIL the window is gone before $1:"; tail -20 "$dir/win.log"; exit 1; }; import -window "$id" "$pics/$theme-$1.png"; }
 k() { xdotool key --delay 40 "$@"; sleep 0.45; }
 w() { xdotool type --delay 12 "$1"; sleep 0.45; }
 at() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.2; [ -n "${3:-}" ] && { xdotool click "$3"; sleep 0.5; }; }
 find() { k ctrl+shift+p; w "$1"; k Return; sleep 0.4; }
 panes() { "$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2; }
-says() { TTB59_PANE=$1 "$t" hook "$2" <<<"{\"hook_event_name\":\"$3\",\"session_id\":\"s$1\"${4:+,$4}}" >/dev/null 2>&1; }
+says() { local more="${4:+,$4}"; TTB59_PANE=$1 "$t" hook "$2" <<<"{\"hook_event_name\":\"$3\",\"session_id\":\"s$1\"$more}" >>"$dir/hook.log" 2>&1; }
 p1=$(panes | head -1); "$t" send %$p1 'clear; git log --oneline; git status -s' --enter
 for n in "$a" "$a" "$b" "$b" "$dir/work"; do "$t" "$n" >/dev/null 2>&1; sleep 0.2; done
 q=($(panes)); names=("Checkout steps" "Coupon rounding" "Dev server" "Webhook retries" "Database migration" "notes")
 i=0; for tab in $("$t" tab ls --json | grep -o '"id":[0-9]*' | cut -d: -f2 | head -6); do "$t" tab rename "$tab" "${names[$i]}" >/dev/null 2>&1; i=$((i + 1)); done
-for i in 1 3 4; do "$t" send "%${q[$i]}" "clear; exec -a $([ $i = 3 ] && echo codex || echo claude) sleep 900" --enter; done; sleep 0.8
-says "${q[1]}" claude UserPromptSubmit '"prompt":"Fix the rounding of coupons"'; says "${q[3]}" codex UserPromptSubmit '"prompt":"Retry webhooks"'; says "${q[4]}" claude UserPromptSubmit '"prompt":"Plan the migration"'; says "${q[4]}" claude Notification '"message":"Claude needs your permission to run make migrate"'
+for i in 1 3 4; do "$t" send "%${q[$i]}" "clear; (exec -a $([ $i = 3 ] && echo codex || echo claude) sleep 900)" --enter; done; sleep 0.8
+says "${q[1]}" claude UserPromptSubmit '"prompt":"Fix the rounding of coupons"'; says "${q[3]}" codex UserPromptSubmit '"prompt":"Retry webhooks"'; says "${q[4]}" claude UserPromptSubmit '"prompt":"Plan the migration"'; says "${q[4]}" claude PermissionRequest '"tool_name":"Bash","tool_input":{"command":"make migrate"}'
 says "${q[3]}" codex Stop
 k alt+1; k ctrl+shift+d; "$t" send %$(panes | tail -1) "clear; printf '\\033[32m✓\\033[0m 42 tests passed\\n\\033[33m!\\033[0m 1 skipped: gift cards\\n\\n'; ls" --enter; sleep 2.5; at $((W / 2)) $((H - 90))
 shot main
 at 80 60; shot main-hover; at 80 60 3; shot menu; k Escape; at $((W / 2)) $((H - 90))
 k ctrl+shift+p; shot search; w 'pane'; shot search-typed; k Escape
 k ctrl+comma; shot settings; w 'sidebar'; shot settings-typed; k Escape
-k ctrl+shift+e; sleep 1; k Down; k Down; shot files; k ctrl+shift+g; sleep 1; k Down; shot changes; k Return; sleep 0.8; shot diff; k Escape; k ctrl+w; sleep 0.3
+k ctrl+shift+e; sleep 1; k Down; k Down; shot files; k ctrl+shift+g; sleep 1; k Down; shot changes; at $((W - 230)) 218 1; sleep 0.8; shot diff; k Escape; k ctrl+w; sleep 0.3
 # The tabs of the panel, as far from the right edge as they are with its usual width.
 at $((W - 340)) 20 1; sleep 0.8; shot info; at $((W - 105)) 20 1; sleep 2; shot github; at $((W - 240)) 20 1; sleep 0.6; w 'coupon'; sleep 1; shot find; k Escape
 k ctrl+shift+e; sleep 0.4; find 'go to file'; w 'total.ts'; sleep 0.6; k Return; sleep 1; shot editor
 find 'go to file'; w 'README'; sleep 0.6; k Return; sleep 1; shot markdown
 find 'close all'; k Escape; k Escape; k ctrl+shift+e; sleep 0.3; k ctrl+shift+y; sleep 0.8; shot inbox; k ctrl+shift+y; k ctrl+alt+shift+y; sleep 0.8; shot board; k ctrl+alt+shift+y; k Escape
-find 'theme'; shot themes; k Escape; find 'add machine'; shot form; k Escape; k Escape; k ctrl+shift+o; shot switcher; k Escape
-says "$(panes | sed -n 1p)" claude UserPromptSubmit; k ctrl+shift+i; w 'Please also check the empty cart'; shot message; k ctrl+shift+i
+find 'theme'; shot themes; k Escape; find 'ssh machines'; shot machines; w 'add a'; k Return; sleep 0.4; shot form; k Escape; k Escape; xdotool keydown ctrl; k Tab; k Tab; shot switcher; xdotool keyup ctrl; sleep 0.4
+k alt+2; sleep 0.5; k ctrl+shift+i; w 'Please also check the empty cart'; shot message; k ctrl+shift+i
 printf '{"theme_preset": "%s", "tab_bar_position": "top"}' "$theme" > "$dir/conf/config.json"; sleep 2.3; shot tabs-top
 xdotool windowsize --sync "$id" 720 480; sleep 1; shot small
-echo "$(ls "$pics" | grep -c "^$theme-") pictures"; cat "$dir/win.log" | head -5
+echo "$(ls "$pics" | grep -c "^$theme-") pictures"; cat "$dir/win.log" "$dir/hook.log" | tail -5
