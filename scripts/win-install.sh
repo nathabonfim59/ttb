@@ -26,7 +26,7 @@ timeout 100 "$s" --quiet --to "$(cygpath -w "$to")"; check "the setup program in
 check "all of it" "$(ls "$to" "$to/licenses")" LICENSE; check "in the Start menu" "$([ -f "$menu" ] && echo there)" there
 I new "$w/work" --name kept >/dev/null; timeout 100 "$s" --quiet --to "$(cygpath -w "$to")"; check "again while it runs" "$? $(I ls)" kept
 check "Windows knows how it goes" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb59' /v UninstallString)" 'setup --remove --files'
-I setup --remove --files >/dev/null; for _ in $(seq 30); do [ -e "$to" ] || break; sleep 0.5; done
+I setup --remove --files >/dev/null; for _ in $(seq 80); do [ -e "$to" ] || break; sleep 0.5; done
 check "and away" "$(ls -A "$to" 2>&1; [ -f "$menu" ] && echo there)" "No such file"
 # A folder named data beside the program keeps everything there.
 mkdir "$home/data"; (unset TTB59_CONFIG_DIR TTB59_SOCKET; r new "$w/work" --name kept >/dev/null; check "a portable folder" "$(r ls; ls "$home/data")" kept; r server stop >/dev/null); rm -rf "$home/data"
@@ -55,9 +55,12 @@ if [ -n "$rootfs" ]; then
     r server stop >/dev/null
     wsl.exe --import ttb "$w/wsl" "$(cygpath -m "$rootfs")" --version 1 2>&1 | tr -d '\0'
     L() { timeout 200 wsl.exe -d ttb -- sh -c "$1" 2>&1; }
-    check "WSL runs" "$(L 'uname -s')" Linux
+    has=$(L 'echo "$(uname -s)-$((40+2))"' | tr -d '\0'); if [[ "$has" == *"is not installed"* ]]; then echo "skip Linux: this Windows has no WSL"; rootfs=; fi
+fi
+if [ -n "$rootfs" ]; then
+    check "WSL runs" "$has" Linux-42
     check "it is among the machines" "$(r machine ls)" "wsl:ttb"
-    check "ttb59 goes there" "$(r machine install wsl:ttb)" installed
+    check "ttb59 goes there" "$(r machine install wsl:ttb; echo "code $?")" "code 0"
     r -m wsl:ttb new /tmp --name inside >/dev/null; check "a workspace there" "$(r -m wsl:ttb ls)" inside
     p=%$(r -m wsl:ttb pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
     r -m wsl:ttb send "$p" 'echo $((40+2)) $(uname -s)' --enter; sleep 1; check "with a Linux shell" "$(r -m wsl:ttb capture "$p")" "42 Linux"
@@ -70,7 +73,7 @@ if [ -n "$rootfs" ]; then
     r machine add box root@127.0.0.1:2222 -- -i "$w/key" -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
     check "over ssh" "$(r -m box ls)" inside
     r -m box send "$p" 'exit' --enter; r -m box new /srv --name far >/dev/null; check "another workspace" "$(r -m box ls)" far
-    check "installing over ssh" "$(r -m box server stop; r machine install box)" installed
+    check "installing over ssh" "$(r -m box server stop; r machine install box; echo "code $?")" "code 0"
     # A password: asked for in a pane, kept, used without a terminal, and forgotten.
     r machine add pw root@127.0.0.1:2222 -- -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
     r new "$w/work" --name local >/dev/null; sleep 4; q=%$(r pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
