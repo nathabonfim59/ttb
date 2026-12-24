@@ -5,6 +5,8 @@ const PANELS: [str; 5] = ["Info", "Files", "Search", "Changes", "GitHub"]
 
 struct PanelRow {
     label: str
+    /// What the label is, as `Shell` for `bash`; "" where it speaks for itself.
+    about: str = ""
     detail: str = ""
     color: u32 = 0
     depth: u64 = 0
@@ -134,9 +136,19 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
     }
     u.panel.rows = rows
     u.panel.at = std.num.min(u.panel.at, u.panel.rows.len().saturating_sub(1))
+    u.pass_heads(true)
 }
 
 fn Ui.root(u: Ui) -> str { if u.panel.repo == "" { u.panel.cwd.clone() } else { u.panel.repo.clone() } }
+
+/// All of it in one line.
+fn PanelRow.said(r: PanelRow) -> str { if r.about == "" { r.label.clone() } else { "${r.about} ${r.label}" } }
+
+/// On the Info page headings can't be picked.
+fn Ui.pass_heads(mut u: Ui, down: bool) {
+    if u.panel.tab != 0 || u.panel.at >= u.panel.rows.len() || u.panel.rows[u.panel.at].color != ACCENT { return }
+    if (down || u.panel.at == 0) && u.panel.at + 1 < u.panel.rows.len() { u.panel.at += 1 } else if u.panel.at > 0 { u.panel.at -= 1 }
+}
 
 fn header(s: str) -> PanelRow { PanelRow { label: s.clone(), color: ACCENT } }
 
@@ -144,24 +156,24 @@ fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) ne
     let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
     let pr: std.json.Value = l.call("pane.procs", "{\"pane\":${u.active}}")?
     rows.push(header("Session"))
-    rows.push(PanelRow { label: "%${u.active}", depth: 1, act: "info-copy", arg: "%${u.active}" })
-    if pr.get_view("procs") is .Some(xs) && xs.at_view(0) is .Some(x) { rows.push(PanelRow { label: "${u.say("Shell")} ${ttb59.server.text(x, "name")}", depth: 1 }) }
+    rows.push(PanelRow { about: u.say("Pane"), label: "%${u.active}", depth: 1, act: "info-copy", arg: "%${u.active}" })
+    if pr.get_view("procs") is .Some(xs) && xs.at_view(0) is .Some(x) { rows.push(PanelRow { about: u.say("Shell"), label: ttb59.server.text(x, "name"), depth: 1 }) }
     if ttb59.server.flag(st, "silent") { rows.push(PanelRow { label: u.say("Shell integration didn't start"), depth: 1, act: "info-silent" }) }
-    rows.push(PanelRow { label: u.panel.cwd.clone(), depth: 1, act: "info-folder", arg: u.panel.cwd.clone() })
-    if branch != "" { rows.push(PanelRow { label: "branch $branch", depth: 1, act: "info-copy", arg: branch.clone() }) }
+    rows.push(PanelRow { about: u.say("Folder"), label: u.panel.cwd.clone(), depth: 1, act: "info-folder", arg: u.panel.cwd.clone() })
+    if branch != "" { rows.push(PanelRow { about: u.say("Branch"), label: branch.clone(), depth: 1, act: "info-copy", arg: branch.clone() }) }
     if u.panel.repo != "" {
         let n: str = counts_of(u.run(mut l, ["git", "diff", "--shortstat", "HEAD"], u.panel.repo).out)
-        if n != "" { rows.push(PanelRow { label: "${u.say("Changes")} $n", depth: 1, act: "git", arg: "ScmDiffAll" }) }
+        if n != "" { rows.push(PanelRow { about: u.say("Changes"), label: n, depth: 1, act: "git", arg: "ScmDiffAll" }) }
     }
     let hub: (str, str) = u.github_here(mut l, branch)
-    if hub.0 != "" { rows.push(PanelRow { label: "GitHub ${hub.0}", depth: 1, act: "link", arg: hub.1.clone() }) }
-    if st.get_view("remote") is .Some(x) && !x.is_null() { rows.push(PanelRow { label: "ssh ${ttb59.server.text(x, "target")}", depth: 1, act: "info-copy", arg: ttb59.server.text(x, "target") }) }
+    if hub.0 != "" { rows.push(PanelRow { about: "GitHub", label: hub.0.clone(), depth: 1, act: "link", arg: hub.1.clone() }) }
+    if st.get_view("remote") is .Some(x) && !x.is_null() { rows.push(PanelRow { about: "SSH", label: ttb59.server.text(x, "target"), depth: 1, act: "info-copy", arg: ttb59.server.text(x, "target") }) }
     if l.far {
         let from: u64 = std.sys.Clock.now()
         let _ = l.call("status", "{}")?
-        rows.push(PanelRow { label: "${u.say("Distance")} ${(std.sys.Clock.now() - from + MS / 2) / MS} ms", depth: 1 })
+        rows.push(PanelRow { about: u.say("Distance"), label: "${(std.sys.Clock.now() - from + MS / 2) / MS} ms", depth: 1 })
     }
-    if st.get_view("agent") is .Some(a) && !a.is_null() { rows.push(PanelRow { label: "${ttb59.server.text(a, "agent")}: ${ttb59.server.text(a, "status")}", detail: ttb59.server.text(a, "message"), depth: 1 }) }
+    if st.get_view("agent") is .Some(a) && !a.is_null() { rows.push(PanelRow { about: u.say("Agent"), label: "${ttb59.server.text(a, "agent")}: ${ttb59.server.text(a, "status")}", detail: ttb59.server.text(a, "message"), depth: 1 }) }
     rows.push(header("Processes"))
     let now: u64 = std.sys.Clock.now() / 1000000
     let went: u64 = now.saturating_sub(u.spent_at)
@@ -208,6 +220,7 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb59.sys.Sys, std.sys.Host } f
         },
         "port" => u.port_open(std.num.parse_u64(arg) ?? 0),
         "port-there" => u.port_letter(mut l, "f", act, arg)?,
+        "forward-add" => u.forward_new(mut l)?,
         "forward" => {
             let i: u64 = std.num.parse_u64(arg) ?? 0
             if i < u.forwards.len() { if u.forwards[i].on && u.forwards[i].kind == "L" { u.port_open(u.forwards[i].at) } else if !u.forwards[i].on { u.port_letter(mut l, " ", act, arg)? } }
@@ -261,8 +274,14 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb59.sys.Sys, std.sys
         if u.panel.tab == 2 && u.seek_key(mut l, k)? { continue }
         match k {
             .Escape | .Left => u.panel.focus = false,
-            .Up => u.panel.at = u.panel.at.saturating_sub(1),
-            .Down => if u.panel.at + 1 < n { u.panel.at += 1 },
+            .Up => {
+                u.panel.at = u.panel.at.saturating_sub(1)
+                u.pass_heads(false)
+            },
+            .Down => {
+                if u.panel.at + 1 < n { u.panel.at += 1 }
+                u.pass_heads(true)
+            },
             .Tab | .BackTab => {
                 u.panel.tab = (u.panel.tab + (if k is .Tab { 1 } else { 4 })) % 5
                 u.panel.at = 0
@@ -374,7 +393,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
         4 if u.paints() => "",
         3 => "s stage  x discard  c commit  p push  / find  m more",
         4 => "${if u.hub.closed { "Closed" } else { "Open" }} ${if u.hub.pulls { "pulls" } else { "issues" }}: i p o l u  b web${if u.hub.pulls { "  d diff" } else { "" }}",
-        _ => if u.paints() { homely(u.root(), u.home) } else { u.root() },
+        _ => if u.paints() { "" } else { u.root() },
     }
     if h > 1 && (u.panel.tab == 1 || u.panel.tab >= 3) {
         let said: str = u.words.exact(hint)
@@ -402,7 +421,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb59.vt.Row>) -> Option<(u64, u64)> {
         let attr: u16 = if on { ttb59.vt.INVERSE } else { 0 }
         if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
         let pad: u64 = 1 + std.num.min(u.panel.rows[i].depth, 12) * 2
-        let (drawn, icon) = if u.panel.tab == 1 && u.paints() { with_icon(u.panel.rows[i]) } else { (u.words.exact(u.panel.rows[i].label), 0u32) }
+        let (drawn, icon) = if u.panel.tab == 1 && u.paints() { with_icon(u.panel.rows[i]) } else { (u.words.exact(u.panel.rows[i].said()), 0u32) }
         let used: u64 = put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 2), drawn, u.panel.rows[i].color, attr)
         // The icon keeps the color of its kind, whatever git thinks of the file.
         if icon != 0 && used > 2 { rows[r + 2].cells[x + pad + 2].fg = icon }
