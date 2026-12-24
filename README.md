@@ -16,7 +16,7 @@ Get the binary from the [releases](https://github.com/nathabonfim59/ttb59/releas
 has the steps.
 
 **[Docs](https://nathabonfim59.github.io/ttb59/):** [On macOS](docs/macos.md) · [On Windows](docs/windows.md) · [Using it](docs/using.md) · [Settings](docs/settings.md) · [Agents and scripts](docs/agents.md) ·
-[Other machines](docs/remote.md) · [Changelog](CHANGELOG.md)
+[Other machines](docs/remote.md) · [On the phone](docs/phone.md) · [Changelog](CHANGELOG.md)
 
 ## Build
 

@@ -557,12 +557,8 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
     let took: u64 = 0
     if kind == "command_end" { if u.began.remove(pane) is .Some(t) { took = (std.sys.Clock.now() - t) / (1000 * MS) } }
     if u.conf.notify == "never" || (u.conf.notify == "unfocused" && u.focused && !(kind == "notify" && !u.rects.any({ r => r.pane == pane }))) { return }
-    let who: str = ttb59.server.text(v, "agent")
     let status: str = ttb59.server.text(v, "status")
-    let s: str = if kind == "agent" && status == "waiting" { "$who needs you: ${ttb59.server.text(v, "message")}" } else if kind == "agent" && status == "done" { "$who is done" } else if kind == "command_end" && took >= u.conf.notify_after { "a command ended after ${took}s${if (ttb59.server.num(v, "exit") ?? 0) == 0 { "" } else { ", with an error" }}" } else if kind == "notify" { ttb59.server.text(v, "text") } else { "" }
-    // Control characters would end the sequence that carries it.
-    let clean: str = ""
-    for c in s.chars() { if c >= 32 && c != 127 { clean.push(std.text.from_scalar(c)) } }
+    let clean: str = if kind == "command_end" && took >= u.conf.notify_after { "a command ended after ${took}s${if (ttb59.server.num(v, "exit") ?? 0) == 0 { "" } else { ", with an error" }}" } else { told_of(v) }
     if kind == "agent" { u.soon.retain { x => x.1 != pane } }
     if clean != "" && kind == "agent" && status == "done" {
         // Its next turn may begin at once.
@@ -573,6 +569,17 @@ fn Ui.notice(mut u: Ui, kind: str, v: std.json.Value) needs { std.sys.Host } {
         u.notices.push(clean)
         u.notice_panes.push(pane)
     }
+}
+
+/// What an event says that somebody may want to know: an agent waits or is done, or a program has a
+/// message.
+pub fn told_of(v: std.json.Value) -> str {
+    let (kind, who, status) = (ttb59.server.text(v, "event"), ttb59.server.text(v, "agent"), ttb59.server.text(v, "status"))
+    let s: str = if kind == "agent" && status == "waiting" { "$who needs you: ${ttb59.server.text(v, "message")}" } else if kind == "agent" && status == "done" { "$who is done" } else if kind == "notify" { ttb59.server.text(v, "text") } else { "" }
+    // Control characters would end the sequence that carries it.
+    let clean: str = ""
+    for c in s.chars() { if c >= 32 && c != 127 { clean.push(std.text.from_scalar(c)) } }
+    clean
 }
 
 /// The tab of this workspace a pane is in, or 0.

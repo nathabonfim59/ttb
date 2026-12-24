@@ -32,6 +32,8 @@ usage: ttb59 [-m MACHINE] [--json] [-q] <command>
   machine ls | add NAME ADDRESS [-- SSH OPTIONS] | rm NAME | clipboard NAME on|off | install HOST | forward HOST PORT[:THERE]...
                                         -m HOST sends any command there, over ssh
   skill install [--agent claude|agents] [--dir DIR] [--force] | skill show [FILE]
+  phone [--port N] [--listen ADDRESS] [--url URL]
+                                        use workspaces from a phone's browser; ls | rm NAME for paired ones
   server start | stop | restart | status | logs
   update [--check]                      get the latest version and put it in place
   setup [--explorer] [--remove]         Windows: Start menu, PATH and "Open in ttb59" for folders
@@ -49,14 +51,14 @@ struct Words {
 
 fn valued(flag: str) -> bool {
     match flag {
-        "--shown" | "--name" | "--cwd" | "--ratio" | "--key" | "--tail" | "--until" | "--timeout" | "--ws" | "--interval" | "--pane" | "--from-file" | "--branch" | "--from" | "--agent" | "--task" | "--setup" | "--config-dir" | "--group" | "--repo" | "--dir" | "-m" | "--machine" => true,
+        "--port" | "--listen" | "--url" | "--shown" | "--then" | "--to" | "--name" | "--cwd" | "--ratio" | "--key" | "--tail" | "--until" | "--timeout" | "--ws" | "--interval" | "--pane" | "--from-file" | "--branch" | "--from" | "--agent" | "--task" | "--setup" | "--config-dir" | "--group" | "--repo" | "--dir" | "-m" | "--machine" => true,
         _ => false,
     }
 }
 
 fn known(flag: str) -> bool {
     match flag {
-        "--check" | "--stage" | "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--stay" | "--open" | "--detached" | "--explorer" | "--remove" | "--register-explorer-menu" | "--unregister-explorer-menu" => true,
+        "--check" | "--stage" | "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--stay" | "--open" | "--detached" | "--explorer" | "--files" | "--remove" | "--register-explorer-menu" | "--unregister-explorer-menu" => true,
         _ => false,
     }
 }
@@ -115,9 +117,30 @@ fn tab_of(s: str) -> u64 fails { ttb59.client.Fail } {
 fn q(s: str) -> str { std.json.encode(s) }
 fn say(s: str) needs { std.sys.Host } { std.sys.Stdio.write_out("$s\n") catch { std.sys.IoError { .. } => {} } }
 
+/// The devices that may use the page.
+fn phones(w: Words, json: bool) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let all: Vec<ttb59.phone.Device> = ttb59.phone.devices()
+    match w.word(1) {
+        "ls" => {
+            let rows: Vec<str> = []
+            for d in all { rows.push(if json { "{\"name\":${q(d.name)},\"since\":${d.since},\"seen\":${d.seen}}" } else { d.name.clone() }) }
+            if json { say("{\"phones\":[${std.text.join(rows, ",")}]}") } else if rows.is_empty() { say("No device is paired.") } else { say(std.text.join(rows, "\n")) }
+        },
+        "rm" => {
+            let name: str = w.word(2)
+            let left: Vec<ttb59.phone.Device> = []
+            for d in all { if d.name != name { left.push(d.clone()) } }
+            if name == "" || left.len() == all.len() { fail usage("no paired device is called '$name'") }
+            if !ttb59.phone.keep_devices(left) { fail ttb59.client.Fail { msg: "can't change the list of devices" } }
+        },
+        _ => fail usage("phone takes ls or rm"),
+    }
+}
+
 pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, ttb59.sys.TtySys, std.sys.Host } fails { ttb59.client.Fail } {
     if args.len() == 1 && std.sys.Env.var_non_empty("SSH_ASKPASS_REQUIRE").is_some() && std.sys.Env.var_non_empty("TTB59_ASKS") is .Some(m) { return askpass(m, args[0]) }
     let w: Words = words(args)?
+    if set_up_carried(w) is .Some(code) { return code }
     let json: bool = w.has("--json")
     let verb: str = w.word(0)
     if w.has("--help") || verb == "help" {
@@ -188,6 +211,10 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             setup(w, json)?
             return 0
         },
+        "phone" if w.word(1) != "" => {
+            phones(w, json)?
+            return 0
+        },
         "doctor" => {
             doctor(json)?
             return 0
@@ -211,13 +238,18 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
             worktree(w, json)?
             return 0
         },
-        "" | "attach" | "window" | "ls" | "scope" | "new" | "run" | "exec" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" => {},
+        "" | "attach" | "window" | "ls" | "scope" | "new" | "run" | "exec" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "tab" | "pane" | "phone" => {},
         _ => fail usage("unknown command $verb"),
     }
-    let l: ttb59.client.Link = ttb59.client.open(verb == "new" || verb == "run" || verb == "ls" || verb == "" || verb == "attach" || verb == "window")?
+    let l: ttb59.client.Link = ttb59.client.open(verb == "new" || verb == "run" || verb == "ls" || verb == "" || verb == "attach" || verb == "window" || verb == "phone")?
     defer ttb59.sys.close(l.fd)
     let ws: str = if w.value("--ws") != "" { w.value("--ws") } else { std.sys.Env.var("TTB59_WS") ?? "" }
     match verb {
+        "phone" => {
+            let port: u64 = if w.value("--port") == "" { 5959 } else { number(w.value("--port")) ?? 0 }
+            if port == 0 || port > 65535 { fail usage("--port takes a number up to 65535") }
+            ttb59.phone.run(mut l, if w.value("--listen") == "" { "127.0.0.1" } else { w.value("--listen") }, port.to_u16(), w.value("--url"))?
+        },
         "" | "attach" | "window" => {
             if verb != "window" && std.sys.Env.var("TTB59_PANE") is .Some(_) { fail usage("already inside a ttb59 pane") }
             let all: std.json.Value = l.call("ws.list", "{}")?
@@ -226,7 +258,7 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb59.sys.Sys, ttb59.sys.PtySys, tt
                 let cwd: str = if far { "" } else { ttb59.sys.slashes(std.path.resolve(".") catch { _ => "" }) }
                 let _ = l.call("ws.new", "{\"name\":\"main\",\"cwd\":${q(cwd)}}")?
             }
-            if verb == "window" { ttb59.gui.run(mut l, w.word(1), w.value("--shown"))? } else { ttb59.client.attach(mut l, w.word(1))? }
+            if verb == "window" { ttb59.gui.run(mut l, w.word(1), w.value("--shown"), w.value("--then"))? } else { ttb59.client.attach(mut l, w.word(1))? }
         },
         // Where the caller is: its workspace, group, tab and pane.
         "scope" => {

@@ -14,6 +14,11 @@
 - A path or address that leads somewhere has faint dots below it when the pointer rests on it.
 - `ttb59` can be called by name in every pane (`install_cli_on_path`). `ttb59 scope` says where one is.
 - `editor_git_gutter` switches off the marks for changed lines.
+- The tray icon stays when the window is closed by its frame, goes on telling of agents, and opens the window again.
+- `ansi_colors` changes single colors of any theme.
+- An AppImage for Linux and a setup program for Windows.
+- `ttb59 phone` lets a phone or tablet work in your panes from its browser: pair it with a code, see which agents need you, type, read files and changes. It listens on this computer alone unless you say otherwise.
+- Screen readers are told what is in the window: tabs, panels, menus, forms, buttons, the open file and the text of the terminal, on Linux, macOS and Windows. They can press what can be clicked.
 - macOS: ttb59.app can be the default terminal, and a click on a notification goes to its pane.
 - The window has a graphical interface: the sidebar, tabs, panels, menus, forms and Search Everywhere are painted with your system's interface font, on surfaces of their own, with rounded selections, input fields and shadows. `"ui_style": "cells"` brings the old look back.
 - What panels, open files and forms do with a key can be clicked as well: buttons in the window, the hints themselves in a terminal.

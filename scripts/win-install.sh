@@ -20,6 +20,14 @@ check "Explorer's menu" "$(reg query 'HKCU\Software\Classes\Directory\Background
 check "among the apps" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb59' /v DisplayVersion)" "$v"
 r setup --remove >/dev/null
 check "and all of it goes" "$([ -f "$menu" ] && echo there; reg query 'HKCU\Software\Classes\Directory\shell\ttb59' 2>&1; reg query 'HKCU\Environment' /v Path 2>&1 | grep -c ttb59)" $'unable to find the specified registry key or value.\r\n0'
+# The setup program: into a folder of its own, over itself while its server runs, and away again.
+s=$(ls "$1"/ttb59-*-setup.exe); to="$w/set up/ttb59"; I() { timeout 100 "$to/ttb59.exe" "$@" 2>&1; }
+timeout 100 "$s" --quiet --to "$(cygpath -w "$to")"; check "the setup program installs" "$? $(I version)" "0 ttb59 $v"
+check "all of it" "$(ls "$to" "$to/licenses")" LICENSE; check "in the Start menu" "$([ -f "$menu" ] && echo there)" there
+I new "$w/work" --name kept >/dev/null; timeout 100 "$s" --quiet --to "$(cygpath -w "$to")"; check "again while it runs" "$? $(I ls)" kept
+check "Windows knows how it goes" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb59' /v UninstallString)" 'setup --remove --files'
+I setup --remove --files >/dev/null; for _ in $(seq 30); do [ -e "$to" ] || break; sleep 0.5; done
+check "and away" "$(ls -A "$to" 2>&1; [ -f "$menu" ] && echo there)" "No such file"
 # A folder named data beside the program keeps everything there.
 mkdir "$home/data"; (unset TTB59_CONFIG_DIR TTB59_SOCKET; r new "$w/work" --name kept >/dev/null; check "a portable folder" "$(r ls; ls "$home/data")" kept; r server stop >/dev/null); rm -rf "$home/data"
 # A worktree with a script and a task, at PowerShell.

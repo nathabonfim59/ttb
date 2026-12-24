@@ -11,7 +11,8 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [x] Editor: language servers, a split, GB18030
 - [x] Files of up to 4 GiB as bytes; copying and saving pictures that are shown
 - [x] macOS: a click on a notification, being the default terminal
-- [ ] A companion on the phone; screen readers
+- [x] Screen readers
+- [x] A companion on the phone, as a page in its browser (`ttb59 phone`) instead of an app of its own
 
 ## Platforms
 
@@ -19,7 +20,7 @@ The lists below come from tty59's documentation. Its changelog names more; this 
 - [x] macOS on Apple silicon, Linux on arm64
 - [x] Windows on x86-64
 - [ ] Windows on arm64 as a build of its own: Blood has none; the other one runs there in emulation where that knows AVX2
-- [x] Packages (tarball, Debian, Arch, `ttb59.app`, a zip for Windows) and updates; no AppImage or setup program
+- [x] Packages (tarball, Debian, Arch, `ttb59.app`, AppImage, a zip and a setup program for Windows) and updates
 
 ## Window
 

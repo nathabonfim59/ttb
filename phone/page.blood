@@ -1,0 +1,305 @@
+/// The page itself, its script and its style. Everything is ours; it loads nothing from elsewhere.
+namespace ttb59.phone
+
+const PAGE: str = """
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ttb59</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#14161a"><link rel="manifest" href="/app.webmanifest"><link rel="stylesheet" href="/app.css"></head>
+<body><header><button id="back" aria-label="Back" hidden>‹</button><h1 id="title">ttb59</h1><span id="state" role="status"></span></header>
+<main id="main"></main><script src="/app.js"></script></body></html>
+"""
+
+const SCRIPT: str = """
+"use strict"
+const ESC = String.fromCharCode(27), CR = String.fromCharCode(13), LF = String.fromCharCode(10), NUL = String.fromCharCode(0)
+const main = document.getElementById("main"), title = document.getElementById("title"), state = document.getElementById("state"), back = document.getElementById("back")
+const KEYS = { Esc: ESC, Tab: String.fromCharCode(9), "⇧Tab": ESC + "[Z", "↑": "A", "↓": "B", "←": "D", "→": "C", Enter: CR, "^C": String.fromCharCode(3), "^D": String.fromCharCode(4), "^Z": String.fromCharCode(26), "^L": String.fromCharCode(12), "^R": String.fromCharCode(18), "/": "/", "|": "|", "~": "~", "-": "-", Home: ESC + "[H", End: ESC + "[F", PgUp: ESC + "[5~", PgDn: ESC + "[6~", Del: ESC + "[3~", y: "y", n: "n", 1: "1", 2: "2", 3: "3" }
+const USUAL = ["Esc", "Tab", "Ctrl", "↑", "↓", "←", "→", "Enter", "^C", "/", "PgUp", "PgDn", "y", "n", "1", "2", "3"]
+let token = localStorage.getItem("token") || "", turn = 0, leave = null, asking = null
+
+function el(kind, props, ...kids) {
+  const e = document.createElement(kind)
+  for (const k in props || {}) if (k.startsWith("on")) e.addEventListener(k.slice(2), props[k]); else if (k === "text") e.textContent = props[k]; else if (k in e && k !== "style" && k !== "list") e[k] = props[k]; else e.setAttribute(k, props[k])
+  for (const k of kids) if (k) e.append(k)
+  return e
+}
+function q(o) { return new URLSearchParams(o).toString() }
+
+async function ask(path, o, body, signal) {
+  const r = await fetch(path + (o ? "?" + q(o) : ""), { method: body === undefined ? "GET" : "POST", body, signal, headers: { Authorization: "Bearer " + token } })
+  if (r.status === 204) return null
+  const v = await r.json()
+  if (r.status === 401) { token = ""; localStorage.removeItem("token"); pairing(v.error); throw new Error(v.error) }
+  if (!r.ok) throw new Error(v.error || "That didn't work.")
+  return v
+}
+
+// Shows a page: a new turn ends what the last one was waiting for.
+function page(name, up) {
+  turn++; if (asking) asking.abort(); asking = null
+  title.textContent = name; document.title = name + " – ttb59"; state.textContent = ""; main.replaceChildren(); main.scrollTop = 0
+  leave = up || null; back.hidden = !up
+  return turn
+}
+back.addEventListener("click", () => { if (leave) leave() })
+function wrong(e) { if (e.name !== "AbortError" && token) main.append(el("p", { className: "note bad", role: "alert", text: e.message })) }
+
+function pairing(why) {
+  page("Pair this device")
+  const code = el("input", { name: "code", autocomplete: "off", autocapitalize: "characters", spellcheck: false, required: true, value: location.hash.slice(1) })
+  const name = el("input", { name: "name", maxLength: 40, value: /iPad/.test(navigator.userAgent) ? "iPad" : /iPhone/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "Browser" })
+  const said = el("p", { className: why ? "bad" : "faint", role: "status", style: "white-space:normal;margin:0", text: why || "Run ttb59 phone on the computer. It shows a code that works once." })
+  main.append(el("form", { onsubmit: async (e) => {
+    e.preventDefault()
+    try {
+      const r = await fetch("/pair?" + q({ code: code.value, name: name.value }), { method: "POST" }), v = await r.json()
+      if (!r.ok) throw new Error(v.error)
+      token = v.token; localStorage.setItem("token", token); localStorage.setItem("machine", v.machine || ""); history.replaceState(null, "", "/"); spaces()
+    } catch (x) { said.className = "bad"; said.textContent = x.message }
+  } }, said, el("label", {}, "Code", code), el("label", {}, "Name of this device", name), el("button", { className: "go", text: "Pair" })))
+}
+
+// A shell goes by its folder, as in the sidebar.
+function named(p) { return !p.title || p.title.startsWith("/") || p.title.includes("--rcfile") ? p.cwd.split("/").pop() || "/" : p.title }
+function leaves(n) { return !n ? [] : n.Leaf ? [n.Leaf.pane] : n.Split ? leaves(n.Split.a).concat(leaves(n.Split.b)) : [] }
+const SAYS = { waiting: "needs you", working: "working", done: "done" }
+
+async function spaces() {
+  const mine = page(localStorage.getItem("machine") || "ttb59")
+  let last = ""
+  while (mine === turn) {
+    try {
+      const all = await ask("/api/all")
+      if (mine !== turn) return
+      state.textContent = ""
+      const now = JSON.stringify(all)
+      if (now !== last) { last = now; list(all) }
+    } catch (e) { if (mine !== turn) return; state.textContent = "No connection"; if (!last) { main.replaceChildren(); wrong(e) } }
+    await new Promise((r) => setTimeout(r, document.hidden ? 5000 : 1500))
+  }
+}
+
+function list(all) {
+  const panes = new Map(all.panes.panes.map((p) => [p.pane, p])), agents = new Map(all.agents.agents.map((a) => [a.pane, a])), out = []
+  const row = (id, name) => {
+    const p = panes.get(id), a = agents.get(id)
+    if (!p) return null
+    return el("button", { className: "row", onclick: () => pane(p) }, el("span", {}, el("b", { text: name || named(p) }), el("small", { text: (a && a.message) || p.cwd })), a ? el("em", { className: "tag " + a.status, style: "font-style:normal", text: a.agent + (SAYS[a.status] ? " " + SAYS[a.status] : "") }) : null)
+  }
+  const need = all.agents.agents.filter((a) => a.status === "waiting")
+  if (need.length) out.push(el("h2", { text: "Needs you" }), ...need.map((a) => row(a.pane, "")))
+  for (const w of all.spaces.workspaces) {
+    out.push(el("h2", { text: w.name }))
+    for (const t of w.tabs) { const ids = leaves(t.root); ids.forEach((id, i) => out.push(row(id, t.name && ids.length > 1 ? t.name + " " + (i + 1) : t.name))) }
+    out.push(el("button", { className: "row", onclick: async () => { try { const r = await ask("/api/tab", { ws: String(w.id) }, ""); const v = await ask("/api/all"); const p = v.panes.panes.find((x) => x.pane === r.pane); if (p) pane(p) } catch (e) { wrong(e) } } }, el("span", {}, el("b", { className: "working", text: "+ New tab" }))))
+  }
+  const at = main.scrollTop
+  main.replaceChildren(...out.filter(Boolean)); main.scrollTop = at
+}
+
+function hue(c, look, other) {
+  if (!c) return other
+  const n = c % 16777216
+  if (c >= 33554432) return "#" + n.toString(16).padStart(6, "0")
+  if (n < 16) return look ? "#" + look[n + 3].toString(16).padStart(6, "0") : ["#2b2f37", "#ff8a80", "#8fd9a0", "#ffd479", "#7cb7ff", "#d9a8ff", "#7fdbe5", "#d5d9e0", "#7a8190", "#ffb0a8", "#b0ecbc", "#ffe3a0", "#a9d0ff", "#e8caff", "#aeeef5", "#ffffff"][n]
+  if (n > 231) { const g = 8 + (n - 232) * 10; return "rgb(" + g + "," + g + "," + g + ")" }
+  const k = n - 16, f = (x) => x ? 55 + x * 40 : 0
+  return "rgb(" + f(Math.floor(k / 36)) + "," + f(Math.floor(k / 6) % 6) + "," + f(k % 6) + ")"
+}
+
+function drawn(row, look, cursor) {
+  const line = el("div"); let col = 0
+  for (const [text, fg, bg, attr] of row) {
+    const part = (s, here) => {
+      const e = el("span", { textContent: s }), css = e.style
+      let a = hue(fg, look, ""), b = hue(bg, look, "")
+      if (attr & 32) { const t = a || "var(--fg)"; a = b || "var(--bg)"; b = t }
+      if (a) css.color = a; if (b) css.background = b
+      if (attr & 1) css.fontWeight = "bold"; if (attr & 2) css.opacity = ".7"; if (attr & 4) css.fontStyle = "italic"
+      if (attr & 136) css.textDecoration = (attr & 8 ? "underline " : "") + (attr & 128 ? "line-through" : ""); if (attr & 64) css.visibility = "hidden"
+      if (here) e.className = "cursor"
+      line.append(e)
+    }
+    const all = Array.from(text), at = cursor - col
+    if (at >= 0 && at < all.length) { if (at) part(all.slice(0, at).join("")); part(all[at], true); if (at + 1 < all.length) part(all.slice(at + 1).join("")) } else part(text)
+    col += all.length
+  }
+  if (cursor >= col) { if (cursor > col) line.append(" ".repeat(cursor - col)); line.append(el("span", { className: "cursor", textContent: " " })) }
+  return line
+}
+
+async function pane(p) {
+  const mine = page(named(p), spaces), screen = el("pre", { id: "screen", tabIndex: 0, "aria-label": "Terminal" })
+  let now = null, more = 0, mark = "", control = false, kept = null
+  const send = (s) => ask("/api/send", { pane: p.pane }, s).catch(wrong)
+  const press = (name) => {
+    let s = KEYS[name] || name
+    if ("↑↓←→".includes(name)) s = ESC + (now && now.app_keys ? "O" : "[") + s
+    return send(s)
+  }
+  const text = el("textarea", { rows: 1, "aria-label": "Message", placeholder: "Type here", autocapitalize: "off", autocomplete: "off", spellcheck: false, enterKeyHint: "send" })
+  text.addEventListener("input", () => {
+    if (control && text.value) { const c = text.value.toUpperCase().charCodeAt(0); text.value = ""; control = false; keys(); if (c > 63 && c < 96) send(String.fromCharCode(c - 64)); return }
+    text.style.height = "auto"; text.style.height = text.scrollHeight + 2 + "px"
+  })
+  const write = async () => {
+    const s = text.value; text.value = ""; text.style.height = "auto"
+    if (s) await send(s.includes(LF) && now && now.paste ? ESC + "[200~" + s.split(LF).join(CR) + ESC + "[201~" : s.split(LF).join(CR))
+    await send(CR); text.focus()
+  }
+  text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); write() } })
+  const bar = el("div", { className: "keys", role: "toolbar", "aria-label": "Keys" })
+  const chosen = () => { try { return JSON.parse(localStorage.getItem("keys")) || USUAL } catch (e) { return USUAL } }
+  const keys = () => bar.replaceChildren(...chosen().map((k) => k === "Ctrl" ? el("button", { text: k, "aria-pressed": String(control), onclick: () => { control = !control; keys(); text.focus() } }) : el("button", { text: k, onpointerdown: (e) => e.preventDefault(), onclick: () => press(k) })), el("button", { text: "Edit keys", onclick: () => choose(() => pane(p)) }))
+  keys()
+  const cell = () => { const s = el("span", { textContent: "0".repeat(20) }); const d = el("div", {}, s); screen.append(d); const r = s.getBoundingClientRect(), h = d.getBoundingClientRect().height; d.remove(); return [r.width / 20, h] }
+  const fit = el("button", { text: "Fit to this screen", onclick: async () => {
+    if (kept) { await ask("/api/size", { pane: p.pane, rows: kept[0], cols: kept[1] }, "").catch(wrong); kept = null; fit.textContent = "Fit to this screen"; return }
+    const [w, h] = cell(); kept = now ? now.size : null
+    await ask("/api/size", { pane: p.pane, rows: Math.max(5, Math.floor((screen.clientHeight - 12) / h)), cols: Math.max(20, Math.floor((screen.clientWidth - 12) / w)) }, "").catch(wrong); fit.textContent = "Give the size back"
+  } })
+  main.append(el("div", { className: "bar" }, fit, el("button", { text: "Files", onclick: () => files(p.cwd, p) }), el("button", { text: "Changes", onclick: () => changes(p) })), screen, bar, el("div", { className: "write" }, text, el("button", { className: "go", text: "Send", onclick: write })))
+  // A quick tap clicks in programs that take the mouse.
+  let down = null
+  screen.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY, e.timeStamp] })
+  screen.addEventListener("pointerup", (e) => {
+    if (!down || !now || !now.mouse || e.timeStamp - down[2] > 300 || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 10) return
+    const r = screen.getBoundingClientRect(), [w, h] = cell(), x = e.clientX - r.left + screen.scrollLeft, y = e.clientY - r.top + screen.scrollTop
+    const col = Math.floor((x - 6) / w) + 1, line = Math.floor((y - 6) / h) + 1 - (now.rows.length - now.size[0])
+    if (line < 1 || line > now.size[0] || col < 1 || col > now.size[1]) return
+    send(ESC + "[<0;" + col + ";" + line + "M" + ESC + "[<0;" + col + ";" + line + "m")
+    const dot = el("i", { className: "tap", style: "left:" + x + "px;top:" + y + "px" }); screen.append(dot); setTimeout(() => { dot.style.opacity = 0 }, 30); setTimeout(() => dot.remove(), 450)
+  })
+  // At the top there is more of what was before.
+  screen.addEventListener("scroll", () => { if (now && screen.scrollTop < 40 && now.old > more && !now.busy) { now.busy = true; more = Math.min(5000, more + 300); if (asking) asking.abort() } })
+  const draw = (v) => {
+    const picked = document.getSelection(); if (picked && !picked.isCollapsed && screen.contains(picked.anchorNode)) return false
+    const first = !now, low = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 40, left = screen.scrollHeight - screen.scrollTop, grew = now && v.rows.length > now.rows.length + 50
+    now = v; const look = v.look && v.look.length === 19 ? v.look : null
+    if (look) { const f = (n) => "#" + n.toString(16).padStart(6, "0"); screen.style.cssText = "color:" + f(look[0]) + ";background:" + f(look[1]) + ";--fg:" + f(look[0]) + ";--bg:" + f(look[1]) } else screen.style.cssText = "--fg:var(--text);--bg:var(--back)"
+    const cur = v.cursor ? v.rows.length - v.size[0] + v.cursor[0] : -1
+    screen.replaceChildren(...v.rows.map((r, i) => drawn(r, look, i === cur ? v.cursor[1] : -1)))
+    if (first || low) screen.scrollTop = screen.scrollHeight; else if (grew) screen.scrollTop = screen.scrollHeight - left
+    return true
+  }
+  while (mine === turn) {
+    asking = new AbortController()
+    const timer = setTimeout(() => asking && asking.abort(), 30000)
+    try {
+      const v = await ask("/api/screen", { pane: p.pane, back: more, seen: mark }, undefined, asking.signal)
+      if (mine !== turn) continue
+      state.textContent = ""
+      if (v) { if (draw(v.screen)) mark = v.mark; else await new Promise((r) => setTimeout(r, 500)) }
+    } catch (e) {
+      if (mine !== turn) continue
+      if (e.name !== "AbortError") { state.textContent = e instanceof TypeError ? "No connection" : e.message; await new Promise((r) => setTimeout(r, 2000)) }
+    } finally { clearTimeout(timer) }
+    if (mine !== turn && kept) ask("/api/size", { pane: p.pane, rows: kept[0], cols: kept[1] }, "").catch(() => {})
+  }
+}
+
+function choose(up) {
+  page("Keys", up)
+  let on; try { on = JSON.parse(localStorage.getItem("keys")) || USUAL } catch (e) { on = USUAL }
+  on = on.slice()
+  const box = el("div", { className: "bar" })
+  const show = () => box.replaceChildren(...["Ctrl", ...Object.keys(KEYS)].map((k) => el("button", { text: k, "aria-pressed": String(on.includes(k)), style: on.includes(k) ? "background:var(--accent);color:#0b1420" : "", onclick: () => { on = on.includes(k) ? on.filter((x) => x !== k) : on.concat(k); localStorage.setItem("keys", JSON.stringify(on)); show() } })))
+  show()
+  main.append(el("p", { className: "note", text: "Keys stand in the order in which you pick them." }), box, el("div", { className: "bar" }, el("button", { text: "The usual ones", onclick: () => { on = USUAL.slice(); localStorage.removeItem("keys"); show() } })))
+}
+
+function bytes(b) { const s = atob(b), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a }
+
+async function files(path, p) {
+  const cut = path.replace(/[/]+[^/]*[/]*$$/, "") || "/", mine = page(path.split("/").pop() || "/", () => pane(p))
+  try {
+    const v = await ask("/api/files", { path })
+    if (mine !== turn) return
+    const row = (name, go, dir) => el("button", { className: "row", onclick: go }, el("span", {}, el("b", { text: name + (dir ? "/" : "") })))
+    main.append(el("p", { className: "note", style: "margin:0;overflow-wrap:anywhere", text: path }), path !== "/" ? row("..", () => files(cut, p)) : "", ...v.dirs.map((d) => row(d, () => files(path.replace(/[/]$$/, "") + "/" + d, p), true)), ...v.files.map((f) => row(f, () => file(path.replace(/[/]$$/, "") + "/" + f, () => files(path, p)))))
+  } catch (e) { wrong(e) }
+}
+
+async function file(path, up) {
+  const mine = page(path.split("/").pop(), up)
+  try {
+    const v = await ask("/api/file", { path })
+    if (mine !== turn) return
+    const b = bytes(v.data)
+    if (b.includes(0)) main.append(el("p", { className: "note", text: "This isn't text. It has " + v.size + " bytes." }))
+    else { if (v.size > b.length) main.append(el("p", { className: "note", text: "The first 256 KiB of " + v.size + " bytes." })); main.append(el("pre", { className: "text", tabIndex: 0, text: new TextDecoder().decode(b) || "The file is empty." })) }
+  } catch (e) { wrong(e) }
+}
+
+const WHAT = { M: "changed", A: "added", D: "deleted", R: "renamed", C: "copied", U: "in conflict", "?": "new", T: "other kind" }
+
+async function changes(p) {
+  const mine = page("Changes", () => pane(p))
+  try {
+    const v = await ask("/api/changes", { path: p.cwd })
+    if (mine !== turn) return
+    if (!v.root) { main.append(el("p", { className: "note", text: "There is no repository here." })); return }
+    const all = v.status.split(NUL).filter(Boolean), branch = all.length && all[0].startsWith("## ") ? all.shift().slice(3).split("...")[0] : ""
+    main.append(el("p", { className: "note", style: "margin:0", text: branch }))
+    if (!all.length) main.append(el("p", { className: "note", text: "Nothing has changed." }))
+    for (let i = 0; i < all.length; i++) {
+      const how = all[i].slice(0, 2), path = all[i].slice(3), k = how.trim()[0]
+      if (how.includes("R") || how.includes("C")) i++
+      main.append(el("button", { className: "row", onclick: () => diff(v.root, path, k === "?", p) }, el("span", {}, el("b", { text: path })), el("em", { className: "tag faint", style: "font-style:normal", text: WHAT[k] || how })))
+    }
+  } catch (e) { wrong(e) }
+}
+
+async function diff(root, path, fresh, p) {
+  const mine = page(path.split("/").pop(), () => changes(p))
+  try {
+    const v = await ask("/api/diff", { root, path, new: fresh ? "1" : "" })
+    if (mine !== turn) return
+    const pre = el("pre", { className: "text", tabIndex: 0 })
+    for (const line of v.diff.split(LF)) pre.append(el("div", { className: line.startsWith("@@") ? "at" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "", text: line || " " }))
+    main.append(v.diff ? pre : el("p", { className: "note", text: "There is nothing to show for it." }))
+  } catch (e) { wrong(e) }
+}
+
+if (location.hash.length > 1) pairing(); else if (token) spaces(); else pairing()
+"""
+
+const STYLE: str = """
+:root { color-scheme: dark; --back: #14161a; --raised: #1f2228; --line: #343841; --text: #e6e8ec; --faint: #a4abb8; --accent: #7cb7ff; --warn: #ffc266; --bad: #ff9a94; --good: #8fd9a0 }
+* { box-sizing: border-box }
+html, body { height: 100%; margin: 0 }
+body { display: flex; flex-direction: column; height: 100dvh; background: var(--back); color: var(--text); font: 16px/1.4 system-ui, sans-serif; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+header { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--line) }
+h1 { flex: 1; margin: 0; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+h2 { margin: 20px 16px 6px; font-size: 13px; font-weight: 600; color: var(--faint) }
+#state { font-size: 13px; color: var(--warn) }
+main { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column }
+button { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 0 14px; touch-action: manipulation }
+button:active { border-color: var(--accent) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+#back { background: none; border: 0; font-size: 28px; line-height: 1; padding: 0 10px 4px 0 }
+.row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 16px; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; text-align: left }
+.row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.row span { flex: 1; min-width: 0; display: flex; flex-direction: column }
+.row small, .faint { color: var(--faint); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tag { flex: none; font-size: 13px } .waiting { color: var(--warn) } .working { color: var(--accent) } .done { color: var(--good) }
+.note { padding: 16px; color: var(--faint) } .bad { color: var(--bad) }
+form { display: flex; flex-direction: column; gap: 12px; padding: 20px 16px }
+label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--faint) }
+input, textarea { font: inherit; font-size: 16px; color: var(--text); background: var(--raised); border: 1px solid #7a8190; border-radius: 10px; padding: 10px 12px; min-height: 44px }
+textarea { resize: none; flex: 1; min-width: 0; max-height: 30dvh }
+.go { background: var(--accent); color: #0b1420; border-color: var(--accent); font-weight: 600 }
+#screen { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 6px; font: 12px/1.25 ui-monospace, "DejaVu Sans Mono", Menlo, monospace; white-space: pre; user-select: text; -webkit-user-select: text; position: relative; overscroll-behavior: contain }
+#screen div { min-height: 1.25em; width: max-content }
+.cursor { outline: 1px solid var(--accent) }
+.tap { position: absolute; width: 28px; height: 28px; margin: -14px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none }
+.keys { display: flex; gap: 6px; overflow-x: auto; padding: 6px 8px; border-top: 1px solid var(--line); flex: none }
+.keys button { flex: none; min-width: 44px; padding: 0 10px; font-size: 14px }
+.keys button[aria-pressed=true] { background: var(--accent); color: #0b1420 }
+.write { display: flex; gap: 8px; align-items: flex-end; padding: 6px 8px; flex: none }
+.text { margin: 0; padding: 10px; font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre; overflow: auto; user-select: text; -webkit-user-select: text }
+.add { color: var(--good) } .del { color: var(--bad) } .at { color: var(--accent) }
+.bar { display: flex; gap: 8px; padding: 8px; flex-wrap: wrap }
+@media (prefers-reduced-motion: no-preference) { .tap { transition: opacity .4s } }
+"""

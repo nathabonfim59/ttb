@@ -92,6 +92,7 @@ fn Window.open_mac(mut w: Window, startup: str, see_through: bool, tray: bool) n
     let _ = ttb59.sys.msg1(view, "setWantsLayer:", 1)
     let _ = ttb59.sys.msg1(win, "setContentView:", view)
     let _ = ttb59.sys.msg1(win, "makeFirstResponder:", view)
+    let _ = ttb59.sys.msg1(view, "setAccessibilityRole:", ttb59.sys.words("AXGroup"))
     let kinds: u64 = ttb59.sys.msg1(ttb59.sys.klass("NSMutableArray"), "arrayWithObject:", ttb59.sys.words("public.file-url"))
     let _ = ttb59.sys.msg1(kinds, "addObject:", ttb59.sys.words("public.utf8-plain-text"))
     let _ = ttb59.sys.msg1(view, "registerForDraggedTypes:", kinds)
@@ -238,6 +239,14 @@ fn Window.wait_mac(mut w: Window, fd: i32, ms: u64, now: u64) needs { ttb59.sys.
     w.look_mac()
 }
 
+/// The system must not watch a descriptor that is closed: the next one may get the same number.
+fn Window.unwatch_mac(mut w: Window) needs { ttb59.sys.Sys } {
+    if !w.on_mac() { return }
+    ttb59.sys.unwatch(w.mac[0].watch)
+    w.mac[0].watch = 0
+    w.mac[0].watched = -1
+}
+
 /// Sees what became of the window: its size, whether it is closed or has the keyboard.
 fn Window.look_mac(mut w: Window) needs { ttb59.sys.Sys } {
     let (app, win, view) = (w.mac[0].app, w.mac[0].win, w.mac[0].view)
@@ -270,7 +279,9 @@ fn Window.look_mac(mut w: Window) needs { ttb59.sys.Sys } {
         let all: Vec<ttb59.client.Action> = ttb59.client.actions()
         if tag <= all.len() { w.todo.push(all[tag - 1].name.clone()) }
     }
-    for x in ttb59.sys.taken(app, ttb59.sys.OPENED).lines() { if x != "" { w.desk.wanted.push(("OpenAddress", x.clone())) } }
+    for x in ttb59.sys.taken(app, ttb59.sys.OPENED).lines() { if x == "show:" { w.desk.wanted.push(("", "")) } else if x != "" { w.desk.wanted.push(("OpenAddress", x.clone())) } }
+    if ttb59.sys.kept(view, ttb59.sys.ASKED) != 0 { w.voice.asked_for = true }
+    for x in ttb59.sys.taken(app, ttb59.sys.PRESSED).lines() { w.voice.press(std.num.parse_u64(x) ?? 0) }
     let about: str = ttb59.sys.taken(app, ttb59.sys.ABOUT)
     if about != "" {
         w.desk.wanted.push(("ShowPane", about.split(" ")[0].clone()))

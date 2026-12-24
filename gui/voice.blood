@@ -1,0 +1,549 @@
+/// What a screen reader asks and is told on Linux: AT-SPI, on a bus of its own. Joined only when the
+/// desktop says that something listens.
+namespace ttb59.gui
+
+const REACH: str = "/org/a11y/atspi/accessible"
+const REGISTRY: str = "org.a11y.atspi.Registry"
+const SPI: str = "org.a11y.atspi"
+
+struct Voice {
+    pub bus: Bus
+    asked: Map<u32, str>
+    /// Our name on that bus, and what the registry gave as what we are in.
+    me: str = ""
+    above: (str, str)
+    pub all: Vec<ttb59.client.Spoken> = []
+    focus: u64 = 0
+    front: bool = false
+    /// The size of a cell and what is left free around all, as the desktop counts.
+    cell: (f64, f64)
+    pad: f64 = 0.0
+    size: (i32, i32)
+    /// On macOS and Windows: something asked, and the elements given out by id.
+    pub asked_for: bool = false
+    given: Map<u64, u64>
+    /// Rows and columns that were pressed through the reader.
+    pub pressed: Vec<(u64, u64)> = []
+}
+
+fn voice() -> Voice { Voice { bus: no_bus(), asked: Map.new(), given: Map.new(), above: ("", ""), cell: (1.0, 1.0), size: (0, 0) } }
+
+pub fn Voice.on(v: Voice) -> bool { v.bus.fd >= 0 }
+
+/// Joins the bus of screen readers.
+fn Voice.join(mut v: Voice, address: str) needs { ttb59.sys.Sys, std.sys.Host } {
+    if v.on() || bus_path(address) == "" { return }
+    v.bus = bus_at(bus_path(address))
+    if !v.on() { return }
+    v.asked.insert(v.bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.Hello", "", pack()), "hello")
+}
+
+fn role_of(kind: str) -> u32 {
+    match kind {
+        "application" => 75,
+        "window" => 23,
+        "list" => 31,
+        "item" => 32,
+        "tab" => 37,
+        "heading" => 83,
+        "button" => 43,
+        "entry" => 79,
+        "dialog" => 16,
+        "document" => 82,
+        "terminal" => 60,
+        _ => 67,
+    }
+}
+
+fn role_word(kind: str) -> str {
+    match kind {
+        "window" => "frame",
+        "item" => "list item",
+        "tab" => "page tab",
+        "button" => "push button",
+        "document" => "document frame",
+        _ => kind.clone(),
+    }
+}
+
+/// A thing by the end of its path: "root" the program, "window", or a number.
+fn Voice.thing(v: Voice, end: str) -> Option<ttb59.client.Spoken> {
+    if end == "root" { return .Some(ttb59.client.Spoken { id: 0, kind: "application", name: "ttb59" }) }
+    if end == "window" { return .Some(ttb59.client.Spoken { id: 0, kind: "window", name: "ttb59", on: v.front }) }
+    for x in v.all { if "${x.id}" == end { return .Some(x.clone()) } }
+    .None
+}
+
+/// The ends of the paths of what is directly in it.
+fn Voice.within(v: Voice, end: str) -> Vec<str> {
+    if end == "root" { return ["window"] }
+    let id: u64 = if end == "window" { 0 } else { std.num.parse_u64(end) ?? 999999999999 }
+    let out: Vec<str> = []
+    for x in v.all { if x.inside == id { out.push("${x.id}") } }
+    out
+}
+
+fn Voice.around(v: Voice, end: str) -> str {
+    if end == "window" { return "root" }
+    if v.thing(end) is .Some(x) && x.inside != 0 { "${x.inside}" } else { "window" }
+}
+
+/// Where something is, by the window or by itself.
+fn Voice.area(v: Voice, end: str) -> (i32, i32, i32, i32) {
+    if end == "root" || end == "window" { return (0, 0, v.size.0, v.size.1) }
+    let .Some(x) = v.thing(end) else { return (0, 0, 0, 0) }
+    ((v.pad + x.col.to_f64() * v.cell.0).to_i32(), (v.pad + x.row.to_f64() * v.cell.1).to_i32(), (x.cols.to_f64() * v.cell.0).to_i32(), (x.rows.to_f64() * v.cell.1).to_i32())
+}
+
+fn Voice.point(v: Voice, mut p: Pack, end: str) {
+    p.align(8)
+    p.text(v.me)
+    p.text("$REACH/$end")
+}
+
+/// The states as two numbers of 32 bits.
+fn states_of(x: ttb59.client.Spoken) -> u64 {
+    let on: Vec<u64> = [8u64, 24, 25, 30]
+    match x.kind {
+        "window" => if x.on { on.push(1) },
+        "item" | "tab" => {
+            on.push(22)
+            on.push(11)
+            if x.on { on.push(23) }
+        },
+        "entry" => for s in [7u64, 11, 26] { on.push(s) },
+        "document" | "terminal" => for s in [11u64, 17] { on.push(s) },
+        "dialog" => on.push(1),
+        _ => {},
+    }
+    if x.focus { on.push(12) }
+    let n: u64 = 0
+    for s in on { n = n | (1u64 << s) }
+    n
+}
+
+fn written(x: ttb59.client.Spoken) -> bool { x.kind == "entry" || x.kind == "document" || x.kind == "terminal" }
+
+/// Packs a property with its type in front; false when there is none of that name.
+fn Voice.property(v: Voice, end: str, x: ttb59.client.Spoken, name: str, mut p: Pack) -> bool {
+    match name {
+        "Name" | "Description" | "Locale" | "AccessibleId" | "HelpText" | "ToolkitName" | "Version" | "AtspiVersion" => {
+            p.sig("s")
+            p.text(match name {
+                "Name" => x.name.clone(),
+                "Description" => if written(x) { "" } else { x.more.clone() },
+                "ToolkitName" => "ttb59",
+                "Version" => ttb59.VERSION,
+                "AtspiVersion" => "2.1",
+                "AccessibleId" => end.clone(),
+                _ => "",
+            })
+        },
+        "ChildCount" | "Id" | "NActions" | "CharacterCount" | "CaretOffset" => {
+            p.sig("i")
+            p.i32(match name {
+                "ChildCount" => v.within(end).len().to_i32(),
+                "NActions" => if x.acts { 1 } else { 0 },
+                "CharacterCount" => std.text.char_count(x.more).to_i32(),
+                "CaretOffset" => x.caret.to_i32(),
+                _ => 0,
+            })
+        },
+        "Parent" => {
+            p.sig("(so)")
+            if end == "root" {
+                p.align(8)
+                p.text(v.above.0)
+                p.text(if v.above.1 == "" { "/org/a11y/atspi/null" } else { v.above.1 })
+            } else { v.point(mut p, v.around(end)) }
+        },
+        _ => return false,
+    }
+    true
+}
+
+fn part_of(s: str, from: i64, to: i64) -> str {
+    let out: str = ""
+    let i: i64 = 0
+    for c in s.chars() {
+        if i >= from && (to < 0 || i < to) { out.push(std.text.from_scalar(c)) }
+        i += 1
+    }
+    out
+}
+
+/// The line a character is in, with its end.
+pub fn line_around(s: str, at: u64) -> (u64, u64) {
+    let (i, from): (u64, u64) = (0, 0)
+    for c in s.chars() {
+        i += 1
+        if c == 10 {
+            if at < i { return (from, i) }
+            from = i
+        }
+    }
+    (from, i)
+}
+
+/// What is new in a text: where, what went and what came, in characters.
+pub fn news_in(was: str, now: str) -> (u64, str, str) {
+    let (a, b): (Vec<u32>, Vec<u32>) = ([], [])
+    for c in was.chars() {
+        let k: u32 = c
+        a.push(k)
+    }
+    for c in now.chars() {
+        let k: u32 = c
+        b.push(k)
+    }
+    let from: u64 = 0
+    while from < a.len() && from < b.len() && a[from] == b[from] { from += 1 }
+    let end: u64 = 0
+    while end + from < a.len() && end + from < b.len() && a[a.len() - 1 - end] == b[b.len() - 1 - end] { end += 1 }
+    let (gone, come) = ("", "")
+    for i in from..a.len() - end { gone.push(std.text.from_scalar(a[i])) }
+    for i in from..b.len() - end { come.push(std.text.from_scalar(b[i])) }
+    (from, gone, come)
+}
+
+test "what a reader is told is new" {
+    assert news_in("a$$ ", "a$$ ls") == (3, "", "ls") && news_in("one two", "one 2") == (4, "two", "2") && news_in("same", "same") == (4, "", "")
+    assert line_around("ab\ncd", 1) == (0, 3) && line_around("ab\ncd", 4) == (3, 5) && line_around("", 0) == (0, 0)
+}
+
+fn Voice.called(mut v: Voice, m: BusMsg) {
+    let p: Pack = pack()
+    let end: str = if m.path.starts_with("$REACH/") { m.path[REACH.len() + 1..m.path.len()].clone() } else { "" }
+    if m.iface == "org.freedesktop.DBus.Peer" {
+        v.bus.answer(m, "", p)
+        return
+    }
+    let .Some(x) = v.thing(end) else {
+        v.bus.refuse(m, "org.freedesktop.DBus.Error.UnknownObject")
+        return
+    }
+    let sig: str = ""
+    match m.member {
+        "Get" => {
+            if !v.property(end, x, m.arg(1).str(), mut p) {
+                v.bus.refuse(m, "org.freedesktop.DBus.Error.UnknownProperty")
+                return
+            }
+            sig = "v"
+        },
+        "GetAll" => {
+            let all: (u64, u64) = p.open(8)
+            let names: Vec<str> = if m.arg(0).str() == "$SPI.Accessible" { ["Name", "Description", "Parent", "ChildCount", "Locale", "AccessibleId"] } else if m.arg(0).str() == "$SPI.Application" { ["ToolkitName", "Version", "AtspiVersion", "Id"] } else if m.arg(0).str() == "$SPI.Text" { ["CharacterCount", "CaretOffset"] } else { ["NActions"] }
+            for n in names {
+                p.align(8)
+                p.text(n)
+                let _ = v.property(end, x, n, mut p)
+            }
+            p.shut(all)
+            sig = "a{sv}"
+        },
+        "Set" => {},
+        "GetChildAtIndex" => {
+            let kids: Vec<str> = v.within(end)
+            let i: i64 = m.arg(0).num()
+            if i >= 0 && i.to_u64() < kids.len() { v.point(mut p, kids[i.to_u64()]) } else {
+                p.align(8)
+                p.text("")
+                p.text("/org/a11y/atspi/null")
+            }
+            sig = "(so)"
+        },
+        "GetChildren" => {
+            let all: (u64, u64) = p.open(8)
+            for k in v.within(end) { v.point(mut p, k) }
+            p.shut(all)
+            sig = "a(so)"
+        },
+        "GetIndexInParent" => {
+            let at: i32 = -1
+            let kids: Vec<str> = if end == "root" { [] } else { v.within(v.around(end)) }
+            for i in 0..kids.len() { if kids[i] == end { at = i.to_i32() } }
+            p.i32(at)
+            sig = "i"
+        },
+        "GetRelationSet" => {
+            let all: (u64, u64) = p.open(8)
+            p.shut(all)
+            sig = "a(ua(so))"
+        },
+        "GetRole" => {
+            p.u32(role_of(x.kind))
+            sig = "u"
+        },
+        "GetRoleName" | "GetLocalizedRoleName" => {
+            p.text(role_word(x.kind))
+            sig = "s"
+        },
+        "GetState" => {
+            let n: u64 = states_of(x)
+            let all: (u64, u64) = p.open(4)
+            p.u32((n & 0xffff_ffff).to_u32())
+            p.u32((n >> 32).to_u32())
+            p.shut(all)
+            sig = "au"
+        },
+        "GetAttributes" => {
+            let all: (u64, u64) = p.open(8)
+            p.shut(all)
+            sig = "a{ss}"
+        },
+        "GetApplication" => {
+            v.point(mut p, "root")
+            sig = "(so)"
+        },
+        "GetInterfaces" => {
+            let all: (u64, u64) = p.open(4)
+            p.text("$SPI.Accessible")
+            p.text(if end == "root" { "$SPI.Application" } else { "$SPI.Component" })
+            if x.acts { p.text("$SPI.Action") }
+            if written(x) { p.text("$SPI.Text") }
+            p.shut(all)
+            sig = "as"
+        },
+        "GetLocale" => {
+            p.text("")
+            sig = "s"
+        },
+        "GetExtents" => {
+            let a: (i32, i32, i32, i32) = v.area(end)
+            p.align(8)
+            for n in [a.0, a.1, a.2, a.3] { p.i32(n) }
+            sig = "(iiii)"
+        },
+        "GetPosition" | "GetSize" => {
+            let a: (i32, i32, i32, i32) = v.area(end)
+            p.i32(if m.member == "GetSize" { a.2 } else { a.0 })
+            p.i32(if m.member == "GetSize" { a.3 } else { a.1 })
+            sig = "ii"
+        },
+        "Contains" => {
+            let a: (i32, i32, i32, i32) = v.area(end)
+            let (c, r) = (m.arg(0).num().to_i32(), m.arg(1).num().to_i32())
+            p.truth(c >= a.0 && c < a.0 + a.2 && r >= a.1 && r < a.1 + a.3)
+            sig = "b"
+        },
+        "GetAccessibleAtPoint" => {
+            let (c, r) = (m.arg(0).num().to_i32(), m.arg(1).num().to_i32())
+            let found: str = end.clone()
+            // What comes later is further in, or above.
+            for k in v.all {
+                let a: (i32, i32, i32, i32) = v.area("${k.id}")
+                if c >= a.0 && c < a.0 + a.2 && r >= a.1 && r < a.1 + a.3 { found = "${k.id}" }
+            }
+            v.point(mut p, found)
+            sig = "(so)"
+        },
+        "GetLayer" => {
+            p.u32(if end == "window" { 7 } else { 3 })
+            sig = "u"
+        },
+        "GrabFocus" => {
+            if x.acts { v.pressed.push((x.row, x.col + x.cols / 2)) }
+            p.truth(x.acts)
+            sig = "b"
+        },
+        "GetActions" => {
+            let all: (u64, u64) = p.open(8)
+            if x.acts {
+                p.align(8)
+                for s in ["press", "", ""] { p.text(s) }
+            }
+            p.shut(all)
+            sig = "a(sss)"
+        },
+        "GetName" | "GetLocalizedName" => {
+            p.text("press")
+            sig = "s"
+        },
+        "GetDescription" | "GetKeyBinding" => {
+            p.text("")
+            sig = "s"
+        },
+        "DoAction" => {
+            if x.acts { v.pressed.push((x.row, x.col + x.cols / 2)) }
+            p.truth(x.acts)
+            sig = "b"
+        },
+        "GetText" => {
+            p.text(part_of(x.more, m.arg(0).num(), m.arg(1).num()))
+            sig = "s"
+        },
+        "GetStringAtOffset" | "GetTextAtOffset" => {
+            let (from, to) = line_around(x.more, m.arg(0).num().to_u64())
+            p.text(part_of(x.more, from.to_i64(), to.to_i64()))
+            p.i32(from.to_i32())
+            p.i32(to.to_i32())
+            sig = "sii"
+        },
+        "GetNSelections" => {
+            p.i32(0)
+            sig = "i"
+        },
+        _ => {
+            v.bus.refuse(m, "org.freedesktop.DBus.Error.UnknownMethod")
+            return
+        },
+    }
+    v.bus.answer(m, sig, p)
+}
+
+/// Says that something happened to a thing.
+fn Voice.event(mut v: Voice, end: str, kind: str, member: str, detail: str, a: i32, b: i32, child: str) { v.event_with(end, kind, member, detail, a, b, child, "") }
+
+fn Voice.event_with(mut v: Voice, end: str, kind: str, member: str, detail: str, a: i32, b: i32, child: str, words: str) {
+    let p: Pack = pack()
+    p.text(detail)
+    p.i32(a)
+    p.i32(b)
+    if child == "" {
+        p.sig("s")
+        p.text(words)
+    } else {
+        p.sig("(so)")
+        v.point(mut p, child)
+    }
+    let more: (u64, u64) = p.open(8)
+    p.shut(more)
+    v.bus.signal("$REACH/$end", "$SPI.Event.$kind", member, "siiva{sv}", p)
+}
+
+/// Takes in what is on the screen now, and tells what is different.
+fn Voice.tell(mut v: Voice, all: Vec<ttb59.client.Spoken>, front: bool) {
+    if !v.on() || v.above.0 == "" { return }
+    if front != v.front {
+        v.front = front
+        v.event("window", "Window", if front { "Activate" } else { "Deactivate" }, "", 0, 0, "")
+        v.event("window", "Object", "StateChanged", "active", if front { 1 } else { 0 }, 0, "")
+        if !front { v.focus = 0 }
+    }
+    let old: Map<u64, u64> = Map.new()
+    for i in 0..v.all.len() { old.insert(v.all[i].id, i) }
+    let was: Vec<ttb59.client.Spoken> = std.mem.replace(mut v.all, all.clone())
+    let still: Set<u64> = Set.new()
+    for x in all { let _ = still.insert(x.id) }
+    for x in was { if !still.contains(x.id) { v.event(if x.inside == 0 { "window" } else { "${x.inside}" }, "Object", "ChildrenChanged", "remove", 0, 0, "${x.id}") } }
+    let nth: Map<u64, i32> = Map.new()
+    for x in all {
+        let n: i32 = nth.lookup(x.inside) ?? 0
+        nth.insert(x.inside, n + 1)
+        let .Some(i) = old.lookup(x.id) else {
+            v.event(if x.inside == 0 { "window" } else { "${x.inside}" }, "Object", "ChildrenChanged", "add", n, 0, "${x.id}")
+            continue
+        }
+        if was[i].name != x.name { v.event("${x.id}", "Object", "PropertyChange", "accessible-name", 0, 0, "") }
+        if written(x) && (was[i].more != x.more || was[i].caret != x.caret) {
+            let (at, gone, come) = news_in(was[i].more, x.more)
+            if gone != "" { v.event_with("${x.id}", "Object", "TextChanged", "delete", at.to_i32(), std.text.char_count(gone).to_i32(), "", gone) }
+            if come != "" { v.event_with("${x.id}", "Object", "TextChanged", "insert", at.to_i32(), std.text.char_count(come).to_i32(), "", come) }
+            if was[i].caret != x.caret { v.event("${x.id}", "Object", "TextCaretMoved", "", x.caret.to_i32(), 0, "") }
+        }
+        if was[i].on != x.on { v.event("${x.id}", "Object", "StateChanged", "selected", if x.on { 1 } else { 0 }, 0, "") }
+    }
+    let now: u64 = if front { ttb59.client.focus_in(all) } else { 0 }
+    if now != v.focus {
+        if v.focus != 0 && still.contains(v.focus) { v.event("${v.focus}", "Object", "StateChanged", "focused", 0, 0, "") }
+        v.focus = now
+        if now != 0 { v.event("$now", "Object", "StateChanged", "focused", 1, 0, "") }
+    }
+}
+
+fn Voice.press(mut v: Voice, id: u64) { for x in v.all { if x.id == id && x.acts { v.pressed.push((x.row, x.col + x.cols / 2)) } } }
+
+/// Whether there are other things than before, or the same ones by other names.
+fn Voice.others(v: Voice, all: Vec<ttb59.client.Spoken>) -> bool {
+    if v.all.len() != all.len() { return true }
+    for i in 0..all.len() { if v.all[i].id != all[i].id || v.all[i].name != all[i].name { return true } }
+    false
+}
+
+fn Voice.tell_win(mut v: Voice, hwnd: u64, all: Vec<ttb59.client.Spoken>, front: bool) needs { ttb59.sys.Sys } {
+    if v.all == all && v.front == front { return }
+    let others: bool = v.others(all)
+    v.all = all.clone()
+    v.front = front
+    let now: u64 = if front { ttb59.client.focus_in(all) } else { 0 }
+    let parts: Vec<ttb59.sys.Part> = []
+    for x in all {
+        let a: (i32, i32, i32, i32) = v.area("${x.id}")
+        parts.push(ttb59.sys.Part { id: x.id, inside: x.inside, kind: match x.kind {
+            "list" => 50008,
+            "item" => 50007,
+            "tab" => 50019,
+            "heading" => 50020,
+            "button" => 50000,
+            "entry" => 50004,
+            "dialog" => 50033,
+            _ => 50030,
+        }, name: x.name.clone(), more: x.more.clone(), on: x.on, focus: x.id == now, acts: x.acts, written: written(x), x: a.0.to_u64(), y: a.1.to_u64(), w: a.2.to_u64(), h: a.3.to_u64() })
+    }
+    ttb59.sys.tell_reader(hwnd, parts, others, if now != v.focus { now } else { 0 })
+    v.focus = now
+}
+
+fn Voice.tell_mac(mut v: Voice, view: u64, all: Vec<ttb59.client.Spoken>, front: bool) needs { ttb59.sys.Sys } {
+    if v.all == all && v.front == front { return }
+    let pool: u64 = ttb59.sys.pool()
+    let others: bool = v.others(all)
+    v.all = all.clone()
+    v.front = front
+    let still: Set<u64> = Set.new()
+    for x in all {
+        let _ = still.insert(x.id)
+        if !v.given.contains(x.id) { v.given.insert(x.id, ttb59.sys.new_part(x.id, match x.kind {
+            "list" => "AXList",
+            "item" => "AXButton",
+            "tab" => "AXRadioButton",
+            "heading" => "AXHeading",
+            "button" => "AXButton",
+            "entry" => "AXTextField",
+            "dialog" => "AXGroup",
+            _ => "AXTextArea",
+        })) }
+    }
+    let now: u64 = if front { ttb59.client.focus_in(all) } else { 0 }
+    for x in all {
+        let a: (i32, i32, i32, i32) = v.area("${x.id}")
+        let b: (i32, i32, i32, i32) = if x.inside == 0 { (0, 0, v.size.0, v.size.1) } else { v.area("${x.inside}") }
+        let more: str = if x.kind == "tab" { if x.on { "1" } else { "0" } } else { x.more.clone() }
+        ttb59.sys.set_part(v.given.lookup(x.id) ?? 0, if x.inside == 0 { view } else { v.given.lookup(x.inside) ?? view }, x.name, more, written(x) || x.kind == "tab", x.on, x.id == now, (a.0 - b.0).to_f64(), (b.1 + b.3 - a.1 - a.3).to_f64(), a.2.to_f64(), a.3.to_f64())
+    }
+    if others {
+        let top: Vec<u64> = []
+        for x in all {
+            if x.inside == 0 { top.push(v.given.lookup(x.id) ?? 0) }
+            if x.kind != "list" && x.kind != "dialog" && x.kind != "document" { continue }
+            let kids: Vec<u64> = []
+            for k in all { if k.inside == x.id { kids.push(v.given.lookup(k.id) ?? 0) } }
+            ttb59.sys.put_parts(v.given.lookup(x.id) ?? 0, false, kids)
+        }
+        ttb59.sys.put_parts(view, true, top)
+        let old: Vec<u64> = std.slice.to_vec(v.given.keys_view())
+        for id in old { if !still.contains(id) && v.given.remove(id) is .Some(p) { let _ = ttb59.sys.msg(p, "release") } }
+    }
+    ttb59.sys.tell_parts(view, others, v.given.lookup(now) ?? 0, now != v.focus)
+    v.focus = now
+    let _ = ttb59.sys.msg(pool, "drain")
+}
+
+/// Answers what came in.
+fn Voice.pump(mut v: Voice) needs { ttb59.sys.Sys } {
+    if !v.on() { return }
+    for m in v.bus.pump() {
+        if m.kind == 1 { v.called(m) }
+        if m.kind != 2 { continue }
+        let what: str = v.asked.remove(m.reply) ?? ""
+        if what == "hello" {
+            v.me = m.arg(0).str()
+            let p: Pack = pack()
+            v.point(mut p, "root")
+            v.asked.insert(v.bus.call(REGISTRY, "$REACH/root", "$SPI.Socket.Embed", "(so)", p), "embed")
+        }
+        if what == "embed" && m.arg(0) is .List(x) && x.len() == 2 { v.above = (x[0].str(), x[1].str()) }
+    }
+    v.bus.send()
+}

@@ -1,0 +1,100 @@
+/// What stays when the last window closes: the icon, for as long as it is one. It says which agents need
+/// you, and opens a window again.
+namespace ttb59.gui
+
+/// A notice of the system about a pane.
+fn Window.tell(mut w: Window, n: str, pane: u64) needs { ttb59.sys.Sys, std.sys.Host } {
+    // The time makes each one new; the same name would replace the last.
+    if w.on_mac() && bundled() && ttb59.sys.tell_user(n, "$pane ${std.sys.Clock.now()}") { return }
+    if w.on_mac() { let _ = ttb59.sys.finish(["osascript", "-e", "on run a", "-e", "display notification (item 1 of a) with title \"ttb59\"", "-e", "end run", n.clone()], "/", [], 3000) } else if w.on_win() { w.note_win(n, pane) } else if !w.desk.notify(n, pane) { let _ = ttb59.sys.finish(["notify-send", "-a", "ttb59", "--", n.clone()], "/", [], 3000) }
+}
+
+/// Whether a window shows any workspace of this server.
+fn windowed(mut l: ttb59.client.Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    let r: std.json.Value = l.call("ws.list", "{}")?
+    if r.get_view("workspaces") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) && ttb59.server.texts(x, "clients").contains("window") { return true } } }
+    false
+}
+
+/// Goes on as the icon alone, until a window is there again or the server ends.
+fn Window.linger(mut w: Window) needs { ttb59.sys.Sys, std.sys.Host } {
+    if !w.desk.mine || !(w.desk.up || w.on_mac() || w.on_win()) { return }
+    if w.on_win() {
+        let hwnd: u64 = ttb59.sys.open_window("ttb59", 300, 200)
+        if hwnd == 0 { return }
+        // Never shown; the icon has to belong to one.
+        w.win = [Win { hwnd, icon: ttb59.sys.new_icon(icon(32, false), 32), keeps_icon: true }]
+        ttb59.sys.tray(hwnd, 0, w.win[0].icon, "ttb59", "")
+    } else if w.on_mac() { let _ = ttb59.sys.msg1(w.mac[0].win, "orderOut:", 0) }
+    w.desk.stale = true
+    // A server that starts anew, as after an update, is gone for a moment.
+    for _ in 0..5 {
+        let l: ttb59.client.Link = ttb59.client.open(false) catch { ttb59.client.Fail { .. } => {
+            ttb59.sys.pause(1000)
+            continue
+        } }
+        let on: bool = w.wait_as_icon(mut l) catch { ttb59.client.Fail { .. } => true }
+        w.unwatch_mac()
+        ttb59.sys.close(l.fd)
+        if !on { break }
+        ttb59.sys.pause(500)
+    }
+    w.desk.bus.send()
+    if w.on_win() { w.close_win() }
+}
+
+/// False once it isn't needed any more.
+fn Window.wait_as_icon(mut w: Window, mut l: ttb59.client.Link) -> bool needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.client.Fail } {
+    // The server may still have to notice that this window has gone.
+    let tries: u64 = 0
+    while windowed(mut l)? {
+        tries += 1
+        if tries > 5 { return false }
+        ttb59.sys.pause(100)
+    }
+    let _ = l.call("events", "{}")?
+    let conf: ttb59.client.Settings = ttb59.client.load_settings()
+    while true {
+        for v in std.mem.replace(mut l.events, []) {
+            let kind: str = ttb59.server.text(v, "event")
+            if kind == "window" { return false }
+            if kind == "agent" || kind == "layout" || kind == "exit" { w.desk.stale = true }
+            let what: str = if conf.notify == "never" { "" } else { ttb59.client.told_of(v) }
+            if what != "" { w.tell(what, ttb59.server.num(v, "pane") ?? 0) }
+        }
+        let now: u64 = std.sys.Clock.now()
+        if w.desk.wants_agents(now) {
+            conf = ttb59.client.load_settings()
+            if !conf.tray { return false }
+            w.desk.agents_are(l.call("agent.list", "{}")?, conf.notify)
+            if w.on_mac() { w.mac[0].show_item(w.desk) } else if w.on_win() { w.show_tray() }
+        }
+        for d in w.desk.pump() {
+            if d.0 == "Setting" {
+                let _ = ttb59.client.save_setting("notify_on_command_finish", std.json.Value.parse("\"${d.1}\"") ?? .Null)
+                w.desk.stale = true
+                continue
+            }
+            let argv: Vec<str> = [ttb59.sys.own_program(), "window"]
+            if d.0 != "" { for x in ["--then", "${d.0} ${d.1}"] { argv.push(x.clone()) } }
+            let _ = ttb59.sys.launch(argv)
+            return false
+        }
+        // From the menu bar, which stays too.
+        for name in std.mem.replace(mut w.todo, []) {
+            if name == "Leave" || name == "Quit" { return false }
+            // Already closed; the menu bar and the key may both have said it.
+            if name == "CloseWindow" { continue }
+            let _ = ttb59.sys.launch([ttb59.sys.own_program(), "window", "--then", "$name "])
+            return false
+        }
+        w.desk.bus.send()
+        let fds: Vec<ttb59.sys.PollFd> = [
+            ttb59.sys.PollFd { fd: l.fd, events: ttb59.sys.POLLIN, revents: 0 },
+            ttb59.sys.PollFd { fd: w.desk.bus.fd, events: ttb59.sys.POLLIN, revents: 0 },
+        ]
+        if l.events.is_empty() { if w.on_mac() { w.wait_mac(l.fd, 30000, now)? } else if w.on_win() { w.wait_win(l.fd, 30000, now) } else { let _ = ttb59.sys.wait(mut fds, 30000) } }
+        while l.next(0)? is .Some(v) { l.events.push(v) }
+    }
+    false
+}

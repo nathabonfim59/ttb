@@ -223,7 +223,7 @@ fn message(kind: u8, serial: u32, reply: u32, dest: str, path: str, iface: str, 
     p.u32(body.b.len().to_u32())
     p.u32(serial)
     let all: (u64, u64) = p.open(8)
-    let named: Vec<(u8, str, str)> = [(1, "o", path.clone()), (2, "s", iface.clone()), (3, "s", member.clone()), (6, "s", dest.clone())]
+    let named: Vec<(u8, str, str)> = [(1, "o", path.clone()), (2, "s", iface.clone()), (if kind == 3 { 4u8 } else { 3u8 }, "s", member.clone()), (6, "s", dest.clone())]
     for f in named {
         if f.2 == "" { continue }
         p.align(8)
@@ -309,7 +309,13 @@ pub fn session_bus() -> Bus needs { ttb59.sys.Sys, std.sys.Host } {
     let b: Bus = no_bus()
     let uid: str = "${ttb59.sys.my_uid()}"
     let path: str = if std.sys.Env.var_non_empty("DBUS_SESSION_BUS_ADDRESS") is .Some(a) { bus_path(a) } else { "/run/user/$uid/bus" }
-    if path == "" { return b }
+    if path == "" { b } else { bus_at(path) }
+}
+
+/// A connection to the bus at a socket.
+fn bus_at(path: str) -> Bus needs { ttb59.sys.Sys, std.sys.Host } {
+    let b: Bus = no_bus()
+    let uid: str = "${ttb59.sys.my_uid()}"
     b.fd = ttb59.sys.unix_connect(path) catch { _ => return b }
     let id: str = ""
     for c in std.bytes.of_str(uid) { id.push("3${c - '0'}") }
@@ -352,20 +358,32 @@ pub fn Bus.answer(mut b: Bus, m: BusMsg, sig: str, body: Pack) {
     b.out.push_bytes(message(2, b.serial, m.serial, m.sender, "", "", "", sig, body).view_of())
 }
 
+/// Says that it can't be done.
+fn Bus.refuse(mut b: Bus, m: BusMsg, why: str) {
+    b.serial += 1
+    b.out.push_bytes(message(3, b.serial, m.serial, m.sender, "", "", why, "", pack()).view_of())
+}
+
 pub fn Bus.signal(mut b: Bus, path: str, iface: str, member: str, sig: str, body: Pack) {
     b.serial += 1
     b.out.push_bytes(message(4, b.serial, 0, "", path, iface, member, sig, body).view_of())
+}
+
+/// Sends what waits.
+pub fn Bus.send(mut b: Bus) needs { ttb59.sys.Sys } {
+    if b.fd < 0 { return }
+    while !b.out.is_empty() {
+        let .Some(n) = ttb59.sys.write_some(b.fd, b.out.view_of()) else { break }
+        if n == 0 { break }
+        b.out.consume(n)
+    }
 }
 
 /// Sends what waits and reads what is there. A bus that misbehaves is left.
 pub fn Bus.pump(mut b: Bus) -> Vec<BusMsg> needs { ttb59.sys.Sys } {
     let all: Vec<BusMsg> = []
     if b.fd < 0 { return all }
-    while !b.out.is_empty() {
-        let .Some(n) = ttb59.sys.write_some(b.fd, b.out.view_of()) else { break }
-        if n == 0 { break }
-        b.out.consume(n)
-    }
+    b.send()
     let gone: bool = false
     loop {
         match ttb59.sys.read_some(b.fd, mut b.inbuf, 65536) {

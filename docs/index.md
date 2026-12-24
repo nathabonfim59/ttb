@@ -21,3 +21,4 @@ This is an early release. macOS and Windows come with the version after 0.1.0.
 - [Settings](settings.md): every setting, your own keys and themes
 - [Coding agents and scripts](agents.md)
 - [Other machines](remote.md): `ssh`, files over SFTP, and ttb59 on the far side
+- [On the phone](phone.md): your panes in the browser of a phone

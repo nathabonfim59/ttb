@@ -6,7 +6,11 @@ a window of its own or in any terminal. The first release for it is the one afte
 
 ## Install
 
-A release has `ttb59-VERSION-windows-x86_64.zip`. Unpack it where it should stay and run `setup` once, in PowerShell:
+A release has `ttb59-VERSION-windows-x86_64-setup.exe`. It installs ttb59 for your account in
+`%LOCALAPPDATA%\Programs\ttb59`, with an entry in the Start menu, and *Installed apps* removes it again. `--to FOLDER` picks
+another folder and `--quiet` asks nothing. It isn't signed, so Windows asks before it runs one that a browser fetched.
+
+Or take `ttb59-VERSION-windows-x86_64.zip`, unpack it where it should stay and run `setup` once, in PowerShell:
 
 ```powershell
 $v = 'VERSION'; $f = "ttb59-$v-windows-x86_64.zip"; $to = "$env:LOCALAPPDATA\Programs"
@@ -73,6 +77,7 @@ ones as `.ttb59-old-…` until a later update.
 ## Remove
 
 `ttb59 hooks remove all`, `ttb59 server stop`, `ttb59 setup --remove`, then delete the folder and the two above.
+With the setup program it is *Installed apps* in the settings of Windows, which leaves those two.
 
 ## Build
 

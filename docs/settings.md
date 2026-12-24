@@ -15,7 +15,8 @@ suit a terminal; *Another Name…* takes any other.
 | `cursor_style` | `"block"` | or `bar`, `underline` |
 | `gui_language` | `"en"` | also `zh-CN`, `ja-JP` and `ru-RU`; some longer messages and the command line stay English |
 | `theme_follow_system` | `false` | in the window; uses `theme_preset_light` and `theme_preset_dark` |
-| `show_tray_icon` | `true` | |
+| `show_tray_icon` | `true` | an icon that says when an agent needs you, also after the last window was closed |
+| `ansi_colors` | | single colors over those of the theme: `{"color1": "#ff5555"}`, from `color0` to `color15` |
 | `prompt_cursor_style` | `"follow"` | the cursor at the shell prompt: `block`, `bar`, `underline`, or as elsewhere |
 | `shell` | your login shell | `{"program": "fish", "args": ["-l"]}`; with `args` it starts exactly as written, without the shell integration |
 | `working_directory` | `{"strategy": "inherit"}` | where a new tab starts: `inherit`, `home`, or `custom` with a `path` |

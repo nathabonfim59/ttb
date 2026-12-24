@@ -608,6 +608,39 @@ fn tab_holding(d: Daemon, pane: u64) -> u64 {
     0
 }
 
+fn cells_json(p: Pane, back: u64, look: Vec<u32>) -> str {
+    let t: view ttb59.vt.Term = p.term
+    let above: u64 = std.num.min(back, t.old())
+    let rows: Vec<str> = []
+    for r in 0..t.rows + above {
+        let runs: Vec<str> = []
+        if t.row(t.old() - above + r) is .Some(row) {
+            let end: u64 = row.cells.len()
+            while end > 0 && row.cells[end - 1].base() <= 32 && row.cells[end - 1].bg == 0 && row.cells[end - 1].attr == 0 { end -= 1 }
+            let text: str = ""
+            let (fg, bg, attr): (u32, u32, u16) = (0, 0, 0)
+            for i in 0..end {
+                let c: ttb59.vt.Cell = row.cells[i]
+                if c.filler() { continue }
+                if text != "" && (c.fg != fg || c.bg != bg || c.attr != attr) {
+                    runs.push("[${std.json.encode(text)},$fg,$bg,$attr]")
+                    text = ""
+                }
+                fg = c.fg
+                bg = c.bg
+                attr = c.attr
+                text.push(if c.base() < 32 || c.base() == ttb59.vt.HOLE { " " } else { std.text.from_scalar(c.base()) })
+                for x in c.tail() { text.push(std.text.from_scalar(x)) }
+            }
+            if text != "" { runs.push("[${std.json.encode(text)},$fg,$bg,$attr]") }
+        }
+        rows.push("[${std.text.join(runs, ",")}]")
+    }
+    let m: ttb59.vt.Modes = t.modes()
+    let cursor: str = if m.cursor_visible { "[${t.cur().row},${t.cur().col}]" } else { "null" }
+    "{\"rows\":[${std.text.join(rows, ",")}],\"cursor\":$cursor,\"size\":[${t.rows},${t.cols}],\"old\":${t.old()},\"mouse\":${m.mouse >= 1000 && m.mouse_sgr},\"paste\":${m.bracketed_paste},\"app_keys\":${m.cursor_keys},\"look\":${std.json.encode(look)}}"
+}
+
 fn pane_json(d: Daemon, p: Pane) -> str {
     let tab: u64 = tab_holding(d, p.id)
     let title: str = if p.term.title != "" { p.term.title.clone() } else { std.text.join(as_typed(p.argv), " ") }
@@ -1000,6 +1033,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let out: str = if flag(v, "replay") { t.replay() } else if flag(v, "scrollback") { t.all_text() } else { t.screen_text() }
             "{\"pane\":${d.panes[at].id},\"text\":${std.json.encode(out)}}"
         },
+        // The screen in runs of one look, with `back` rows of what was above it, for the page on the phone.
+        "pane.cells" => {
+            let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            cells_json(d.panes[at], num(v, "back") ?? 0, d.look)
+        },
         "agent.report" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             let name: str = text(v, "agent")
@@ -1163,6 +1201,8 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             let s: u64 = find_space(d, text(v, "ws"))?
             d.conns[conn].ws = d.spaces[s].id
             d.conns[conn].kind = text(v, "client")
+            // An icon without a window makes room.
+            if text(v, "client") == "window" { for i in 0..d.conns.len() { if d.conns[i].events { d.conns[i].io.put("{\"event\":\"window\"}") } } }
             space_json(d, d.spaces[s])
         },
         // The window that came last gets a tab there and comes forward.

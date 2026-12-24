@@ -1,0 +1,167 @@
+/// What is on the screen besides the terminals, by name and kind, for screen readers.
+namespace ttb59.client
+
+/// A thing on the screen. `kind` is "list", "item", "tab", "heading", "button", "entry", "dialog",
+/// "document" or "terminal"; `inside` is the id of what it is in, 0 for the window.
+@derive(Eq)
+pub struct Spoken {
+    pub id: u64
+    pub kind: str
+    pub name: str
+    pub inside: u64 = 0
+    /// What more there is to say, or what an entry has in it.
+    pub more: str = ""
+    /// Picked out of its list.
+    pub on: bool = false
+    /// Has the keys.
+    pub focus: bool = false
+    /// A press at its middle does something.
+    pub acts: bool = false
+    pub row: u64 = 0
+    pub col: u64 = 0
+    pub rows: u64 = 1
+    pub cols: u64 = 0
+    /// How many characters of `more` are before the cursor.
+    pub caret: u64 = 0
+}
+
+/// The screen of the pane in front without its empty end, and how many characters are before the cursor.
+fn Ui.screen_text(u: Ui) -> (str, u64) {
+    let out: str = ""
+    let before: u64 = 0
+    for w in u.views {
+        if w.id != u.active { continue }
+        let full: u64 = 0
+        for r in 0..w.term.rows {
+            let line: str = ""
+            if row_at(w.term, w.term.old() + r - std.num.min(w.scroll, w.term.old())) is .Some(row) { for c in 0..row.cells.len() {
+                if r == w.term.cur().row && c == w.term.cur().col { before = std.text.char_count(out) + std.text.char_count(line) }
+                let ch: u32 = row.cells[c].ch
+                if ch != ttb59.vt.HOLE { line.push(if ch < 32 { " " } else { std.text.from_scalar(ch) }) }
+            } }
+            // Spaces up to the cursor are kept, so that its place is right.
+            let least: u64 = if r == w.term.cur().row { w.term.cur().col } else { 0 }
+            while line.ends_with(" ") && line.len() > least { line = line[0..line.len() - 1].clone() }
+            out.push(line)
+            if line != "" || r <= w.term.cur().row { full = out.len() }
+            out.push("\n")
+        }
+        return (out[0..full].clone(), before)
+    }
+    ("", 0)
+}
+
+const SPOKEN_SIDE: u64 = 1
+const SPOKEN_BODY: u64 = 2
+const SPOKEN_PANEL: u64 = 3
+const SPOKEN_FILE: u64 = 4
+const SPOKEN_BOX: u64 = 5
+
+/// A number that stays with a name for as long as it is in the same list, so that a reader hears when
+/// another row is in the same place.
+fn spoken_id(mut taken: Set<u64>, inside: u64, name: str) -> u64 {
+    let h: u64 = 7
+    for b in std.bytes.of_str(name) { h = (h * 31 + b.to_u64()) % 999983 }
+    let id: u64 = inside * 1000000 + h
+    while !taken.insert(id) { id += 1 }
+    id
+}
+
+fn status_words(status: str) -> str {
+    match status {
+        "waiting" => ", needs input",
+        "working" => ", working",
+        "done" => ", done",
+        _ => "",
+    }
+}
+
+/// All of it, containers before what they hold.
+pub fn Ui.spoken(u: Ui) -> Vec<Spoken> {
+    let out: Vec<Spoken> = []
+    let taken: Set<u64> = Set.new()
+    let tall: u64 = std.num.max(u.rows, 2) - 1
+    let side: u64 = if u.inbox.open { 0 } else { u.side_width() }
+    let boxed: bool = u.finder.open
+    if side > 0 {
+        out.push(Spoken { id: SPOKEN_SIDE, kind: "list", name: if u.side_agents { u.say("Agents").clone() } else { u.say("Tabs").clone() }, rows: tall, cols: side })
+        for i in 0..tall {
+            let .Some(x) = u.side_row(i) else { break }
+            let name: str = "${if x.agent != "" { "${x.agent} " } else { "" }}${x.label}${status_words(x.status)}${if x.branch != "" { ", ${x.branch}" } else { "" }}${if x.folded { ", folded" } else { "" }}"
+            let on: bool = x.tab != 0 && x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
+            out.push(Spoken { id: spoken_id(mut taken, SPOKEN_SIDE, "$name ${x.tab} ${x.pane}"), kind: if x.tab != 0 { "tab" } else if x.add { "button" } else { "heading" }, name, inside: SPOKEN_SIDE, on, acts: true, row: i, cols: side })
+        }
+    }
+    let wide: u64 = u.panel_width()
+    let filed: bool = u.doc.open
+    let right: u64 = u.cols - std.num.min(u.cols, wide + (if filed { u.doc_cols() } else { 0 }))
+    let keys: bool = !boxed && !u.panel.focus && !(filed && u.doc.focus)
+    if right > side {
+        let title: str = ""
+        for t in list_in(u.space, "tabs") { if ttb59.server.num(t, "id") == Option.Some(u.current()) { title = ttb59.server.text(t, "label") } }
+        let (shown, caret) = u.screen_text()
+        out.push(Spoken { id: SPOKEN_BODY, kind: "terminal", name: if title == "" { "Terminal" } else { title }, more: shown, caret, focus: keys, rows: tall, col: side, cols: right - side })
+    }
+    if filed {
+        let line: str = if u.doc.row < u.doc.lines.len() { u.doc.lines[u.doc.row].clone() } else { "" }
+        out.push(Spoken { id: SPOKEN_FILE, kind: "document", name: "${u.doc.title}${if u.doc.dirty { ", not saved" } else { "" }}", more: line, caret: u.doc.col, focus: !boxed && u.doc.focus, rows: tall, col: right, cols: u.doc_cols() })
+    }
+    if wide > 0 {
+        out.push(Spoken { id: SPOKEN_PANEL, kind: "list", name: u.say(PANELS[u.panel.tab]).clone(), rows: tall, col: u.cols - wide, cols: wide })
+        for r in 2..tall {
+            let i: u64 = u.panel.top + r - 2
+            if i >= u.panel.rows.len() { break }
+            let x: PanelRow = u.panel.rows[i].clone()
+            if x.label.trim() == "" { continue }
+            let on: bool = i == u.panel.at && u.panel.focus
+            out.push(Spoken { id: spoken_id(mut taken, SPOKEN_PANEL, "${x.label} ${x.arg}"), kind: if x.act == "" { "heading" } else { "item" }, name: "${x.label.trim()}${if x.detail != "" { ", ${x.detail}" } else { "" }}", inside: SPOKEN_PANEL, on, focus: on && !boxed, acts: x.act != "", row: r, col: u.cols - wide, cols: wide })
+        }
+    }
+    if boxed {
+        let (y, x, h, w) = u.finder_box()
+        let name: str = if u.finder.mode == "" { "${u.say("Search Everywhere")}, ${u.say(TABS[u.finder.tab])}" } else { u.say(u.finder.title).clone() }
+        out.push(Spoken { id: SPOKEN_BOX, kind: "dialog", name, more: u.say(u.finder.said).clone(), row: y, rows: h, col: x, cols: w })
+        if u.finder.mode == "form" {
+            for i in 0..u.finder.fields.len() {
+                let f: Field = u.finder.fields[i].clone()
+                let on: bool = i == u.finder.at
+                // What is hidden on the screen isn't said either.
+                out.push(Spoken { id: spoken_id(mut taken, SPOKEN_BOX, f.label), kind: "entry", name: u.say(f.label).clone(), more: if f.hidden && !u.finder.bare { "${std.text.char_count(f.value)} characters" } else { u.say(f.value).clone() }, inside: SPOKEN_BOX, on, focus: on, row: std.num.min(y + 1 + i * u.form_step(), y + h - 1), col: x, cols: w })
+            }
+        } else {
+            let list: u64 = u.finder_list()
+            let none: bool = u.finder.hits.is_empty()
+            out.push(Spoken { id: spoken_id(mut taken, SPOKEN_BOX, "\n"), kind: "entry", name: if u.finder.title == "" { u.say("Search Everywhere").clone() } else { u.say(u.finder.title).clone() }, more: if u.finder.secret { "" } else { u.finder.query.clone() }, caret: if u.finder.secret { 0 } else { std.text.char_count(u.finder.query) }, inside: SPOKEN_BOX, focus: none, row: y + 1, col: x, cols: w })
+            let from: u64 = if u.finder.at >= list && list > 0 { u.finder.at - list + 1 } else { 0 }
+            for r in 0..list {
+                let i: u64 = from + r
+                if i >= u.finder.hits.len() { break }
+                let hit: Hit = u.finder.hits[i].clone()
+                let label: str = if hit.also != "" { hit.also.clone() } else { u.say(hit.label).clone() }
+                let on: bool = i == u.finder.at
+                out.push(Spoken { id: spoken_id(mut taken, SPOKEN_BOX, "${hit.label} ${hit.act} ${hit.arg}"), kind: "item", name: "$label${if hit.detail != "" { ", ${hit.detail}" } else { "" }}", inside: SPOKEN_BOX, on, focus: on, acts: true, row: y + 2 + u.finder.heads() + r, col: x, cols: w })
+            }
+        }
+    }
+    for b in u.buttons {
+        if b.over != boxed { continue }
+        let name: str = b.name.clone()
+        let inside: u64 = if b.over { SPOKEN_BOX } else if filed && b.from >= right && b.from < right + u.doc_cols() { SPOKEN_FILE } else if wide > 0 && b.from >= u.cols - wide { SPOKEN_PANEL } else { 0 }
+        out.push(Spoken { id: spoken_id(mut taken, if inside == 0 { 6 } else { inside }, "\t$name"), kind: "button", name: name.trim(), inside, acts: true, row: b.row, col: b.from, cols: b.to - b.from })
+    }
+    out
+}
+
+/// Which of them has the keys, 0 for none.
+pub fn focus_in(all: Vec<Spoken>) -> u64 {
+    for x in all { if x.focus { return x.id } }
+    0
+}
+
+test "ids stay with their names" {
+    let taken: Set<u64> = Set.new()
+    let a: u64 = spoken_id(mut taken, 3, "one")
+    let b: u64 = spoken_id(mut taken, 3, "one")
+    let again: Set<u64> = Set.new()
+    assert a / 1000000 == 3 && b == a + 1 && spoken_id(mut again, 3, "one") == a && spoken_id(mut again, 5, "one") == a + 2000000
+}

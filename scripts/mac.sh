@@ -72,6 +72,16 @@ check "the mouse selects" "$(pbpaste)" two
 mouse 5 120 80 1 120 80 2 120 80; sleep 0.8
 check "a click goes to the other tab" "$("$t" ls --json | grep -o '"active_tab":[0-9]*' | head -1)" ':1'
 events 'keystroke "1" using command down'; sleep 0.4
+# A screen reader's view, asked twice: the first question says that something listens.
+if [ -n "$win" ]; then
+    reader() { timeout 25 osascript -l JavaScript "$(dirname "$0")/reader.js" "$win" "$@" 2>&1; }
+    reader >/dev/null; sleep 0.8; all=$(reader); echo "$all" | cut -c1-160 | head -30
+    check "a reader finds the tabs" "$all" "AXList 'Tabs'"; check "and the terminal with its text" "$all" "AXTextArea"
+    n=$(panes | wc -l); events 'keystroke "p" using command down'; sleep 0.5; text 'new tab'; sleep 0.6
+    check "the search and its rows" "$(reader)" "AXButton 'New Tab"
+    reader 'New Tab'; sleep 1.2; check "a press does what a click does" "$(($(panes | wc -l) - n))" 1; events 'keystroke "w" using command down'; sleep 0.8; events 'key code 36'; sleep 0.5
+    echo "panes: $n, $(panes | wc -l)"; events 'keystroke "1" using command down'; sleep 0.4
+fi
 check "there is a menu bar" "$(events 'get name of menu bar items of menu bar 1 of process "ttb59"')" Terminal
 size() { "$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1; }
 was=$(size); events 'tell process "ttb59" to set size of window 1 to {1200, 700}'; sleep 1.2
@@ -105,6 +115,12 @@ if [ -n "$dist" ]; then
     # A notification of a tab that isn't in front, and a click on it.
     first=$(panes | head -1); "$t" send "%$first" "printf '\\033]777;notify;ttb59;look here\\007'" --enter; sleep 2.5; shot notice
     osascript -e 'tell application "System Events" to tell process "NotificationCenter" to get entire contents of windows' 2>&1 | cut -c1-900
+    # Closed, it stays in the Dock and the menu bar, and opens again.
+    shown() { "$t" ls --json | grep -o '"clients":\["window"\]' || echo none; }
+    osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$app"') to true' 2>&1; sleep 0.6
+    events 'keystroke "w" using {command down, shift down}'; sleep 2; check "closed, the app stays without a window" "$(shown) $(kill -0 $app 2>/dev/null && echo up)" "none up"
+    kill -0 $app 2>/dev/null || { ls -t ~/Library/Logs/DiagnosticReports | head -3; f=$(ls -t ~/Library/Logs/DiagnosticReports/ttb59* 2>/dev/null | head -1); [ -n "$f" ] && grep -E '"(type|signal|indicator|symbol|asi)"' "$f" | head -30 | cut -c1-200; }
+    open -a "$there/ttb59.app"; sleep 5; check "and opens one again" "$(shown)" window; was=$app; app=$(pgrep -f "$there/ttb59.app/Contents/MacOS/ttb59 window" | tail -1); check "as a new program" "$(kill -0 $was 2>/dev/null || echo gone)" gone
     cat "$dir/app.log"; ps -axo pid,ppid,stat,command | grep '[t]tb59' | cut -c1-200
     [ -n "$app" ] || { timeout 8 "$there/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
 fi

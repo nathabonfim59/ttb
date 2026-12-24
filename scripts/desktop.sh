@@ -6,8 +6,10 @@
 set -uo pipefail
 t=$(realpath "$1"); here=$(realpath "$(dirname "$0")"); pic=${2:-/dev/null}; dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/conf"
 export XDG_RUNTIME_DIR="$dir" TTB59_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB59_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
-trap '"$t" server stop >/dev/null 2>&1; kill $two $win $sway $desk $daemon 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
+trap '"$t" server stop >/dev/null 2>&1; kill $(ours) $two $win $sway $desk $daemon 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 win= two= sway= desk= daemon=
+# The windows of this check, however they were started.
+ours() { for p in $(pgrep -f "$t window"); do tr '\0' '\n' 2>/dev/null < /proc/$p/environ | grep -qxF "TTB59_SOCKET=$dir/s.sock" && echo $p; done; true; }
 dbus-daemon --session --nofork --nopidfile --address="unix:path=$dir/bus" >"$dir/bus.log" 2>&1 & daemon=$!
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/bus"
 for _ in $(seq 30); do [ -S "$dir/bus" ] && break; sleep 0.1; done
@@ -53,4 +55,16 @@ echo light > "$dir/do"; sleep 0.8
 soon "a light desktop gives the light theme" 0 count 2e3440 50000
 grim "$pic" 2>/dev/null
 check "the window is fine" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log" "$dir/desk.log")" up
+# Closed by the desktop, the window leaves its icon.
+shut() { swaymsg -s "$(ls "$dir"/sway-ipc.*)" kill >/dev/null; sleep 0.8; }
+shows() { "$t" ls --json | grep -o '"clients":\["window"\]' || echo none; }
+sed -i 's/"never"/"always"/' "$dir/conf/config.json"; sleep 2; shut
+check "without a window the icon stays" "$(shows) $(items | awk '{print $2}') $(kill -0 $win 2>&1 && echo there)" "none 1 there"
+say UserPromptSubmit ""; sleep 0.3; say Notification "and now?"; soon "it still tells of agents" "and now?" cat "$dir/notes"
+soon "and lists them" "claude  ● needs input" get /Menu com.canonical.dbusmenu.GetLayout 0 -- -1 '[]'
+get /StatusNotifierItem org.kde.StatusNotifierItem.Activate 0 0 >/dev/null; soon "a click opens a window again" window shows
+soon "and the icon is that window's" gone sh -c "kill -0 $win 2>/dev/null || echo gone"
+soon "of which there is one" "1" sh -c "busctl --user --address='$DBUS_SESSION_BUS_ADDRESS' get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems | awk '{print \$2}'"
+echo '{"show_tray_icon": false}' > "$dir/conf/config.json"; sleep 2; shut
+check "with the icon switched off nothing stays" "$(ours | wc -l)" 0
 exit $bad
