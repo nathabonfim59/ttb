@@ -23,6 +23,10 @@ public static class U {
   [DllImport("user32")] public static extern bool ClientToScreen(IntPtr w, ref long p);
   [DllImport("user32")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32")] static extern IntPtr WindowFromPoint(long at);
+  [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr w, uint how);
+  [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr w, out int id);
+  public static int OwnerAt(int x, int y) { int id; GetWindowThreadProcessId(GetAncestor(WindowFromPoint(((long)y << 32) | (uint)x), 2), out id); return id; }
   [DllImport("user32")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr w);
   [DllImport("user32")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
@@ -61,7 +65,12 @@ try {
   # Whatever else opened meanwhile goes away.
   foreach ($n in 1..5) {
     if ([U]::GetForegroundWindow() -eq $w) { break }
-    $hi = [U]::FindWindowW([NullString]::Value, "Get Started"); if ($hi -ne 0) { [U]::PostMessageW($hi, 0x10, 0, 0) | Out-Null; Start-Sleep 1 }
+    # Windows' greetings stay on top and don't go by themselves; on a machine for tests they are ended.
+    foreach ($at in @(300, 300), @(700, 600)) {
+      $id = [U]::OwnerAt($at[0], $at[1]); $q = Get-Process -Id $id -ErrorAction Ignore
+      "over it: $($q.Name) $($q.MainWindowTitle)"
+      if ($env:CI -and $q -and $id -ne $p.Id -and $q.Name -ne 'explorer') { Stop-Process -Id $id -Force -ErrorAction Continue; Start-Sleep 1 }
+    }
     (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2; [U]::Chord(@($A)); [U]::ShowWindow($w, 9) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
   }
   if ([U]::GetForegroundWindow() -ne $w) { At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep -Milliseconds 500 }
