@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: on Windows, forgetting a kept password could crash now and then.
+- Fixed: with saved machines, the workspace switcher of the window drew the machines over the kinds of results.
+
 ## 0.2.1 (2026-12-24)
 
 0.2.0 was tagged and never released: from Windows it couldn't open a workspace in WSL.
