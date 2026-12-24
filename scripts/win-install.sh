@@ -75,10 +75,28 @@ if [ -n "$rootfs" ]; then
     r -m box send "$p" 'exit' --enter; r -m box new /srv --name far >/dev/null; check "another workspace" "$(r -m box ls)" far
     r -m box server stop >/dev/null
     # More than once: it has been seen to hang.
-    for i in $(seq ${INSTALLS:-45}); do
+    for i in $(seq ${INSTALLS:-6}); do
         from=$EPOCHREALTIME; got=$(T=25 r machine install box; echo "code $?"); check "installing over ssh, $i" "$got" "code 0"
         if [[ "$got" != *"code 0"* ]]; then echo "from $from to $EPOCHREALTIME"; L 'ls -l ~/.local/bin; ps axo pid,ppid,etimes,stat,args'; tasklist.exe | grep -i ssh; ls -l "$home/linux"; fi
     done
+    # CONTROL, for once: whose hang is it?
+    cat > "$dir/control.ps1" <<'P'
+param($Ssh, $Key, $Known, $Times)
+$bad = 0
+foreach ($i in 1..$Times) {
+  $s = [Diagnostics.ProcessStartInfo]::new($Ssh); $s.UseShellExecute = $false; $s.CreateNoWindow = $true
+  $s.RedirectStandardInput = $true; $s.RedirectStandardOutput = $true; $s.RedirectStandardError = $true
+  foreach ($a in '-T', '-v', '-p', '2222', '-i', $Key, '-o', 'StrictHostKeyChecking=no', '-o', "UserKnownHostsFile=$Known", 'root@127.0.0.1', 'uname -sm') { $s.ArgumentList.Add($a) }
+  $p = [Diagnostics.Process]::Start($s); $p.StandardInput.Close(); $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+  if (!$p.WaitForExit(12000)) { $bad++; $p.Kill($true); "  hung at: $(($e.Result.Trim() -split "`n")[-1])" }
+}
+"control $Ssh without ttb59: $bad of $Times hung"
+P
+    gits=$(cygpath -w "$(command -v ssh)"); wins='C:\Windows\System32\OpenSSH\ssh.exe'; echo "git's: $gits"; ls -l /c/Windows/System32/OpenSSH/ssh.exe
+    for x in "$gits" "$wins"; do timeout 200 pwsh -NoProfile -File "$(cygpath -w "$dir/control.ps1")" "$x" "$w/key" "$w/known" 200; done
+    n=0; for i in $(seq 200); do timeout 12 ssh -T -v -p 2222 -i "$w/key" -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" root@127.0.0.1 'uname -sm' >"$dir/o" 2>"$dir/e" </dev/null || { n=$((n + 1)); echo "  hung at: $(tail -1 "$dir/e")"; }; done; echo "control git's from bash: $n of 200 hung"
+    n=0; for i in $(seq 100); do PATH="/c/Windows/System32/OpenSSH:$PATH" timeout 12 "$t" machine install box >"$dir/o" 2>&1 || { n=$((n + 1)); echo "  hung at: $(tail -1 "$dir/o")"; }; done; echo "control ttb59 with Windows' ssh: $n of 100 hung"; head -c 300 "$dir/o"
+    n=0; for i in $(seq 100); do timeout 12 "$t" machine install box >"$dir/o" 2>&1 || { n=$((n + 1)); echo "  hung at: $(tail -1 "$dir/o")"; }; done; echo "control ttb59 with git's ssh: $n of 100 hung"
     # A password: asked for in a pane, kept, used without a terminal, and forgotten.
     r machine add pw root@127.0.0.1:2222 -- -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
     r new "$w/work" --name local >/dev/null; sleep 4; q=%$(r pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)

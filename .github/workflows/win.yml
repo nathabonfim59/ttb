@@ -47,6 +47,13 @@ jobs:
         run: |
           auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
           reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit /v ProcessCreationIncludeCmdLine_Enabled /t REG_DWORD /d 1 /f
+      # GitHub's own service asks for WSL twice a minute, and without it Windows offers it over everything.
+      - if: matrix.cpu == 'arm64'
+        shell: pwsh
+        run: |
+          $p = Start-Process wsl.exe -ArgumentList '--install', '--no-distribution' -PassThru -NoNewWindow
+          if (!$p.WaitForExit(240000)) { "it takes too long"; $p.Kill() }
+          "code $($p.ExitCode)"; wsl.exe --version; exit 0
       - run: timeout 240 bash scripts/win.sh bin/ttb59.exe pics
         shell: bash
       # The arm64 machines greet with Windows' own questions about privacy, over everything else.
@@ -77,7 +84,7 @@ jobs:
         shell: bash
         run: |
           curl -fsSL -o base.tar.gz https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-${{ matrix.cpu == 'arm64' && 'arm64' || 'amd64' }}.tar.gz || true
-          timeout 500 bash scripts/win-install.sh dist base.tar.gz
+          timeout 900 bash scripts/win-install.sh dist base.tar.gz
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures-${{ matrix.cpu }}", path: pics, if-no-files-found: ignore }
