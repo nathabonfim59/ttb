@@ -208,7 +208,30 @@ pub fn finish_from(argv: Vec<str>, more: Vec<str>, limit_ms: u64, path: str) -> 
     finish_fed(argv, "/", more, limit_ms, all)
 }
 
-fn finish_fed(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, input: Vec<u8>) -> Done needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+/// Runs `ssh` where the login itself may stop for good, as that of Git for Windows does now and then:
+/// one that hasn't said a word after 20 seconds is started again, twice at most. What it runs has to say
+/// something at once, and nothing may be asked for.
+pub fn finish_ssh(argv: Vec<str>, more: Vec<str>, limit_ms: u64, path: str) -> Done needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let all: Vec<u8> = if path == "" { [] } else { std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return Done { code: 1, out: "", err: "can't read $path" } } }
+    ignore_sigpipe()
+    let last: Done = Done { code: 1, out: "", err: "" }
+    for n in 0..3u64 {
+        let from: u64 = std.sys.Clock.now()
+        last = finish_fed(argv, "/", more, limit_ms, all, 20000)
+        if last.out != "" || std.sys.Clock.now() < from + 20000000000 { return last }
+        if n < 2 { std.sys.Stdio.eprintln("ssh stopped answering, trying again") }
+    }
+    last.code = 124
+    last.err = "ssh stopped answering"
+    last
+}
+
+/// Whether `ssh` is the one of Git for Windows.
+pub fn unsteady_ssh() -> bool needs { std.sys.Env, std.sys.Fs } {
+    std.os.windows() && std.text.ascii_lower_str(w_which("ssh", std.sys.Env.var("PATH") ?? "").replace("\\", "/")).ends_with("/usr/bin/ssh.exe")
+}
+
+fn finish_fed(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, input: Vec<u8>, first_ms: u64 = 0) -> Done needs { Sys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { if !more.any({ m => m.starts_with("$k=") }) { env.push("$k=$v") } }
     for m in more { env.push(m.clone()) }
@@ -219,7 +242,10 @@ fn finish_fed(argv: Vec<str>, cwd: str, more: Vec<str>, limit_ms: u64, input: Ve
     let end: u64 = std.sys.Clock.now() + limit_ms * 1000000
     let out_open: bool = true
     let err_open: bool = true
+    // One that has said nothing by then is ended early.
+    let first: u64 = std.sys.Clock.now() + first_ms * 1000000
     while (out_open || err_open) && std.sys.Clock.now() < end {
+        if first_ms != 0 && out.is_empty() && std.sys.Clock.now() > first { end = std.sys.Clock.now() }
         let fds: Vec<PollFd> = []
         if out_open { fds.push(PollFd { fd: c.stdout, events: POLLIN, revents: 0 }) }
         if err_open { fds.push(PollFd { fd: c.stderr, events: POLLIN, revents: 0 }) }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Going to the workspaces of another machine and back in one window, and passwords in a keychain.
 # With RING=kwallet the keychain is that of KDE; it needs kwalletd5, libqca-qt5-2-plugins, Xvfb, openbox and xdotool.
+# With RING=keepassxc it is KeePassXC. RING=mute is one that stops answering.
 # The other machine is a stand-in ssh that asks as the real one does. Usage: scripts/crossing.sh bin/ttb59
 set -uo pipefail
 [ "${IN_BUS:-}" = 1 ] || { IN_BUS=1 exec dbus-run-session -- "$0" "$@"; }
@@ -23,6 +24,31 @@ if [ "${RING:-}" = kwallet ]; then
   (export DISPLAY=$screen; for _ in $(seq 150); do grep -q "without parent" "$dir/wallet.log" && break; sleep 0.2; done; sleep 1
    xdotool mousemove 290 246 click 1; sleep 0.3; for _ in 1 2 3; do xdotool key Return; sleep 1; done) & ring="$ring $!"
   sleep 1
+elif [ "${RING:-}" = mute ]; then
+  # One that opens a session and answers nothing after that, as when it waits to be unlocked.
+  python3 - <<'S' & ring=$!
+import dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+name = dbus.service.BusName("org.freedesktop.secrets", dbus.SessionBus())
+class Mute(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.Secret.Service", in_signature="sv", out_signature="vo")
+    def OpenSession(self, kind, x): return dbus.String("", variant_level=1), dbus.ObjectPath("/s/1")
+    @dbus.service.method("org.freedesktop.Secret.Service", in_signature="a{ss}", out_signature="aoao", async_callbacks=("ok", "no"))
+    def SearchItems(self, x, ok, no): pass
+Mute(name, "/org/freedesktop/secrets")
+GLib.timeout_add_seconds(90, lambda: GLib.MainLoop().quit())
+GLib.MainLoop().run()
+S
+  sleep 1
+elif [ "${RING:-}" = keepassxc ]; then
+  # A database whose top group is shared with other programs.
+  id=$(head -c 16 /dev/urandom | base64); hex=$(echo "$id" | base64 -d | od -An -tx1 | tr -d ' \n'); uuid="{${hex:0:8}-${hex:8:4}-${hex:12:4}-${hex:16:4}-${hex:20}}"
+  mkdir "$dir/kp"; printf '[General]\nConfigVersion=2\nUpdateCheckMessageShown=true\n[FdoSecrets]\nEnabled=true\nShowNotification=false\nConfirmAccessItem=false\nConfirmDeleteItem=false\n[GUI]\nCheckForUpdates=false\n' > "$dir/kp/keepassxc.ini"
+  echo "<KeePassFile><Meta><DatabaseName>ring</DatabaseName><CustomData><Item><Key>FDO_SECRETS_EXPOSED_GROUP</Key><Value>$uuid</Value></Item></CustomData></Meta><Root><Group><UUID>$id</UUID><Name>Root</Name></Group></Root></KeePassFile>" > "$dir/kp/ring.xml"
+  printf 'secret-ring\nsecret-ring\n' | keepassxc-cli import -p "$dir/kp/ring.xml" "$dir/kp/ring.kdbx" >"$dir/wallet.log" 2>&1
+  printf 'secret-ring\n' | QT_QPA_PLATFORM=offscreen keepassxc --config "$dir/kp/keepassxc.ini" --localconfig "$dir/kp/local.ini" --pw-stdin "$dir/kp/ring.kdbx" >>"$dir/wallet.log" 2>&1 & ring=$!
+  sleep 3
 else
   printf secret-ring | gnome-keyring-daemon --unlock --foreground --components=secrets >/dev/null 2>&1 & ring=$!
 fi
@@ -68,6 +94,7 @@ sw 'New Workspace on box'; see "a machine is offered" "New Workspace on box"
 near send $p --key enter; see "asks for a name" "Name of the new workspace"
 near send $p made-there --enter; see "shows the key of a new machine" "SHA256:abcdef"
 near send $p --key up; near send $p --key enter; see "asks for the password" "me@box's password:"
+[ "${RING:-}" = mute ] && exit $bad
 near send $p 'bad one'; sleep 0.4; out=$(near capture $p); check "which doesn't show" "$out" "•••••••"; lacks "in any way" "$out" "bad one"
 near send $p --key enter; see "offers to keep it" "Keep it in the keychain?"; near send $p --key enter
 sleep 0.6; see "a wrong one is asked for again" "me@box's password:"
