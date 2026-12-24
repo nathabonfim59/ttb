@@ -157,8 +157,14 @@ try {
   [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Keys 27
   # A real input method, on a machine that may be changed.
   if ($env:CI) {
-    $from = Get-Date; $j = Start-Job { powershell.exe -NoProfile -Command "Add-WindowsCapability -Online -Name 'Language.Basic~~~zh-CN~0.0.1.0' | Out-String; `$l = Get-WinUserLanguageList; `$l.Add('zh-Hans-CN'); Set-WinUserLanguageList `$l -Force; Get-WinUserLanguageList | Out-String" 2>&1 }
-    $came = Wait-Job $j -Timeout 840; if ($came) { Receive-Job $j } else { Stop-Job $j }; "took $((Get-Date) - $from)"
+    $from = Get-Date
+    # A program of its own: one that hangs can be ended, a job can't always.
+    Set-Content "$dir\chinese.ps1" @'
+Add-WindowsCapability -Online -Name 'Language.Basic~~~zh-CN~0.0.1.0' | Out-String
+$l = Get-WinUserLanguageList; $l.Add('zh-Hans-CN'); Set-WinUserLanguageList $l -Force; Get-WinUserLanguageList | Out-String
+'@
+    $j = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$dir\chinese.ps1" -PassThru -NoNewWindow -RedirectStandardOutput "$dir\chinese"
+    $came = $j.WaitForExit(780000); if (!$came) { $j.Kill() }; Get-Content "$dir\chinese" -ErrorAction Ignore; "took $((Get-Date) - $from)"
     if (!$came) { "skip the input method: Windows didn't fetch it in time" } else {
     $k = [U]::LoadKeyboardLayoutW('00000804', 1); "layout $k"; [U]::SetForegroundWindow($w) | Out-Null; [U]::PostMessageW($w, 0x50, 0, $k) | Out-Null; Start-Sleep 3
     Keys 27; [U]::Type('nihao'); Start-Sleep 2; Shot pinyin; [U]::Chord(@(0x31)); Start-Sleep 1; Shot pinyin-chosen
