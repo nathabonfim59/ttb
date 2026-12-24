@@ -23,6 +23,7 @@ public static class U {
   [DllImport("user32")] public static extern bool ClientToScreen(IntPtr w, ref long p);
   [DllImport("user32")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr w);
   [DllImport("user32")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
   public static void Key(int vk, bool up) {
@@ -57,6 +58,11 @@ try {
   Check "the window stays open" "$(if ($p.HasExited) { "ended $($p.ExitCode)" } else { "up" }) $(Get-Content -Raw "$dir\err")" up
   if ($w -eq 0) { Shot none; throw "no window" }
   [U]::MoveWindow($w, 0, 0, 1000, 700, $true) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
+  # Whatever else opened meanwhile goes away.
+  foreach ($n in 1..5) {
+    if ([U]::GetForegroundWindow() -eq $w) { break }
+    (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2; [U]::ShowWindow($w, 9) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
+  }
   if ([U]::GetForegroundWindow() -ne $w) { At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep -Milliseconds 500 }
   Check "it is in front" ([U]::GetForegroundWindow() -eq $w) True
   Shot first
