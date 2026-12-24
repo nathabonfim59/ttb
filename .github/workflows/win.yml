@@ -42,12 +42,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: "objects-${{ matrix.cpu }}", path: objects }
       - run: scripts/windows-link.ps1 objects bin ${{ matrix.cpu }}
-      - name: What of WSL runs before ttb59 does
-        shell: pwsh
+      # Windows notes who starts what, to tell its own offers to install WSL from anything ttb59 did.
+      - shell: pwsh
         run: |
-          "now $(Get-Date -Format o)"
-          Get-CimInstance Win32_Process -Filter "Name like 'wsl%'" | ForEach-Object { "$($_.Name) $($_.ProcessId) since $($_.CreationDate.ToString('o')) from $($_.ParentProcessId): $($_.CommandLine)" }
-          exit 0
+          auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
+          reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit /v ProcessCreationIncludeCmdLine_Enabled /t REG_DWORD /d 1 /f
       - run: timeout 240 bash scripts/win.sh bin/ttb59.exe pics
         shell: bash
       # The arm64 machines greet with Windows' own questions about privacy, over everything else.
@@ -61,6 +60,13 @@ jobs:
           exit 0
       - if: always()
         run: scripts/win-window.ps1 bin/ttb59.exe pics
+      - name: Who started wsl.exe
+        if: always() && matrix.cpu == 'arm64'
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688 } -ErrorAction Ignore | Where-Object { $_.Properties[5].Value -like '*wsl*.exe' } | Sort-Object TimeCreated | ForEach-Object { "started $($_.TimeCreated.ToString('o')) $($_.Properties[8].Value) by $($_.Properties[13].Value)" }
+          Get-Process | Where-Object { $_.ProcessName -like 'wsl*' } | ForEach-Object { "still there: $($_.ProcessName) since $($_.StartTime.ToString('o'))" }
+          exit 0
         timeout-minutes: 4
       - uses: actions/download-artifact@v4
         if: always()

@@ -51,8 +51,16 @@ function Shot($name) {
   $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = [Drawing.Bitmap]::new($b.Width, $b.Height)
   $g = [Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$Pics\$name.png"); $g.Dispose(); $i.Dispose()
 }
-function Line($s, $ms = 700) { [U]::Type($s); [U]::Chord(@(13)); Start-Sleep -Milliseconds $ms }
-function Keys { [U]::Chord($args); Start-Sleep -Milliseconds 700 }
+# The machine's own offer to install WSL opens at any time and takes the keys: any key accepts it.
+function Ours {
+  foreach ($n in 1..5) {
+    $o = (Get-Process -Id ([U]::FrontOwner()) -ErrorAction Ignore).Name
+    if ($o -notin 'WindowsTerminal', 'OpenConsole', 'conhost', 'wsl') { return }
+    "putting away $o"; [U]::ShowWindow([U]::GetForegroundWindow(), 6) | Out-Null; Start-Sleep 1; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
+  }
+}
+function Line($s, $ms = 700) { Ours; [U]::Type($s); [U]::Chord(@(13)); Start-Sleep -Milliseconds $ms }
+function Keys { Ours; [U]::Chord($args); Start-Sleep -Milliseconds 700 }
 # A place inside the window.
 function At($x, $y) { $p = [long]0; [U]::ClientToScreen($w, [ref]$p) | Out-Null; [U]::SetCursorPos(($p -band 4294967295L) + $x, ($p -shr 32) + $y) | Out-Null; Start-Sleep -Milliseconds 80 }
 $C = 0x11; $S = 0x10; $A = 0x12
