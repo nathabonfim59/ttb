@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Going to the workspaces of another machine and back in one window, and passwords in a keychain.
+# With RING=kwallet the keychain is that of KDE; it needs kwalletd5, libqca-qt5-2-plugins, Xvfb, openbox and xdotool.
 # The other machine is a stand-in ssh that asks as the real one does. Usage: scripts/crossing.sh bin/ttb59
 set -uo pipefail
 [ "${IN_BUS:-}" = 1 ] || { IN_BUS=1 exec dbus-run-session -- "$0" "$@"; }
@@ -11,8 +12,20 @@ ring=; trap 'near server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; 
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
 lacks() { if [[ "$2" != *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: '$3' is in:"; echo "$2"; bad=1; fi; }
-see() { for _ in $(seq 50); do out=$(near capture $p); [[ "$out" == *"$2"* ]] && break; sleep 0.1; done; check "$1" "$out" "$2"; }
-printf secret-ring | gnome-keyring-daemon --unlock --foreground --components=secrets >/dev/null 2>&1 & ring=$!
+see() { for _ in $(seq ${RING:+1}50); do out=$(near capture $p); [[ "$out" == *"$2"* ]] && break; sleep 0.1; done; check "$1" "$out" "$2"; }
+if [ "${RING:-}" = kwallet ]; then
+  mkdir "$dir/kde"; printf '[Wallet]\nEnabled=true\nFirst Use=false\n[org.freedesktop.secrets]\napiEnabled=true\n' > "$dir/kde/kwalletrc"
+  Xvfb -displayfd 3 -screen 0 900x600x24 -nolisten tcp 3>"$dir/number" >/dev/null 2>&1 & ring=$!
+  for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done; screen=:$(cat "$dir/number")
+  DISPLAY=$screen openbox >/dev/null 2>&1 & ring="$ring $!"
+  DISPLAY=$screen QT_QPA_PLATFORM=xcb XDG_CONFIG_HOME="$dir/kde" XDG_DATA_HOME="$dir/kde" KDE_FULL_SESSION=true kwalletd5 >"$dir/wallet.log" 2>&1 & ring="$ring $!"
+  # Whoever sits there: a wallet of the plain kind, without a password, and yes, really.
+  (export DISPLAY=$screen; for _ in $(seq 150); do grep -q "without parent" "$dir/wallet.log" && break; sleep 0.2; done; sleep 1
+   xdotool mousemove 290 246 click 1; sleep 0.3; for _ in 1 2 3; do xdotool key Return; sleep 1; done) & ring="$ring $!"
+  sleep 1
+else
+  printf secret-ring | gnome-keyring-daemon --unlock --foreground --components=secrets >/dev/null 2>&1 & ring=$!
+fi
 cat > "$dir/bin/ssh" <<S
 #!/bin/bash
 [ "\$1" = -G ] && exit 0

@@ -159,6 +159,21 @@ pub fn Keychain.find(mut k: Keychain, machine: str, prompt: str, unlock: bool) -
     .None
 }
 
+/// Has the desktop make a keychain where there is none yet, as on a new KDE.
+fn Keychain.has_default(mut k: Keychain) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
+    let q: Pack = pack()
+    q.text("default")
+    let .Some(there) = k.ask(SECRETS, SECRETS_AT, "$SECRET.Service.ReadAlias", "s", q) else { return true }
+    if there.arg(0).str() != "/" { return true }
+    let p: Pack = pack()
+    let a: (u64, u64) = p.open(8)
+    p.pair_text("$SECRET.Collection.Label", "Default keyring")
+    p.shut(a)
+    p.text("default")
+    let .Some(m) = k.ask(SECRETS, SECRETS_AT, "$SECRET.Service.CreateCollection", "a{sv}s", p) else { return false }
+    k.prompt(m.arg(1).str())
+}
+
 pub fn Keychain.keep(mut k: Keychain, machine: str, prompt: str, value: str) -> bool needs { ttb59.sys.Sys, std.sys.Host } {
     if !k.there() { return false }
     if std.os.windows() { return ttb59.sys.keep_secret("ttb59: $machine: $prompt", machine, value) }
@@ -167,6 +182,7 @@ pub fn Keychain.keep(mut k: Keychain, machine: str, prompt: str, value: str) -> 
         return k.find(machine, prompt, false) == .Some(value.clone())
     }
     let home: str = "$SECRETS_AT/aliases/default"
+    if !k.has_default() { return false }
     let _ = k.unlock([home.clone()])
     let p: Pack = pack()
     let a: (u64, u64) = p.open(8)
