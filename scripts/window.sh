@@ -25,7 +25,7 @@ check "the window stays open" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log
 p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 keys 'printf "\033[1;32mgreen\033[0m \033[44m blue \033[0m Tilde~ 漢 é\n"'; keys -k Return; sleep 0.5
 check "typed keys reach the shell" "$("$t" capture $p)" "Tilde~ 漢 é"
-keys -M ctrl -M shift d -m shift -m ctrl; sleep 0.8
+keys -M ctrl -M shift d -m shift -m ctrl; for _ in $(seq 40); do "$t" ls --json | grep -q '"Split"' && break; sleep 0.1; done; sleep 0.4
 check "ctrl-shift-d splits" "$("$t" ls --json)" '"Split"'
 keys 'ls --color /'; keys -k Return; sleep 0.5
 printf 'echo pasted-%s' "$(printf 'x\nid')" | wl-copy; sleep 0.3
@@ -41,7 +41,7 @@ check "a kitty picture is drawn" "$(count ff0080 | awk '$1>2000{print "many"}')"
 check "and a sixel one" "$(count 00ff00 | awk '$1>500{print "many"}')" many
 keys "stty raw -echo; printf '\\033[>1u'; head -c 7 | od -An -c > $dir/keys; stty sane; printf '\\033[<u'"; keys -k Return; sleep 0.4; keys -M ctrl a -m ctrl; sleep 0.4
 check "kitty's keyboard protocol" "$(tr -d ' \n' < "$dir/keys")" '033[97;5u'
-keys -M ctrl -M shift p -m shift -m ctrl; keys 'theme'; keys -k Return; keys 'nord'; keys -k Return; sleep 0.4
+keys -M ctrl -M shift p -m shift -m ctrl; keys 'theme'; keys -k Return; sleep 0.3; keys 'nord'; sleep 0.3; keys -k Return; for _ in $(seq 40); do grep -q nord "$dir/conf/config.json" && break; sleep 0.1; done; sleep 0.4
 check "search everywhere changes the theme" "$(cat "$dir/conf/config.json")" '"theme_preset": "nord"'
 rows() { "$t" pane ls --json | grep -o '"rows":[0-9]*' | head -1 | cut -d: -f2; }
 grim -t ppm "$dir/pic.ppm"; solid=$(count 2e3440); r1=$(rows); sed -i '1s/{/{"window_opacity": 0.5, "line_height": 2.4, /' "$dir/conf/config.json"; sleep 1.8; grim -t ppm "$dir/pic.ppm"

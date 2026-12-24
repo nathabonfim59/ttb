@@ -78,7 +78,7 @@ k ctrl+shift+p; shot search; w 'pane'; shot search-typed; k Escape; k ctrl+shift
 k ctrl+comma; shot settings; w 'sidebar'; shot settings-typed; k Escape
 k ctrl+shift+e; sleep 1; k Down; k Down; shot files; k ctrl+shift+g; sleep 1; k Down; shot changes; at $((W - 230)) 218 1; sleep 0.8; shot diff; k Escape; k ctrl+w; sleep 0.3
 # The tabs of the panel, as far from the right edge as they are with its usual width.
-at $((W - 322)) 20 1; sleep 0.8; shot info; k plus; sleep 0.5; k Return; sleep 0.4; w 3000; shot forward; k Escape; k Escape; at $((W - 44)) 20 1; sleep 2; shot github; at $((W - 196)) 20 1; sleep 0.6; w 'coupon'; sleep 1; shot find; k Escape
+at $((W - 322)) 20 1; sleep 0.8; shot info; at $((W - 200)) 148; shot info-over; k plus; sleep 0.5; k Return; sleep 0.4; w 3000; shot forward; k Escape; k Escape; at $((W - 44)) 20 1; sleep 2; shot github; at $((W - 196)) 20 1; sleep 0.6; w 'coupon'; sleep 1; shot find; k Escape
 k ctrl+shift+e; sleep 0.4; find 'go to file'; w 'total.ts'; sleep 0.6; k Return; sleep 1; shot editor
 find 'go to file'; w 'README'; sleep 0.6; k Return; sleep 1; shot markdown
 find 'close all'; k Escape; k Escape; k ctrl+shift+e; sleep 0.3; k ctrl+shift+y; sleep 0.8; shot inbox; k ctrl+shift+y; k ctrl+alt+shift+y; sleep 0.8; shot board; k ctrl+alt+shift+y; k Escape
