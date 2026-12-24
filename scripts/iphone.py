@@ -1,4 +1,4 @@
-"""The page for the phone in Safari of a simulated iPhone, through macOS' safaridriver: python3 iphone.py URL PICTURES-FOLDER
+"""The page for the phone in Safari of a simulated iPhone, through macOS' safaridriver: python3 iphone.py URL PICTURES-FOLDER DEVICE
 URL has the code in it, as `ttb59 phone` prints it. `sudo safaridriver --enable` comes first, once."""
 import base64, json, subprocess, sys, time, urllib.error, urllib.request
 
@@ -22,7 +22,7 @@ try:
     time.sleep(2)
     for n in range(3):
         try:
-            session = "/session/" + ask("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "Safari", "platformName": "iOS", "safari:useSimulator": True, "safari:deviceType": "iPhone"}}}, 300)["sessionId"]
+            session = "/session/" + ask("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "Safari", "platformName": "iOS", "safari:useSimulator": True, "safari:deviceUDID": sys.argv[3]}}}, 300)["sessionId"]
             break
         except Exception as e: print("no session yet:", e, flush=True); time.sleep(10)
     if not session: raise SystemExit("FAIL Safari in a simulated iPhone doesn't start")
