@@ -2,25 +2,25 @@
 
 For a Mac, see [On macOS](macos.md); for Windows, [On Windows](windows.md).
 
-ttb was called ttb59 up to 0.1.0, so that release still has the old name. [What becomes of what you have](#from-ttb59) is below.
+ttb was called ttb59 up to 0.1.0. [What becomes of what you have](#from-ttb59) is below.
 
-ttb59 0.1.0 runs on 64-bit Linux: glibc 2.34 or newer and an x86-64-v3 processor (AVX2, most since 2013).
+ttb runs on 64-bit Linux: glibc 2.34 or newer, on an x86-64-v3 processor (AVX2, most since 2013) or on arm64.
 
 ```sh
-v=0.1.0; f=ttb59-$v-linux-x86_64.tar.gz
+v=0.2.0; f=ttb-$v-linux-x86_64.tar.gz       # or linux-arm64
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
-sha256sum -c SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
 tar -xzf $f
-install -Dm755 ttb59-$v/ttb59 ~/.local/bin/ttb59
-ttb59 doctor
+install -Dm755 ttb-$v/ttb ~/.local/bin/ttb
+ttb doctor
 ```
 
-Then `ttb59 window` opens the window, and `ttb59` alone the same in this terminal.
+Then `ttb window` opens the window, and `ttb` alone the same in this terminal.
 
 ![The window with one shell in the folder storefront and an empty sidebar beside it.](assets/manual/first-light.webp "The window after its first start, in the folder of a project.")
 
-That is version 0.1.0, a tarball. Later releases also come as packages, with an entry in the desktop's menu:
+There are packages too, with an entry in the desktop's menu:
 
 ```sh
 sudo apt install ./ttb_*_amd64.deb              # Debian, Ubuntu
@@ -34,7 +34,7 @@ the command. It copies the program to `~/.local/share/ttb/appimage`, because you
 chmod +x ttb-*-linux-x86_64.AppImage && ./ttb-*-linux-x86_64.AppImage
 ```
 
-From the version after 0.1.0 there are builds for arm64 as well: `linux-arm64`, `_arm64.deb` and `-aarch64.pkg.tar.zst`.
+For arm64 they are `linux-arm64`, `_arm64.deb` and `-aarch64.pkg.tar.zst`.
 
 To build it yourself, see the [README](https://github.com/nathabonfim59/ttb#build).
 
@@ -59,7 +59,7 @@ that runs as IBus does; Fcitx can. `XMODIFIERS=@im=none` leaves it out.
 
 ## Update
 
-The version after 0.1.0 updates itself; from 0.1.0, put the new binary in place by hand once.
+ttb updates itself. From 0.1.0, put the new binary in place by hand once.
 
 ttb looks for a new version when it starts and every six hours, fetches it in the background and compares it with
 its checksum. Nothing is installed until you say so: *Install Update and Restart Window* in the palette, or

@@ -1,8 +1,7 @@
 # On Windows
 
 ttb runs on 64-bit Windows 10 (1809 or newer) and Windows 11, on an x86-64-v3 processor (AVX2, most since 2013) or on arm64, in
-a window of its own or in any terminal. The first release for it is the one after 0.1.0; until then,
-[build it](#build).
+a window of its own or in any terminal.
 
 ## Install
 

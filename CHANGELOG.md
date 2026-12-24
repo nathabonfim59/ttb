@@ -1,9 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-24)
 
-- ttb59 is ttb now, for Bloody Terminal Teletype. What you have moves along: see [From ttb59](docs/install.md#from-ttb59).
-
+- ttb59 is ttb now, for Bloody Terminal Teletype. What you have moves along: see [From ttb59](https://nathabonfim59.github.io/ttb/install.html#from-ttb59).
 - Files can be edited with your own Neovim, in the terminal and in the window: its modes, your configuration and plugins, for files on other machines too. *Edit files with your Neovim* in Settings, Editor. `editor_neovim`.
 - Fixed: in the window a program with kitty's keyboard protocol could miss Shift, or a letter, of keys typed quickly.
 - The window has a new look: higher rows and more room between groups, one set of line icons, smaller quiet text for details, and color only for what has a state. Everything around the terminals follows it, on dark and light themes.

@@ -1,7 +1,6 @@
 # On macOS
 
-ttb runs on macOS 15 or newer with Apple silicon, in a window of its own or in any terminal. The first release for it
-is the one after 0.1.0; until then, [build it](https://github.com/nathabonfim59/ttb#build).
+ttb runs on macOS 15 or newer with Apple silicon, in a window of its own or in any terminal.
 
 ## Install
 
