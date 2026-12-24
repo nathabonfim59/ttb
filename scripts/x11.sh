@@ -34,6 +34,17 @@ check "and has an icon" "$(xprop -id "$id" -notype 32c _NET_WM_ICON | head -c 60
 check "typed keys arrive" "$(screen)" 'Shift: AbC ~ {} 42'
 xdotool type --delay 30 'echo caf'; xdotool type --delay 60 'é ñ'; xdotool key Return; sleep 0.4; check "also those of another layout" "$(screen)" 'café ñ'
 xdotool key --delay 20 a b c BackSpace BackSpace BackSpace; xdotool type 'echo held'; xdotool keydown x; sleep 0.8; xdotool keyup x; xdotool key Return; sleep 0.3; check "a held key repeats" "$(screen)" heldxxx
+# What the server shows as the pointer: a beam over text, a hand over a tab, arrows over the edge of the sidebar.
+shape() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.25; python3 -I - <<'P'
+import ctypes as c
+class Image(c.Structure): _fields_ = [("x", c.c_short), ("y", c.c_short), ("w", c.c_ushort), ("h", c.c_ushort), ("hx", c.c_ushort), ("hy", c.c_ushort), ("serial", c.c_ulong), ("px", c.POINTER(c.c_ulong))]
+x, f = c.CDLL("libX11.so.6"), c.CDLL("libXfixes.so.3"); x.XOpenDisplay.restype = c.c_void_p; f.XFixesGetCursorImage.restype = c.POINTER(Image); f.XFixesGetCursorImage.argtypes = [c.c_void_p]
+i = f.XFixesGetCursorImage(x.XOpenDisplay(None)).contents; print(i.w, i.h, i.hx, i.hy, hash(tuple(i.px[k] & 0xffffffff for k in range(i.w * i.h))))
+P
+}
+beam=$(shape 600 300); hand=$(shape 60 17); edge=$(shape 208 300); none=$(shape 60 300)
+check "the pointer is another one over a tab" "$([ -n "$hand" ] && [ "$beam" != "$hand" ] && echo so)" so; check "over the edge of the sidebar" "$([ "$edge" != "$hand" ] && [ "$edge" != "$beam" ] && [ "$edge" != "$none" ] && echo so)" so
+check "and below the tabs" "$([ "$none" != "$hand" ] && [ "$none" != "$beam" ] && echo so)" so; check "a beam again over text" "$(shape 600 300)" "$beam"
 # Rows are 32 high, from 6; the menu has a title and a field above its rows: a right click on the tab, a row of its menu, one of the next and a name.
 tap() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.15; xdotool click "$3"; sleep 0.5; }
 tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 148 1; tap 120 115 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6

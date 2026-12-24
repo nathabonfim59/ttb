@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Pictures of every part of the painted window with made-up projects, to compare its looks before and after a change.
 # Needs what scripts/x11.sh needs. Usage: scripts/looks.sh bin/ttb59 PICTURES-FOLDER [dark|light] [WIDTHxHEIGHT]
+# With Z=2 for a screen of twice the density, whose size is given in its own pixels.
 set -uo pipefail
 t=$(realpath "$1"); theme=${3:-dark}; mkdir -p "$2"; pics=$(realpath "$2"); here=$(realpath "$(dirname "$0")"); size=${4:-1280x800}
 dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/conf" "$dir/hub/bin" "$dir/work"
@@ -49,16 +50,16 @@ export XAUTHORITY="$dir/auth"; touch "$XAUTHORITY"; key=$(head -c 16 /dev/urando
 Xvfb -displayfd 3 -screen 0 "${size}x24" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
 for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
 n=$(cat "$dir/number"); xauth -q add ":$n" . "$key"; export DISPLAY=:$n
-xsetroot -solid '#777777' 2>/dev/null
+xsetroot -solid '#777777' 2>/dev/null; Z=${Z:-1}; [ "$Z" = 1 ] || xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi: $((96 * Z))"
 cd "$a"; "$t" new "$a" --name shop >/dev/null; "$t" window shop >"$dir/win.log" 2>&1 & win=$!
 id=; for _ in $(seq 50); do id=$(xdotool search --class ttb59 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
 [ -n "$id" ] || { echo "FAIL no window: $(cat "$dir/win.log")"; exit 1; }
 xdotool windowmove "$id" 0 0; xdotool windowsize --sync "$id" "${size%x*}" "${size#*x}"; xdotool windowfocus "$id"; sleep 1
-W=${size%x*}; H=${size#*x}
+W=$((${size%x*} / Z)); H=$((${size#*x} / Z))
 shot() { kill -0 "$win" 2>/dev/null || { echo "FAIL the window is gone before $1:"; tail -20 "$dir/win.log"; exit 1; }; import -window "$id" "$pics/$theme-$1.png"; }
 k() { xdotool key --delay 40 "$@"; sleep 0.45; }
 w() { xdotool type --delay 12 "$1"; sleep 0.45; }
-at() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.2; [ -n "${3:-}" ] && { xdotool click "$3"; sleep 0.5; }; }
+at() { xdotool mousemove --window "$id" $(($1 * Z)) $(($2 * Z)); sleep 0.2; [ -n "${3:-}" ] && { xdotool click "$3"; sleep 0.5; }; }
 find() { k ctrl+shift+p; w "$1"; k Return; sleep 0.4; }
 panes() { "$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2; }
 says() { local more="${4:+,$4}"; TTB59_PANE=$1 "$t" hook "$2" <<<"{\"hook_event_name\":\"$3\",\"session_id\":\"s$1\"$more}" >>"$dir/hook.log" 2>&1; }
@@ -66,22 +67,26 @@ p1=$(panes | head -1); "$t" send %$p1 'clear; git log --oneline; git status -s' 
 for n in "$a" "$a" "$b" "$b" "$dir/work"; do "$t" "$n" >/dev/null 2>&1; sleep 0.2; done
 q=($(panes)); names=("Checkout steps" "Coupon rounding" "Dev server" "Webhook retries" "Database migration" "notes")
 i=0; for tab in $("$t" tab ls --json | grep -o '"id":[0-9]*' | cut -d: -f2 | head -6); do "$t" tab rename "$tab" "${names[$i]}" >/dev/null 2>&1; i=$((i + 1)); done
-for i in 1 3 4; do "$t" send "%${q[$i]}" "clear; (exec -a $([ $i = 3 ] && echo codex || echo claude) sleep 900)" --enter; done; sleep 0.8
+printf '\n  Plan the migration\n\n  I read the three files that touch the payments table. The\n  migration adds a column with a default, then fills it in\n  batches of 1000, so nothing is locked for long.\n\n  Edited  migrations/014_currency.sql   +18\n  Edited  src/payments/store.ts         +6 -2\n\n  Next I would run:\n\n      make migrate\n\n  Allow this command?\n  > 1. Yes\n    2. Yes, and do not ask again\n    3. No\n' > "$dir/said4"
+for i in 1 3 4; do "$t" send "%${q[$i]}" "clear; cat $dir/said$i 2>/dev/null; (exec -a $([ $i = 3 ] && echo codex || echo claude) sleep 900)" --enter; done; sleep 0.8
 says "${q[1]}" claude UserPromptSubmit '"prompt":"Fix the rounding of coupons"'; says "${q[3]}" codex UserPromptSubmit '"prompt":"Retry webhooks"'; says "${q[4]}" claude UserPromptSubmit '"prompt":"Plan the migration"'; says "${q[4]}" claude PermissionRequest '"tool_name":"Bash","tool_input":{"command":"make migrate"}'
 says "${q[3]}" codex Stop
 k alt+1; k ctrl+shift+d; "$t" send %$(panes | tail -1) "clear; printf '\\033[32m✓\\033[0m 42 tests passed\\n\\033[33m!\\033[0m 1 skipped: gift cards\\n\\n'; ls" --enter; sleep 2.5; at $((W / 2)) $((H - 90))
 shot main
 at 80 60; shot main-hover; at 80 60 3; shot menu; k Escape; at $((W / 2)) $((H - 90))
-k ctrl+shift+p; shot search; w 'pane'; shot search-typed; k Escape
+k ctrl+shift+p; shot search; w 'pane'; shot search-typed; k Escape; k ctrl+shift+p; w 'zzqx'; shot nothing; k Escape
 k ctrl+comma; shot settings; w 'sidebar'; shot settings-typed; k Escape
 k ctrl+shift+e; sleep 1; k Down; k Down; shot files; k ctrl+shift+g; sleep 1; k Down; shot changes; at $((W - 230)) 218 1; sleep 0.8; shot diff; k Escape; k ctrl+w; sleep 0.3
 # The tabs of the panel, as far from the right edge as they are with its usual width.
-at $((W - 340)) 20 1; sleep 0.8; shot info; at $((W - 105)) 20 1; sleep 2; shot github; at $((W - 240)) 20 1; sleep 0.6; w 'coupon'; sleep 1; shot find; k Escape
+at $((W - 322)) 20 1; sleep 0.8; shot info; at $((W - 44)) 20 1; sleep 2; shot github; at $((W - 196)) 20 1; sleep 0.6; w 'coupon'; sleep 1; shot find; k Escape
 k ctrl+shift+e; sleep 0.4; find 'go to file'; w 'total.ts'; sleep 0.6; k Return; sleep 1; shot editor
 find 'go to file'; w 'README'; sleep 0.6; k Return; sleep 1; shot markdown
 find 'close all'; k Escape; k Escape; k ctrl+shift+e; sleep 0.3; k ctrl+shift+y; sleep 0.8; shot inbox; k ctrl+shift+y; k ctrl+alt+shift+y; sleep 0.8; shot board; k ctrl+alt+shift+y; k Escape
 find 'theme'; shot themes; k Escape; find 'ssh machines'; shot machines; w 'add a'; k Return; sleep 0.4; shot form; k Escape; k Escape; xdotool keydown ctrl; k Tab; k Tab; shot switcher; xdotool keyup ctrl; sleep 0.4
+# What goes wrong: a folder that isn't a repository, an entry no machine answers to, and a settings file with a mistake.
+k alt+6; k ctrl+shift+g; sleep 1; shot no-repository; k ctrl+shift+g; k alt+1; find 'go to file'; w 'steps.ts'; sleep 0.6; k Return; sleep 0.8; echo changed >> "$a/src/checkout/steps.ts"; k space; k ctrl+s; sleep 0.8; shot changed-elsewhere; k Escape; k Escape; k ctrl+w; k Escape
+cp "$dir/conf/config.json" "$dir/kept"; echo '{"theme_preset": dark' > "$dir/conf/config.json"; sleep 2.3; shot mistake; cp "$dir/kept" "$dir/conf/config.json"; sleep 2.3
 k alt+2; sleep 0.5; k ctrl+shift+i; w 'Please also check the empty cart'; shot message; k ctrl+shift+i
 printf '{"theme_preset": "%s", "tab_bar_position": "top"}' "$theme" > "$dir/conf/config.json"; sleep 2.3; shot tabs-top
-xdotool windowsize --sync "$id" 720 480; sleep 1; shot small
+xdotool windowsize --sync "$id" $((720 * Z)) $((480 * Z)); sleep 1; shot small
 echo "$(ls "$pics" | grep -c "^$theme-") pictures"; cat "$dir/win.log" "$dir/hook.log" | tail -5
