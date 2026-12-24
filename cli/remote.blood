@@ -74,7 +74,16 @@ fn install_on(host: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.cli
     }
     let ask: Vec<str> = go.clone()
     ask.push("uname -sm")
-    let kind: ttb59.sys.Done = ttb59.sys.finish(ask, "/", env, 180000)
+    // With keys alone it can be tried again when it hangs.
+    let quiet: bool = distribution == "" && ttb59.sys.unsteady_ssh()
+    let kind: ttb59.sys.Done = ttb59.sys.Done { code: 1, out: "", err: "" }
+    if quiet {
+        let keys: Vec<str> = ask.clone()
+        keys.insert(1, "-oBatchMode=yes") catch { _ => {} }
+        kind = ttb59.sys.finish_ssh(keys, env, 180000, "")
+        quiet = kind.code == 0
+    }
+    if !quiet { kind = ttb59.sys.finish(ask, "/", env, 180000) }
     if kind.code != 0 { fail ttb59.client.Fail { msg: "can't reach $host: ${kind.err.trim()}" } }
     let here: str = if std.os.windows() { "" } else { ttb59.sys.finish(["uname", "-sm"], "/", [], 5000).out.trim() }
     let there: str = kind.out.trim()
@@ -85,8 +94,9 @@ fn install_on(host: str) needs { ttb59.sys.Sys, std.sys.Host } fails { ttb59.cli
     let program: str = if there == here { ttb59.client.own_program() } else if there == (if (std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? "") == "ARM64" { "Linux aarch64" } else { "Linux x86_64" }) && std.os.windows() && (std.sys.Fs.exists(beside) ?? false) { beside } else { ttb59.client.program_for(there, work)? }
     // The new file takes the old one's place only once it is whole.
     let put: Vec<str> = go.clone()
-    put.push("mkdir -p ~/.local/bin && cat > ~/.local/bin/ttb59.new && chmod 755 ~/.local/bin/ttb59.new && mv ~/.local/bin/ttb59.new ~/.local/bin/ttb59")
-    let r: ttb59.sys.Done = ttb59.sys.finish_from(put, env, 300000, program)
+    if quiet { put.insert(1, "-oBatchMode=yes") catch { _ => {} } }
+    put.push("echo go; mkdir -p ~/.local/bin && cat > ~/.local/bin/ttb59.new && chmod 755 ~/.local/bin/ttb59.new && mv ~/.local/bin/ttb59.new ~/.local/bin/ttb59")
+    let r: ttb59.sys.Done = if quiet { ttb59.sys.finish_ssh(put, env, 300000, program) } else { ttb59.sys.finish_from(put, env, 300000, program) }
     if r.code != 0 { fail ttb59.client.Fail { msg: "couldn't install on $host: ${r.err.trim()}" } }
 }
 

@@ -75,10 +75,13 @@ if [ -n "$rootfs" ]; then
     r -m box send "$p" 'exit' --enter; r -m box new /srv --name far >/dev/null; check "another workspace" "$(r -m box ls)" far
     r -m box server stop >/dev/null
     # More than once: with the ssh of Git it now and then hung.
+    # With keys in Git's own agent that one is still used, and started again when it hangs.
+    if [ -n "${GIT_AGENT:-}" ]; then eval "$(ssh-agent)" >/dev/null; ssh-add "$dir/key" 2>&1; echo "with $SSH_AUTH_SOCK"; fi
     for i in $(seq ${INSTALLS:-6}); do
-        from=$EPOCHREALTIME; got=$(T=25 r machine install box; echo "code $?"); check "installing over ssh, $i" "$got" "code 0"
+        from=$EPOCHREALTIME; got=$(T=${GIT_AGENT:+1}25 r machine install box; echo "code $?"); check "installing over ssh, $i" "$got" "code 0"; [[ "$got" == *"trying again"* ]] && echo "     $i was started again"
         if [[ "$got" != *"code 0"* ]]; then echo "from $from to $EPOCHREALTIME"; L 'ls -l ~/.local/bin; ps axo pid,ppid,etimes,stat,args'; tasklist.exe | grep -i ssh; ls -l "$home/linux"; fi
     done
+    [ -n "${GIT_AGENT:-}" ] && { ssh-agent -k >/dev/null; unset SSH_AUTH_SOCK SSH_AGENT_PID; }
     # A password: asked for in a pane, kept, used without a terminal, and forgotten.
     r machine add pw root@127.0.0.1:2222 -- -o PubkeyAuthentication=no -o StrictHostKeyChecking=no -o "UserKnownHostsFile=$w/known" >/dev/null
     r new "$w/work" --name local >/dev/null; sleep 4; q=%$(r pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
