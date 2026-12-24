@@ -80,7 +80,7 @@ if [ -n "$win" ]; then
     n=$(panes | wc -l); events 'keystroke "p" using command down'; sleep 0.5; text 'new tab'; sleep 0.6
     check "the search and its rows" "$(reader)" "AXButton 'New Tab"
     reader 'New Tab'; sleep 1.2; check "a press does what a click does" "$(($(panes | wc -l) - n))" 1; events 'keystroke "w" using command down'; sleep 0.8; events 'key code 36'; sleep 0.5
-    echo "panes: $n, $(panes | wc -l)"
+    echo "panes: $n, $(panes | wc -l)"; events 'keystroke "1" using command down'; sleep 0.4
 fi
 check "there is a menu bar" "$(events 'get name of menu bar items of menu bar 1 of process "ttb59"')" Terminal
 size() { "$t" pane ls --json | grep -o '"cols":[0-9]*' | head -1; }

@@ -41,10 +41,11 @@ two=$(get "/api/screen?pane=$pane&seen=$mark"); took=$(((${EPOCHREALTIME/[.,]/} 
 get "/api/size?pane=$pane&rows=20&cols=44" -d '' >/dev/null; check "it can have the size of the phone" "$("$t" pane ls --all --json)" '"cols":44'
 check "files" "$(get "/api/files?path=$dir/work")" '"fresh.txt"'; check "one of them" "$(get "/api/file?path=$dir/work/fresh.txt")" "$(base64 < fresh.txt)"
 check "what has changed" "$(get "/api/changes?path=$dir/work")" '?? fresh.txt'; check "and how" "$(get "/api/diff?root=$dir/work&path=fresh.txt&new=1")" '+new line'
-check "a tab" "$(get "/api/tab?ws=desk" -d ''; "$t" pane ls --all --json | grep -o "\"pane\":" | wc -l)" "}2"; check "what isn't there" "$(get /api/exec -w ' %{http_code}')" 404
+check "a tab" "$(get "/api/tab?ws=desk" -d ''; "$t" pane ls --all --json | grep -o "\"pane\":" | wc -l | tr -d " ")" "}2"; check "what isn't there" "$(get /api/exec -w ' %{http_code}')" 404
 check "the page loads nothing from elsewhere" "$(curl -si "$at/")" "default-src 'none'"
 check "it listens here alone" "$(ss -ltnH 2>/dev/null | grep ":$port " || echo "127.0.0.1:$port")" "127.0.0.1:$port"
 printf 'GET / HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\n' | timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port; cat >&3; cat <&3" | head -1 > "$dir/odd"; check "too much is refused" "$(cat "$dir/odd")" 400
-check "who is paired" "$("$t" phone ls)" "My Phone"; "$t" phone rm "My Phone"; check "sent away it gets nothing" "$(get /api/all -w ' %{http_code}')" 401
+check "who is paired" "$("$t" phone ls)" "My Phone"; mark=$(get "/api/screen?pane=$pane" | grep -oE '"mark":"[0-9a-f]+' | head -1 | cut -d'"' -f4)
+(sleep 1; "$t" phone rm "My Phone"; "$t" send "%$pane" 'echo secret-$((1+1))' --enter) & check "nor what it was still waiting for" "$(get "/api/screen?pane=$pane&seen=$mark" -w ' %{http_code}')" 401; check "sent away it gets nothing" "$(get /api/all -w ' %{http_code}')" 401
 check "an address that is none" "$("$t" phone --listen 1.2.3 2>&1)" "is no address"
 exit $bad

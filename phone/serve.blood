@@ -30,6 +30,7 @@ struct Wait {
     pane: u64
     back: u64
     seen: str
+    token: str
 }
 
 struct Phone {
@@ -142,7 +143,7 @@ fn serve_api(mut l: ttb59.client.Link, r: Asked, mut c: Caller) needs { ttb59.sy
             c.out = said(200, "{\"spaces\":$w,\"panes\":$p,\"agents\":$a}")
         },
         "/api/screen" => {
-            let w: Wait = Wait { pane, back: std.num.min(std.num.parse_u64(r.get("back")) ?? 0, 5000), seen: r.get("seen") }
+            let w: Wait = Wait { pane, back: std.num.min(std.num.parse_u64(r.get("back")) ?? 0, 5000), seen: r.get("seen"), token: r.token.clone() }
             let (mark, s) = cells(mut l, w)?
             if mark == w.seen {
                 c.waits = .Some(w)
@@ -245,9 +246,10 @@ pub fn run(mut l: ttb59.client.Link, at: str, port: u16, url: str) needs { ttb59
                     }
                 }
             }
-            if c.waits is .Some(w) && !c.done {
+            let asked: Option<Wait> = c.waits.clone()
+            if asked is .Some(w) && !c.done {
                 let (mark, s) = cells(mut l, w) catch { e => ("", e.msg.clone()) }
-                if mark == "" { c.out = wrong(s) } else if mark != w.seen { c.out = said(200, "{\"mark\":\"$mark\",\"screen\":$s}") } else if now > c.until { c.out = said(204, "") }
+                if mark == "" { c.out = wrong(s) } else if mark != w.seen && !p.knows(w.token) { c.out = said(401, "{\"error\":\"This device isn't paired.\"}") } else if mark != w.seen { c.out = said(200, "{\"mark\":\"$mark\",\"screen\":$s}") } else if now > c.until { c.out = said(204, "") }
                 if !c.out.is_empty() { c.waits = .None }
             }
             if !c.out.is_empty() {
