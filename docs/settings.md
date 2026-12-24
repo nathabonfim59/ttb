@@ -9,6 +9,10 @@ A dot marks what you changed. *Show Only What Was Changed* hides the rest, and C
 settings by what they do or by their key, and keyboard shortcuts as well. *Font* lists the fonts of this machine that
 suit a terminal; *Another Name…* takes any other.
 
+![The settings: pages at the left, and the page Appearance with theme, language and font.](assets/manual/settings-light.webp "Ctrl-, opens the settings.")
+
+![The settings with the word font typed: all that has to do with fonts, keyboard shortcuts too.](assets/manual/settings-typed-light.webp "Typing searches all pages.")
+
 | Key | Default | |
 |---|---|---|
 | `theme_preset` | `"dark"` | a built-in theme, or the name of your own |
@@ -105,6 +109,8 @@ instead of a list adds keys to the usual ones. Keys to press one after the other
 ## Your own theme
 
 Put a file like this in `~/.config/ttb59/themes/mine.yaml` and pick it with *Change Theme…*:
+
+![The list of themes: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark and more.](assets/manual/themes-light.webp "Change Theme… lists the built-in ones, and yours with them.")
 
 ```yaml
 name: "Mine"

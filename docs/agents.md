@@ -1,5 +1,25 @@
 # Coding agents and scripts
 
+Everything ttb59 does is a command, so that your agents can do it for you. One of them can open panes, start servers and
+builds in them, give tasks to other agents, wait until those are done or have a question, read their screens and answer.
+You see all of it happen in the window, and can type into any of the panes yourself.
+
+```sh
+ttb59 skill install      # teaches your agent the commands
+```
+
+Then ask for it in your own words: "Have Codex fix the login redirect in its own worktree, and tell me when it's done."
+What the agent runs for that:
+
+```sh
+ttb59 worktree new fix-login --agent codex --task "Fix the login redirect" --json
+ttb59 wait %7 --until waiting,done --timeout 1800   # it has a question, or is done
+ttb59 capture %7 --tail 30                          # what is on its screen
+ttb59 send %7 'Back to where they came from' --enter
+```
+
+## The commands
+
 Every command takes `--json`. Inside a pane, `$TTB59_PANE` and `$TTB59_WS` are the defaults.
 
 ```sh
@@ -68,6 +88,8 @@ pictures as the path of a PNG.
 Undo, words and selecting work as in the editor. Esc puts the box away and keeps the text for that pane. When the agent
 asks something, the box does that by itself, so your keys reach the question.
 
+![The box for a message to claude, with a file of the project offered below the text.](assets/manual/message-light.webp "After an @ it offers files of the project.")
+
 ## Pictures and files
 
 In the window, pasting a picture into an agent's pane saves it to a temporary folder and gives the agent its path.
@@ -82,6 +104,10 @@ Ctrl-Shift-Y, or Ctrl-B `A`, shows the agents of the workspace instead of its ta
 picked. Those that wait for you come first, the longest wait on top, then finished turns you have not seen.
 **Other agents** has the rest. Ctrl-Alt-Shift-Y, or Ctrl-B `B`, shows the same agents as a board with the columns
 Waiting, Working, Done, Idle and Exited.
+
+![The inbox: Currency column waits for a permission, Webhook retries is done. The question of the first is at the right.](assets/manual/inbox-light.webp "The inbox: one agent asks for a permission, one is done.")
+
+![The board with the columns Waiting, Working, Done, Idle and Exited.](assets/manual/board-light.webp "The same agents on the board.")
 
 | Key | Does |
 | --- | --- |

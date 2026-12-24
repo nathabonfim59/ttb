@@ -5,7 +5,7 @@ with the standard library, libc and some of Blood's own packages (terminal engin
 regular expressions, markdown, fuzzy search, syntax colors, SVG and Mermaid). It is one binary that needs only libc.
 
 > [!WARNING]
-> **Early.** Linux, macOS and Windows; the table below says what is still missing.
+> **Early.** Linux, macOS and Windows; the list below says what it does.
 
 A background daemon owns every shell. Close the client and they keep running; scripts and agents can
 open panes, type into them, wait for commands and read the result.
@@ -54,27 +54,23 @@ ttb59 -m devbox attach           # the same on another machine, after `ttb59 mac
 
 ## Status
 
-| Works | Not yet |
-|---|---|
-| Persistent shells, workspaces, tabs, split panes | |
-| Blood's `vt` engine: colors, wide characters, scrollback, reflow, links; kitty pictures (also moving, and in placeholder cells) and sixel; kitty's keyboard protocol in the window | |
-| Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output | |
-| Git worktrees per task: `ttb59 worktree new --agent claude --task "..."` | |
-| A skill for coding agents: `ttb59 skill install` | |
-| Terminal client and a window on Wayland, X11, macOS or Windows: tabs, splits, zoom, resize, swap, dragging panes and tabs anywhere, tabs at the side or on top | |
-| Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past sessions of 13 coding agents, ssh hosts | |
-| Sidebar by repository or in pinned groups, with branch and agent status, or only the agents; find in the scrollback | |
-| Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests | |
-| A small editor with undo and find, diffs in one or two columns, rendered Markdown with Mermaid diagrams, pictures, and any file byte by byte | |
-| At the prompt (bash, zsh, PowerShell): lines of several lines, suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish and nushell bring their own | |
-| Themes (13, your own YAML with gradients and pictures, or `.itermcolors`), `config.json`, settings and shortcut pages; English, Chinese, Japanese and Russian | |
-| Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, a tray icon with the agents, input methods | |
-| Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself; ports of a remote workspace are forwarded by themselves | |
-| Shell integration for bash, zsh, fish, nushell and PowerShell, with a history for each pane if you like | |
-| Layout, folders and screens come back after a crash or reboot | |
-| Agents: detection, live status (read from the screen without hooks), an inbox and a board, `wait --until done`, resume after a restart, fork, hooks for 25 agents | |
-
-The full list of what is missing is in [docs/parity.md](docs/parity.md).
+- Persistent shells, workspaces, tabs, split panes
+- Blood's `vt` engine: colors, wide characters, scrollback, reflow, links; kitty pictures (also moving, and in placeholder cells) and sixel; kitty's keyboard protocol in the window
+- Command line: `run`, `exec`, `split`, `send`, `capture`, `wait`, `events`, `procs` with ports, `doctor`, JSON output
+- Git worktrees per task: `ttb59 worktree new --agent claude --task "..."`
+- A skill for coding agents: `ttb59 skill install`
+- Terminal client and a window on Wayland, X11, macOS or Windows: tabs, splits, zoom, resize, swap, dragging panes and tabs anywhere, tabs at the side or on top
+- Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past sessions of 13 coding agents, ssh hosts
+- Sidebar by repository or in pinned groups, with branch and agent status, or only the agents; find in the scrollback
+- Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests
+- A small editor with undo and find, diffs in one or two columns, rendered Markdown with Mermaid diagrams, pictures, and any file byte by byte
+- At the prompt (bash, zsh, PowerShell): lines of several lines, suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish and nushell bring their own
+- Themes (13, your own YAML with gradients and pictures, or `.itermcolors`), `config.json`, settings and shortcut pages; English, Chinese, Japanese and Russian
+- Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, a tray icon with the agents, input methods
+- Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself; ports of a remote workspace are forwarded by themselves
+- Shell integration for bash, zsh, fish, nushell and PowerShell, with a history for each pane if you like
+- Layout, folders and screens come back after a crash or reboot
+- Agents: detection, live status (read from the screen without hooks), an inbox and a board, `wait --until done`, resume after a restart, fork, hooks for 25 agents
 
 ## Credits
 

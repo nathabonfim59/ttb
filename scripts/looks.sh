@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Pictures of every part of the painted window with made-up projects, to compare its looks before and after a change.
 # Needs what scripts/x11.sh needs. Usage: scripts/looks.sh bin/ttb59 PICTURES-FOLDER [dark|light] [WIDTHxHEIGHT]
-# With Z=2 for a screen of twice the density, whose size is given in its own pixels.
+# With Z=2 for a screen of twice the density, whose size is given in its own pixels, and with SCENE=scripts/site-pictures.sh
+# for the pictures of the website instead.
 set -uo pipefail
 t=$(realpath "$1"); theme=${3:-dark}; mkdir -p "$2"; pics=$(realpath "$2"); here=$(realpath "$(dirname "$0")"); size=${4:-1280x800}
 dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/conf" "$dir/hub/bin" "$dir/work"
@@ -47,7 +48,7 @@ git add -A; git commit -qm "Coupons can be combined"; echo x >> docs/delivery.md
 sed -i 's/let sum = 0/let sum = cart.shipping ?? 0/; s/  return Math.max(sum, 0)/  \/\/ A coupon never makes a cart negative.\n  return Math.max(Math.round(sum), 0)/' src/checkout/total.ts; echo 'export const next = (s: string) => steps[steps.indexOf(s) + 1]' >> src/checkout/steps.ts; echo 'draft' > docs/gift-cards.md; git add src/checkout/steps.ts
 cd "$b"; git init -q -b main; echo 'package main' > src/main.go; git add -A; git commit -qm "Start"; echo '// retries' >> src/main.go
 export XAUTHORITY="$dir/auth"; touch "$XAUTHORITY"; key=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
-Xvfb -displayfd 3 -screen 0 "${size}x24" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
+Xvfb -noreset -displayfd 3 -screen 0 "${size}x24" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
 for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
 n=$(cat "$dir/number"); xauth -q add ":$n" . "$key"; export DISPLAY=:$n
 xsetroot -solid '#777777' 2>/dev/null; Z=${Z:-1}; [ "$Z" = 1 ] || xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi: $((96 * Z))"
@@ -63,6 +64,7 @@ at() { xdotool mousemove --window "$id" $(($1 * Z)) $(($2 * Z)); sleep 0.2; [ -n
 find() { k ctrl+shift+p; w "$1"; k Return; sleep 0.4; }
 panes() { "$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2; }
 says() { local more="${4:+,$4}"; TTB59_PANE=$1 "$t" hook "$2" <<<"{\"hook_event_name\":\"$3\",\"session_id\":\"s$1\"$more}" >>"$dir/hook.log" 2>&1; }
+[ -z "${SCENE:-}" ] || { . "$here/$(basename "$SCENE")"; exit; }
 p1=$(panes | head -1); "$t" send %$p1 'clear; git log --oneline; git status -s' --enter
 for n in "$a" "$a" "$b" "$b" "$dir/work"; do "$t" "$n" >/dev/null 2>&1; sleep 0.2; done
 q=($(panes)); names=("Checkout steps" "Coupon rounding" "Dev server" "Webhook retries" "Database migration" "notes")
