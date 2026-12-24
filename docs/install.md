@@ -14,6 +14,10 @@ install -Dm755 ttb59-$v/ttb59 ~/.local/bin/ttb59
 ttb59 doctor
 ```
 
+Then `ttb59 window` opens the window, and `ttb59` alone the same in this terminal.
+
+![The window with one shell in the folder storefront and an empty sidebar beside it.](assets/manual/first-light.webp "The window after its first start, in the folder of a project.")
+
 That is version 0.1.0, a tarball. Later releases also come as packages, with an entry in the desktop's menu:
 
 ```sh

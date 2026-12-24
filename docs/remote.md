@@ -22,6 +22,10 @@ of an `ssh` tab opens the form for where you are. *Test* (Ctrl-T) in the form tr
 connection of its own: it says how long signing in took, or what stopped it. Everything is kept as options for `ssh` in `servers.json`; passwords
 are never in it.
 
+![The saved machines build, devbox and shop-server, and rows to add one or to import them from the configuration of ssh.](assets/manual/machines-light.webp "SSH Machines…")
+
+![The form of a machine: name, host, user, port, password, key, jump host and more, with the buttons Test and Save.](assets/manual/form-light.webp "The form of a machine.")
+
 `ssh` checks the keys of machines as it always does. `{"verify_host_keys": false}` turns that off, which lets anyone in
 between pretend to be the machine.
 

@@ -59,6 +59,7 @@ for i in 1 3 4; do "$t" send "%${q[$i]}" "clear; $([ $i = 4 ] && echo "cat $dir/
 says "${q[1]}" claude UserPromptSubmit '"prompt":"Fix the rounding of coupons"'; says "${q[3]}" codex UserPromptSubmit '"prompt":"Retry webhooks"'; says "${q[4]}" claude UserPromptSubmit '"prompt":"Prices in yen"'; says "${q[4]}" claude PermissionRequest '"tool_name":"Bash","tool_input":{"command":"make migrate"}'
 says "${q[3]}" codex Stop
 printf 'export type Coupon = { percent: number }\nexport type Cart = { shipping?: number; lines: { price: number; count: number }[] }\n' > "$a/src/checkout/types.ts"
+[ -z "${MANUAL:-}" ] || return 0
 # The agent at the left, tests and a server at the right.
 k alt+5; k ctrl+shift+d; r1=$(panes | tail -1); "$t" send "%$r1" "cd $a; clear; cat $dir/tests" --enter; k ctrl+alt+shift+d; r2=$(panes | tail -1)
 "$t" send "%$r2" "clear; cat $dir/log; exec sleep 900" --enter; sleep 2.5; k ctrl+shift+bracketleft; sleep 0.4

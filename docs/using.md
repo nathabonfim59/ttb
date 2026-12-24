@@ -8,6 +8,8 @@ opens the window again. *Close Window (shells keep running)*, Ctrl-Shift-Q, clos
 
 A **workspace** has **tabs**, a tab has one or more **panes**, and each pane is a shell.
 
+![The window with tabs of two repositories in the sidebar and a shell at the right.](assets/manual/tabs-light.webp "Tabs stand under their repository. The dots and letters are agents, the right end of the status line says who needs you.")
+
 ## Keys
 
 In a terminal, press **Ctrl-B**, let go, then the key. The window has shortcuts of its own; set *Keys* to
@@ -42,6 +44,8 @@ the new keys, up to four in a row. Esc keeps the old ones, Backspace takes them 
 asks first. Ctrl-E on a row has the default again, and *Restore All Defaults…* is at the end of the list. An agent can
 have one too, *Agent: claude* there or `"LaunchAgent:claude"` in `keybindings`.
 
+![The list of actions, each with its keys or a dash.](assets/manual/keys-light.webp "Keyboard Shortcuts…: Enter on a row, then the new keys.")
+
 ## Tabs and scrolling
 
 Tabs are in the sidebar, or with `tab_bar_position` set to `top` in a strip above the panes. In both a middle click
@@ -64,11 +68,15 @@ Ctrl-A selects everything, Ctrl-C, Ctrl-X and Ctrl-V copy, cut and paste, Ctrl-Z
 What you use most comes first in Search Everywhere. Ctrl-E on a workspace there offers to rename, stop or delete it, or to
 open it in another window; on a past agent session, to fork it, copy its id, or take it out of the list.
 
+![Search Everywhere with the word pane typed: actions, terminals and past agent sessions.](assets/manual/search-light.webp "Search Everywhere with “pane” typed. The pages on top narrow it to one kind.")
+
 ## A tab with a worktree
 
 **New Worktree Tab…** gives a task its own checkout and branch. The dialog suggests a free name, the branch to start from
 and the program to open it with, and an agent can get its first task there. Tab goes to the next field, Left and Right
 choose, Enter makes it. [More about these checkouts](agents.md#a-checkout-per-task).
+
+![A form with the fields worktree name, new branch, base branch, open with, first task and setup command.](assets/manual/worktree-light.webp "New Worktree Tab…, with the name it suggests.")
 
 A repository can bring a script that readies a new checkout, `.ttb59/setup`. It runs only after you agreed to it, and again
 after it changed. Without one, the dialog suggests a command that fits the lock file.
@@ -110,6 +118,8 @@ same color for the same agent.
   a right click offers a new tab or group. Menus open at the pointer. Rows of every menu can be clicked; a click beside a menu closes it. Hints like `^S save` can be clicked too; the window shows them as buttons.
 - **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent
   shows its pane alone; zoom (Ctrl-B z) brings the others back.
+
+![The menu of a tab: rename, move to group, copy the folder, split, close and more.](assets/manual/menu-light.webp "A right click on a tab.")
 
 ### Pinned groups
 
@@ -154,9 +164,15 @@ In bash, zsh and PowerShell, a gray suggestion from your history follows what yo
 completions with descriptions and Ctrl-R searches the history. Tab also knows the values many flags take, and looks up names
 where the shell is: branches, `make` targets, `npm` scripts, `cargo` packages, containers, units and `ssh` hosts. Each can be switched off in the settings.
 
+![A shell where git s is typed and the rest, tatus -s, stands behind it in gray.](assets/manual/suggest-light.webp "“git s” is typed, the rest is a suggestion. Right takes it.")
+
+![A list of git's commands that begin with ch, each with a description.](assets/manual/complete-light.webp "Tab after “git ch”.")
+
 Ctrl-R shows when a command last ran and, with `✗`, how it failed. What you ran often, lately or in this folder comes
 first. Enter puts a command on the prompt; Alt-Enter, or Ctrl-Enter in the window, runs it. The history is your shell's own
 file; when and how a command ended is kept beside it by ttb59, which knows it only for commands run in ttb59.
+
+![The commands of the history, newest first. The first one ended with 2.](assets/manual/history-light.webp "Ctrl-R. “make lint” failed with exit code 2 just now.")
 
 Shift-Enter or Alt-Enter starts another line instead of running the first (Alt-Enter in a terminal), and Enter runs them all.
 
@@ -182,6 +198,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   words, and Ctrl-A everything; Ctrl-C copies, Ctrl-X cuts and typing replaces it. The line and column are in the title.
   When another program changes the file it is read again; if you had typed something, you are told, and saving asks
   first. Each tab has its own open files, which come back after a restart, and fills or docks them by itself (*Document: Fill Window or Dock*). Ctrl-O renders Markdown and Mermaid files, and goes back.
+
+  ![A TypeScript file in the editor, with its name and buttons to save, find and replace on top.](assets/manual/editor-light.webp "A file in the editor, with a mark at each changed line.")
+
   - *Several files:* a tab keeps the files you open; their names are at the top, `●` marks unsaved ones. Click one, or
     use Alt-PageUp and Alt-PageDown. Escape closes the one in front.
   - *Several cursors:* Ctrl-D selects the word, then the same again with each press; Ctrl-Alt-Up and Ctrl-Alt-Down add a
@@ -236,6 +255,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   *Save to Downloads* and *Copy the Picture* (in the window) are in the right-click menu.
 - **Info:** the shell, folder, branch, changes, processes and ports of the pane, with the processor and memory each process takes. *Add a Forward…* below the ports (or `+`) opens a form: a port is enough. In a pane on this machine it asks which saved machine it is for. Enter copies a branch or host, opens
   the changes, or offers what can be done with the folder.
+
+  ![The Info page with the pane, shell, folder, branch, changes, processes and ports.](assets/manual/info-light.webp "The Info page of a pane.")
+
 - **Search:** searches as you type, in the repositories of every pane, this one's first. Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as
   does text between slashes, like `/fn \w+/`. Down goes to the results, and Enter on a file folds it. Hidden files
   are searched when Files shows them. At most 2,000 matches are shown, and 100 for each file.
@@ -249,6 +271,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   unfolds it. Space folds and unfolds the file at the cursor, `z` all of them. An open diff keeps up with the files.
   `/` shows only files with some text in their path, and `t` puts the files under their folders, where `s` on a folder
   stages all of it.
+
+  ![The Changes page: one staged file, two changed ones and one that git does not know.](assets/manual/changes-light.webp "The Changes page. M is changed, ? is new to git.")
+
 - **History:** Enter shows a commit, `a` switches between all branches and this one, `/` filters by message.
   `m` offers a commit's menu: check it out, branch from it, cherry-pick, revert, reset the branch to it, or copy
   its SHA. A hard reset asks first, as it loses changes that aren't committed.
@@ -264,5 +289,8 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   The login is `GH_TOKEN`, `GITHUB_TOKEN` or that of the GitHub CLI; public repositories work without one, 60 requests
   an hour. ttb59 asks from your computer, also for a far workspace, and only while the tab is open. It needs `curl`.
   GitHub Enterprise isn't supported.
+
+  ![The GitHub page with a list of open issues and their labels.](assets/manual/github-light.webp "The issues of the repository, newest activity first.")
+
 
 When the pane is in `ssh`, Files shows [the other machine](remote.md#files).

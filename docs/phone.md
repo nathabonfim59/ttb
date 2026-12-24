@@ -10,6 +10,12 @@ ttb59 phone
 It shows a QR code and the address in it. The code in the address pairs one device, works once and for ten minutes; Enter
 shows a new one.
 
+![The page Pair this device with the code filled in and a button Pair.](assets/manual/phone-pair-light.webp "The code comes with the address.")
+
+![The list of tabs. The one whose agent needs you is on top.](assets/manual/phone-list-light.webp "Who needs you is on top.")
+
+![A pane with the question of an agent, a row of keys and a line to type in.](assets/manual/phone-pane-light.webp "A pane, with keys that a phone lacks.")
+
 ## Getting there
 
 By itself the page is only there for programs on this computer, so a phone needs a way in. Good ones encrypt what goes over
