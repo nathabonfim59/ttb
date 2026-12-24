@@ -19,7 +19,9 @@
 - An AppImage for Linux and a setup program for Windows.
 - `ttb59 phone` lets a phone or tablet work in your panes from its browser: pair it with a code, see which agents need you, type, read files and changes. It listens on this computer alone unless you say otherwise.
 - Screen readers are told what is in the window: tabs, panels, menus, forms, buttons, the open file and the text of the terminal, on Linux, macOS and Windows. They can press what can be clicked.
-- Hooks for TraeCode, Empryo, Muse, jcode and Prime Agent (up to 0.9).
+- Hooks for TraeCode, Empryo, Muse, jcode and Prime Agent (up to 0.9), and going on with their sessions.
+- Fixed: a program that stops itself when its terminal goes away, as Muse can, stayed behind for good when its pane or the server ended.
+- Fixed: on macOS, ending a pane told its programs to suspend instead of to wake up and leave.
 - Windows on arm64 has a build of its own.
 - macOS: ttb59.app can be the default terminal, and a click on a notification goes to its pane.
 - The window has a graphical interface: the sidebar, tabs, panels, menus, forms and Search Everywhere are painted with your system's interface font, on surfaces of their own, with rounded selections, input fields and shadows. `"ui_style": "cells"` brings the old look back.

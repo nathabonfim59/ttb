@@ -37,8 +37,8 @@ about the agents there. *Outdated* means that this version of ttb59 writes other
 | Claude Code, Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi, Vibe, Grok, Goose, Qoder, Qoder CN, CodeBuddy, Auggie, Crush, Antigravity, Pi, Oh My Pi, OpenCode 1, TraeCode, Empryo, Muse, jcode, Prime Agent up to 0.9 | have hooks |
 | Aider, Amp, Hermes, Prime Agent from 0.10 | status from the screen |
 
-The hooks of Crush, Pi and OpenCode were tried with the real programs; most others are written from their
-documentation. OpenCode installs a package of its own the first time it has a plugin, so its next start is slow.
+The hooks of Crush, Pi, OpenCode, jcode, Empryo, Muse and Prime Agent 0.9 were tried with the real programs, and so was
+going on with their sessions; most others are written from their documentation. OpenCode installs a package of its own the first time it has a plugin, so its next start is slow.
 Search Everywhere lists past sessions with their agent, age, branch and folder, and Enter goes on with one. It reads
 what these agents keep themselves: Claude Code, Codex, Gemini, Qwen, Qoder, CodeBuddy, Droid, Copilot, Kimi, Pi, Oh My Pi,
 Cursor (those of the folder you are in) and OpenCode. Reading was tried with files that the real Pi and OpenCode wrote;

@@ -124,4 +124,8 @@ if [ -n "$dist" ]; then
     cat "$dir/app.log"; ps -axo pid,ppid,stat,command | grep '[t]tb59' | cut -c1-200
     [ -n "$app" ] || { timeout 8 "$there/ttb59.app/Contents/MacOS/ttb59" </dev/null 2>&1 | head -5; echo "by hand ${PIPESTATUS[0]}"; ls -t ~/Library/Logs/DiagnosticReports | head -3; log show --last 1m --style compact 2>/dev/null | grep -i ttb59 | tail -25 | cut -c1-260; }
 fi
+# A program that freezes when its terminal goes away doesn't stay behind.
+printf 'import os, signal, time\nsignal.signal(signal.SIGHUP, lambda *a: os.kill(os.getpid(), signal.SIGSTOP))\nprint("up", flush=True); time.sleep(60)\n' > "$dir/freezes"
+"$t" new "$dir" >/dev/null; q=%$("$t" pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2 | sort -n | tail -1); sleep 2; "$t" send $q "python3 $dir/freezes" --enter; sleep 3
+check "a program is there" "$("$t" capture $q)" up; "$t" pane close $q >/dev/null; sleep 3; check "and goes with its pane" "[$(ps -axo stat,command | grep "$dir/freezes" | grep -v grep)]" "[]"
 exit $bad
