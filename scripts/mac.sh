@@ -99,12 +99,8 @@ print("now", name(TISCopyCurrentKeyboardInputSource().takeRetainedValue()))
 W
 timeout 60 swiftc -o "$dir/source" "$dir/source.swift" 2>&1 | grep error; was=$("$dir/source" none | sed 's/now //')
 "$dir/source" com.apple.inputmethod.SCIM.ITABC; sleep 2
-# Chosen by a program without a window, it only counts once another application was in front. What TextEdit
-# makes of the same keys tells whether this Mac's Pinyin works at all.
-timeout 30 osascript -e 'tell application "TextEdit"' -e activate -e 'make new document' -e 'end tell' >/dev/null 2>&1; sleep 2
-text nihao; sleep 1.5; shot pinyin-textedit; events 'key code 49'; sleep 1
-echo "TextEdit has: $(timeout 20 osascript -e 'tell application "TextEdit" to get text of document 1' 2>&1)"
-timeout 20 osascript -e 'tell application "TextEdit" to quit saving no' >/dev/null 2>&1; sleep 1
+# Chosen by a program without a window, it only counts once another application was in front.
+open -a Finder; sleep 2
 osascript -e 'tell application "System Events" to set frontmost of process "ttb59" to true' >/dev/null 2>&1; sleep 1.5
 events 'keystroke "u" using control down'; text nihao; sleep 1.5; shot pinyin; got=$(all); events 'key code 49'; sleep 1; shot pinyin-chosen
 [[ "$got" == *nihao* ]] && echo "typed before it was chosen"
