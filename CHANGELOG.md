@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The window is designed anew, after the [guidelines of Hex](https://github.com/anomalyco/hex/blob/HEAD/docs/design-system.md): the terminals and files lie on a raised sheet with round corners, and everything around them is a darker, quieter frame, made from the colors of any theme. [DESIGN.md](https://github.com/nathabonfim59/ttb/blob/main/DESIGN.md) has the rules.
+- Settings that belong together stand on a card with a name. Two or three choices are beside each other and pressed directly; more of them, and themes, open a list, and Esc goes back to the setting. Values are words now, such as *When busy*, also in the other languages.
+- The form of a machine begins with the seven fields that most machines need; *More options* has the rest.
+- Text in the terminals and files has room to the edge. Only one button on a screen is filled, fields can be told from buttons, and switches show better what is on.
 - A workspace that is open on two computers, or in two windows, is in use in one of them at a time. The other says where, with *Take Back*. Before, both gave the terminals their own size, and the one that connected again kept taking it; see [One workspace, two computers](https://nathabonfim59.github.io/ttb/remote.html#one-workspace-two-computers).
 - Fixed: the terminals could keep the size of another computer until an edge was pulled.
 - *Download* beside the name of an open file puts it into `~/Downloads`, now also for a file opened over ssh.

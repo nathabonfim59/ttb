@@ -6,8 +6,8 @@ const SETTINGS: str = """
 theme_preset|Theme|theme|dark|
 gui_language|Language|choice|en|en,zh-CN,ja-JP,ru-RU
 theme_follow_system|Follow the system's light and dark setting|switch|false|
-theme_preset_light|Theme when it is light|text|light|
-theme_preset_dark|Theme when it is dark|text|dark|
+theme_preset_light|Theme when it is light|theme|light|
+theme_preset_dark|Theme when it is dark|theme|dark|
 font_family|Font|font||
 font_size|Font size|number|15|
 font_ligatures|Font ligatures|switch|false|
@@ -89,17 +89,33 @@ const PAGES: [str; 9] = ["Appearance", "Terminal", "Tabs and panes", "Agents", "
 
 const EVERY_PAGE: u64 = 99
 
-/// Which settings are on which page; the first one has what isn't named here.
+/// page | group | its settings, as they stand below each other in the window.
 const PAGED: str = """
-Terminal|cursor_style prompt_cursor_style cursor_blink copy_join_wrapped program_clipboard copy_on_select clipboard_trim_trailing_spaces smart_select mouse_reporting mouse_hide_while_typing mouse_zoom_modifier macos_option_as_alt mouse_scroll_multiplier smooth_scroll install_cli_on_path prompt_editor tab_completion history_search per_pane_history link_url link_file_open link_file_command scrollback_limit
-Tabs and panes|tab_bar_position sidebar_collapsed sidebar_columns right_panel_width sidebar_auto_grouping new_tab_position dim_inactive_panes focus_follows_mouse restore_session confirm_close tab_group_activation files_show_hidden
-Agents|sidebar_agents_switch open_in_inbox restore_agent_sessions
-Editor|diff_view scm_graph_expanded document_layout editor_neovim editor_lsp editor_zoom editor_git_gutter editor_soft_wrap editor_markdown_preview
-Notifications|bell notify_on_command_finish notify_threshold_secs show_tray_icon
-Remote machines|verify_host_keys ssh_warn_on_close ssh_loopback_forward
-Shortcuts|keybinding_preset prefix tab_group_shortcuts
-Updates|check_for_updates auto_download_updates update_channel http_proxy
+Appearance|Theme|theme_preset theme_follow_system theme_preset_light theme_preset_dark theme_legible_palette
+Appearance|Text|font_family font_size line_height font_ligatures font_thicken
+Appearance|Interface|gui_language ui_style ui_font_family ui_font_size
+Appearance|Window|startup_mode remember_window_size window_opacity window_backdrop
+Terminal|Cursor|cursor_style prompt_cursor_style cursor_blink
+Terminal|Prompt|prompt_editor tab_completion history_search per_pane_history
+Terminal|Copying|copy_on_select smart_select copy_join_wrapped clipboard_trim_trailing_spaces program_clipboard
+Terminal|Mouse|smooth_scroll mouse_scroll_multiplier mouse_reporting mouse_hide_while_typing mouse_zoom_modifier
+Terminal|Links|link_url link_file_open link_file_command
+Terminal|More|scrollback_limit install_cli_on_path macos_option_as_alt
+Tabs and panes|Tabs|tab_bar_position new_tab_position sidebar_auto_grouping tab_group_activation restore_session confirm_close
+Tabs and panes|Panes|dim_inactive_panes focus_follows_mouse
+Tabs and panes|Sidebar and panel|sidebar_collapsed sidebar_columns right_panel_width files_show_hidden
+Agents||sidebar_agents_switch open_in_inbox restore_agent_sessions
+Editor|Files|document_layout editor_zoom editor_soft_wrap editor_markdown_preview
+Editor|Code|editor_lsp editor_git_gutter editor_neovim
+Editor|Changes|diff_view scm_graph_expanded
+Notifications||bell notify_on_command_finish notify_threshold_secs show_tray_icon
+Remote machines||verify_host_keys ssh_warn_on_close ssh_loopback_forward
+Shortcuts||keybinding_preset prefix tab_group_shortcuts
+Updates||check_for_updates auto_download_updates update_channel http_proxy
 """
+
+/// The most choices that stand beside each other; more of them are a list.
+const FEW: u64 = 3
 
 /// What a setting does, in the few words below its name.
 const ABOUT: str = """
@@ -194,12 +210,71 @@ fn page_named(name: str) -> u64 {
     0
 }
 
-fn page_of(key: str) -> u64 {
+fn page_of(key: str) -> u64 { place_of_setting(key).0 }
+
+/// The page of a setting, its group there, and how far down it is among all of them.
+fn place_of_setting(key: str) -> (u64, str, u64) {
+    let n: u64 = 0
     for l in PAGED.trim().lines() {
         let p: Vec<str> = l.split("|")
-        if p[1].split(" ").contains(key) { return page_named(p[0]) }
+        for k in p[2].split(" ") {
+            if k == key { return (page_named(p[0]), p[1].clone(), n) }
+            n += 1
+        }
     }
-    0
+    (0, "", n)
+}
+
+/// What a setting can be, when that is one of a few things.
+fn choices_of(key: str) -> Vec<str> {
+    for l in SETTINGS.trim().lines() {
+        let f: Vec<str> = l.split("|")
+        if f[0] == key && f[2] == "choice" { return f[4].split(",") }
+    }
+    []
+}
+
+/// How the window says a value: a language in itself, everything else as words with a capital.
+fn Ui.value_name(u: Ui, v: str) -> str {
+    match v {
+        "en" => return "English",
+        "zh-CN" => return "中文",
+        "ja-JP" => return "日本語",
+        "ru-RU" => return "Русский",
+        "tmux" => return "tmux",
+        "follow" => return u.say("Same shape").clone(),
+        _ => {},
+    }
+    let s: str = u.say(v.replace("-", " ")).clone()
+    let first: u32 = if s.is_empty() { 0 } else { s.byte(0).to_u32() }
+    if first >= 97 && first <= 122 { "${std.text.from_scalar(first - 32)}${s[1..s.len()]}" } else { s }
+}
+
+/// The choices of a setting that stand beside each other, with their columns up to `end`; none when
+/// they are too many or too long.
+fn Ui.segments(u: Ui, key: str, end: u64, room: u64) -> Vec<(u64, u64, str)> {
+    let all: Vec<str> = choices_of(key)
+    if all.is_empty() || all.len() > FEW { return [] }
+    let long: u64 = 0
+    for c in all { long += breadth(u.value_name(c)) + 2 }
+    if long > room || long > end { return [] }
+    let at: u64 = end - long
+    let out: Vec<(u64, u64, str)> = []
+    for c in all {
+        let n: u64 = breadth(u.value_name(c)) + 2
+        out.push((at, at + n, c.clone()))
+        at += n
+    }
+    out
+}
+
+/// A list of what a setting can be.
+fn Ui.pick_choice(mut u: Ui, key: str, title: str, now: str, all: Vec<(str, str)>) {
+    let hits: Vec<Hit> = []
+    for x in all { hits.push(Hit { label: x.1.clone(), detail: if x.0 == now { u.say("in use").clone() } else { "" }, act: "Setting", arg: "${x.0}\t$key" }) }
+    u.finder = Finder { open: true, mode: "pick", title: title.clone(), all: hits, back: key.clone() }
+    u.filter_hits()
+    for i in 0..all.len() { if all[i].0 == now { u.finder.at = i } }
 }
 
 fn Ui.turn_page(mut u: Ui, to: u64) {
@@ -214,9 +289,14 @@ test "every setting is on a page" {
     for l in PAGED.trim().lines() {
         let p: Vec<str> = l.split("|")
         assert p[0] == PAGES[page_named(p[0])]
-        for k in p[1].split(" ") { assert keys.contains(k) && page_of(k) == page_named(p[0]) }
+        for k in p[2].split(" ") { assert keys.contains(k) && page_of(k) == page_named(p[0]) }
     }
-    for k in keys { assert about(k) != "" }
+    // Each stands somewhere, once.
+    for k in keys {
+        let n: u64 = 0
+        for l in PAGED.trim().lines() { for x in l.split("|")[2].split(" ") { if x == k { n += 1 } } }
+        assert about(k) != "" && n == 1
+    }
     assert page_of("theme_preset") == 0 && page_of("http_proxy") == 8
 }
 
@@ -240,8 +320,9 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { std.sys.Host } {
         let own: bool = v != f[3]
         if u.only_changed && !own { continue }
         let said: str = if f[2] == "switch" { if v == "true" { "on" } else { "off" } } else if v == "" { "automatic" } else { v }
-        all.push(Hit { label: f[1].clone(), detail: if own { "$said  ●" } else { said }, act: "Setting", arg: f[0].clone(), keys: f[0].clone(), kind: f[2].clone(), page: page_of(f[0]) })
+        all.push(Hit { label: f[1].clone(), detail: if own { "$said  ●" } else { said }, act: "Setting", arg: f[0].clone(), keys: f[0].clone(), kind: f[2].clone(), page: page_of(f[0]), part: place_of_setting(f[0]).1 })
     }
+    if paged { all.sort_by({ a, b => place_of_setting(a.arg).2.cmp(place_of_setting(b.arg).2) }) }
     all.push(Hit { label: if u.only_changed { "Show Every Setting" } else { "Show Only What Was Changed" }, act: "SettingsChanged", page: EVERY_PAGE })
     all.push(Hit { label: "Agent Hooks…", act: "AgentHooks", page: page_named("Agents") })
     all.push(Hit { label: "SSH Machines…", act: "ManageHosts", page: page_named("Remote machines") })
@@ -254,6 +335,7 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { std.sys.Host } {
     if !u.only_changed { for a in actions() {
         let row: Hit = u.shortcut_row(a, bound)
         row.page = page_named("Shortcuts")
+        row.part = "Keys"
         all.push(row)
     } }
     // What was changed is one list.
@@ -278,15 +360,30 @@ fn Ui.change_setting(mut u: Ui, arg: str) needs { ttb.sys.Sys, std.sys.Host } {
         let next: std.json.Value = .Null
         match f[2] {
             "theme" => {
-                u.pick_theme()
-                return
+                if key == "theme_preset" {
+                    u.pick_theme()
+                    return
+                }
+                if given.len() < 2 {
+                    let all: Vec<(str, str)> = []
+                    for t in all_themes().0 { all.push((t.id.clone(), t.name.clone())) }
+                    u.pick_choice(key, f[1], v, all)
+                    return
+                }
+                next = json_of(given[0])
             },
             "switch" => next = std.json.Value.parse(if v == "true" { "false" } else { "true" }) ?? .Null,
             "choice" => {
                 let c: Vec<str> = f[4].split(",")
                 let i: u64 = 0
                 for k in 0..c.len() { if c[k] == v { i = k + 1 } }
-                next = json_of(c[i % c.len()])
+                if given.len() < 2 && u.paints() && c.len() > FEW {
+                    let all: Vec<(str, str)> = []
+                    for x in c { all.push((x.clone(), u.value_name(x))) }
+                    u.pick_choice(key, f[1], v, all)
+                    return
+                }
+                next = json_of(if given.len() > 1 { given[0] } else { c[i % c.len()] })
             },
             _ => {
                 if given.len() < 2 {

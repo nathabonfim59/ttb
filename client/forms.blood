@@ -14,9 +14,12 @@ pub struct Field {
 
 fn Ui.form(mut u: Ui, title: str, act: str, extra: str, fields: Vec<Field>) { u.finder = Finder { open: true, mode: "form", title: title.clone(), act: act.clone(), extra: extra.clone(), fields: fields.clone() } }
 
+/// How many fields show.
+fn Finder.asked(f: Finder) -> u64 { if f.few == 0 { f.fields.len() } else { std.num.min(f.few, f.fields.len()) } }
+
 /// One key; answers the values once they are to be used.
 pub fn Finder.form_key(mut f: Finder, k: Key) -> Option<str> {
-    let n: u64 = f.fields.len()
+    let n: u64 = f.asked()
     if n == 0 { return .None }
     let at: u64 = std.num.min(f.at, n - 1)
     let v: str = f.fields[at].value.clone()
@@ -67,17 +70,17 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     if u.paints() {
         // Fields stand apart, with the buttons at the end.
         let kinds: Vec<u8> = [LINE_TABS]
-        for r in 1..h - 1 { kinds.push(if r + 2 == h { LINE_FOOT } else if step == 2 && r % 2 == 0 { LINE_GAP } else { LINE_ITEM }) }
+        for r in 1..h - 1 { kinds.push(if r + 2 == h { LINE_FOOT } else if step == 2 && r % 2 == 0 && !(f.said != "" && r + 3 == h) { LINE_GAP } else { LINE_ITEM }) }
         kinds.push(LINE_EDGE)
         u.lay_lane(y, x, w, kinds, true)
     }
     // Painted, names begin where the title does.
     let m: u64 = if u.paints() { 3 } else { 2 }
     let wide: u64 = 0
-    for a in f.fields { wide = std.num.max(wide, breadth(u.say(a.label))) }
+    for a in f.fields.slice(0, f.asked()) { wide = std.num.max(wide, breadth(u.say(a.label))) }
     wide = std.num.min(wide, w * 3 / 5)
     let cursor: (u64, u64) = (y, x)
-    for i in from..f.fields.len() {
+    for i in from..f.asked() {
         let r: u64 = y + 1 + (i - from) * step
         if r + 2 >= y + h && step == 1 || r + 1 >= y + h { break }
         put(mut rows, r, x + m, wide, u.say(f.fields[i].label), if i == f.at { ACCENT } else { 0 }, if i == f.at { ttb.vt.BOLD } else if u.paints() { 0 } else { ttb.vt.DIM })
@@ -103,6 +106,7 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     if f.act == "PortForward" || f.act == "HostPortAdd" { said = u.say("Tab next  ←→ choose  Enter add  Esc cancel").clone() }
     if f.act == "HostSave" {
         said = u.say("Tab next  ←→ choose  ^R show passwords  ^T test  Enter save  Esc cancel").clone()
+        if u.paints() { said = "$said  ${u.say(if f.few == 0 { "^O fewer options" } else { "^O more options" })}" }
         if h > 4 { put(mut rows, y + h - 3, x + 2, w - 4, u.say(f.said), ttb.vt.PALETTE + (if f.said.starts_with(u.say(SIGNED)) { 2 } else { 3 }), 0) }
     }
     u.hints(mut rows, y + h - 2, x + m, w - m - 2, said, 0, ttb.vt.DIM, true)
