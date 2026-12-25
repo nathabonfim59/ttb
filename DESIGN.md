@@ -86,7 +86,7 @@ What lies inside something round is less round by its distance from the edge: a 
 | Two or three choices | all of them beside each other; the one in use lies on top |
 | More choices, a theme, a font | the value with an arrow; it opens a list that starts at the one in use |
 | A number or text | the value as a button; Enter asks for a new one |
-| Something to do | a button with a verb; without an edge in the header of a file or panel, where it steps back |
+| Something to do | a button with a verb; in the header of a file or panel a small muted word without a surface |
 | Many fields | the ones that most people need, and *More options* |
 
 A value reads as words: "When busy", never `when-busy`; a language is written in itself.
