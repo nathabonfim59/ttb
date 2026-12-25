@@ -13,7 +13,7 @@ export TTB_UPDATE_URL=file:///nowhere
 bad=0; declare -A pids
 # They mostly wait, so there can be more than cores. The longest ones start first.
 most=$(($(nproc) * 3 / 2)); [ "$most" -lt 3 ] && most=3
-for s in nvim nvimend nvimwin fields winfields prompt editor tongues long small rest names zoom handed places sessions reader phone message changes git seek panel tabs hub issues carry fonts emoji hosts shells strip launch pictures preview leftovers files groups themes window drag smoke attach restore agents verbs worktree reconnect crossing settings desktop viewer pointer sweep asking layout paths several writing renew inbox x11 ibus updates before takeover named; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; (TIMEFORMAT=%0R; time timeout 120 "scripts/$s.sh" bin/ttb >"$out/$s" 2>&1) 2>"$out/$s.took" & pids[$s]=$!; done
+for s in nvim nvimend nvimwin fields winfields prompt editor tongues long small rest names zoom handed places sessions reader phone message changes git seek panel tabs hub issues tailnet carry fonts emoji hosts shells strip launch pictures preview leftovers files groups themes window drag smoke attach restore agents verbs worktree reconnect crossing settings desktop viewer pointer sweep asking layout paths several writing renew inbox x11 ibus updates before takeover named; do while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done; (TIMEFORMAT=%0R; time timeout 120 "scripts/$s.sh" bin/ttb >"$out/$s" 2>&1) 2>"$out/$s.took" & pids[$s]=$!; done
 for s in "${!pids[@]}"; do
     if wait "${pids[$s]}"; then echo "$s ($(cat "$out/$s.took") s): $(grep -c '^ok' "$out/$s") ok"; grep '^skip' "$out/$s"; else echo "$s FAILED"; cat "$out/$s"; bad=1; fi
 done

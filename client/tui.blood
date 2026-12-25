@@ -301,6 +301,11 @@ struct Ui {
     /// What is known of new versions, the program looking for them, and when it looks next.
     update: Update = Update {}
     updating: Vec<Updating> = []
+    /// What is known of the tailnet and when that was, who is asking, and the page for phones.
+    tailnet: Tailnet = Tailnet {}
+    tail_at: u64 = 0
+    tail_asked: Vec<Updating> = []
+    phone: PhoneLine = PhoneLine {}
     update_at: u64 = 0
     channel_seen: str = ""
     server_version: str = ""
@@ -330,7 +335,7 @@ pub fn ui(space: std.json.Value, rows: u64, cols: u64) -> Ui needs { std.sys.Hos
     let inbox: bool = conf.open_inbox
     let words: Words = words(conf.language)
     let panel: Panel = Panel { open: conf.panel_open }
-    for i in 0..5 { if std.text.ascii_lower_str(PANELS[i]) == conf.panel_tab { panel.tab = i } }
+    for i in 0..5 { if std.text.ascii_lower_str(PANELS[i]) == conf.panel_tab && (i != HUB_TAB || conf.github) { panel.tab = i } }
     Ui { ws: "${ttb.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words, panel, home: std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? "" }
 }
 
@@ -374,6 +379,7 @@ fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
             if fresh { arrange(mut u, mut l)? } else { u.resume(mut l)? }
             steps(mut l, mut u)?
             u.hush_nvim()
+            u.end_tail()
             return
         } catch { Fail { msg, code, lost } => Fail { msg, code, lost } }
         if why.lost && l.renewed() {
@@ -383,6 +389,7 @@ fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
         }
         if !why.lost || !l.far {
             u.hush_nvim()
+            u.end_tail()
             fail why
         }
         fresh = false

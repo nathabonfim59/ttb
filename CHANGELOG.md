@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Modules, a page of the settings for what not everyone uses. *GitHub* is on; turned off, its tab leaves the panel and nothing asks GitHub for issues. *Tailscale* is off.
+- With *Tailscale* on, the settings have a page for it. It helps to install it and to log in, and then shows the other machines of your network: those that answer `ssh` are also in *New Tab With…* and Search Everywhere, and are saved with the user name when you first go there.
+- *Connect a Phone…* shows a QR code for the phone's camera, over Tailscale: encrypted on the way, and only reachable from your own network. It lasts as long as the window; `ttb phone --tailscale` does the same in a tab.
+- Fixed: the title of a box could be cut off although there was room.
+
 ## 0.2.4 (2026-12-25)
 
 - The GitHub tab is made anew: search in issues and pull requests (titles, and if you want texts and comments), long titles on two lines, comments with who wrote them and when, and a menu on a right click. What couldn't be loaded says so where it is, with *Retry*.
@@ -21,7 +28,7 @@
 - The marked line of a diff keeps its colors, comments can be read in every theme, and the headers of files and of the panel are quieter. The inbox and the Kanban have room around their rows and don't count empty columns.
 - Search Everywhere puts names with the typed word first: *pane* finds *Close Pane* before *New Tab*.
 - Text in the terminals and files has room to the edge. Only one button on a screen is filled, fields can be told from buttons, and switches show better what is on.
-- A workspace that is open on two computers, or in two windows, is in use in one of them at a time. The other says where, with *Take Back*. Before, both gave the terminals their own size, and the one that connected again kept taking it; see [One workspace, two computers](https://nathabonfim59.github.io/ttb/remote.html#one-workspace-two-computers).
+- A workspace that is open on two computers, or in two windows, is in use in one of them at a time. The other says where, with *Take Back*. Before, both gave the terminals their own size, and the one that connected again kept taking it; see [One workspace, two computers](https://nathabonfim59.github.io/ttb/remote-workspaces.html#one-workspace-two-computers).
 - Fixed: with *Copy on select*, any later click copied the old selection again, over what Claude Code or another program had copied since. On macOS and Windows a plain click even emptied the clipboard.
 - Fixed: what is marked got lost when a program cleared the screen, when the tabs changed or when the scrollback was full. It stays on its text now, and is copied as it was marked.
 - Marking past the edge of a terminal scrolls it. Reading back in one isn't interrupted any more when something about the tabs changes.
@@ -48,7 +55,7 @@
 
 0.2.0 was tagged and never released: from Windows it couldn't open a workspace in WSL.
 
-- ttb59 is ttb now, for Bloody Terminal Teletype. What you have moves along: see [From ttb59](https://nathabonfim59.github.io/ttb/install.html#from-ttb59).
+- ttb59 is ttb now, for Bloody Terminal Teletype. What you have moves along: see [From ttb59](https://nathabonfim59.github.io/ttb/update.html#from-ttb59).
 - Files can be edited with your own Neovim, in the terminal and in the window: its modes, your configuration and plugins, for files on other machines too. *Edit files with your Neovim* in Settings, Editor. `editor_neovim`.
 - Fixed: in the window a program with kitty's keyboard protocol could miss Shift, or a letter, of keys typed quickly.
 - The window has a new look: higher rows and more room between groups, one set of line icons, smaller quiet text for details, and color only for what has a state. Everything around the terminals follows it, on dark and light themes.

@@ -83,10 +83,12 @@ check_for_updates|Look for updates|switch|true|
 auto_download_updates|Download updates in the background|switch|true|
 update_channel|Update channel|choice|stable|stable,nightly
 http_proxy|Proxy for updates|text||
+module_github|GitHub|switch|true|
+module_tailscale|Tailscale|switch|false|
 """
 
-/// The settings in a window, a page for each.
-const PAGES: [str; 9] = ["Appearance", "Terminal", "Tabs and panes", "Agents", "Editor", "Notifications", "Remote machines", "Shortcuts", "Updates"]
+/// The settings in a window, a page for each. The last one is there while its module is on.
+const PAGES: [str; 11] = ["Appearance", "Terminal", "Tabs and panes", "Agents", "Editor", "Notifications", "Remote machines", "Shortcuts", "Updates", "Modules", "Tailscale"]
 
 const EVERY_PAGE: u64 = 99
 
@@ -113,6 +115,7 @@ Notifications||bell notify_on_command_finish notify_threshold_secs show_tray_ico
 Remote machines||verify_host_keys ssh_warn_on_close ssh_loopback_forward
 Shortcuts||keybinding_preset prefix tab_group_shortcuts
 Updates||check_for_updates auto_download_updates update_channel http_proxy
+Modules||module_github module_tailscale
 """
 
 /// The most choices that stand beside each other; more of them are a list.
@@ -200,6 +203,8 @@ check_for_updates|At the start and every six hours
 auto_download_updates|Installed only when you say so
 update_channel|Nightly has the newest and less tested
 http_proxy|Such as http://127.0.0.1:8080
+module_github|Issues and pull requests, in the panel
+module_tailscale|Your phone and your other machines, over your own network
 """
 
 fn about(key: str) -> str {
@@ -211,6 +216,9 @@ fn page_named(name: str) -> u64 {
     for i in 0..PAGES.len() { if PAGES[i] == name { return i } }
     0
 }
+
+/// How many pages there are now.
+fn Ui.pages(u: Ui) -> u64 { if u.conf.tailscale { PAGES.len() } else { PAGES.len() - 1 } }
 
 fn page_of(key: str) -> u64 { place_of_setting(key).0 }
 
@@ -310,7 +318,7 @@ fn shown_value(v: std.json.Value, key: str, or: str) -> str {
     if x.as_str() is .Some(s) { s } else { x.encode() }
 }
 
-fn Ui.settings_page(mut u: Ui, at: str) needs { std.sys.Host } {
+fn Ui.settings_page(mut u: Ui, at: str) needs { ttb.sys.Sys, std.sys.Host } {
     let .Some(now) = read_config() else {
         u.note = mistaken()
         return
@@ -323,9 +331,18 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { std.sys.Host } {
         let own: bool = v != f[3]
         if u.only_changed && !own { continue }
         let said: str = if f[2] == "switch" { if v == "true" { "on" } else { "off" } } else if v == "" { "automatic" } else { v }
-        all.push(Hit { label: f[1].clone(), detail: if own { "$said  ●" } else { said }, act: "Setting", arg: f[0].clone(), keys: f[0].clone(), kind: f[2].clone(), page: page_of(f[0]), part: place_of_setting(f[0]).1 })
+        all.push(Hit { label: f[1].clone(), detail: if own { "$said  ●" } else { said }, act: "Setting", arg: f[0].clone(), keys: if f[0].starts_with("module_") { "${f[0]} modules" } else { f[0].clone() }, kind: f[2].clone(), page: page_of(f[0]), part: place_of_setting(f[0]).1 })
     }
     if paged { all.sort_by({ a, b => place_of_setting(a.arg).2.cmp(place_of_setting(b.arg).2) }) }
+    if u.conf.tailscale && !u.only_changed {
+        if paged { for h in u.tail_rows() {
+            let row: Hit = h.clone()
+            row.page = page_named(TAIL_PAGE)
+            all.push(row)
+        } } else { all.push(Hit { label: "Tailscale…", act: "TailscalePage" }) }
+    }
+    // Found by what they do or are called, after the settings.
+    let bound: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
     all.push(Hit { label: if u.only_changed { "Show Every Setting" } else { "Show Only What Was Changed" }, act: "SettingsChanged", page: EVERY_PAGE })
     all.push(Hit { label: "Agent Hooks…", act: "AgentHooks", page: page_named("Agents") })
     all.push(Hit { label: "SSH Machines…", act: "ManageHosts", page: page_named("Remote machines") })
@@ -333,9 +350,7 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { std.sys.Host } {
     let seen: u64 = all.len()
     u.version_rows(mut all)
     for i in seen..all.len() { all[i].page = page_named("Updates") }
-    // Found by what they do or are called, after the settings.
-    let bound: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
-    if !u.only_changed { for a in actions() {
+    if !u.only_changed { for a in u.deeds() {
         let row: Hit = u.shortcut_row(a, bound)
         row.page = page_named("Shortcuts")
         row.part = "Keys"
@@ -418,6 +433,12 @@ fn Ui.reload(mut u: Ui) needs { std.sys.Host } {
     u.words = words(u.conf.language)
     u.theme = theme_named(u.theme_now())
     u.conf_seen += 1
+    if !u.conf.github && u.panel.tab == HUB_TAB {
+        u.panel.tab = 0
+        u.panel.at = 0
+        u.panel.rows.clear()
+        u.side_stale = true
+    }
 }
 
 fn Ui.shortcut_row(u: Ui, a: Action, now: Map<str, str>) -> Hit {
@@ -430,7 +451,7 @@ fn Ui.shortcut_row(u: Ui, a: Action, now: Map<str, str>) -> Hit {
 fn Ui.shortcuts_page(mut u: Ui, at: str) {
     let all: Vec<Hit> = []
     let now: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
-    for a in actions() { all.push(u.shortcut_row(a, now)) }
+    for a in u.deeds() { all.push(u.shortcut_row(a, now)) }
     for a in ttb.server.agent_starts() { all.push(u.shortcut_row(Action { name: "LaunchAgent:${a.0}", label: "Agent: ${a.0}", group: "Agents", keys: "" }, now)) }
     all.push(Hit { label: "Restore All Defaults…", act: "ShortcutsReset" })
     u.finder = Finder { open: true, mode: "pick", title: "Keyboard Shortcuts (in the window)", all }

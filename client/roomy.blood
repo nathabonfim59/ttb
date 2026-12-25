@@ -420,7 +420,7 @@ fn Ui.box_lines(u: Ui) -> Vec<(u8, u64)> {
             if i > 0 { out.push((LINE_GAP, i)) }
             if f.hits[i].part != "" { out.push((LINE_HEAD, i)) }
         }
-        if f.hits[i].act == "Setting" && f.paged {
+        if f.paged && (f.hits[i].act == "Setting" || f.hits[i].more != "") {
             out.push((LINE_UPPER, i))
             out.push((LINE_LOWER, i))
         } else { out.push((kind, i)) }
@@ -477,7 +477,7 @@ fn Ui.box_shown(u: Ui) -> Vec<(u8, u64)> {
 fn Ui.box_place(u: Ui) -> (u64, u64, u64, u64) {
     let f: view Finder = u.finder
     let rows: u64 = u.box_heads().len() + std.num.max(u.box_shown().len(), if f.mode == "ask" || f.mode == "record" { 0 } else { 1 }) + 1
-    if f.paged { rows = std.num.max(rows, PAGES.len() + 3) }
+    if f.paged { rows = std.num.max(rows, u.pages() + 3) }
     let wide: u64 = std.num.min(u.cols.saturating_sub(2), if f.paged { PAGED_COLS } else { BOX_COLS })
     let high: u64 = u.px(line_high(LINE_EDGE))
     for k in u.box_heads() { high += u.px(line_high(k)) }
@@ -502,7 +502,7 @@ fn Ui.box_row(u: Ui, row: u64, col: u64) -> Option<(bool, u64)> {
     let (y, x, h, w) = u.box_place()
     if col <= x || col + 1 >= x + w || row <= y || row >= y + h { return .None }
     if u.finder.paged && col < x + PAGE_COLS {
-        return if row >= y + 2 && row - y - 2 < PAGES.len() { .Some((true, row - y - 2)) } else { .None }
+        return if row >= y + 2 && row - y - 2 < u.pages() { .Some((true, row - y - 2)) } else { .None }
     }
     let at: u64 = y + u.box_heads().len()
     let all: Vec<(u8, u64)> = u.box_shown()
@@ -544,7 +544,7 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     if f.paged {
         while kinds.len() < h { kinds.push(LINE_EDGE) }
         let pages: Vec<u8> = [LINE_FIELD, LINE_EDGE]
-        for i in 0..PAGES.len() {
+        for i in 0..u.pages() {
             pages.push(LINE_PAGE)
             let on: bool = f.query == "" && !u.only_changed && i == f.page
             if on { for c in x..x + PAGE_COLS { rows[y + 2 + i].cells[c].attr = ttb.vt.INVERSE } }
@@ -592,7 +592,7 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         if kind == LINE_LOWER {
             // What stands in the middle of the row at its end keeps its place.
             let long: u64 = free.saturating_sub(left + deep + 1)
-            put(mut rows, at, left + deep, long, clipped(u.say(about(it.arg)), long), 0, attr | ttb.vt.DIM)
+            put(mut rows, at, left + deep, long, clipped(u.say(if it.more != "" { it.more } else { about(it.arg) }), long), 0, attr | ttb.vt.DIM)
             continue
         }
         let label: str = if it.also != "" { it.also.clone() } else if it.act == "Connect" || it.act == "MachineLook" || it.act == "LookAt" || f.paged { u.say(it.label).clone() } else { it.label.clone() }
