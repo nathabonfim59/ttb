@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.4 (2026-12-25)
 
 - The GitHub tab is made anew: search in issues and pull requests (titles, and if you want texts and comments), long titles on two lines, comments with who wrote them and when, and a menu on a right click. What couldn't be loaded says so where it is, with *Retry*.
 - Issues and pull requests can be commented on, and sent to an agent, a pull request with its checkout. Work on an issue can start in a worktree.
