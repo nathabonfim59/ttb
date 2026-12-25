@@ -7,7 +7,7 @@ ttb was called ttb59 up to 0.1.0. [What becomes of what you have](#from-ttb59) i
 ttb runs on 64-bit Linux: glibc 2.34 or newer, on an x86-64-v3 processor (AVX2, most since 2013) or on arm64.
 
 ```sh
-v=0.2.1; f=ttb-$v-linux-x86_64.tar.gz       # or linux-arm64
+v=0.2.3; f=ttb-$v-linux-x86_64.tar.gz       # or linux-arm64
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS

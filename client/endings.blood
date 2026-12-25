@@ -21,6 +21,8 @@ struct Endings {
     /// Where it was drawn, in the cells of the terminals, and the first one that shows.
     pub spot: Option<ttb.server.Rect> = .None
     pub from: u64 = 0
+    /// The columns of the button that opens the search, on its lower edge.
+    pub find: Option<(u64, u64)> = .None
 }
 
 /// Those that go on from what is typed now: which, and what is missing of them.
@@ -68,6 +70,36 @@ fn Ui.offer_endings(mut u: Ui, mut l: Link, text: str, word: str, move all: Vec<
     true
 }
 
+/// Opens the box of Search Everywhere with what the menu offers, to find any part of a name.
+fn Ui.search_endings(mut u: Ui, text: str) {
+    let hits: Vec<(u64, str)> = u.endings.fitting(text)
+    let word: str = if text.starts_with(u.endings.base) { text[u.endings.base.len()..text.len()].clone() } else { "" }
+    let all: Vec<Hit> = []
+    for h in hits {
+        let x: Hit = u.endings.all[h.0].clone()
+        x.arg = h.1.clone()
+        all.push(x)
+    }
+    u.endings = Endings {}
+    if all.is_empty() { return }
+    u.right_at = .None
+    u.finder = Finder { open: true, mode: "pick", title: if word == "" { "Complete the Line" } else { "Complete $word" }, all }
+    u.filter_hits()
+}
+
+/// Where a place of the screen is in the menu: its row and column among the cells of the terminals.
+fn Ui.in_endings(u: Ui, row: u64, col: u64) -> Option<(u64, u64)> {
+    let (r, c) = if row >= FAR && col >= FAR { (row - FAR, col - FAR) } else { (row, col) }
+    if !u.endings.open || (u.apart() && row < FAR) { return .None }
+    let .Some(x) = u.endings.spot else { return .None }
+    if r >= x.row && r < x.row + x.rows && c >= x.col && c < x.col + x.cols { .Some((r, c)) } else { .None }
+}
+
+fn Ui.on_endings_find(u: Ui, r: u64, c: u64) -> bool {
+    let .Some(x) = u.endings.spot else { return false }
+    if u.endings.find is .Some(f) { r + 1 == x.row + x.rows && c >= f.0 && c < f.1 } else { false }
+}
+
 /// A key while the menu shows; false when it is for the line.
 fn Ui.endings_key(mut u: Ui, mut l: Link, b: [u8], text: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.endings.open || b.len() == 0 { return false }
@@ -81,6 +113,10 @@ fn Ui.endings_key(mut u: Ui, mut l: Link, b: [u8], text: str) -> bool needs { tt
     let on: Option<u64> = if u.endings.at is .Some(i) && i < n { .Some(i) } else { .None }
     if key == "\x1b" {
         u.endings = Endings {}
+        return true
+    }
+    if key == "\x06" {
+        u.search_endings(text)
         return true
     }
     let take: bool = key == "\r" || key == "\x1b[C" || key == "\x1bOC"
@@ -115,17 +151,19 @@ fn Ui.endings_key(mut u: Ui, mut l: Link, b: [u8], text: str) -> bool needs { tt
 /// it was on the menu.
 fn Ui.press_ending(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.endings.open { return false }
-    let (r, c) = if row >= FAR && col >= FAR { (row - FAR, col - FAR) } else { (row, col) }
-    let apart: bool = u.apart() && row < FAR
-    let inside: bool = if u.endings.spot is .Some(x) { !apart && r >= x.row && r < x.row + x.rows && c >= x.col && c < x.col + x.cols } else { false }
-    if !inside {
+    let .Some(at) = u.in_endings(row, col) else {
         u.endings = Endings {}
         return false
     }
+    let (r, c) = at
     let line: str = ""
     for v in u.views { if v.id == u.active { if u.typing(v.id, v.term) is .Some(t) { line = t.text.clone() } } }
     let hits: Vec<(u64, str)> = u.endings.fitting(line)
     if button != 0 { return true }
+    if u.on_endings_find(r, c) {
+        u.search_endings(line)
+        return true
+    }
     if u.endings.spot is .Some(x) {
         // Its first and last row are the edge.
         if r == x.row || r + 1 == x.row + x.rows { return true }
@@ -163,6 +201,7 @@ fn cut_to(s: str, n: u64) -> str {
 /// Draws it under the word, or above it where there is more room; the names begin where the word does.
 fn Ui.draw_endings(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
     u.endings.spot = .None
+    u.endings.find = .None
     if !u.endings.open || rows.is_empty() { return }
     if u.endings.pane != u.active || u.covered() || u.guest() {
         u.endings = Endings {}
@@ -196,6 +235,10 @@ fn Ui.draw_endings(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
     let wide: u64 = rows[0].cells.len()
     let w: u64 = std.num.min(std.num.max(name + (if about > 0 { about + 2 } else { 0 }) + 4, 16), wide)
     let (over, shown) = endings_place(rows.len(), at.0, n)
+    // With more than fit, its lower edge says how many and offers to search them.
+    let find: str = u.say("Search")
+    let count: str = " ${n - std.num.min(shown, n) + 1}–$n / $n "
+    if n > shown { w = std.num.min(std.num.max(w, breadth(find) + breadth(count) + 15), wide) }
     if shown == 0 || w < 12 || at.0 >= rows.len() { return }
     let on: Option<u64> = if u.endings.at is .Some(i) && i < n { .Some(i) } else { .None }
     let first: u64 = std.num.min((on ?? 0).saturating_sub(shown - 1), n - shown)
@@ -226,8 +269,15 @@ fn Ui.draw_endings(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         if x.detail != "" && name + 6 < w - 4 { put(mut rows, r, left + 4 + name, w - 6 - name, cut_to(x.detail, w - 6 - name), if marked { 0 } else { soft }, attr | (if marked { 0 } else { dim })) }
     }
     if n > shown {
-        let count: str = " ${first + 1}–${first + shown} / $n "
+        count = " ${first + 1}–${first + shown} / $n "
         if breadth(count) + 4 < w { put(mut rows, top + shown + 1, left + w - 2 - breadth(count), breadth(count), count, soft, dim) }
+        let long: u64 = breadth(find) + 9
+        if long + breadth(count) + 5 < w {
+            let r: u64 = top + shown + 1
+            put(mut rows, r, left + 2, long, " $find", 0, 0)
+            put(mut rows, r, left + 3 + breadth(find), 8, " Ctrl-F ", soft, dim)
+            u.endings.find = .Some((left + 2, left + 2 + long))
+        }
     }
     u.endings.from = first
     u.endings.spot = .Some(ttb.server.Rect { pane: u.active, row: top, col: left, rows: shown + 2, cols: w })

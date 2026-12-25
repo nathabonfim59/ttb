@@ -43,6 +43,13 @@ key --key backspace; check "backspace widens it" "$(screen)" "│ beta"; key --k
 key 'echo b'; key --key tab; sleep 0.4; key --key down; key --key escape; check "escape closes it and leaves the line" "$(last)" "echo b"; check "without a trace" "$(screen | grep -c '│ bravo')" 0
 key --key tab; sleep 0.4; key "$(screen | python3 -I -c 'import sys
 r = sys.stdin.read().split("\n"); i = [k for k, x in enumerate(r) if "│ bravo" in x][-1]; c = r[i].rindex("bravo") + 1; print("\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (c, i + 1, c, i + 1), end="")')"; check "a click takes one" "$(last)" "echo bravo"; key --key C-u
+# More than fit: the edge has a button that opens them in the search.
+mkdir "$fake/lots"; (cd "$fake/lots"; for i in $(seq 10 39); do touch "${i}-part"; done; touch old-paint-counter); key "cd $fake/lots; clear" --enter; sleep 0.5
+key 'ls '; key --key tab; sleep 0.4; check "a long menu offers to search" "$(screen)" "─ Search Ctrl-F ─"; check "and says how many" "$(screen)" "1–10 / 31"
+key --key C-f; key 'paint'; check "the search finds the middle of a name" "$(screen)" "Complete the Line"; key --key enter; sleep 0.3; check "and types what is taken" "$(last)" "ls old-paint-counter"; key --key C-u
+key 'ls 3'; key --key tab; sleep 0.4; key --key C-f; check "it has what fits the word" "$(screen | grep -c 'paint\|1[0-9]-part')" 0; key --key escape; check "and leaves the line alone" "$(last)" "ls 3"; key --key C-u
+key 'ls '; key --key tab; sleep 0.4; key "$(screen | python3 -I -c 'import sys
+r = sys.stdin.read().split("\n"); i = [k for k, x in enumerate(r) if "Search Ctrl-F" in x][-1]; c = r[i].rindex("Search") + 1; print("\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (c, i + 1, c, i + 1), end="")')"; check "a click on it does the same" "$(screen)" "Complete the Line"; key --key escape; key --key C-u
 tab /bin/sh; key "cd $fake/far/there; echo" --enter; sleep 1; check "a shell that doesn't say its folder" "$(inner pane ls | grep -F "$q")" "$fake/far/there"
 echo '{"hosts":[{"name":"box","host":"box.example","options":[],"login":"echo signed in"},{"name":"plain","host":"plain.example","options":[],"shell_integration":false}]}' > "$dir/conf/servers.json"
 for sh in bash zsh fish; do
