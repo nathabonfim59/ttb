@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 (2026-12-24)
 
 - Fixed: on Windows, forgetting a kept password could crash now and then.
 - Fixed: with saved machines, the workspace switcher of the window drew the machines over the kinds of results.
