@@ -1,5 +1,6 @@
 // The home page: one heart in characters behind everything. Scrolling goes into it, closing the window doesn't stop it.
 import { heart } from "./heart.js"
+import { words as says, tag, fill } from "./words.js"
 const root = document.documentElement, at = id => document.getElementById(id), calm = matchMedia("(prefers-reduced-motion: reduce)").matches
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), step = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t) }
 
@@ -12,9 +13,9 @@ const live = view && !calm
 // The headline is the button that closes the window.
 const big = document.createElement("button"); big.type = "button"
 const words = (a, b) => { big.textContent = ""; for (const w of [a, b]) { const s = document.createElement("span"); s.textContent = w; big.append(s, " ") } }
-words("Close the", "window."); at("big").replaceChildren(big)
+words(...says.home); at("big").replaceChildren(big)
 let open = true
-const flip = () => { open = !open; pin.classList.toggle("off", !open); open ? words("Close the", "window.") : words("It never", "stopped."); if (!live) still() }
+const flip = () => { open = !open; pin.classList.toggle("off", !open); words(...open ? says.home : says.stopped); if (!live) still() }
 big.onclick = at("win").onclick = flip
 
 const s = { x: 0, y: 0, open: 1, dive: 0, inside: 0, fly: 0, beat: 0, wide: 1 }
@@ -61,28 +62,28 @@ if (live) requestAnimationFrame(go); else if (view) { still(); addEventListener(
 {
   let from = Date.now()
   try { from = +localStorage.getItem("beating") || from; localStorage.setItem("beating", from) } catch { }
-  const since = at("since"), two = n => String(n).padStart(2, "0")
-  const tell = () => { const n = Math.floor((Date.now() - from) / 1000), d = Math.floor(n / 86400); since.textContent = `For ${d ? `${d} ${d == 1 ? "day" : "days"} and ` : ""}${two(Math.floor(n / 3600) % 24)}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}, since you first came here. Close the tab and come back: it goes on.` }
+  const since = at("since"), two = n => String(n).padStart(2, "0"), form = new Intl.PluralRules(tag)
+  const tell = () => { const n = Math.floor((Date.now() - from) / 1000), d = Math.floor(n / 86400), time = `${two(Math.floor(n / 3600) % 24)}:${two(Math.floor(n / 60) % 60)}:${two(n % 60)}`; since.textContent = fill(says.since, { time: d ? fill(says.days[form.select(d)] ?? says.days.other, { n: d, time }) : time }) }
   since.hidden = false; tell(); setInterval(tell, 1000)
 }
 
 {
   // An agent that gives work to another one, as `NAME skill` tells it to.
-  const box = at("player"), name = box.dataset.name
+  const box = at("player"), name = box.dataset.name, { ask, task, answer, steps: did, screen } = says.play
   const steps = [
-    [`worktree new fix-login --agent codex --task "Fix the login redirect"`, "gives it away", "The login redirect is a task\nof its own. Codex gets it."],
-    ["wait %7 --until waiting,done", "sleeps until it matters", "I'll go on with the cart\nuntil it needs me."],
-    ["capture %7 --tail 30", "reads its screen", "It asks which page to go to."],
-    ["send %7 'Back to where they came from' --enter", "answers", "They should land where they\nwere. I told it so."],
-  ]
+    `worktree new fix-login --agent codex --task "${task}"`,
+    "wait %7 --until waiting,done",
+    "capture %7 --tail 30",
+    `send %7 '${answer}' --enter`,
+  ].map((command, i) => [command, did[i].does, did[i].says])
   const two = document.createElement("div"); two.className = "two"; const left = document.createElement("div"), right = document.createElement("div"); right.className = "none"; two.append(left, right)
   const list = document.createElement("ol"); box.append(two, list); box.hidden = false
   let run = 0
   const wait = ms => new Promise(done => setTimeout(done, calm ? 0 : ms))
   const write = (to, head, text) => { to.textContent = ""; const s = document.createElement("small"); s.textContent = head; to.append(s, text) }
-  const asks = "> Fix the login redirect\n\nAfter signing in, go to the\nstart page or back to where\nthey came from?"
-  const after = ["", "> Fix the login redirect\n\nReading src/login.ts", asks, asks, "> Back to where they came from\n\nEdited src/login.ts  +4 -1\n12 tests passed. Done."]
-  const state = n => { write(left, "%3 claude", ["> Fix the login, then the cart", ...steps.slice(0, n).map(s => s[2])].slice(n > 2 ? -2 : 0).join("\n\n")); write(right, "%7 codex", after[n]); right.classList.toggle("none", !n) }
+  const asks = `> ${task}\n\n${screen.asks}`
+  const after = ["", `> ${task}\n\n${screen.reads}`, asks, asks, `> ${answer}\n\n${screen.done}`]
+  const state = n => { write(left, "%3 claude", [`> ${ask}`, ...steps.slice(0, n).map(s => s[2])].slice(n > 2 ? -2 : 0).join("\n\n")); write(right, "%7 codex", after[n]); right.classList.toggle("none", !n) }
   const play = async from => {
     const me = ++run
     for (let n = from; n < steps.length; n++) {
@@ -99,7 +100,7 @@ if (live) requestAnimationFrame(go); else if (view) { still(); addEventListener(
 
   for (const pre of document.querySelectorAll("#install pre")) {
     if (!navigator.clipboard) break
-    const b = document.createElement("button"); b.type = "button"; b.className = "copy"; b.textContent = "Copy"; pre.before(b)
-    b.onclick = () => navigator.clipboard.writeText(pre.textContent).then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500) }, () => b.textContent = "Select it by hand")
+    const b = document.createElement("button"); b.type = "button"; b.className = "copy"; b.textContent = says.copy; pre.before(b)
+    b.onclick = () => navigator.clipboard.writeText(pre.textContent).then(() => { b.textContent = says.copied; setTimeout(() => b.textContent = says.copy, 1500) }, () => b.textContent = says.by_hand)
   }
 }
