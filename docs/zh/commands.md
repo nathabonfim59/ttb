@@ -1,0 +1,78 @@
+# 命令
+{: #commands}
+
+单独的 `ttb` 在当前终端中打开工作区。`ttb help` 输出这份列表的简短版。
+
+- **名称：**窗格是 `%4`，标签页是 `@7`，工作区是它的编号或名称。在窗格里省略时，指你所在的窗格。
+- **用于脚本：**`--json` 输出一个对象，`-q` 什么也不输出。`ttb skill show commands` 说明每个对象的内容。
+- **在别处：**`-m MACHINE` 在[另一台机器](remote-workspaces.md)上运行任何命令，`--config-dir DIR` 使用另一套设置。
+- **退出码：**0 是完成，1 是失败，2 是命令无法理解，124 是时间用尽。`run` 和 `exec` 传回所运行命令的退出码。
+
+## 打开和显示
+{: #open-and-show}
+
+| 命令 | |
+|---|---|
+| `ttb PATH...` | 在窗口中为每个文件夹开一个标签页；没有窗口时打开一个 |
+| `ttb attach [WS]` | 在当前终端中显示工作区 |
+| `ttb window [WS]` | 在窗口中显示工作区 |
+| `ttb ls` | 各工作区以及谁在显示它们 |
+| `ttb new [PATH] [--name NAME] [--open]` | 新建带有一个 shell 的工作区 |
+| `ttb scope` | 命令所在的工作区、分组、标签页和窗格 |
+
+## 运行和读取
+{: #run-and-read}
+
+| 命令 | |
+|---|---|
+| `ttb run [--keep] [--cwd DIR] -- CMD...` | 在单独的终端里运行命令 |
+| `ttb exec [%PANE] [--timeout SECS] -- LINE` | 在已打开的提示符处运行一行 |
+| `ttb send [%PANE] TEXT [--enter] [--key KEY]` | 输入文字或按键，例如 `C-c`、`Escape` 或 `F5` |
+| `ttb send [%PANE] --stdin`、`--from-file PATH` | 输入来自管道或文件的内容 |
+| `ttb capture [%PANE] [--tail N] [--scrollback] [--ansi]` | 屏幕上的内容 |
+| `ttb wait [%PANE] [--until STATE,...] [--changed] [--timeout SECS]` | [等待](scripts.md#wait-for-something) |
+| `ttb procs [%PANE]` | 其中的进程和它们监听的端口 |
+| `ttb events` | 发生的事情，每行一个 JSON 对象 |
+
+## 安排
+{: #arrange}
+
+| 命令 | |
+|---|---|
+| `ttb split [%PANE] --v` 或 `--h` | 在下方或右侧新建窗格；`--ratio 0.3` 设定它占的比例 |
+| `ttb ws tree`、`new`、`rename`、`stop`、`rm`、`detach` | 工作区；`stop` 让它休眠，`rm` 结束其中的 shell |
+| `ttb tab ls`、`new`、`rename`、`move`、`sleep`、`close` | 标签页 |
+| `ttb pane ls`、`state`、`close` | 窗格 |
+
+## 智能体和工作树
+{: #agents-and-worktrees}
+
+| 命令 | |
+|---|---|
+| `ttb agents` | 运行中的智能体和它们在做什么 |
+| `ttb hooks ls`、`install`、`remove` | [准确的状态](hooks.md) |
+| `ttb skill install`、`show` | [教智能体](scripts.md#the-skill)使用这些命令 |
+| `ttb worktree new`、`ls`、`rm` | [每项任务一个工作树](worktrees.md#on-the-command-line) |
+
+## 机器和手机
+{: #machines-and-the-phone}
+
+| 命令 | |
+|---|---|
+| `ttb machine ls`、`add`、`rm` | [保存的机器](remote.md) |
+| `ttb machine install HOST` | 把 ttb 装到那边 |
+| `ttb machine forward HOST PORT...` | [端口](ports.md) |
+| `ttb machine forget NAME` | 从钥匙串中取出它的密码 |
+| `ttb machine clipboard NAME on` 或 `off` | 它的程序能否复制到这里 |
+| `ttb phone [--tailscale]`、`phone ls`、`phone rm NAME` | [手机](phone.md) |
+
+## 程序本身
+{: #the-program-itself}
+
+| 命令 | |
+|---|---|
+| `ttb doctor` | 检查安装情况 |
+| `ttb server start`、`stop`、`restart`、`status`、`logs` | 服务器；`stop` 结束所有 shell |
+| `ttb update [--check]` | [最新版本](update.md) |
+| `ttb setup` | 在 [Windows](windows.md#install) 上：“开始”菜单和 `PATH` |
+| `ttb version`、`ttb help` | |

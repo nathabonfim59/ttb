@@ -1,0 +1,58 @@
+# Temas
+{: #themes}
+
+*Mudar tema…* em Buscar em tudo mostra cada tema enquanto você percorre a lista. Enter fica com ele, Esc volta ao
+anterior.
+
+![A lista de temas: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark e mais.](../assets/manual/themes-light.webp "Mudar tema… lista os embutidos, e os seus junto com eles.")
+
+São 13: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin Latte,
+Rosé Pine, Rosé Pine Dawn e Tokyo Night.
+
+## Claro de dia, escuro de noite
+{: #light-by-day-dark-by-night}
+
+Ligue *Seguir o modo claro e escuro do sistema* nas configurações, *Aparência*, e escolha um tema para cada um. Quando o
+ambiente muda, o ttb também muda. Enquanto isso está ligado, *Mudar tema…* define o do modo atual.
+
+## Seu próprio tema
+{: #your-own-theme}
+
+Ponha um arquivo como este em `~/.config/ttb/themes/mine.yaml` e escolha-o com *Mudar tema…*:
+
+```yaml
+name: "Mine"
+background: "#101418"
+foreground: "#d8dee9"
+accent: "#88c0d0"
+cursor: "#88c0d0"
+ansi:
+  normal: ["#2e3440", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
+  bright: ["#4c566a", "#d08770", "#b5d19c", "#f0d99b", "#93b3d3", "#c6a0bf", "#9ad2e2", "#eceff4"]
+```
+
+Estes são opcionais:
+
+```yaml
+background: { top: "#0d1117", bottom: "#161b22" }   # ou left e right
+selection: "#264f78"
+opacity: 0.95
+background_image:
+  path: "~/Pictures/wall.jpg"
+  opacity: 0.25
+```
+
+*Editar cores do tema…* muda um tema cor por cor e grava o arquivo. Um tema embutido é copiado antes. Um arquivo
+`.itermcolors` na pasta também é um tema. Arquivos que não podem ser usados ficam no fim da lista de temas, com o
+motivo. Gradientes, imagens e a cor de seleção aparecem na janela, não em um terminal.
+
+## Só uma ou duas cores
+{: #only-a-color-or-two}
+
+`ansi_colors` muda algumas das dezesseis cores, seja qual for o tema:
+
+```json
+{ "ansi_colors": { "color1": "#ff5555", "color4": "#6ea3e0" } }
+```
+
+Se um texto em cor viva não dá para ler em um tema claro, veja se *Manter cores vivas legíveis* está ligado.

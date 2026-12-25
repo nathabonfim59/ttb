@@ -1,0 +1,78 @@
+# Arquivos
+{: #files}
+
+Ctrl-Shift-E, ou Ctrl-B `e`, mostra os arquivos do repositório, ou da pasta quando ela não está em um.
+
+Quando o painel está em `ssh`, a página Arquivos mostra [a outra máquina](remote-files.md).
+
+## Encontrar e abrir
+{: #find-and-open}
+
+- Enter abre um arquivo, ou abre e fecha uma pasta.
+- `.` mostra os arquivos ocultos, `/` vai a um arquivo pelo nome, e as letras à direita são o que o git diz.
+- `m` ou o botão direito oferece novos arquivos e pastas, renomear, excluir e copiar o caminho.
+
+Cada aba tem seus próprios arquivos abertos, que voltam depois de um reinício, e os põe ao lado ou sobre a janela
+inteira por conta própria (*Documento: preencher a janela ou ao lado*).
+
+Uma aba guarda os arquivos que você abre; os nomes ficam no topo, e `●` marca os não salvos. Clique em um ou use
+Alt-PageUp e Alt-PageDown. Escape fecha o que está na frente.
+
+**Baixar** põe o arquivo em `~/Downloads` deste computador, também a partir de outra máquina. O botão direito em um nome
+tem *Mostrar em Arquivos*, que abre a árvore com o arquivo escolhido, seja qual for o projeto dele, *Copiar caminho* e
+mais.
+
+As letras são as do `git status`: `M` está alterado, `A` está no stage como novo, `?` é novo para o git, `!` está em
+conflito.
+
+## Ao lado do terminal, ou no lugar dele
+{: #beside-the-terminal-or-instead-of-it}
+
+Um arquivo abre ao lado dos terminais. Ctrl-Shift-Enter nele, ou *Documento: preencher a janela ou ao lado*, o faz
+ocupar o espaço e o põe de volta ao lado. Ctrl-Shift-. alterna entre o arquivo e o shell. *Documento: um terço da
+largura*, *metade da largura* e *dois terços da largura* definem a parte dele, ou arraste a borda.
+
+*Abrir arquivos* nas configurações, *Editor*, escolhe como o próximo abre.
+
+## Soltar e arrastar
+{: #drop-and-drag}
+
+Solte arquivos de outro programa em um terminal para digitar os caminhos deles, ou em uma pasta da página Arquivos para
+copiá-los para lá; se o nome já existe, ele pergunta antes. Uma pasta solta na barra lateral vira um grupo fixado. Na
+janela, um arquivo ou uma pasta da página Arquivos pode ser arrastado para outro programa. Em um espaço de trabalho
+remoto, os dois casos copiam entre as máquinas, até 12 MB.
+
+## Markdown e diagramas
+{: #markdown-and-diagrams}
+
+Ctrl-O mostra formatados os arquivos Markdown e Mermaid, e volta.
+
+Diagramas Mermaid dentro de Markdown são desenhados: fluxogramas, sequências, estados, classes, entidades, gráficos de
+pizza e de Gantt, mapas mentais e linhas do tempo. Outros tipos continuam como código.
+
+`d` ou um clique duplo mostra um diagrama sozinho: `+`, `-` ou Ctrl e a roda mudam o tamanho dele na janela, as setas, a
+roda ou arrastar o movem, `0` ou um clique duplo o ajusta, e Escape volta.
+
+Uma imagem em uma linha só dela também é mostrada ali; em issues e pull requests, só quando o GitHub a hospeda, para que
+ninguém mais saiba que você os lê.
+
+## Imagens
+{: #pictures}
+
+Imagens (PNG, JPEG, GIF, WebP, BMP, ICO, SVG) abrem como imagens, seja qual for o nome, em um terminal como blocos
+coloridos. Ctrl e a roda, ou `+` e `-`, aproximam e afastam; a roda, arrastar ou as setas andam por ela. `0` ajusta a
+imagem e `1` a mostra no tamanho real, assim como as palavras no título e um clique duplo.
+
+*Salvar em Downloads* e *Copiar a imagem* (na janela) estão no menu do botão direito.
+
+## Qualquer arquivo como bytes
+{: #any-file-as-bytes}
+
+Ctrl-O em qualquer outro arquivo mostra os bytes dele, como sempre acontece com arquivos que não são texto. Digite sobre
+os dígitos, ou pressione Tab para digitar sobre o texto ao lado.
+
+Ali, Ctrl-F aceita texto, `x1f 8b` para bytes e `@1f0` para uma posição. A última linha diz o que os bytes no cursor são
+como números.
+
+Arquivos de até 4 GiB abrem assim, uma parte de cada vez, e salvar grava só os bytes que você alterou; em outra máquina,
+alcançada só por ssh, o limite é 16 MB.

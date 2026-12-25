@@ -38,6 +38,8 @@ struct Phone {
     code: str = ""
     code_until: u64 = 0
     misses: u64 = 0
+    /// What happens is told as lines of JSON, to the window that started it.
+    json: bool = false
 }
 
 fn file() -> str needs { ttb.sys.Sys, std.sys.Host } { "${ttb.server.state_dir(ttb.server.socket_path())}/phones.json" }
@@ -187,7 +189,8 @@ fn Phone.serve(mut p: Phone, mut l: ttb.client.Link, r: Asked, mut c: Caller) ne
         "/pair" if r.method == "POST" => {
             let (token, why) = p.pair(r.get("code"), r.get("name"))
             if token == "" { c.out = said(429, "{\"error\":${std.json.encode(why)}}") } else {
-                note("Paired with ${p.devices[p.devices.len() - 1].name}.")
+                let name: str = p.devices[p.devices.len() - 1].name.clone()
+                note(if p.json { "{\"paired\":${std.json.encode(name)}}" } else { "Paired with $name." })
                 c.out = said(200, "{\"token\":\"$token\",\"machine\":${std.json.encode(std.sys.Env.var_non_empty("TTB_MACHINE") ?? ttb.client.this_host())}}")
             }
         },
@@ -203,12 +206,17 @@ fn note(s: str) needs { std.sys.Host } { std.sys.Stdio.write_out("$s\n") catch {
 fn Phone.show(mut p: Phone, base: str) needs { std.sys.Host } {
     p.new_code()
     let url: str = "$base/#${p.code}"
+    if p.json {
+        note("{\"url\":${std.json.encode(base)},\"code\":\"${p.code}\"}")
+        return
+    }
     for line in qr_lines(url) { note(line) }
     note("$url\nCode ${p.code[0..4]}-${p.code[4..8]}, for one device within ten minutes. Enter makes another one, Ctrl-C ends it.")
 }
 
-/// Serves until it is ended. `at` is an address of this computer, `url` what the phone finds it by.
-pub fn run(mut l: ttb.client.Link, at: str, port: u16, url: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Host } fails { ttb.client.Fail } {
+/// Serves until it is ended. `at` is an address of this computer, `url` what the phone finds it by. `safe`
+/// says that the way there is encrypted. With `json` it is a window that reads along, and it ends with that.
+pub fn run(mut l: ttb.client.Link, at: str, port: u16, url: str, safe: bool = false, json: bool = false) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Host } fails { ttb.client.Fail } {
     let ip: Vec<u8> = []
     for part in at.split(".") {
         let n: u64 = ttb.server.whole_number(part) ?? 256
@@ -217,13 +225,13 @@ pub fn run(mut l: ttb.client.Link, at: str, port: u16, url: str) needs { ttb.sys
     }
     if ip.len() != 4 { fail ttb.client.Fail { msg: "$at is no address like 192.168.1.5" } }
     // Asked first, so that a server too old for it says so now.
-    let ear: i32 = ttb.sys.tcp_listen([ip[0], ip[1], ip[2], ip[3]], port) catch { e => fail ttb.client.Fail { msg: e.text() } }
+    let ear: i32 = ttb.sys.tcp_listen([ip[0], ip[1], ip[2], ip[3]], port) catch { e => fail ttb.client.Fail { msg: if safe && (e.code == 98 || e.code == 48) { "Port $port is taken. Phone access may be on in another window" } else { e.text() } } }
     defer ttb.sys.close(ear)
-    let p: Phone = Phone { devices: devices() }
+    let p: Phone = Phone { devices: devices(), json }
     let base: str = if url != "" { if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url.clone() } } else { "http://$at:$port" }
-    if ip[0] != 127 { note("Careful: whoever is in that network can read along, since this isn't encrypted. A VPN or a proxy with HTTPS is better, see docs/phone.md.") }
+    if ip[0] != 127 && !safe { note("Careful: whoever is in that network can read along, since this isn't encrypted. A VPN or a proxy with HTTPS is better, see docs/phone.md.") }
     p.show(base)
-    let typed: bool = ttb.sys.is_tty(0)
+    let typed: bool = json || ttb.sys.is_tty(0)
     let all: Vec<Caller> = []
     while true {
         let fds: Vec<ttb.sys.PollFd> = [ttb.sys.PollFd { fd: ear, events: ttb.sys.POLLIN, revents: 0 }, ttb.sys.PollFd { fd: if typed { 0 } else { -1 }, events: ttb.sys.POLLIN, revents: 0 }]
@@ -266,7 +274,10 @@ pub fn run(mut l: ttb.client.Link, at: str, port: u16, url: str) needs { ttb.sys
         }
         if fds[1].revents != 0 {
             let b: std.bytes.Bytes = std.bytes.Bytes.new()
-            if ttb.sys.read_some(0, mut b, 256) == ttb.sys.Got.Closed { typed = false } else if std.text.from_utf8_lossy(b.view_of()).contains("\n") { p.show(base) }
+            if ttb.sys.read_some(0, mut b, 256) == ttb.sys.Got.Closed {
+                if json { return }
+                typed = false
+            } else if std.text.from_utf8_lossy(b.view_of()).contains("\n") { p.show(base) }
         }
         // Nobody else takes the news of the server here.
         l.events.clear()

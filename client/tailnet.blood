@@ -1,0 +1,510 @@
+/// The Tailscale module: whether this computer is in a tailnet, the code that lets a phone in over it,
+/// and the other machines there. Off until someone wants it; then it is a page of the settings.
+namespace ttb.client
+
+/// How long what Tailscale said holds, on its page while something is missing, and elsewhere.
+const TAIL_SOON: u64 = 3000
+const TAIL_LATER: u64 = 60000
+const TAIL_PAGE: str = "Tailscale"
+const SSH_PORT: u16 = 22
+
+/// Another machine of the tailnet.
+@derive(Eq)
+pub struct Near {
+    pub name: str
+    pub ip: str
+    pub os: str
+    pub online: bool
+    /// Something listens where `ssh` would.
+    pub ssh: bool = false
+}
+
+@derive(Eq)
+pub struct Tailnet {
+    /// "" isn't known yet, "missing", "failed" with `why`, "out" isn't signed in, "off", "on".
+    pub state: str = ""
+    pub why: str = ""
+    pub ip: str = ""
+    pub near: Vec<Near> = []
+}
+
+/// The phone page while it is served, and what it said.
+struct PhoneLine {
+    child: Vec<ttb.sys.Child> = []
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    err: std.bytes.Bytes = std.bytes.Bytes.new()
+    url: str = ""
+    code: str = ""
+    paired: str = ""
+    why: str = ""
+}
+
+/// Four numbers with dots, as those that `ssh` and the server are given.
+fn plain_ip(s: str) -> bool {
+    let all: Vec<str> = s.split(".")
+    all.len() == 4 && !all.any({ x => (ttb.server.whole_number(x) ?? 256) > 255 })
+}
+
+fn plain_name(s: str) -> bool {
+    for c in s.chars() { if !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-' { return false } }
+    true
+}
+
+fn first_ip(v: std.json.Value) -> str {
+    for x in ttb.server.texts(v, "TailscaleIPs") { if plain_ip(x) { return x.clone() } }
+    ""
+}
+
+/// What `tailscale status --json` means. Names are those the tailnet gave, which are letters, digits and `-`.
+pub fn tailnet_in(raw: str) -> Tailnet {
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return Tailnet { state: "failed" } }
+    let t: Tailnet = Tailnet { ip: if v.get_view("Self") is .Some(me) { first_ip(me) } else { "" } }
+    t.state = match ttb.server.text(v, "BackendState") {
+        "Running" if t.ip != "" => "on",
+        "Running" | "Starting" => "",
+        "Stopped" => "off",
+        "NeedsLogin" | "NeedsMachineAuth" | "NoState" => "out",
+        _ => "failed",
+    }
+    if t.state != "on" { return t }
+    let peers: std.json.Value = v.get("Peer") catch { NotFound { .. } => return t }
+    let .Object { values, .. } = peers else { return t }
+    for i in 0..values.len() {
+        let x: view std.json.Value = values[i]
+        let name: str = ttb.server.text(x, "DNSName").split(".")[0].clone()
+        let os: str = ttb.server.text(x, "OS")
+        let ip: str = first_ip(x)
+        // Nobody works in a terminal on those.
+        if ip == "" || name == "" || os == "android" || os == "iOS" || os == "tvOS" { continue }
+        if name.starts_with("-") || !plain_name(name) { continue }
+        t.near.push(Near { name, ip, os, online: boolean(x, "Online", false) })
+    }
+    t.near.sort_by({ a, b => if a.online != b.online { if a.online { std.Ordering.Less } else { std.Ordering.Greater } } else { a.name.cmp(b.name) } })
+    t
+}
+
+/// The ways to call Tailscale: from the PATH, or where its app has it.
+fn tailscales() -> Vec<Vec<str>> {
+    if std.os.macos() { [["tailscale"], ["/usr/bin/env", "TAILSCALE_BE_CLI=1", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]] } else if std.os.windows() { [["tailscale"], ["C:/Program Files/Tailscale/tailscale.exe"]] } else { [["tailscale"]] }
+}
+
+/// The one of them that is there, and what it answered.
+fn ask_tailscale(args: Vec<str>) -> (Vec<str>, ttb.sys.Done) needs { ttb.sys.Sys, std.sys.Host } {
+    let last: ttb.sys.Done = ttb.sys.Done { code: 127, out: "", err: "" }
+    for way in tailscales() {
+        let argv: Vec<str> = way.clone()
+        for a in args { argv.push(a.clone()) }
+        last = ttb.sys.finish(argv, "/", [], 8000)
+        if last.code != 127 && last.code != 126 { return (way.clone(), last) }
+    }
+    ([], last)
+}
+
+/// Asks Tailscale, and with `look` the machines whether `ssh` finds something there. Takes a moment.
+pub fn tailnet_now(look: bool) -> Tailnet needs { ttb.sys.Sys, std.sys.Host } {
+    let (way, r) = ask_tailscale(["status", "--json"])
+    if way.is_empty() { return Tailnet { state: "missing" } }
+    // Without its service it answers with words instead.
+    if r.code != 0 && !r.out.trim().starts_with("{") { return Tailnet { state: "failed", why: r.err.trim() } }
+    let t: Tailnet = tailnet_in(r.out)
+    if look && t.state == "on" { find_ssh(mut t.near) }
+    t
+}
+
+/// All at once, for no longer than a second and a half.
+fn find_ssh(mut all: Vec<Near>) needs { ttb.sys.Sys, std.sys.Host } {
+    let fds: Vec<ttb.sys.PollFd> = []
+    let whose: Vec<u64> = []
+    for i in 0..std.num.min(all.len(), 64) {
+        if !all[i].online { continue }
+        let ip: Vec<u8> = []
+        for part in all[i].ip.split(".") { ip.push((ttb.server.whole_number(part) ?? 0).to_u8()) }
+        let fd: i32 = ttb.sys.tcp_connect([ip[0], ip[1], ip[2], ip[3]], SSH_PORT) catch { ttb.sys.SysError { .. } => continue }
+        fds.push(ttb.sys.PollFd { fd, events: ttb.sys.POLLOUT, revents: 0 })
+        whose.push(i)
+    }
+    let until: u64 = std.sys.Clock.now() + 1500 * MS
+    while fds.any({ f => f.fd >= 0 }) && std.sys.Clock.now() < until {
+        let _ = ttb.sys.wait(mut fds, 100)
+        for k in 0..fds.len() {
+            if fds[k].fd < 0 || fds[k].revents == 0 { continue }
+            all[whose[k]].ssh = ttb.sys.connect_error(fds[k].fd) == 0
+            ttb.sys.close(fds[k].fd)
+            fds[k].fd = -1
+            fds[k].revents = 0
+        }
+    }
+    for f in fds { if f.fd >= 0 { ttb.sys.close(f.fd) } }
+}
+
+pub fn Tailnet.json(t: Tailnet) -> str {
+    let rows: Vec<str> = []
+    for n in t.near { rows.push("{\"name\":${std.json.encode(n.name)},\"ip\":\"${n.ip}\",\"os\":${std.json.encode(n.os)},\"online\":${n.online},\"ssh\":${n.ssh}}") }
+    "{\"state\":\"${t.state}\",\"why\":${std.json.encode(t.why)},\"ip\":\"${t.ip}\",\"near\":[${std.text.join(rows, ",")}]}"
+}
+
+fn tailnet_told(raw: str) -> Tailnet {
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return Tailnet { state: "failed" } }
+    let t: Tailnet = Tailnet { state: ttb.server.text(v, "state"), why: ttb.server.text(v, "why"), ip: ttb.server.text(v, "ip") }
+    for x in list_in(v, "near") { t.near.push(Near { name: ttb.server.text(x, "name"), ip: ttb.server.text(x, "ip"), os: ttb.server.text(x, "os"), online: boolean(x, "online", false), ssh: boolean(x, "ssh", false) }) }
+    t
+}
+
+/// Why no phone can come in over it.
+pub fn Tailnet.lacks(t: Tailnet) -> str {
+    match t.state {
+        "missing" => "Tailscale isn't installed. It is at https://tailscale.com/download",
+        "out" => "Tailscale isn't signed in. Run: tailscale up",
+        "off" => "Tailscale is turned off. Run: tailscale up",
+        "" => "Tailscale is still starting",
+        _ => if t.why == "" { "Tailscale doesn't answer" } else { t.why.clone() },
+    }
+}
+
+fn Ui.start_tail(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.tail_asked.is_empty() { return }
+    u.tail_at = std.sys.Clock.now()
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv: [own_program(), "tailnet"], env: own_env(), cwd: "/" }) catch { ttb.sys.SysError { .. } => return }
+    u.tail_asked.push(Updating { child: c, out: std.bytes.Bytes.new(), until: u.tail_at + 20000 * MS, asked: false })
+}
+
+/// What a helper of ours gets, which is about this computer whatever machine the window shows.
+fn own_env() -> Vec<str> needs { std.sys.Host } {
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" { env.push("$k=$v") } }
+    env
+}
+
+/// Whether the page is on the screen, as a page of the settings or, in a terminal, as a list.
+fn Ui.tail_shows(u: Ui) -> bool { u.finder.open && (u.finder.paged && u.finder.query == "" && u.finder.page == page_named(TAIL_PAGE) || !u.finder.paged && u.finder.title == TAIL_PAGE) }
+
+/// Hears what the helpers said, and asks again when it is time.
+fn Ui.watch_tail(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.conf.tailscale {
+        if !u.tail_asked.is_empty() || !u.phone.child.is_empty() || u.tailnet.state != "" {
+            u.end_tail()
+            u.tailnet = Tailnet {}
+            u.tail_at = 0
+        }
+        return
+    }
+    u.hear_phone()
+    let now: u64 = std.sys.Clock.now()
+    if u.tail_asked.is_empty() {
+        let wait: u64 = if u.tail_shows() && u.tailnet.state != "on" { TAIL_SOON } else { TAIL_LATER }
+        if u.tail_at == 0 || (u.finder.open && now > u.tail_at + wait * MS) { u.start_tail() }
+        return
+    }
+    let ended: bool = ttb.sys.read_some(u.tail_asked[0].child.stdout, mut u.tail_asked[0].out, 65536) is .Closed
+    if !ended && now < u.tail_asked[0].until { return }
+    let t: Tailnet = tailnet_told(std.text.from_utf8_lossy(u.tail_asked[0].out.view_of()))
+    u.end_asked()
+    u.tail_at = now
+    if t == u.tailnet { return }
+    u.tailnet = t
+    if u.tail_shows() { u.tail_page() }
+    u.stale = true
+}
+
+fn Ui.end_asked(mut u: Ui) needs { ttb.sys.Sys } {
+    for j in mut u.tail_asked {
+        let _ = j.child.kill_group()
+        j.child.close_pipes()
+        ttb.sys.end_child(j.child.pid)
+    }
+    u.tail_asked.clear()
+}
+
+/// Ends all that runs for it.
+pub fn Ui.end_tail(mut u: Ui) needs { ttb.sys.Sys } {
+    u.end_asked()
+    u.end_phone()
+}
+
+fn Ui.end_phone(mut u: Ui) needs { ttb.sys.Sys } {
+    for c in mut u.phone.child {
+        let _ = c.kill_group()
+        c.close_pipes()
+        ttb.sys.end_child(c.pid)
+    }
+    let none: PhoneLine = PhoneLine {}
+    u.phone = move none
+}
+
+/// The rows of the page: one thing to do while something is missing, everything once it is there.
+fn Ui.tail_rows(u: Ui) -> Vec<Hit> needs { ttb.sys.Sys, std.sys.Host } {
+    let out: Vec<Hit> = []
+    let again: Hit = Hit { label: "Look Again", more: "It is noticed by itself too, after a moment", act: "TailscaleLook" }
+    match u.tailnet.state {
+        "on" => {},
+        "missing" => {
+            out.push(Hit { label: "Install Tailscale…", more: "Joins your own devices into a private network. Opens its website", act: "TailscaleGet" })
+            out.push(again)
+        },
+        "out" => {
+            out.push(Hit { label: "Log In…", more: "Opens a tab with a link. Use the same account on every device", act: "TailscaleLogin" })
+            out.push(again)
+        },
+        "off" => {
+            out.push(Hit { label: "Connect…", more: "Tailscale is installed here and turned off", act: "TailscaleLogin" })
+            out.push(again)
+        },
+        "" => out.push(Hit { label: "Looking for Tailscale…", more: "Is it installed, and signed in?", act: "TailscaleLook" }),
+        _ => {
+            out.push(Hit { label: "Start Tailscale…", more: "It is installed, but its service doesn't answer", act: "TailscaleStart" })
+            out.push(again)
+        },
+    }
+    if u.tailnet.state != "on" { return out }
+    let on: bool = !u.phone.child.is_empty()
+    out.push(Hit { label: "Connect a Phone…", more: "Shows a code for its camera. The phone needs Tailscale too", detail: if on { "on" } else { "" }, act: "ConnectPhone", arg: "page", part: "Phone" })
+    if on { out.push(Hit { label: "Turn Off Phone Access", more: "It also ends with this window. Paired phones stay paired", act: "PhoneOff", part: "Phone" }) }
+    let now: u64 = seconds_now()
+    for d in ttb.phone.devices() { out.push(Hit { label: d.name.clone(), detail: ago(now.saturating_sub(d.seen)), act: "PhoneForget", arg: d.name.clone(), part: "Paired phones" }) }
+    for n in u.tailnet.near { out.push(Hit { label: n.name.clone(), detail: "${n.os}  ${u.say(if !n.online { "offline" } else if n.ssh { "ssh" } else { "no ssh" })}", act: "TailscaleMachine", arg: n.name.clone(), part: "Machines" }) }
+    out
+}
+
+/// Shows the page, or shows it anew with the same row picked.
+fn Ui.tail_page(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    let act: (str, str) = if u.tail_shows() && u.finder.at < u.finder.hits.len() { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
+    if u.paints() {
+        u.only_changed = false
+        u.settings_page("")
+        u.turn_page(page_named(TAIL_PAGE))
+    } else {
+        let all: Vec<Hit> = u.tail_rows()
+        // There is one line for each.
+        for h in mut all { if h.detail == "" { h.detail = u.say(h.more).clone() } }
+        // What is typed stays when there is news.
+        let query: str = if u.tail_shows() { u.finder.query.clone() } else { "" }
+        u.finder = Finder { open: true, mode: "pick", title: TAIL_PAGE, all, query }
+        u.filter_hits()
+    }
+    for i in 0..u.finder.hits.len() { if act.0 != "" && u.finder.hits[i].act == act.0 && u.finder.hits[i].arg == act.1 { u.finder.at = i } }
+}
+
+/// The machines that `ssh` can reach and that aren't saved, for the lists of where to go.
+fn Ui.tail_hits(u: Ui) -> Vec<Hit> needs { std.sys.Host } {
+    let out: Vec<Hit> = []
+    if !u.conf.tailscale { return out }
+    let own: Vec<Host> = saved_hosts()
+    for n in u.tailnet.near { if n.online && n.ssh && !own.any({ h => h.leads_to(n) }) { out.push(Hit { label: n.name.clone(), detail: TAIL_PAGE, tab: 4, act: "TailscaleMachine", arg: n.name.clone() }) } }
+    out
+}
+
+/// Whether a saved machine is this one, by its address in the tailnet or its name there.
+fn Host.leads_to(h: Host, n: Near) -> bool {
+    let at: Vec<str> = address(h.host).0.split("@")
+    let there: str = at[at.len() - 1].clone()
+    there == n.ip || there == n.name || there.starts_with("${n.name}.") && there.ends_with(".ts.net")
+}
+
+/// The actions of the module; false when `name` isn't one.
+fn Ui.tail_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    match name {
+        // The menu bar of macOS has them always: there they lead to the switch.
+        "TailscalePage" | "ConnectPhone" if !u.conf.tailscale => u.settings_page("module_tailscale"),
+        "TailscalePage" => u.tail_page(),
+        "TailscaleGet" => if !open_url("https://tailscale.com/download") { u.note = "https://tailscale.com/download" },
+        "TailscaleLook" => {
+            u.start_tail()
+            u.tail_page()
+        },
+        "TailscaleLogin" | "TailscaleStart" => u.tail_tab(mut l, name == "TailscaleStart")?,
+        "ConnectPhone" => u.show_phone(arg != ""),
+        "PhoneOff" => {
+            u.end_phone()
+            u.tail_page()
+        },
+        "PhoneForget" => if arg.starts_with("yes\t") {
+            let left: Vec<ttb.phone.Device> = ttb.phone.devices()
+            left.retain { d => "yes\t${d.name}" != arg }
+            if !ttb.phone.keep_devices(left) { u.note = "can't change the list of devices" }
+            u.tail_page()
+        } else { u.menu("Forget $arg? It has to be paired again to get in", [("Keep it", "TailscalePage", ""), ("Forget it", "PhoneForget", "yes\t$arg")]) },
+        "TailscaleMachine" => {
+            for n in u.tailnet.near {
+                if n.name != arg { continue }
+                for h in saved_hosts() { if h.leads_to(n) { return u.act(mut l, "Connect", h.name)? } }
+                if !n.online { u.note = "${n.name} is offline" } else if !n.ssh { u.note = "Nothing answers ssh on ${n.name}: turn on its SSH server" } else {
+                    u.ask("User name on ${n.name}", "TailscaleUser")
+                    u.finder.extra = "\t${n.name}\t${n.ip}"
+                    u.finder.query = std.sys.Env.var(if std.os.windows() { "USERNAME" } else { "USER" }) ?? ""
+                }
+                return true
+            }
+        },
+        "TailscaleUser" => {
+            let f: Vec<str> = arg.split("\t")
+            if f.len() != 3 { return true }
+            if f[0].starts_with("-") || f[0].contains(" ") || f[0].contains("@") {
+                u.note = "${f[0]} is no user name"
+                return true
+            }
+            // Kept, so that it is asked for once.
+            let all: Vec<Host> = saved_hosts()
+            let to: str = "${f[0]}@${f[2]}"
+            if !all.any({ h => h.name == f[1] }) {
+                all.push(Host { name: f[1].clone(), host: to.clone(), options: [] })
+                if save_hosts(all) { return u.act(mut l, "Connect", f[1])? }
+            }
+            return u.act(mut l, "Connect", to)?
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// A tab that signs in, or starts the service, and stays until what it says is read.
+fn Ui.tail_tab(mut u: Ui, mut l: Link, start: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let (way, _) = ask_tailscale(["version"])
+    if way.is_empty() || (start && !std.os.linux()) {
+        u.note = "Open the Tailscale app on this computer"
+        return
+    }
+    if l.far {
+        u.note = if start { "On this computer: sudo systemctl enable --now tailscaled" } else { "On this computer: tailscale up" }
+        return
+    }
+    let argv: Vec<str> = way.clone()
+    argv.push("up")
+    if std.os.linux() { argv = ["/bin/sh", "-c", "echo 'Tailscale asks for the rights of an administrator.'; sudo ${if start { "systemctl enable --now tailscaled" } else { "tailscale up" }}; echo; echo 'Enter closes this tab.'; read _"] }
+    u.finder.open = false
+    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"argv\":${std.json.encode(argv)}}")?
+    u.tail_at = 0
+}
+
+/// Opens the box with the code, and lets phones in for as long as this window is there.
+/// `from_page` is where Esc goes back to.
+fn Ui.show_phone(mut u: Ui, from_page: bool) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.phone.child.is_empty() { u.start_phone() } else if u.phone.code == "" { u.fresh_code() }
+    u.finder = Finder { open: true, mode: "code", title: "Connect a Phone", back: if from_page { TAIL_PAGE } else { "" }, query: u.phone.address() }
+}
+
+fn Ui.start_phone(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    u.end_phone()
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv: [own_program(), "phone", "--tailscale", "--json"], env: own_env(), cwd: "/", stdin: true }) catch { e => {
+        u.phone.why = e.text()
+        return
+    } }
+    u.phone.child.push(c)
+}
+
+fn Ui.fresh_code(mut u: Ui) needs { ttb.sys.Sys } {
+    if u.phone.child.is_empty() { return }
+    u.phone.code = ""
+    u.phone.paired = ""
+    let _ = ttb.sys.write_some(u.phone.child[0].stdin, std.bytes.of_str("\n"))
+}
+
+/// The address with the code in it, "" while there is none.
+fn PhoneLine.address(p: PhoneLine) -> str { if p.code == "" { "" } else { "${p.url}/#${p.code}" } }
+
+fn Ui.hear_phone(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.phone.child.is_empty() { return }
+    let ended: bool = ttb.sys.read_some(u.phone.child[0].stdout, mut u.phone.out, 65536) is .Closed
+    let _ = ttb.sys.read_some(u.phone.child[0].stderr, mut u.phone.err, 65536)
+    let said: str = std.text.from_utf8_lossy(u.phone.out.view_of())
+    while said.contains("\n") {
+        let at: u64 = said.find("\n") catch { NotFound { .. } => break }
+        let v: std.json.Value = std.json.Value.parse(said[0..at]) catch { std.json.Bad { .. } => .Null }
+        said = said[at + 1..said.len()].clone()
+        u.phone.out.consume(at + 1)
+        if ttb.server.text(v, "code") != "" {
+            u.phone.url = ttb.server.text(v, "url")
+            u.phone.code = ttb.server.text(v, "code")
+            u.phone.paired = ""
+        }
+        if ttb.server.text(v, "paired") != "" {
+            // A code works once.
+            u.phone.code = ""
+            u.phone.paired = ttb.server.text(v, "paired")
+            if u.finder.open && u.finder.mode == "code" || u.tail_shows() {} else { u.note = "Paired with ${u.phone.paired}" }
+            if u.tail_shows() { u.tail_page() }
+        }
+        if u.finder.mode == "code" { u.finder.query = u.phone.address() }
+        u.stale = true
+    }
+    if !ended { return }
+    let why: str = ""
+    for line in std.text.from_utf8_lossy(u.phone.err.view_of()).lines() { if line.trim() != "" { why = line.trim() } }
+    if why.starts_with("ttb: ") { why = why[5..why.len()].clone() }
+    u.end_phone()
+    u.phone.why = if why == "" { "Phone access ended by itself" } else { why }
+    if u.finder.mode != "code" { u.note = u.phone.why.clone() }
+    if u.tail_shows() { u.tail_page() }
+    u.stale = true
+}
+
+/// The lines of the code in the box; none while there is no code, or no room for it.
+fn Ui.code_lines(u: Ui) -> Vec<str> {
+    let s: str = u.phone.address()
+    if s == "" { return [] }
+    let all: Vec<str> = ttb.phone.qr_halves(s)
+    if all.len() + CODE_MORE > u.rows { [] } else { all }
+}
+
+/// The rows of the box beside those of the code: title, address, what to do, buttons, edge.
+const CODE_MORE: u64 = 5
+
+fn Ui.code_box(u: Ui) -> (u64, u64, u64, u64) {
+    let w: u64 = std.num.min(u.cols.saturating_sub(2), CODE_COLS)
+    let h: u64 = std.num.min(u.code_lines().len() + CODE_MORE, u.rows)
+    (std.num.min((u.rows - h) / 3, 6), (u.cols - w) / 2, h, w)
+}
+
+fn Ui.draw_code(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
+    let (y, x, h, w) = u.code_box()
+    let lines: Vec<str> = u.code_lines()
+    u.frame(mut rows, y, x, h, w, u.finder.title)
+    let n: u64 = lines.len()
+    let kinds: Vec<u8> = [LINE_TABS]
+    for _ in 0..n { kinds.push(LINE_CODE) }
+    for k in [LINE_ROW, LINE_TEXT, LINE_FOOT, LINE_EDGE] { kinds.push(k) }
+    u.lay_lane(y, x, w, kinds, true)
+    for i in 0..n {
+        let wide: u64 = breadth(lines[i])
+        let c: u64 = x + (w - std.num.min(wide, w)) / 2
+        tag(mut rows, y + 1 + i, c, c + wide, CODE_LIGHT)
+        put(mut rows, y + 1 + i, c, wide, lines[i], CODE_DARK, 0)
+    }
+    let m: u64 = if u.paints() { 3 } else { 2 }
+    let p: view PhoneLine = u.phone
+    let (one, two) = if p.why != "" { (p.why.clone(), "") } else if p.paired != "" { (u.say("Paired with ${p.paired}").clone(), "It can get in from now on") } else if p.code == "" { (u.say("Asking Tailscale…").clone(), "") } else { ("${p.url}  ${p.code[0..4]}-${p.code[4..8]}", if n == 0 { "Make the window larger to see the code" } else { "Point its camera here. Works once, for ten minutes" }) }
+    put(mut rows, y + 1 + n, x + m, w - m * 2, clipped(u.say(one), w - m * 2), 0, 0)
+    put(mut rows, y + 2 + n, x + m, w - m * 2, clipped(u.say(two), w - m * 2), 0, ttb.vt.DIM)
+    u.hints(mut rows, y + h - 2, x + m, w - m - 2, if p.why != "" { "n try again  Esc close" } else if p.code != "" { "n new code  y copy address  x turn off  Esc close" } else { "n new code  x turn off  Esc close" }, 0, ttb.vt.DIM, true)
+    (y, x)
+}
+
+/// Keys while the code shows.
+fn Ui.code_keys(mut u: Ui, b: [u8]) needs { ttb.sys.Sys, std.sys.Host } {
+    let i: u64 = 0
+    match next_key(b, mut i) {
+        .Escape => u.leave_code(),
+        .Text(s) => match s {
+            "n" => if u.phone.child.is_empty() { u.start_phone() } else { u.fresh_code() },
+            "y" => if u.phone.code != "" {
+                u.to_copy = u.phone.address()
+                u.note = "The address works once"
+            },
+            "x" => {
+                u.end_phone()
+                u.leave_code()
+            },
+            _ => {},
+        },
+        .Enter if u.phone.why != "" => u.start_phone(),
+        _ => {},
+    }
+    if u.finder.mode == "code" { u.finder.query = u.phone.address() }
+}
+
+/// One step back: to the page it was opened from.
+fn Ui.leave_code(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    let back: bool = u.finder.back != ""
+    u.finder.open = false
+    u.finder.mode = ""
+    if back { u.tail_page() }
+}

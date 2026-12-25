@@ -4,8 +4,8 @@ ttb runs on macOS 15 or newer with Apple silicon, in a window of its own or in a
 
 ## Install
 
-A release has `ttb-VERSION-macos-arm64.app.zip` with `ttb.app`, and a `.tar.gz` with only the program. The app is
-not signed by a developer Apple knows, so macOS refuses it when a browser fetched it. `curl` avoids that:
+A release has `ttb-VERSION-macos-arm64.app.zip` with `ttb.app`, and a `.tar.gz` with only the program. The app is not
+signed by a developer Apple knows, so macOS refuses it when a browser fetched it. `curl` avoids that:
 
 ```sh
 v=VERSION; f=ttb-$v-macos-arm64.app.zip
@@ -19,7 +19,7 @@ ln -s /Applications/ttb.app/Contents/MacOS/ttb /usr/local/bin/ttb   # for the co
 ## Keys
 
 Cmd takes the place of Ctrl-Shift, so Ctrl stays with the programs in the terminal. What isn't listed has the key of the
-[other table](using.md) with Cmd-Shift for Ctrl-Shift. All of them can be [changed](settings.md); `secondary` in a
+[other table](keys.md) with Cmd-Shift for Ctrl-Shift. All of them can be [changed](keys.md#change-them); `secondary` in a
 shortcut means Cmd here and Ctrl elsewhere.
 
 | | |
@@ -40,17 +40,18 @@ shortcut means Cmd here and Ctrl elsewhere.
 | Hide, minimize | Cmd-H, Cmd-M |
 | Leave, shells keep running | Cmd-Q |
 
-In the editor and in text fields, Cmd does what Ctrl does elsewhere: Cmd-S saves, Cmd-Z takes back. Cmd-click opens links.
+In the editor and in text fields, Cmd does what Ctrl does elsewhere: Cmd-S saves, Cmd-Z takes back. Cmd-click opens
+links.
 
-Option types the signs on your keyboard, like `@` or `|` on many. `"macos_option_as_alt": true` makes it Alt for programs
-in the terminal instead.
+Option types the signs on your keyboard, like `@` or `|` on many. `"macos_option_as_alt": true` makes it Alt for
+programs in the terminal instead.
 
 ## What is different
 
 - Shells are login shells, as in other terminals here, so `~/.zprofile` and `~/.bash_profile` count.
 - The tray icon is an entry in the menu bar, and a waiting agent also puts a mark on the icon in the Dock.
-- Closing the window (Cmd-Shift-W, or its red button) leaves ttb in the Dock and the menu bar, and a click there opens it
-  again. Cmd-Q ends it; the shells go on either way.
+- Closing the window (Cmd-Shift-W, or its red button) leaves ttb in the Dock and the menu bar, and a click there opens
+  it again. Cmd-Q ends it; the shells go on either way.
 - Passwords go to the login keychain.
 - Without a font in the settings it uses Menlo. Characters no font has, and emoji, are drawn by the system.
 
@@ -60,5 +61,5 @@ in the terminal instead.
 `x-man-page:` addresses with ttb.app, each in a tab of its own. *Open With* in the Finder works without that, also for
 folders. An address only opens when it is a plain name of a machine or page.
 
-A click on a notification of ttb.app brings the pane it is about to the front. The program alone, outside the app,
-shows its notifications through *Script Editor*, and a click on those does nothing here.
+A click on a notification of ttb.app brings the pane it is about to the front. The program alone, outside the app, shows
+its notifications through *Script Editor*, and a click on those does nothing here.

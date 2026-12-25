@@ -1,13 +1,13 @@
 # On Windows
 
-ttb runs on 64-bit Windows 10 (1809 or newer) and Windows 11, on an x86-64-v3 processor (AVX2, most since 2013) or on arm64, in
-a window of its own or in any terminal.
+ttb runs on 64-bit Windows 10 (1809 or newer) and Windows 11, on an x86-64-v3 processor (AVX2, most since 2013) or on
+arm64, in a window of its own or in any terminal.
 
 ## Install
 
-A release has `ttb-VERSION-windows-x86_64-setup.exe`. It installs ttb for your account in
-`%LOCALAPPDATA%\Programs\ttb`, with an entry in the Start menu, and *Installed apps* removes it again. `--to FOLDER` picks
-another folder and `--quiet` asks nothing. It isn't signed, so Windows asks before it runs one that a browser fetched.
+A release has `ttb-VERSION-windows-x86_64-setup.exe`. It installs ttb for your account in `%LOCALAPPDATA%\Programs\ttb`,
+with an entry in the Start menu, and *Installed apps* removes it again. `--to FOLDER` picks another folder and `--quiet`
+asks nothing. It isn't signed, so Windows asks before it runs one that a browser fetched.
 
 On arm64, take the files with `windows-arm64` in their names instead of `windows-x86_64`.
 
@@ -24,8 +24,8 @@ Rename-Item "$to\ttb-$v" ttb
 ```
 
 `setup` adds ttb to the Start menu, to the installed apps and to your `PATH`, for your account only. With `--explorer`
-folders also get *Open in ttb* in their menu; `ttb --register-explorer-menu` and `--unregister-explorer-menu` do
-only that. The programs aren't signed, so Windows may ask before it runs a zip that a browser fetched.
+folders also get *Open in ttb* in their menu; `ttb --register-explorer-menu` and `--unregister-explorer-menu` do only
+that. The programs aren't signed, so Windows may ask before it runs a zip that a browser fetched.
 
 There are two programs: `ttb.exe` for terminals, and `ttbw.exe`, which opens the window without a console.
 
@@ -59,14 +59,14 @@ ttb machine install wsl:Ubuntu
 
 ## What is different
 
-- Keys are those of the [table](using.md), except *New Agent Tab* on Ctrl-Alt-Shift-Insert and *Copy as Shown* on
+- Keys are those of the [table](keys.md), except *New Agent Tab* on Ctrl-Alt-Shift-Insert and *Copy as Shown* on
   Ctrl-Alt-Insert: with AltGr, letters under Ctrl-Alt type signs on many keyboards.
-- `window_backdrop` says what shows through a window that is [not opaque](settings.md): `mica`, `mica-alt`, `acrylic`,
+- `window_backdrop` says what shows through a window that is [not opaque](all-settings.md): `mica`, `mica-alt`, `acrylic`,
   `blur` or `off`. The first three need Windows 11.
 - Passwords go to the Credential Manager.
-- ttb uses Windows' own `ssh`, also when it is started from Git's shell, where the one Git brings comes first and now and
-  then hangs. Only when `SSH_AUTH_SOCK` names an agent of Git's does it keep that one, and
-  ttb starts it again when it stops answering.
+- ttb uses Windows' own `ssh`, also when it is started from Git's shell, where the one Git brings comes first and now
+  and then hangs. Only when `SSH_AUTH_SOCK` names an agent of Git's does it keep that one, and ttb starts it again when
+  it stops answering.
 - Windows' `ssh` can't share a connection, so a tab, its files and each forwarded port sign in on their own. Keys, the
   agent and passwords that ttb keeps make that unnoticeable.
 - Setup scripts of worktrees run in Git's `sh`.
@@ -75,13 +75,13 @@ ttb machine install wsl:Ubuntu
 
 ## Update
 
-As [elsewhere](install.md#update). Windows doesn't let go of a program that runs, so the old ones stay beside the new
-ones as `.ttb-old-…` until a later update.
+As [elsewhere](update.md). Windows doesn't let go of a program that runs, so the old ones stay beside the new ones as
+`.ttb-old-…` until a later update.
 
 ## Remove
 
-`ttb hooks remove all`, `ttb server stop`, `ttb setup --remove`, then delete the folder and the two above.
-With the setup program it is *Installed apps* in the settings of Windows, which leaves those two.
+`ttb hooks remove all`, `ttb server stop`, `ttb setup --remove`, then delete the folder and the two above. With the
+setup program it is *Installed apps* in the settings of Windows, which leaves those two.
 
 ## Build
 

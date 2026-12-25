@@ -20,7 +20,7 @@ ln -s /Applications/ttb.app/Contents/MacOS/ttb /usr/local/bin/ttb   # コマン�
 ## キー
 {: #keys}
 
-Ctrl-Shift の代わりに Cmd を使うので、Ctrl は端末の中のプログラムがそのまま使えます。ここにないものは、[もう一つの表](using.md)のキーの Ctrl-Shift を Cmd-Shift に読み替えてください。どのキーも[変更](settings.md)できます。ショートカットの `secondary` は、ここでは Cmd、ほかでは Ctrl を指します。
+Ctrl-Shift の代わりに Cmd を使うので、Ctrl は端末の中のプログラムがそのまま使えます。ここにないものは、[もう一つの表](keys.md)のキーの Ctrl-Shift を Cmd-Shift に読み替えてください。どのキーも[変更](keys.md#change-them)できます。ショートカットの `secondary` は、ここでは Cmd、ほかでは Ctrl を指します。
 
 | | |
 |---|---|

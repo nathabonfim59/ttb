@@ -55,8 +55,8 @@ ttb machine install wsl:Ubuntu
 ## 不同之处
 {: #what-is-different}
 
-- 按键与[表格](using.md)中的相同，只有“新建智能体标签页”是 Ctrl-Alt-Shift-Insert，“按显示内容复制”是 Ctrl-Alt-Insert：在许多带 AltGr 的键盘上，Ctrl-Alt 加字母会输入符号。
-- `window_backdrop` 决定[不是完全不透明](settings.md)的窗口透出什么效果：`mica`、`mica-alt`、`acrylic`、`blur` 或 `off`。前三种需要 Windows 11。
+- 按键与[表格](keys.md)中的相同，只有“新建智能体标签页”是 Ctrl-Alt-Shift-Insert，“按显示内容复制”是 Ctrl-Alt-Insert：在许多带 AltGr 的键盘上，Ctrl-Alt 加字母会输入符号。
+- `window_backdrop` 决定[不是完全不透明](all-settings.md)的窗口透出什么效果：`mica`、`mica-alt`、`acrylic`、`blur` 或 `off`。前三种需要 Windows 11。
 - 密码保存在凭据管理器中。
 - ttb 使用 Windows 自带的 `ssh`，即使是从 Git 的 shell 启动也一样；在那里 Git 自带的 ssh 排在前面，偶尔会卡住。只有当 `SSH_AUTH_SOCK` 指向 Git 的 ssh-agent 时才保留 Git 的 ssh，并在它停止响应时由 ttb 重新启动。
 - Windows 的 `ssh` 不能共享连接，所以标签页、它的文件和每个转发的端口都各自登录。使用密钥、ssh-agent 或 ttb 保存的密码时，你不会察觉。
@@ -67,7 +67,7 @@ ttb machine install wsl:Ubuntu
 ## 更新
 {: #update}
 
-与[其他系统](install.md#update)相同。Windows 不允许替换正在运行的程序，所以旧文件会以 `.ttb-old-…` 的名称留在新文件旁边，直到以后某次更新。
+与[其他系统](update.md)相同。Windows 不允许替换正在运行的程序，所以旧文件会以 `.ttb-old-…` 的名称留在新文件旁边，直到以后某次更新。
 
 ## 卸载
 {: #remove}

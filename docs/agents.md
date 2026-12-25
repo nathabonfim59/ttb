@@ -1,94 +1,47 @@
-# Coding agents and scripts
+# Agents
 
-Everything ttb does is a command, so that your agents can do it for you. One of them can open panes, start servers and
-builds in them, give tasks to other agents, wait until those are done or have a question, read their screens and answer.
-You see all of it happen in the window, and can type into any of the panes yourself.
+A coding agent such as Claude Code or Codex runs in a pane like any other program. ttb recognizes it, shows how it is
+doing, tells you when it needs you, and brings its session back after a restart.
 
-```sh
-ttb skill install      # teaches your agent the commands
-```
+## Start one
 
-Then ask for it in your own words: "Have Codex fix the login redirect in its own worktree, and tell me when it's done."
-What the agent runs for that:
+Type its name at a prompt, as always. Or:
 
-```sh
-ttb worktree new fix-login --agent codex --task "Fix the login redirect" --json
-ttb wait %7 --until waiting,done --timeout 1800   # it has a question, or is done
-ttb capture %7 --tail 30                          # what is on its screen
-ttb send %7 'Back to where they came from' --enter
-```
+- **New Agent Tab**, Ctrl-Alt-Shift-A, starts the one you used last in a new tab.
+- *Agent: claude* and the like in Search Everywhere start a certain one. Those that are installed are listed.
+- **New Worktree Tab…** starts one in [a checkout of its own](worktrees.md).
 
-## The commands
+To start it with options every time, set `agent_launch`, or run it once with them and choose *Set Current Launch Args as
+Default* on a right click in its pane.
 
-Every command takes `--json`. Inside a pane, `$TTB_PANE` and `$TTB_WS` are the defaults.
+## See how they are doing
 
-```sh
-ttb run -- make lint                 # a terminal of its own; exits with the command's code
-ttb exec %3 -- npm test              # at the prompt of an open pane, prints only its output
-ttb send %3 'yes' --enter            # types into a pane
-ttb wait %3 --until done --timeout 600
-ttb capture %3 --tail 40
-ttb scope                            # the workspace, group, tab and pane this runs in
-ttb events                           # everything that happens, a JSON object per line
-```
+`ttb agents` lists running agents, and the sidebar marks the ones that work, wait for you or are done. The window also
+has a tray icon that turns amber when an agent waits. Its menu lists the agents, and a click shows one. On GNOME the
+tray needs the AppIndicator extension.
 
-## Status
+An agent is *working*, *waiting* for an answer from you, *done* with its turn, or *idle*. **Agents** at the bottom of
+the sidebar lists only the agents, and Ctrl-Shift-U goes to the next one that needs you. [Inbox and board](inbox.md) is
+for more than a few.
 
-`ttb agents` lists running agents, and the sidebar marks the ones that work, wait for you or are done.
-The window also has a tray icon that turns amber when an agent waits. Its menu lists the agents, and a click shows one.
-On GNOME the tray needs the AppIndicator extension.
+A notification comes when an agent waits or is done while the window isn't in front. *Notify when a command or agent
+finishes* in the settings, *Notifications*, makes that always or never.
 
-Without any setup, the status comes from what an agent shows: its spinner, its "esc to interrupt" line, and the
-menus it asks with. A progress bar that it reports (OSC 9;4) counts as work. That is a good guess, not more. For exact status, let them report it:
-
-```sh
-ttb hooks install          # Claude Code
-ttb hooks install codex    # another one
-ttb hooks install all      # every one it finds
-ttb hooks remove all
-ttb hooks ls               # installed, outdated or missing
-```
-
-*Agent Hooks…* in the settings does the same. In a window onto another machine, and with `ttb -m HOST hooks`, it is
-about the agents there. *Outdated* means that this version of ttb writes other hooks than those in the file.
-
-| Agents | |
-| --- | --- |
-| Claude Code, Codex, Gemini, Qwen, Droid, Cursor, Copilot, Kimi, Vibe, Grok, Goose, Qoder, Qoder CN, CodeBuddy, Auggie, Crush, Antigravity, Pi, Oh My Pi, OpenCode 1, TraeCode, Empryo, Muse, jcode, Prime Agent up to 0.9 | have hooks |
-| Aider, Amp, Hermes, Prime Agent from 0.10 | status from the screen |
-
-The hooks of Claude Code, Codex, Gemini, Qwen, Copilot, Kimi, Vibe, Goose, CodeBuddy, Crush, Pi, OpenCode, jcode, Empryo,
-Muse and Prime Agent 0.9 were tried with the real programs, and so was going on with their sessions; the others need an
-account and are written from their documentation. OpenCode installs a package of its own the first time it has a plugin, so its next start is slow.
-Search Everywhere lists past sessions with their agent, age, branch and folder, and Enter goes on with one. It reads
-what these agents keep themselves: Claude Code, Codex, Gemini, Qwen, Qoder, CodeBuddy, Droid, Copilot, Kimi, Pi, Oh My Pi,
-Cursor (those of the folder you are in) and OpenCode. Reading was tried with files that the real Pi and OpenCode wrote;
-Gemini, Copilot and Kimi follow descriptions of their files, and the rest is partly from memory: one that has its sessions
-in another form shows none. For every other agent with hooks, sessions show once it reported them to ttb.
-Agents that reported a session go on with it after a restart of the server or the computer.
-
-This adds entries to the agent's own settings file and leaves what is already there. Pi, Oh My Pi and OpenCode get a
-small extension file instead. Codex and TraeCode ask you to
-trust new hooks before they run them.
-
-- **jcode** gets a line for each event in the `[hooks]` table of its `config.toml`, beside the commands you have there.
-  It runs the hooks of all its sessions from one server that doesn't say which terminal they are in. ttb finds the pane
-  by its session and folder. When two new ones in the same folder can't be told apart, their status is read from the screen.
-- **Muse** clears the environment of its hooks, so they look for their pane in that of Muse itself.
-- **Empryo** is told by `EMPRYO_HOOK_ENV` to pass on ttb's variables. It also runs the hooks of Claude Code, Codex and
-  Copilot; what they report counts as Empryo's.
-- **Prime Agent** documents extensions for 0.9. There is nothing about them in the documentation of 0.10, which was written anew.
+Without [hooks](hooks.md) this is read from the screen, which is a guess. For Claude Code and most others, installing
+them takes one command.
 
 ## Writing a longer message
 
 Ctrl-Shift-I, or Ctrl-B `M`, opens a box to write to the agent in front. Enter sends it; Ctrl-J, Alt-Enter or
 Shift-Enter begins a new line. `@` names a file of the project and `/` at the start a command: the agent's own, and
-those in the project's and your folders for commands and skills. Files dropped on the window come in as their paths, and pasted
-pictures as the path of a PNG.
-Undo, words and selecting work as in the editor. Esc puts the box away and keeps the text for that pane. When the agent
-asks something, the box does that by itself, so your keys reach the question.
+those in the project's and your folders for commands and skills. Files dropped on the window come in as their paths, and
+pasted pictures as the path of a PNG. Undo, words and selecting work as in the editor. Esc puts the box away and keeps
+the text for that pane. When the agent asks something, the box does that by itself, so your keys reach the question.
 
 ![The box for a message to claude, with a file of the project offered below the text.](assets/manual/message-light.webp "After an @ it offers files of the project.")
+
+*Send Selection to Agent* pastes what you marked in its pane, and *Send Git Diff for Review* the changes of the
+repository.
 
 ## Pictures and files
 
@@ -98,53 +51,23 @@ When the pane is in ssh, all of it is copied to that machine first, folders and 
 paths you paste. They go to a new folder in `~/.cache/ttb/pasted` there that only you can read; ttb removes those that
 are older than a week when it copies again.
 
-## The inbox and the board
+## Go on with a session
 
-Ctrl-Shift-Y, or Ctrl-B `A`, shows the agents of the workspace instead of its tabs, with the live terminal of the one
-picked. Those that wait for you come first, the longest wait on top, then finished turns you have not seen.
-**Other agents** has the rest. Ctrl-Alt-Shift-Y, or Ctrl-B `B`, shows the same agents as a board with the columns
-Waiting, Working, Done, Idle and Exited.
+Search Everywhere lists past sessions with their agent, age, branch and folder, and Enter goes on with one. It reads
+what these agents keep themselves: Claude Code, Codex, Gemini, Qwen, Qoder, CodeBuddy, Droid, Copilot, Kimi, Pi, Oh My
+Pi, Cursor (those of the folder you are in) and OpenCode.
 
-![The inbox: Currency column waits for a permission, Webhook retries is done. The question of the first is at the right.](assets/manual/inbox-light.webp "The inbox: one agent asks for a permission, one is done.")
+Reading was tried with files that the real Pi and OpenCode wrote; Gemini, Copilot and Kimi follow descriptions of their
+files, and the rest is partly from memory: one that has its sessions in another form shows none.
 
-![The board with the columns Waiting, Working, Done, Idle and Exited.](assets/manual/board-light.webp "The same agents on the board.")
+For every other agent with hooks, sessions show once it reported them to ttb. Agents that reported a session go on with
+it after a restart of the server or the computer.
 
-| Key | Does |
-| --- | --- |
-| Up, Down, `j`, `k` | another agent |
-| Left, Right, `h`, `l` | another column of the board |
-| Enter | type in its terminal; on the board, open it in the inbox |
-| Esc | back to the list; from the list, back to the tabs |
-| `[`, `]` | another project: the groups of the sidebar |
-| `/` | search titles, agents, projects and questions |
-| `m`, or Ctrl-Alt-Shift-U | you dealt with this one; it comes back when something new happens |
-| `o` | show or fold the other agents |
-| `b` | the board and back |
+After a restart of the server, an agent that said which session it is starts again by itself; *Resume agents after a
+restart* switches that off.
 
-An agent with hooks that waits for a permission shows what it asks for: the command, the file or the question.
-`ttb agents --json` has it as `prompt`.
+**Fork Agent Session** opens a second agent that knows all the first one knows, in a new tab. *Fork Agent Session to the
+Right* and its siblings put it beside the pane. That is good for a question on the side. It needs hooks, and an agent
+that can fork; ttb says so when it can't.
 
-In a terminal of the inbox, Esc goes back to the list, so it does not reach the agent.
-Ctrl-Shift-U goes to the next agent that needs you. In the inbox it also marks the one you leave as dealt with.
-The right end of the status line says who needs you, or how many do; a click there opens the inbox. `open_in_inbox` in the
-settings starts with it.
-
-## The skill
-
-`ttb skill install` teaches agents these commands. `ttb skill show` prints what they read; `ttb skill show commands`
-lists every command with its JSON, `ttb skill show tasks` is about handing over work.
-
-## A checkout per task
-
-```sh
-ttb worktree new fix-login --agent claude --task "Fix the login redirect"
-ttb worktree ls
-ttb worktree rm fix-login --close-panes
-```
-
-In the window, **New Worktree Tab…** does the same with a dialog. **New Agent Tab** (Ctrl-Alt-Shift-A) starts the agent
-you used last, and **Fork Agent Session to the Right** and its siblings put a fork beside the pane.
-
-Worktrees are made in `.ttb/worktrees` of the repository. Ignored files named in `.worktreeinclude`
-are copied along, and an executable `.ttb/setup` runs first, with `TTB_ROOT_PATH`,
-`TTB_WORKTREE_PATH`, `TTB_WORKTREE_NAME` and `TTB_PORT` set.
+If a session is missing from the list, its agent keeps them in a form that ttb doesn't read, or its folder is gone.
