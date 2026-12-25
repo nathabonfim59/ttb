@@ -28,7 +28,7 @@ BLOOD_CC=clang-19 blood build -o bin/ttb
 BLOOD_CC=clang-19 scripts/check.sh      # type check, unit tests and end-to-end checks
 ```
 
-Sizes, gaps, corners and tints of everything around the terminals are in one place, `client/look.blood`.
+Sizes, gaps, corners and tints of everything around the terminals are in one place, `client/look.blood`; [DESIGN.md](DESIGN.md) says how to use them.
 
 For Windows, see [there](docs/windows.md#build).
 

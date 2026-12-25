@@ -21,8 +21,8 @@ wtype -s 200 -M ctrl -M shift -s 50 p -m shift -m ctrl; sleep 0.5; wtype -s 200 
 size() { "$t" pane ls --json | grep -o '"rows":[0-9]*,"cols":[0-9]*'; }; was=$(size)
 for _ in 1 2 3 4 5; do ctrl equal; done; sleep 0.6; check "ctrl and + make the editor's text larger" "$(conf)" '"editor_zoom":150'; check "and leave the terminal as it is" "$(size)" "$was"
 grim "$pics/zoom-150.png"
-mouse 'to 623 216' down up; wtype -s 200 'X'; sleep 0.2; ctrl s; sleep 0.6; check "a press lands on the letter it is on" "$(sed -n 6p app.txt)" "vaXlue_6"
-mouse 'to 623 216' down 'to 652 249' up; wtype -s 200 'Y'; sleep 0.2; ctrl s; sleep 0.6; check "and one that is pulled takes what it went over" "$(sed -n 6p app.txt)" "vaYe_7 = 7"
+mouse 'to 631 222' down up; wtype -s 200 'X'; sleep 0.2; ctrl s; sleep 0.6; check "a press lands on the letter it is on" "$(sed -n 6p app.txt)" "vaXlue_6"
+mouse 'to 631 222' down 'to 660 255' up; wtype -s 200 'Y'; sleep 0.2; ctrl s; sleep 0.6; check "and one that is pulled takes what it went over" "$(sed -n 6p app.txt)" "vaYe_7 = 7"
 for _ in $(seq 12); do ctrl minus; done; sleep 0.4; check "it gets no smaller than half" "$(conf)" '"editor_zoom":50'; grim "$pics/zoom-50.png"
 ctrl 0; sleep 0.5; check "ctrl and 0 bring it back" "$(conf)" '"editor_zoom":100'
 wtype -s 200 -k Escape; sleep 0.4; ctrl equal; sleep 0.8; check "in the terminal the same keys are the terminal's" "$([ "$(size)" != "$was" ] && echo other; conf)" other; check "and the editor keeps its size" "$(conf)" '"editor_zoom":100'
