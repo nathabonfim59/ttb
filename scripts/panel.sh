@@ -58,7 +58,7 @@ key --key escape; mkdir -p "$dir/home/.codex/sessions/2026/12/23"; printf '%s\n'
 printf '#!/bin/sh\necho "codex got: $*"; read -r _\n' > "$dir/bin/codex"; chmod +x "$dir/bin/codex"
 outer send $p --key C-b; key ' '; key 'mend the'; key --key enter; sleep 0.6; check "a past codex session is resumed" "$(screen)" "codex got: resume 0199-abc"; key --enter; key 'exit' --enter
 # How much of the machine the programs take; and what is found by a name in another language.
-key --key escape; key --key escape; q=%$(inner pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); inner send "$q" "clear; python3 -c 'import time; b = bytearray(60 << 20); time.sleep(30)'" --enter; sleep 0.8
+key --key escape; key --key escape; q=%$(inner pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); for _ in $(seq 20); do inner capture "$q" | grep -q "[$#>] *$" && break; sleep 0.2; done; sleep 0.3; inner send "$q" "clear; python3 -c 'import time; b = bytearray(60 << 20); time.sleep(30)'" --enter; sleep 0.8
 pre i; for _ in $(seq 60); do s=$(screen); grep -q 'python3 \*.*[67][0-9.]* M' <<<"$s" && break; sleep 0.3; done; check "a process says how much memory it has" "$(grep -q 'python3 \*.*[67][0-9.]* M' <<<"$s" && echo yes || echo "$s")" yes; check "and all of them together" "$s" "Together"
 key --key escape; key --key C-b; key ' '; key 'splitright'; check "an action is found by its id" "$(screen)" "Split Right"; key --key C-u; key '向右拆分'; s=$(screen); check "and by its name in another language" "$s" "Split Right"; key --key escape
 exit $bad
