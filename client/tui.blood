@@ -345,7 +345,7 @@ pub fn attach(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys
 }
 
 fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Host } fails { Fail } {
-    let first: std.json.Value = l.call("attach", l.showing(ws, false))?
+    let first: std.json.Value = l.call("attach", l.showing(ws, false, "take"))?
     let (rows, cols) = ttb.sys.tty_size(1)
     let u: Ui = ui(first, rows, cols)
     u.host = l.host.clone()
@@ -446,7 +446,9 @@ pub fn Ui.survive(mut u: Ui, why: Fail) fails { Fail } {
 
 fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.gone { return false }
-    u.space = l.call("attach", l.showing(u.ws, u.windowed)) catch { Fail { msg, code, lost } => {
+    // Another workspace than before was gone to by somebody; the same one is only read again.
+    let claim: str = if "${ttb.server.num(u.space, "id") ?? 0}" == u.ws { "keep" } else { "take" }
+    u.space = l.call("attach", l.showing(u.ws, u.windowed, claim)) catch { Fail { msg, code, lost } => {
         if lost { fail Fail { msg, code, lost } }
         return false
     } }
@@ -487,6 +489,8 @@ fn lay_out(mut u: Ui) -> Vec<ttb.server.Rect> needs { ttb.sys.Sys, std.sys.Host 
     }
     u.active = active
     u.stale = true
+    // Whoever has the workspace says how large its terminals are.
+    if u.guest() { rects.clear() }
     rects
 }
 
@@ -677,6 +681,10 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb.sys.Sys, std
         }
         if u.doc.open && (u.doc.focus || u.doc_room() == 0) {
             u.doc_keys(mut l, bytes)?
+            return true
+        }
+        if u.guest() {
+            if bytes.len() == 1 && bytes[0] == 13 { u.take_back(mut l)? } else { u.note = "Nothing typed here reaches the terminals; Enter takes them back" }
             return true
         }
         if u.prompt_key(mut l, bytes)? { return true }
@@ -976,6 +984,10 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb.vt.Row>, at: Option<(u64, u64)>) 
         u.draw_inbox(mut rows)
         if !u.inbox.reading { cursor = .None }
     } else { u.draw_side(mut rows) }
+    if u.guest() {
+        u.draw_guest(mut rows)
+        cursor = .None
+    }
     u.float = .None
     if u.doc.open {
         let p: (u64, u64) = u.draw_doc(mut rows)

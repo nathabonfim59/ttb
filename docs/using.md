@@ -203,6 +203,9 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 
   - *Several files:* a tab keeps the files you open; their names are at the top, `●` marks unsaved ones. Click one, or
     use Alt-PageUp and Alt-PageDown. Escape closes the one in front.
+  - *At the name:* **Download** puts the file into `~/Downloads` of this computer, also from another machine. A right
+    click on a name has *Show in Files*, which opens the tree with the file picked, whatever project it is in, *Copy
+    Path* and more.
   - *Several cursors:* Ctrl-D selects the word, then the same again with each press; Ctrl-Alt-Up and Ctrl-Alt-Down add a
     cursor above or below. Typing, deleting and pasting happen at all of them. Escape leaves one.
   - *Size:* in the window, Ctrl-+, Ctrl-- and Ctrl-0 change the text of the editor alone while the cursor is in it, and
