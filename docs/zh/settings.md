@@ -73,7 +73,7 @@
 | `copy_on_select` | `false` | |
 | `window_backdrop` | `"auto"` | 在 Windows 和 macOS 上，不完全不透明的窗口透出什么：`off` 只透出背后的内容；其他情况下，macOS 会将其模糊，Windows 则有 `mica`、`mica-alt`、`acrylic` 和 `blur` |
 | `macos_option_as_alt` | `false` | 在 Mac 上，Option 对程序来说是 Alt，而不是用来输入符号 |
-| `program_clipboard` | `false` | 允许这台机器上的程序把文本（OSC 52）和图片（OSC 5522）写入剪贴板；其他机器见[那一节](remote.md#copying-from-there) |
+| `program_clipboard` | `true` | 允许这台机器上的程序把文本（OSC 52）和图片（OSC 5522）写入剪贴板；其他机器见[那一节](remote.md#copying-from-there) |
 | `mouse_scroll_multiplier` | `1` | |
 | `smooth_scroll` | `true` | 用于窗口：滚轮每次转动都平滑过渡 |
 | `prompt_editor` | `true` | 提示符处的建议与着色 |

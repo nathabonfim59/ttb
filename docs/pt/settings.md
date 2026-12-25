@@ -78,7 +78,7 @@ servem para um terminal; *Outro nome…* aceita qualquer outra.
 | `copy_on_select` | `false` | |
 | `window_backdrop` | `"auto"` | O que aparece através de uma janela que não é opaca, no Windows e no macOS: `off` para só o que está atrás dela; fora isso, o macOS desfoca o fundo, e o Windows tem `mica`, `mica-alt`, `acrylic` e `blur` |
 | `macos_option_as_alt` | `false` | Option é Alt para programas em um Mac, em vez de digitar sinais |
-| `program_clipboard` | `false` | programas nesta máquina podem pôr texto (OSC 52) e imagens (OSC 5522) na área de transferência; para outra máquina, veja [lá](remote.md#copying-from-there) |
+| `program_clipboard` | `true` | programas nesta máquina podem pôr texto (OSC 52) e imagens (OSC 5522) na área de transferência; para outra máquina, veja [lá](remote.md#copying-from-there) |
 | `mouse_scroll_multiplier` | `1` | |
 | `smooth_scroll` | `true` | na janela: um giro da roda se distribui por alguns instantes |
 | `prompt_editor` | `true` | sugestões e cores no prompt |

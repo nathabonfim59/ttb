@@ -73,7 +73,7 @@
 | `copy_on_select` | `false` | |
 | `window_backdrop` | `"auto"` | Windows と macOS で、不透明でないウィンドウの後ろの見え方。`off` は後ろにあるものをそのまま見せる。それ以外では、macOS はぼかし、Windows では `mica`、`mica-alt`、`acrylic`、`blur` を選べる |
 | `macos_option_as_alt` | `false` | Mac で、Option を記号の入力ではなくプログラム用の Alt にする |
-| `program_clipboard` | `false` | このマシンのプログラムが、テキスト (OSC 52) と画像 (OSC 5522) をクリップボードに入れてよい。別のマシンについては[こちら](remote.md#copying-from-there) |
+| `program_clipboard` | `true` | このマシンのプログラムが、テキスト (OSC 52) と画像 (OSC 5522) をクリップボードに入れてよい。別のマシンについては[こちら](remote.md#copying-from-there) |
 | `mouse_scroll_multiplier` | `1` | |
 | `smooth_scroll` | `true` | ウィンドウで有効。ホイールの一回分を少し時間をかけて動かす |
 | `prompt_editor` | `true` | プロンプトの候補と色付け |

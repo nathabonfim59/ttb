@@ -76,10 +76,10 @@ suit a terminal; *Another Name…* takes any other.
 | `editor_soft_wrap` | `false` | wrap long lines in the editor; Alt-Z switches it |
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |
-| `copy_on_select` | `false` | |
+| `copy_on_select` | `false` | copies when the button is let go; a program that has the mouse, such as Claude Code in full screen, copies for itself, and Shift marks past it |
 | `window_backdrop` | `"auto"` | What shows through a window that isn't opaque, on Windows and macOS: `off` for just what is behind it; otherwise macOS blurs that, and Windows has `mica`, `mica-alt`, `acrylic` and `blur` |
 | `macos_option_as_alt` | `false` | Option is Alt for programs on a Mac, instead of typing signs |
-| `program_clipboard` | `false` | programs on this machine may put text (OSC 52) and pictures (OSC 5522) on the clipboard; for another machine see [there](remote.md#copying-from-there) |
+| `program_clipboard` | `true` | programs on this machine may put text (OSC 52) and pictures (OSC 5522) on the clipboard; for another machine see [there](remote.md#copying-from-there) |
 | `mouse_scroll_multiplier` | `1` | |
 | `smooth_scroll` | `true` | in the window: a turn of the wheel goes over a few moments |
 | `prompt_editor` | `true` | suggestions and colors at the prompt |
