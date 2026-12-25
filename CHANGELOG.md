@@ -2,6 +2,8 @@
 
 ## 0.2.3 (2026-12-25)
 
+0.2.2 was tagged and never released; what it fixed is in here too.
+
 - The window is designed anew, after the [guidelines of Hex](https://github.com/anomalyco/hex/blob/HEAD/docs/design-system.md): the terminals and files lie on a raised sheet with round corners, and everything around them is a darker, quieter frame, made from the colors of any theme: its accent is in the frame, the lines, the marked row and the main button, and a theme with a `selection` has it on marked rows. [DESIGN.md](https://github.com/nathabonfim59/ttb/blob/main/DESIGN.md) has the rules.
 - Settings that belong together stand on a card with a name. Two or three choices are beside each other and pressed directly; more of them, and themes, open a list, and Esc goes back to the setting. Values are words now, such as *When busy*, also in the other languages.
 - The form of a machine begins with the seven fields that most machines need; *More options* has the rest.
