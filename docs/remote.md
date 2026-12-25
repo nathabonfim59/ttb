@@ -94,6 +94,8 @@ The arrow beside it has more:
 - *Always Allow on This Machine* is kept, also for a machine that wasn't saved, which it then is.
 - *Don't Ask Again in This Tab* refuses without asking.
 
+![A notice in the lower right corner: devbox wants to copy to your clipboard, with the first line of the text and the buttons Allow in This Tab, an arrow and Not Now.](assets/manual/asking-light.webp "A program on devbox wants to copy two lines.")
+
 The notice takes no keys and goes away after 20 seconds. In a terminal without a mouse, *Answer a Request to
 Copy…* in Search Everywhere opens the same choices. To take an answer back, set *Its Programs May Copy Here*
 where you edit the machine, or use the command:
