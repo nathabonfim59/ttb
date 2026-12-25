@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The menu of Tab has *Search* on its lower edge when more fits the word than it shows, or Ctrl-F: the same list in the large box, where any part of a name finds it.
+
 ## 0.2.3 (2026-12-25)
 
 0.2.2 was tagged and never released; what it fixed is in here too.

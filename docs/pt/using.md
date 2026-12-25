@@ -179,7 +179,8 @@ sugere o resto da linha, no lugar do fish. Se um prompt ocupa a maior parte da l
 No bash, no zsh e no PowerShell, uma sugestão em cinza, tirada do seu histórico, segue o que você digita: a seta para a
 direita a aceita. Tab abre um menu de conclusões com descrições sob a palavra, e Ctrl-R busca no histórico. No menu, Tab e as
 setas vão de uma à outra, Enter ou um clique aceita a marcada, e digitar reduz a lista; enquanto nenhuma está marcada, Enter
-executa a linha. Tab também conhece os valores que muitas opções aceitam e procura nomes onde o shell está: branches, alvos
+executa a linha. Quando há mais do que cabe, *Buscar* na borda de baixo, ou Ctrl-F, abre todas em uma caixa grande que
+acha qualquer parte de um nome. Tab também conhece os valores que muitas opções aceitam e procura nomes onde o shell está: branches, alvos
 do `make`, scripts do `npm`, pacotes do `cargo`, contêineres, units e hosts de `ssh`. Cada um desses recursos pode ser
 desligado nas configurações.
 

@@ -164,7 +164,8 @@ suggests the rest of the line instead of fish. If a prompt takes most of the row
 In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab opens
 a menu of completions with descriptions under the word, and Ctrl-R searches the history. In the menu Tab and the arrows
 go from one to the next, Enter or a click takes the marked one, and typing narrows it; while none is marked, Enter runs
-the line. Tab also knows the values many flags take, and looks up names
+the line. When there are more than it shows, *Search* on its lower edge, or Ctrl-F, opens them all
+in a large box that finds any part of a name. Tab also knows the values many flags take, and looks up names
 where the shell is: branches, `make` targets, `npm` scripts, `cargo` packages, containers, units and `ssh` hosts. Each can be switched off in the settings.
 
 ![A shell where git s is typed and the rest, tatus -s, stands behind it in gray.](assets/manual/suggest-light.webp "“git s” is typed, the rest is a suggestion. Right takes it.")
