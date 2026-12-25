@@ -71,13 +71,19 @@ ttb machine forget devbox      # 删除为它保存的密码；`machine rm` 也�
 ## 从那边复制
 {: #copying-from-there}
 
-为某台已保存的机器开启许可后，那边的程序可以把文本（OSC 52、OSC 5522）或不超过 16 MiB 的 PNG、JPEG、GIF 或 WebP 图片（OSC 5522）放到这边的剪贴板：
+当另一台机器上的程序想把文本（OSC 52、OSC 5522）或不超过 16 MiB 的 PNG、JPEG、GIF 或 WebP 图片（OSC 5522）放到这边的剪贴板时，右下角会出现一条通知，说明是哪台机器、要复制什么。*在此标签页中允许*会复制它，以及之后从那边来的内容，直到窗口关闭。旁边的箭头里还有：
+
+- *仅允许一次*：只复制这一次。
+- *始终允许这台机器*：会保存下来；机器若还没有保存，也会一并保存。
+- *在此标签页中不再询问*：直接拒绝，不再询问。
+
+通知不接收按键，20 秒后自动消失。在没有鼠标的终端里，可在“随处搜索”中用*回应复制请求…*打开同样的选项。要收回许可，可在编辑机器时更改，或使用命令：
 
 ```sh
-ttb machine clipboard devbox on
+ttb machine clipboard devbox off
 ```
 
-默认是关闭的，因为一旦开启，任何向终端输出内容的程序都可能替换你复制的东西。程序会收到 `DONE`；未经许可时收到 `EPERM`；数据与声明不符时收到 `EINVAL`；没有人显示该窗格，或在终端而不是窗口中复制图片时，收到 `ENOSYS`。[copier.py](https://github.com/nathabonfim59/ttb/blob/main/scripts/copier.py) 是实现这一功能的小程序。那边无法读取这边剪贴板的内容。
+没有你的回答就什么也不会复制，否则任何向终端输出内容的程序都可能替换你复制的东西。程序会收到 `DONE`；尚未许可时（包括通知正在询问时）收到 `EPERM`；数据与声明不符时收到 `EINVAL`；没有人显示该窗格，或在终端而不是窗口中复制图片时，收到 `ENOSYS`。[copier.py](https://github.com/nathabonfim59/ttb/blob/main/scripts/copier.py) 是实现这一功能的小程序。那边无法读取这边剪贴板的内容。
 
 ## 端口
 {: #ports}

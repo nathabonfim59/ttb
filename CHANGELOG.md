@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-25)
 
 - The window is designed anew, after the [guidelines of Hex](https://github.com/anomalyco/hex/blob/HEAD/docs/design-system.md): the terminals and files lie on a raised sheet with round corners, and everything around them is a darker, quieter frame, made from the colors of any theme: its accent is in the frame, the lines, the marked row and the main button, and a theme with a `selection` has it on marked rows. [DESIGN.md](https://github.com/nathabonfim59/ttb/blob/main/DESIGN.md) has the rules.
 - Settings that belong together stand on a card with a name. Two or three choices are beside each other and pressed directly; more of them, and themes, open a list, and Esc goes back to the setting. Values are words now, such as *When busy*, also in the other languages.
@@ -12,6 +12,7 @@
 - Fixed: with *Copy on select*, any later click copied the old selection again, over what Claude Code or another program had copied since. On macOS and Windows a plain click even emptied the clipboard.
 - Fixed: what is marked got lost when a program cleared the screen, when the tabs changed or when the scrollback was full. It stays on its text now, and is copied as it was marked.
 - Marking past the edge of a terminal scrolls it. Reading back in one isn't interrupted any more when something about the tabs changes.
+- A program on another machine that wants to copy is no longer just refused: a notice in the corner shows what it would copy, with *Allow in This Tab* and, beside it, *Allow Once*, *Always Allow on This Machine* and *Don't Ask Again in This Tab*.
 - Programs on this computer may copy (OSC 52) from the start, as in other terminals. *Programs may copy* turns it off.
 - Tab at the prompt opens its menu right under the word instead of in a box in the middle. What all entries share is typed at once, Tab and the arrows go through them, typing narrows them, and Enter runs the line until one is marked.
 - The interface speaks Portuguese: *Language* in Settings, Appearance. `"gui_language": "pt-BR"`.
