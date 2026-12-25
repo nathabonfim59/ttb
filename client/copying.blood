@@ -99,9 +99,13 @@ fn Ui.settle_copies(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } 
         let near: str = if st.get_view("remote") is .Some(x) { ttb.server.text(x, "target") } else { "" }
         let host: str = if near == "" { l.host.clone() } else { near }
         let text: bool = t.kind == "text/plain"
-        let how: str = if !u.may_copy(host) { "EPERM" } else if t.bad || !is_kind(t.kind, t.data.view_of()) { "EINVAL" } else if !text && !u.windowed { "ENOSYS" } else { "DONE" }
+        let at: u64 = u.tab_with(t.pane)
+        let tab: u64 = if at == 0 { u.current() } else { at }
+        let may: bool = u.may_copy(host) || (host != "" && u.tab_may_copy(tab, host))
+        if !may && host != "" && !t.bad && is_kind(t.kind, t.data.view_of()) && (text || u.windowed) { u.ask_copy(t, tab, host) }
+        let how: str = if !may { "EPERM" } else if t.bad || !is_kind(t.kind, t.data.view_of()) { "EINVAL" } else if !text && !u.windowed { "ENOSYS" } else { "DONE" }
         if how == "DONE" { if text { u.to_copy = std.text.from_utf8_lossy(t.data.view_of()) } else { u.image_to_copy = .Some((t.kind.clone(), t.data.clone())) } }
-        if how == "EPERM" { u.note = "A program ${if host == "" { "here" } else { "on $host" }} wanted to copy something. ${if host == "" { "The setting “Programs may copy”" } else { "`ttb machine clipboard`" }} allows it." }
+        if how == "EPERM" && host == "" { u.note = "A program here wanted to copy something. The setting “Programs may copy” allows it." }
         if t.asks { let _ = l.call("pane.clipped", "{\"pane\":${t.pane},\"status\":\"$how\"}") catch { Fail { lost, msg, code } => {
             if lost { fail Fail { msg, code, lost } }
             continue

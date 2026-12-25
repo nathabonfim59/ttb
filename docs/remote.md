@@ -85,15 +85,25 @@ typed yourself, Files needs a key or an agent. Deleting a folder deletes everyth
 
 ## Copying from there
 
-A program on another machine can put text (OSC 52, OSC 5522) or a PNG, JPEG, GIF or WebP picture
-(OSC 5522) of up to 16 MiB on the clipboard here, when you allow it for that saved machine:
+When a program on another machine wants to put text (OSC 52, OSC 5522) or a PNG, JPEG, GIF or WebP picture
+(OSC 5522) of up to 16 MiB on the clipboard here, a notice in the lower right corner says which machine it is
+and what it would copy. *Allow in This Tab* copies it, and what comes from there later, until the window closes.
+The arrow beside it has more:
+
+- *Allow Once* copies only this.
+- *Always Allow on This Machine* is kept, also for a machine that wasn't saved, which it then is.
+- *Don't Ask Again in This Tab* refuses without asking.
+
+The notice takes no keys and goes away after 20 seconds. In a terminal without a mouse, *Answer a Request to
+Copy…* in Search Everywhere opens the same choices. To take an answer back, set *Its Programs May Copy Here*
+where you edit the machine, or use the command:
 
 ```sh
-ttb machine clipboard devbox on
+ttb machine clipboard devbox off
 ```
 
-It is off to begin with, because anything that prints to the terminal could then replace what you
-copied. The program hears `DONE`, `EPERM` when it isn't allowed, `EINVAL` when the data isn't what it
+Without your answer nothing is copied, because anything that prints to the terminal could then replace what you
+copied. The program hears `DONE`, `EPERM` when it isn't allowed yet, also while the notice asks, `EINVAL` when the data isn't what it
 says, and `ENOSYS` when nobody shows the pane, or for a picture in a terminal instead of a window.
 [copier.py](https://github.com/nathabonfim59/ttb/blob/main/scripts/copier.py) is a small program that
 does this. What is on the clipboard here can't be read from there.
