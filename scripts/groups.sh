@@ -46,6 +46,11 @@ key $'\e[<2;5;'"$(line '◆ Clicked')"M; key $'\e[<0;2;1M\e[<0;2;1m'; check "a c
 key $'\e[<2;5;'"$(line '◆ Clicked')"M; at 'Delete Group'; check "and a click deletes a group" "$(screen | grep -c '◆ Clicked')" 0
 menu "$(line '◆ Mine')" rename; key "Renamed"; key --key enter; sleep 0.6
 check "the menu renames a group" "$(screen)" "◆ Renamed"
+paint() { menu "$(line '◆ Renamed')" color; key "$1"; key --key enter; sleep 0.5; }
+paint red; check "a group gets a color" "$(W=$(inner ws ls --json 2>/dev/null | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2) TTB_SOCKET="$dir/in/s.sock" python3 -I -c 'import json,os,socket
+s = socket.socket(socket.AF_UNIX); s.connect(os.environ["TTB_SOCKET"]); s.settimeout(5); s.sendall(b"{\"id\":1,\"method\":\"ws.view\",\"params\":{\"ws\":\"%d\"}}\n" % int(os.environ["W"])); print(s.makefile().readline())')" '"color":"red"'
+paint another; key '#12ab9'; key --key enter; sleep 0.4; check "what isn't one is said" "$(screen)" "a color looks like"
+paint another; key '#12ab90'; key --key enter; sleep 0.5; check "or any other" "$(outer capture $p --ansi 2>/dev/null || screen)" "Renamed"
 menu "$(line '◆ pinned')" delete
 check "and deletes one" "$(screen | grep -c '◆ pinned')" 0
 check "whose tabs stay" "$(inner server status)" "2 panes"
@@ -57,4 +62,5 @@ g=$(inner tab ls --json | grep -o '"group":{"id":[0-9]*' | head -1 | grep -o '[0
 check "a tab goes into a group from the command line" "$(inner tab new --group "$g" >/dev/null; inner tab ls --json | grep -o "\"group\":{\"id\":$g," | wc -l | awk '{print ($1 > 1) ? "yes" : "no " $1}')" yes
 inner server stop >/dev/null; sleep 0.5
 check "groups are kept on disk" "$(grep -rhs '"groups"' "$dir" --include=layout.json)" '"name":"Renamed"'
+check "with their color" "$(grep -rhs '"groups"' "$dir" --include=layout.json)" '"color":"#12ab90"'
 exit $bad

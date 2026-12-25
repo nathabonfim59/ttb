@@ -1,0 +1,246 @@
+/// The menu that Tab opens at a prompt: the ways the word can end, right under it. The shell keeps the
+/// line; what is taken is typed into it, and what is typed narrows the menu.
+namespace ttb.client
+
+/// The most that show at once.
+const ENDINGS_SHOWN: u64 = 10
+
+/// How wide names and what is said about them get, in columns.
+const ENDING_NAME: u64 = 44
+const ENDING_ABOUT: u64 = 52
+
+struct Endings {
+    pub open: bool = false
+    pub pane: u64 = 0
+    /// The line up to the word, and the word as it was when Tab was pressed. Each hit has the rest of it.
+    pub base: str = ""
+    pub word: str = ""
+    pub all: Vec<Hit> = []
+    /// The one that is marked. At first none is, so that Enter still runs the line.
+    pub at: Option<u64> = .None
+    /// Where it was drawn, in the cells of the terminals, and the first one that shows.
+    pub spot: Option<ttb.server.Rect> = .None
+    pub from: u64 = 0
+}
+
+/// Those that go on from what is typed now: which, and what is missing of them.
+pub fn Endings.fitting(e: Endings, text: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    if !text.starts_with(e.base) { return out }
+    let word: str = text[e.base.len()..text.len()].clone()
+    if !word.starts_with(e.word) { return out }
+    let more: str = word[e.word.len()..word.len()].clone()
+    for i in 0..e.all.len() {
+        let rest: str = e.all[i].arg.clone()
+        if rest.len() > more.len() && rest.starts_with(more) { out.push((i, rest[more.len()..rest.len()].clone())) }
+    }
+    out
+}
+
+/// What all of them begin with, without half of an escaped character.
+pub fn shared_start(all: Vec<(u64, str)>) -> str {
+    if all.is_empty() { return "" }
+    let first: str = all[0].1.clone()
+    let n: u64 = first.len()
+    for x in all {
+        let k: u64 = 0
+        while k < n && k < x.1.len() && x.1.byte(k) == first.byte(k) { k += 1 }
+        n = k
+    }
+    n = first.floor_char_boundary(n)
+    let slashes: u64 = 0
+    while slashes < n && first.byte(n - 1 - slashes) == '\\' { slashes += 1 }
+    first[0..n - slashes % 2].clone()
+}
+
+/// Offers the ways a word can end: the only one is taken, otherwise what they share is typed and the
+/// menu opens.
+fn Ui.offer_endings(mut u: Ui, mut l: Link, text: str, word: str, move all: Vec<Hit>) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if all.is_empty() { return false }
+    if all.len() == 1 {
+        if all[0].arg == "" { return false }
+        send_keys(u, mut l, std.bytes.of_str(all[0].arg))?
+        return true
+    }
+    u.endings = Endings { open: true, pane: u.active, base: text[0..text.len() - word.len()].clone(), word: word.clone(), all }
+    let same: str = shared_start(u.endings.fitting(text))
+    if same != "" { send_keys(u, mut l, std.bytes.of_str(same))? }
+    true
+}
+
+/// A key while the menu shows; false when it is for the line.
+fn Ui.endings_key(mut u: Ui, mut l: Link, b: [u8], text: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.endings.open || b.len() == 0 { return false }
+    let hits: Vec<(u64, str)> = u.endings.fitting(text)
+    let n: u64 = hits.len()
+    if u.endings.pane != u.active || n == 0 {
+        u.endings = Endings {}
+        return false
+    }
+    let key: str = std.text.from_utf8_lossy(b)
+    let on: Option<u64> = if u.endings.at is .Some(i) && i < n { .Some(i) } else { .None }
+    if key == "\x1b" {
+        u.endings = Endings {}
+        return true
+    }
+    let take: bool = key == "\r" || key == "\x1b[C" || key == "\x1bOC"
+    if (take && on.is_some()) || (key == "\t" && n == 1) {
+        let rest: str = hits[on ?? 0].1.clone()
+        u.endings = Endings {}
+        send_keys(u, mut l, std.bytes.of_str(rest))?
+        return true
+    }
+    if key == "\t" && on.is_none() {
+        let same: str = shared_start(hits)
+        if same != "" {
+            send_keys(u, mut l, std.bytes.of_str(same))?
+            return true
+        }
+    }
+    if key == "\t" || key == "\x1b[B" || key == "\x1bOB" || key == "\x0e" {
+        u.endings.at = if on is .Some(i) { .Some((i + 1) % n) } else { .Some(0) }
+        return true
+    }
+    if key == "\x1b[Z" || key == "\x1b[A" || key == "\x1bOA" || key == "\x10" {
+        u.endings.at = if on is .Some(i) { .Some((i + n - 1) % n) } else { .Some(n - 1) }
+        return true
+    }
+    // Typing narrows it and Backspace widens it again; any other key is about something else.
+    let typed: bool = b[0] >= 32 && b[0] != 127
+    if typed || key == "\x7f" || key == "\x08" { u.endings.at = .None } else { u.endings = Endings {} }
+    false
+}
+
+/// A press while the menu shows: what is under it is taken, and a press elsewhere closes it. True when
+/// it was on the menu.
+fn Ui.press_ending(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.endings.open { return false }
+    let (r, c) = if row >= FAR && col >= FAR { (row - FAR, col - FAR) } else { (row, col) }
+    let apart: bool = u.apart() && row < FAR
+    let inside: bool = if u.endings.spot is .Some(x) { !apart && r >= x.row && r < x.row + x.rows && c >= x.col && c < x.col + x.cols } else { false }
+    if !inside {
+        u.endings = Endings {}
+        return false
+    }
+    let line: str = ""
+    for v in u.views { if v.id == u.active { if u.typing(v.id, v.term) is .Some(t) { line = t.text.clone() } } }
+    let hits: Vec<(u64, str)> = u.endings.fitting(line)
+    if button != 0 { return true }
+    if u.endings.spot is .Some(x) {
+        // Its first and last row are the edge.
+        if r == x.row || r + 1 == x.row + x.rows { return true }
+        let i: u64 = u.endings.from + r - x.row - 1
+        if i >= hits.len() { return true }
+        let rest: str = hits[i].1.clone()
+        u.endings = Endings {}
+        send_keys(u, mut l, std.bytes.of_str(rest))?
+    }
+    true
+}
+
+/// Where a menu of `n` rows goes beside row `at` of `tall`: whether above it, and how many rows show.
+pub fn endings_place(tall: u64, at: u64, n: u64) -> (bool, u64) {
+    let want: u64 = std.num.min(n, ENDINGS_SHOWN)
+    let (below, above) = (tall.saturating_sub(at + 1), at)
+    if below >= want + 2 { return (false, want) }
+    if above >= want + 2 { return (true, want) }
+    (above > below, std.num.min(std.num.max(above, below).saturating_sub(2), want))
+}
+
+/// `s` in `n` columns, with dots where it was cut.
+fn cut_to(s: str, n: u64) -> str {
+    if breadth(s) <= n { return s.clone() }
+    let out: str = ""
+    let c: u64 = 0
+    for ch in s.chars() {
+        c += ttb.vt.char_width(ch).to_u64()
+        if c + 1 > n { break }
+        out.push(std.text.from_scalar(ch))
+    }
+    "$out…"
+}
+
+/// Draws it under the word, or above it where there is more room; the names begin where the word does.
+fn Ui.draw_endings(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    u.endings.spot = .None
+    if !u.endings.open || rows.is_empty() { return }
+    if u.endings.pane != u.active || u.covered() || u.guest() {
+        u.endings = Endings {}
+        return
+    }
+    let line: str = ""
+    let cursor: (u64, u64) = (0, 0)
+    for v in u.views {
+        if v.id != u.active || v.back() { continue }
+        let .Some(t) = u.typing(v.id, v.term) else { continue }
+        if !t.end { continue }
+        line = t.text.clone()
+        cursor = (v.term.cur().row, v.term.cur().col + (if v.term.cur().pending { 1 } else { 0 }))
+    }
+    let hits: Vec<(u64, str)> = if line == "" { [] } else { u.endings.fitting(line) }
+    let n: u64 = hits.len()
+    if n == 0 { return }
+    let at: (u64, u64) = (0, 0)
+    for r in u.rects { if r.pane == u.active { at = (r.row + cursor.0, r.col + cursor.1) } }
+    let word: str = line[u.endings.base.len()..line.len()].clone()
+    let from: u64 = at.1.saturating_sub(breadth(word))
+    // The values of `--flag=` begin behind it.
+    let eq: u64 = u.endings.word.find("=") catch { NotFound { .. } => u.endings.word.len() }
+    if eq < u.endings.word.len() && !u.endings.all[hits[0].0].label.starts_with(u.endings.word) { from += breadth(u.endings.word[0..eq + 1]) }
+    let (name, about) = (0u64, 0u64)
+    for h in hits {
+        let x: view Hit = u.endings.all[h.0]
+        name = std.num.max(name, std.num.min(breadth(x.label), ENDING_NAME))
+        about = std.num.max(about, std.num.min(breadth(x.detail), ENDING_ABOUT))
+    }
+    let wide: u64 = rows[0].cells.len()
+    let w: u64 = std.num.min(std.num.max(name + (if about > 0 { about + 2 } else { 0 }) + 4, 16), wide)
+    let (over, shown) = endings_place(rows.len(), at.0, n)
+    if shown == 0 || w < 12 || at.0 >= rows.len() { return }
+    let on: Option<u64> = if u.endings.at is .Some(i) && i < n { .Some(i) } else { .None }
+    let first: u64 = std.num.min((on ?? 0).saturating_sub(shown - 1), n - shown)
+    let left: u64 = std.num.min(from.saturating_sub(2), wide - w)
+    let top: u64 = if over { at.0 - shown - 2 } else { at.0 + 1 }
+    let t: view Theme = u.theme
+    let quiet: u32 = mixed(t.back, t.front, TINT_MUTED.to_f64() / 100.0)
+    let edge: u32 = if u.windowed { ttb.vt.RGB | mixed(t.back, tone_of(t), TINT_EDGE.to_f64() / 100.0) } else { ttb.vt.PALETTE + 8 }
+    let (soft, dim) = if u.windowed { (ttb.vt.RGB | quiet, 0u16) } else { (0u32, ttb.vt.DIM) }
+    let held: u32 = if u.windowed { ttb.vt.RGB | held_of(t, quiet) } else { 0 }
+    for r in top..top + shown + 2 {
+        // Half of a wide character that is left beside it goes too.
+        if left > 0 && rows[r].cells[left].width == 0 { rows[r].cells[left - 1] = ttb.vt.Cell {} }
+        if left + w < wide && rows[r].cells[left + w].width == 0 { rows[r].cells[left + w] = ttb.vt.Cell {} }
+        for c in left..left + w { rows[r].cells[c] = ttb.vt.Cell {} }
+        let (a, z) = if r == top { ("╭", "╮") } else if r == top + shown + 1 { ("╰", "╯") } else { ("│", "│") }
+        put(mut rows, r, left, 1, a, edge, 0)
+        put(mut rows, r, left + w - 1, 1, z, edge, 0)
+        if r == top || r == top + shown + 1 { for c in left + 1..left + w - 1 { put(mut rows, r, c, 1, "─", edge, 0) } }
+    }
+    for k in 0..shown {
+        let (r, i) = (top + 1 + k, first + k)
+        let x: view Hit = u.endings.all[hits[i].0]
+        let marked: bool = on == Option.Some(i)
+        let attr: u16 = if marked && !u.windowed { ttb.vt.INVERSE } else { 0 }
+        if marked { for c in left + 1..left + w - 1 { rows[r].cells[c] = ttb.vt.Cell { bg: held, attr } } }
+        put(mut rows, r, left + 2, w - 4, cut_to(x.label, std.num.min(name, w - 4)), 0, attr)
+        if x.detail != "" && name + 6 < w - 4 { put(mut rows, r, left + 4 + name, w - 6 - name, cut_to(x.detail, w - 6 - name), if marked { 0 } else { soft }, attr | (if marked { 0 } else { dim })) }
+    }
+    if n > shown {
+        let count: str = " ${first + 1}–${first + shown} / $n "
+        if breadth(count) + 4 < w { put(mut rows, top + shown + 1, left + w - 2 - breadth(count), breadth(count), count, soft, dim) }
+    }
+    u.endings.from = first
+    u.endings.spot = .Some(ttb.server.Rect { pane: u.active, row: top, col: left, rows: shown + 2, cols: w })
+}
+
+/// The marked one in words, for screen readers.
+fn Ui.ending_told(u: Ui) -> str {
+    let line: str = ""
+    if u.endings.spot.is_none() { return "" }
+    for v in u.views { if v.id == u.active { if u.typing(v.id, v.term) is .Some(t) { line = t.text.clone() } } }
+    let hits: Vec<(u64, str)> = u.endings.fitting(line)
+    let .Some(i) = u.endings.at else { return "" }
+    if i >= hits.len() { return "" }
+    let x: Hit = u.endings.all[hits[i].0].clone()
+    "${x.label}${if x.detail != "" { ", ${x.detail}" } else { "" }}"
+}

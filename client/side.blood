@@ -1,7 +1,8 @@
 /// The sidebar: the workspace's tabs under the repository they are in, with branch and agent.
 namespace ttb.client
 
-const ACCENT: u32 = 0x0100_0004
+/// The accent of the theme; a terminal, which has none to ask for, shows its blue.
+pub const ACCENT: u32 = 0x0100_0104
 
 struct SideRow {
     /// 0 for the header of a group, and for the row that opens a tab in an empty one.
@@ -17,6 +18,8 @@ struct SideRow {
     /// What remembers that a group is folded; only headers have one.
     key: str = ""
     folder: str = ""
+    /// Of a pinned group, as the server keeps it.
+    color: str = ""
     folded: bool = false
     /// Opens a tab in the group.
     add: bool = false
@@ -52,6 +55,19 @@ fn list_in(v: std.json.Value, key: str) -> Vec<std.json.Value> {
 
 /// The first letter of its name; Codex has an X, since C is Claude.
 pub fn agent_letter(name: str) -> str { if name == "" { "" } else if name == "codex" { "X" } else { std.text.ascii_upper_str(name[0..name.floor_char_boundary(1)].clone()).clone() } }
+
+/// The color of a pinned group's tile; without one of its own it is the theme's accent.
+pub fn tile_color(s: str) -> u32 {
+    match s {
+        "red" => ttb.vt.PALETTE + 1,
+        "green" => ttb.vt.PALETTE + 2,
+        "yellow" => ttb.vt.PALETTE + 3,
+        "blue" => ttb.vt.PALETTE + 4,
+        "magenta" => ttb.vt.PALETTE + 5,
+        "cyan" => ttb.vt.PALETTE + 6,
+        _ => if hex(s) is .Some(c) { ttb.vt.RGB | c } else { ACCENT },
+    }
+}
 
 /// Always the same color of the theme for the same agent; those with the same letter differ.
 pub fn agent_color(name: str) -> u32 {
@@ -106,7 +122,7 @@ fn rows_folded(view_of: std.json.Value, agents: bool, auto: bool, folded: Vec<st
         if agents && inside.is_empty() { continue }
         let shut: bool = folded.contains("g$id")
         let folder: str = ttb.server.text(g, "folder")
-        out.push(SideRow { tab: 0, label: "${ttb.server.text(g, "name")}${if shut && !inside.is_empty() { " ${inside.len()}" } else { "" }}", group: id, key: "g$id", folder: folder.clone(), folded: shut })
+        out.push(SideRow { tab: 0, label: "${ttb.server.text(g, "name")}${if shut && !inside.is_empty() { " ${inside.len()}" } else { "" }}", group: id, key: "g$id", folder: folder.clone(), color: ttb.server.text(g, "color"), folded: shut })
         if shut { continue }
         if inside.is_empty() { out.push(SideRow { tab: 0, label: "+ New Tab", group: id, folder, add: true }) }
         for r in inside { out.push(r.clone()) }
@@ -194,6 +210,7 @@ fn Ui.draw_side(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
             if x.add { put(mut rows, i, 3, w - 5, u.say(x.label), 0, ttb.vt.DIM) } else {
                 let mark: str = "${if x.group != 0 { "◆ " } else { "" }}${if x.folded { "▸ " } else { "" }}"
                 put(mut rows, i, 1, w - 5, "$mark${x.label}", 0, if x.group != 0 { ttb.vt.BOLD } else { ttb.vt.DIM | ttb.vt.BOLD })
+                if x.group != 0 { rows[i].cells[1].fg = tile_color(x.color) }
                 let on: str = if x.folded { "" } else { shared_branch(u.side, i + u.side_top) }
                 let used: u64 = breadth("$mark${x.label}")
                 if on != "" && used + 8 < w { put(mut rows, i, 2 + used, w - 6 - used, on, 0, ttb.vt.DIM) }

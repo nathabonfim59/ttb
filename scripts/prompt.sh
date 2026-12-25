@@ -29,6 +29,20 @@ for sh in bash zsh fish; do
     key --key C-u; key 'one two'; key --key C-w; key --key C-z; check "$sh: Ctrl-Z takes back" "$(last)" "one two"; key --key C-u
     [ $sh = fish ] || { key "PS1='$(printf 'x%.0s' $(seq 100))> '" --enter; key 'below'; check "$sh: typing starts on its own row behind a long prompt" "$(last | head -c 5)" "below"; key --key C-u; }
 done
+# The menu of Tab, under the word.
+mkdir -p "$fake/many/alpha one" "$fake/many/alpha two"; touch "$fake/many/beta" "$fake/many/bravo"
+where=$(command -v bash); tab "$where"; key "cd $fake/many" --enter; sleep 0.8
+all() { inner capture $q; }
+key 'ls al'; key --key tab; sleep 0.4; check "tab types what they share" "$(last)" 'ls alpha\'; check "and opens a menu" "$(screen)" "│ alpha two/"
+check "that begins where the word does" "$(screen | python3 -I -c 'import sys
+r = sys.stdin.read().split("\n"); i = [k for k, x in enumerate(r) if "│ alpha one/" in x][-1]; j = [k for k, x in enumerate(r[:i]) if "ls alpha" in x][-1]
+print(r[i].rindex("alpha one") - r[j].rindex("alpha"), i - j)')" "0 2"
+key --key tab; key --key tab; key --key enter; check "tab goes through them and enter takes one" "$(last)" 'ls alpha\ two/'; check "then it is gone" "$(screen | grep -c '│ alpha')" 0; key --key C-u
+key 'echo b'; key --key tab; sleep 0.4; check "nothing is marked at first" "$(screen)" "│ bravo"; key 'r'; check "typing narrows it" "$(screen | grep -c '│ beta')" 0
+key --key backspace; check "backspace widens it" "$(screen)" "│ beta"; key --key enter; sleep 0.4; check "enter runs the line while none is marked" "$(all | grep -cx b)" 1
+key 'echo b'; key --key tab; sleep 0.4; key --key down; key --key escape; check "escape closes it and leaves the line" "$(last)" "echo b"; check "without a trace" "$(screen | grep -c '│ bravo')" 0
+key --key tab; sleep 0.4; key "$(screen | python3 -I -c 'import sys
+r = sys.stdin.read().split("\n"); i = [k for k, x in enumerate(r) if "│ bravo" in x][-1]; c = r[i].rindex("bravo") + 1; print("\x1b[<0;%d;%dM\x1b[<0;%d;%dm" % (c, i + 1, c, i + 1), end="")')"; check "a click takes one" "$(last)" "echo bravo"; key --key C-u
 tab /bin/sh; key "cd $fake/far/there; echo" --enter; sleep 1; check "a shell that doesn't say its folder" "$(inner pane ls | grep -F "$q")" "$fake/far/there"
 echo '{"hosts":[{"name":"box","host":"box.example","options":[],"login":"echo signed in"},{"name":"plain","host":"plain.example","options":[],"shell_integration":false}]}' > "$dir/conf/servers.json"
 for sh in bash zsh fish; do

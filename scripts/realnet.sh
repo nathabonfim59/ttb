@@ -75,7 +75,11 @@ export XDG_RUNTIME_DIR=$d/run WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBI
 echo 'output HEADLESS-1 resolution 1000x640' > $d/cfg; sway -c $d/cfg >$d/sway.log 2>&1 & sway=$!
 sleep 1.5; export WAYLAND_DISPLAY=$(ls $d/run | grep -m1 -E '^wayland-[0-9]+$')
 TTB_SOCKET=$d/n/s.sock $t -m far2 window test >$d/win.log 2>&1 & win=$!; sleep 2.5
-O send $b 'for i in $(seq 300); do echo tick-$i; sleep 1; done' --enter; sleep 2; ok "both show the far shell" "$(O capture $b)" tick-2
+# It is in use in one of them at a time: the window has it now, until the terminal takes it back.
+back() { for _ in $(seq 25); do O capture $b | grep -q 'Take Back' && break; sleep 0.2; done; }; back
+ok "the window has the workspace, and the terminal says so" "$(O capture $b)" "Take Back"
+O send $b --key enter; for _ in $(seq 25); do O capture $b | grep -q 'Take Back' || break; sleep 0.2; done; ok "the terminal takes it back" "$(O capture $b | grep -c 'Take Back')" 0
+O send $b 'for i in $(seq 300); do echo tick-$i; sleep 1; done' --enter; sleep 2.5; ok "and shows the far shell" "$(O capture $b)" tick-2
 sudo iptables -I OUTPUT -d 10.99.1.2 -j DROP; sudo iptables -I INPUT -s 10.99.1.2 -j DROP; sudo ip link set n2 down; t0=$SECONDS
 for _ in $(seq 75); do O capture $b | grep -q 'Lost the' && break; sleep 1; done
 ok "terminal, packets vanish: says it lost the connection (after $((SECONDS-t0)) s)" "$(O capture $b)" "Lost the connection"
@@ -88,6 +92,8 @@ ok "terminal connects again by itself (after $((SECONDS-t0)) s)" "$(O capture $b
 n=$(O capture $b | grep -o 'tick-[0-9]*' | tail -1 | cut -d- -f2); ok "the far command never stopped: tick $n" "$([ "${n:-0}" -gt 55 ] && echo yes)" yes
 while [ $((SECONDS-t0)) -lt 18 ]; do sleep 1; done
 ok "and its ports" "$(web 8123)" 1
+ok "the terminal still has it" "$(O capture $b | grep -c 'Take Back')" 0
+wtype -s 150 -k Return; back; ok "the window is back too, and takes it" "$(O capture $b)" "Take Back"
 wtype -s 150 -M ctrl c -m ctrl; sleep 0.3; wtype -s 150 'clear; echo typed-in-window'; wtype -s 150 -k Return; sleep 1; grim $pics/back.png
-ok "the window is back too: its keys reach the far shell" "$(O capture $b)" "typed-in-window"
+ok "its keys reach the far shell" "$(N -m far1 capture %$fp)" "typed-in-window"
 exit $bad
