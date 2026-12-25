@@ -489,12 +489,16 @@ fn pump_conns(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host }
     }
     for id in over {
         let left: u64 = 0
+        let far: bool = false
         for c in d.conns { if c.id == id {
-            if c.holds { left = c.ws }
+            if c.holds {
+                left = c.ws
+                far = c.kind.contains(" on ")
+            }
             ttb.sys.close(c.fd)
         } }
         d.conns.retain { c => c.id != id }
-        if left != 0 { tell_guests(mut d, left) }
+        if left != 0 { pass_on(mut d, left, !far) }
     }
 }
 
@@ -1387,13 +1391,26 @@ fn hold(mut d: Daemon, conn: u64, ws: u64, claim: str, who: str) {
     d.conns[conn].claims = claim != ""
     if was != ws || claim == "" {
         d.conns[conn].holds = false
-        if had && was != 0 && was != ws { tell_guests(mut d, was) }
+        if had && was != 0 && was != ws { pass_on(mut d, was, true) }
     }
     if claim != "take" && claim != "free" { return }
     // The connection it had before may not have ended yet.
     if claim == "free" { for i in 0..d.conns.len() { if i != conn && d.conns[i].ws == ws && d.conns[i].holds && (who == "" || d.conns[i].who != who) { return } } }
     if d.conns[conn].holds { return }
     for i in 0..d.conns.len() { if d.conns[i].ws == ws { d.conns[i].holds = i == conn } }
+    tell_guests(mut d, ws)
+}
+
+/// Whoever had a workspace left it. One that was closed or went elsewhere gives it to the client that came last of
+/// those still showing it; one on another machine may only have lost its connection, so then nobody has it.
+fn pass_on(mut d: Daemon, ws: u64, gone: bool) {
+    let next: Option<u64> = .None
+    for i in 0..d.conns.len() { if d.conns[i].ws == ws && d.conns[i].claims { next = .Some(i) } }
+    let .Some(i) = next else { return }
+    if gone {
+        d.conns[i].holds = true
+        d.conns[i].io.put("{\"event\":\"layout\"}")
+    }
     tell_guests(mut d, ws)
 }
 

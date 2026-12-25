@@ -27,11 +27,11 @@ check "and nothing has to be pulled for that" "$(screen | grep -c 'Take Back')" 
 key 'clear; stty size' --enter; sleep 0.5; check "programs know the size" "$(shell)" "${wide/,/ }"
 r=$(other | grep -n -m1 'Take Back' | cut -d: -f1); c=$(other | grep -m1 'Take Back' | sed 's/Take Back.*//' | wc -m)
 outer send $q "$(printf '\e[<0;%d;%dM\e[<0;%d;%dm' "$c" "$r" "$c" "$r")"; soon "a click takes it too" size "$small"; soon "from the first" screen "Take Back"
-outer send $q --key C-b; outer send $q d; soon "when the second leaves nobody has it" screen "Nobody has this workspace"; key --key enter; soon "until it is taken" size "$wide"
+outer send $q --key C-b; outer send $q d; soon "when the second is closed the first has it again" size "$wide"; check "without being asked" "$(screen | grep -c 'Take Back')" 0
 # A client far away that lost its connection doesn't take it from whoever has it now.
 mkdir "$dir/bin"; printf '#!/bin/bash\n[ -e "%s/down" ] && exit 255\necho $$ > "%s/ssh.pid"; TTB_SOCKET="%s/in/s.sock" exec "%s" server bridge\n' "$dir" "$dir" "$dir" "$t" > "$dir/bin/ssh"; chmod +x "$dir/bin/ssh"
 outer send $q "clear; env -u TTB_PANE -u TTB_WS PATH=$dir/bin:\$PATH $t -m box attach w" --enter; soon "one from far away takes it" size "$small"; check "the first says where it is" "$(screen)" "In use on"
-touch "$dir/down"; kill "$(cat "$dir/ssh.pid")"; soon "its connection ends" other "Lost the connection"; key --key enter; soon "the first takes it" size "$wide"
+touch "$dir/down"; kill "$(cat "$dir/ssh.pid")"; soon "its connection ends" other "Lost the connection"; soon "nobody has it then" screen "Nobody has this workspace"; key --key enter; soon "the first takes it" size "$wide"
 rm "$dir/down"; soon "the far one is there again" other "Take Back"; sleep 1; check "and takes nothing" "$(size)" "$wide"; check "the first one keeps it" "$(screen | grep -c 'Take Back')" 0
 touch "$dir/down"; outer send $q --key enter; soon "it can take it" size "$small"; kill "$(cat "$dir/ssh.pid")"; sleep 0.5; rm "$dir/down"
 for _ in $(seq 40); do other | grep -q 'Connected again' && break; sleep 0.2; done; check "the one that had it has it again" "$(other | grep -c 'Take Back')" 0; check "with its size" "$(size)" "$small"
