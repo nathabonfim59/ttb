@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The GitHub tab is made anew: search in issues and pull requests (titles, and if you want texts and comments), long titles on two lines, comments with who wrote them and when, and a menu on a right click. What couldn't be loaded says so where it is, with *Retry*.
+- Issues and pull requests can be commented on, and sent to an agent, a pull request with its checkout. Work on an issue can start in a worktree.
+- Fixed: the terminal showed through a picture or file that covered it.
+- Fixed: pictures were narrower than they are.
+- Fixed: dots of letters that reach into the row above stayed after the text was gone.
+- Built with Blood 0.0.23.
 - Fixed: on Wayland with a clipboard manager, no key did anything any more, or a paste elsewhere came out empty, after a program had asked for a copy that was replaced at that moment.
 - The menu of Tab has *Search* on its lower edge when more fits the word than it shows, or Ctrl-F: the same list in the large box, where any part of a name finds it.
 

@@ -128,7 +128,7 @@ events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"
 if [ -n "$dist" ]; then
-    (cd "$dir" && unzip -q "$dist"/ttb-*-macos-arm64.app.zip)
+    (cd "$dir" && unzip -q "$dist"/ttb-*-macos-*.app.zip)
     # The system takes a program for scripts and addresses only from where programs are kept.
     there="$HOME/Applications/ttb-check-$$"; mkdir -p "$there"; mv "$dir/ttb.app" "$there/"
     "$t" server stop >/dev/null 2>&1

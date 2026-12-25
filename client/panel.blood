@@ -227,8 +227,8 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
         },
         "far-dir" | "far-link" | "far-file" => u.far_open(mut l, act, arg, 1)?,
         "moves" => u.moves_page(),
-        "issue" | "pull" | "patch" | "more" | "again" | "label" | "labels" | "remotes" => u.open_github(mut l, act, arg),
-        "link" => { let _ = u.github_act(mut l, "OpenLink", arg) },
+        "issue" | "pull" | "patch" | "more" | "again" | "label" | "remotes" | "hub-find" | "hub-where" | "hub-in" | "hub-all" | "hub-retry" => u.open_github(mut l, act, arg),
+        "link" => { let _ = u.github_act(mut l, "OpenLink", arg)? },
         "hit" => u.open_found(mut l, arg)?,
         "found-in" => {
             if u.seek.folded.contains(arg) { u.seek.folded.retain { p => p != arg } } else { u.seek.folded.push(arg) }
@@ -271,7 +271,9 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
             continue
         }
         if u.panel.tab == 2 && u.seek_types(b, mut i) { continue }
+        if u.panel.tab == 4 && u.hub.field && u.hub_types(b, mut i) { continue }
         let k: Key = next_key(b, mut i)
+        if u.panel.tab == 4 && u.hub_key(mut l, k)? { continue }
         if u.panel.tab == 2 && u.seek_key(mut l, k)? { continue }
         match k {
             .Escape | .Left => u.panel.focus = false,
@@ -299,7 +301,7 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
 fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let (act, arg) = if u.panel.at < u.panel.rows.len() { (u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) } else { ("", "") }
     if u.panel.tab == 4 {
-        if s == "r" { u.fill_github(mut l, true) } else { u.github_letter(mut l, s, act, arg) }
+        if s == "r" { u.fill_github(mut l, true) } else { u.github_letter(mut l, s, act, arg)? }
         return
     }
     if u.panel.tab == 0 && s != "r" {
@@ -364,8 +366,21 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
         return
     }
     u.seek.field = false
+    let typed: bool = std.mem.replace(mut u.hub.field, false)
     if u.panel_row(row) is .Some(at) {
         u.panel.at = at
+        if u.panel.tab == 4 && at < u.panel.rows.len() && button == 0 && u.panel.rows[at].act == "hub-find" {
+            u.hub.field = true
+            let to: u64 = u.field_col(u.hub.pen.place, col + u.cols - u.panel_width())
+            u.hub.pen.press(u.hub.query, false, to, 1)
+            u.hub.pen.held = false
+            if !typed { u.github_rows() }
+            return
+        }
+        if u.panel.tab == 4 && button == 2 {
+            u.hub_menu(u.panel.rows[at].act.clone(), u.panel.rows[at].arg.clone())
+            return
+        }
         if button == 2 {
             if u.panel.tab == 1 && !u.panel.far.args.is_empty() { u.far_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) } else if u.panel.tab == 1 { u.file_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) }
             if u.panel.tab == 3 { u.change_menu(u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) }
@@ -381,6 +396,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
     if w == 0 { return .None }
     let x: u64 = u.cols - w + 1
     let h: u64 = u.rows - 1
+    u.hub.caret = .None
     for r in 0..h {
         rows[r].cells[x - 1] = ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM }
         for c in x..u.cols { rows[r].cells[c] = ttb.vt.Cell {} }
@@ -398,7 +414,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         3 if u.paints() => "/ find  m more",
         4 if u.paints() => "",
         3 => "s stage  x discard  c commit  p push  / find  m more",
-        4 => "${if u.hub.closed { "Closed" } else { "Open" }} ${if u.hub.pulls { "pulls" } else { "issues" }}: i p o l u  b web${if u.hub.pulls { "  d diff" } else { "" }}",
+        4 => "${if u.hub.closed { "Closed" } else { "Open" }} ${if u.hub.pulls { "pulls" } else { "issues" }}: i p o l u  / find  m more",
         _ => if u.paints() { "" } else { u.root() },
     }
     if h > 1 && (u.panel.tab == 1 || u.panel.tab >= 3) {
@@ -415,7 +431,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
         u.draw_panel_roomy(mut rows, x, w)
         if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.cols - 1))) }
-        return .None
+        return if u.panel.tab == 4 { u.hub.caret } else { .None }
     }
     if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
     let room: u64 = h.saturating_sub(2)
@@ -424,10 +440,14 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
     for r in 0..room {
         let i: u64 = u.panel.top + r
         if i >= u.panel.rows.len() { break }
-        let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field)
+        let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field)
         if i == u.carry.over { on = true }
         let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
         if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
+        if u.panel.rows[i].act == "hub-find" {
+            u.draw_hub_field(mut rows, r + 2, x, on)
+            continue
+        }
         let pad: u64 = 1 + std.num.min(u.panel.rows[i].depth, 12) * 2
         let (drawn, icon) = if u.panel.tab == 1 && u.paints() { with_icon(u.panel.rows[i]) } else { (u.words.exact(u.panel.rows[i].said()), 0u32) }
         let used: u64 = put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 2), drawn, u.panel.rows[i].color, attr)
@@ -440,5 +460,5 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         if u.panel.rows[i].detail != "" && pad + used + 4 < w { put(mut rows, r + 2, x + pad + used + 1, w - pad - used - 3, u.panel.rows[i].detail, 0, if on { attr } else { ttb.vt.DIM }) }
     }
     if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.cols - 1))) }
-    .None
+    if u.panel.tab == 4 { u.hub.caret } else { .None }
 }

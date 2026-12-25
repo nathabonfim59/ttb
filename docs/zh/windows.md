@@ -77,7 +77,7 @@ ttb machine install wsl:Ubuntu
 ## 构建
 {: #build}
 
-Blood 在 Linux 上编译，结果在 Windows 上链接。在 Linux 上使用 Blood 0.0.19 和 LLVM 19：
+Blood 在 Linux 上编译，结果在 Windows 上链接。在 Linux 上使用 Blood 0.0.23 和 LLVM 19：
 
 ```sh
 BLOOD_CC=clang-19 scripts/windows-objects.sh objects

@@ -85,7 +85,7 @@ With the setup program it is *Installed apps* in the settings of Windows, which 
 
 ## Build
 
-Blood compiles on Linux and the result is linked on Windows. With Blood 0.0.19 and LLVM 19 on Linux:
+Blood compiles on Linux and the result is linked on Windows. With Blood 0.0.23 and LLVM 19 on Linux:
 
 ```sh
 BLOOD_CC=clang-19 scripts/windows-objects.sh objects

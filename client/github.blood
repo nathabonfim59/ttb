@@ -18,6 +18,8 @@ pub struct Item {
     /// The branches of a pull request, "" when it comes from another repository.
     pub head: str = ""
     pub base: str = ""
+    /// 0 for a pull request in the usual list: GitHub leaves it out there.
+    pub comments: u64 = 0
 }
 
 /// One list as far as it was read.
@@ -42,9 +44,9 @@ struct Asked {
     child: ttb.sys.Child
     out: std.bytes.Bytes
     until: u64
-    /// "list", "item" or "diff".
+    /// "list", "item", "diff", "image", "state" or "comment".
     what: str
-    /// The list, or the number.
+    /// The list, or which issue or pull request.
     key: str
     page: u64 = 0
 }
@@ -73,6 +75,26 @@ struct Hub {
     /// The pull request whose files are listed.
     open: str = ""
     files: Vec<Patch> = []
+    /// What is searched for, where, and whether the places show. Keys edit it while `field` is on.
+    query: str = ""
+    in_title: bool = true
+    in_text: bool = false
+    in_comments: bool = false
+    wide: bool = false
+    field: bool = false
+    pen: Pen = Pen {}
+    /// When what was typed gets searched for, 0 when it was.
+    due: u64 = 0
+    caret: Option<(u64, u64)> = .None
+    /// The number of the one that is being opened, or that couldn't be, and why.
+    wait: str = ""
+    broke: str = ""
+    broke_why: str = ""
+    /// What was asked for from its own page, which needn't have the panel beside it.
+    fresh: str = ""
+    to_end: bool = false
+    /// Comments that weren't sent yet, by what they are on.
+    drafts: Vec<(str, str)> = []
 }
 
 /// The owner/name a remote's address has at github.com, or "".
@@ -151,6 +173,8 @@ fn item_state(x: std.json.Value) -> (str, u32, str) {
 pub fn hub_items(json: str, pulls: bool) -> (Vec<Item>, u64) {
     let out: Vec<Item> = []
     let v: std.json.Value = std.json.Value.parse(json) ?? .Null
+    // A search has them one level down.
+    if v.get_view("items") is .Some(xs) { v = xs.to_owned() }
     for i in 0..v.len() {
         let .Some(x) = v.at_view(i) else { break }
         let pull: bool = x.get_view("pull_request").is_some() || x.get_view("head").is_some()
@@ -165,7 +189,7 @@ pub fn hub_items(json: str, pulls: bool) -> (Vec<Item>, u64) {
         } }
         let when: std.time.Timestamp = std.time.parse_rfc3339(ttb.server.text(x, "updated_at")) ?? std.time.Timestamp { ns: 0 }
         let at: u64 = (when.ns / 1000000000).to_u64()
-        out.push(Item { n: ttb.server.num(x, "number") ?? 0, title: ttb.server.text(x, "title"), mark: s.0.clone(), color: s.1, who: login(x), at, labels: item_labels(x), head, base })
+        out.push(Item { n: ttb.server.num(x, "number") ?? 0, title: ttb.server.text(x, "title"), mark: s.0.clone(), color: s.1, who: login(x), at, labels: item_labels(x), head, base, comments: ttb.server.num(x, "comments") ?? 0 })
     }
     (out, v.len())
 }
@@ -223,7 +247,7 @@ fn Items.rows(l: Items, u: Ui, now: u64) -> Vec<PanelRow> {
     let out: Vec<PanelRow> = []
     let pinned: u64 = 0
     let order: Vec<(u64, str, str)> = []
-    if u.hub.pulls && u.hub.label == "" { order = stacked(l.items) } else { for i in 0..l.items.len() { order.push((i, "", "")) } }
+    if u.hub.pulls && u.hub.label == "" && u.hub.query == "" { order = stacked(l.items) } else { for i in 0..l.items.len() { order.push((i, "", "")) } }
     // The one of the branch checked out here is on top as well.
     if u.hub.pulls && !u.hub.closed && u.hub.branch != "" {
         let own: Vec<u64> = []
@@ -245,28 +269,42 @@ fn Items.rows(l: Items, u: Ui, now: u64) -> Vec<PanelRow> {
         out.push(PanelRow { label: "${o.1}${x.mark}${o.2} #${x.n} ${x.title}", color: x.color, act: act.clone(), arg: "${x.n}" })
         let state: (str, u32) = ("", 0)
         if u.hub.pulls && !u.hub.closed { for d in u.hub.verdicts { if d.n == x.n { state = d.said() } } }
-        if state.0 != "" { out.push(PanelRow { label: state.0.clone(), depth: 2, color: state.1, act: act.clone(), arg: "${x.n}" }) }
-        out.push(PanelRow { label: "${x.who}  ${ago(now.saturating_sub(x.at))}${if x.labels.is_empty() { "" } else { "  ${std.text.join(x.labels, ", ")}" }}", depth: 2, color: ttb.vt.PALETTE + 8, act: if x.labels.is_empty() { act } else { "labels" }, arg: "${x.n}" })
+        let talk: str = if x.comments == 0 { "" } else { "  ${u.say(if x.comments == 1 { "1 comment" } else { "${x.comments} comments" })}" }
+        let about: str = if u.hub.wait == "${x.n}" { u.say("Loading…") } else { "${x.who}  ${ago(now.saturating_sub(x.at))}$talk${if x.labels.is_empty() { "" } else { "  ${std.text.join(x.labels, ", ")}" }}" }
+        // Trouble takes the place of the rest; how it is doing stands before it.
+        let broke: bool = u.hub.broke == "${x.n}" && k >= pinned
+        if broke { state = (u.hub.broke_why.clone(), ttb.vt.PALETTE + 1) }
+        out.push(PanelRow { label: if state.0 == "" { about.clone() } else { state.0.clone() }, detail: if state.0 == "" || broke { "" } else { about }, depth: 2, color: if state.0 == "" { ttb.vt.PALETTE + 8 } else { state.1 }, act: act.clone(), arg: "${x.n}" })
+        if broke { out.push(PanelRow { label: "Retry", act: "hub-retry", arg: "${x.n}" }) }
         if u.hub.pulls && u.hub.open == "${x.n}" && k >= pinned { for f in u.hub.files { out.push(PanelRow { label: f.path.clone(), detail: f.count.clone(), depth: 2, act: "patch", arg: f.path.clone() }) } }
     }
     out
 }
 
-/// One issue or pull request as a page.
-pub fn github_page(item: str, comments: str, pull: str, files: Vec<Patch>, merge: str) -> str {
+/// How long ago something says it happened, or "".
+fn age(x: std.json.Value, key: str, now: u64) -> str {
+    let when: std.time.Timestamp = std.time.parse_rfc3339(ttb.server.text(x, key)) catch { _ => return "" }
+    " · ${ago(now.saturating_sub((when.ns / 1000000000).to_u64()))}"
+}
+
+/// One issue or pull request as a page. `comments` is "" when they couldn't be read.
+pub fn github_page(item: str, comments: str, pull: str, files: Vec<Patch>, merge: str, now: u64) -> str {
     let v: std.json.Value = std.json.Value.parse(item) ?? .Null
     let p: std.json.Value = std.json.Value.parse(pull) ?? .Null
-    let s: str = "# ${ttb.server.text(v, "title")}\n\n${item_state(if pull == "" { v.clone() } else { p.clone() }).2} · ${login(v)}"
+    let s: str = "# ${ttb.server.text(v, "title")}\n\n${item_state(if pull == "" { v.clone() } else { p.clone() }).2} · ${login(v)}${age(v, "created_at", now)}"
     let labels: Vec<str> = item_labels(v)
     if !labels.is_empty() { s.push(" · ${std.text.join(labels, ", ")}") }
     if pull != "" {
         let head: str = if p.get_view("head") is .Some(h) { ttb.server.text(h, "label") } else { "" }
         let base: str = if p.get_view("base") is .Some(h) { ttb.server.text(h, "ref") } else { "" }
-        s.push("\n\n$head → $base · +${ttb.server.num(p, "additions") ?? 0} −${ttb.server.num(p, "deletions") ?? 0} · ${files.len()} files\n$merge")
+        s.push("\n\n$head → $base · +${ttb.server.num(p, "additions") ?? 0} −${ttb.server.num(p, "deletions") ?? 0} · ${if files.len() == 1 { "1 file" } else { "${files.len()} files" }}\n$merge\n## Description")
     }
-    s.push("\n\n${ttb.server.text(v, "body")}\n")
+    let body: str = ttb.server.text(v, "body")
+    s.push("\n\n${if body.trim() == "" { "*No description*" } else { body }}\n")
     let cs: std.json.Value = std.json.Value.parse(comments) ?? .Null
-    for i in 0..cs.len() { if cs.at_view(i) is .Some(c) { s.push("\n## ${login(c)}\n\n${ttb.server.text(c, "body")}\n") } }
+    let all: u64 = std.num.max(ttb.server.num(v, "comments") ?? 0, cs.len())
+    s.push("\n---\n\n${if comments == "" { "The comments couldn't be loaded" } else if all == 0 { "No comments yet" } else if all == 1 { "1 comment" } else if all > cs.len() { "$all comments, the first ${cs.len()} of them here" } else { "$all comments" }}\n")
+    if comments != "" { for i in 0..cs.len() { if cs.at_view(i) is .Some(c) { s.push("\n### $COMMENT_SIGN ${login(c)}${age(c, "created_at", now)}${if login(c) == login(v) { " · author" } else { "" }}\n\n${ttb.server.text(c, "body")}\n") } } }
     if !files.is_empty() {
         s.push("\n## Files\n\n")
         for f in files { s.push("- `${f.path}` ${f.count}\n") }
@@ -295,13 +333,13 @@ fn Hub.slug(h: Hub) -> str {
     if h.remotes.is_empty() { "" } else { h.remotes[0].1.clone() }
 }
 
-fn Hub.key(h: Hub) -> str { "${h.slug()} ${h.pulls} ${h.closed} ${h.label}" }
+fn Hub.key(h: Hub) -> str { "${h.slug()} ${h.pulls} ${h.closed} ${h.label}\t${h.search()}" }
 
 /// Asks for paths below the API, answered in that order.
 fn Ui.ask_github(mut u: Ui, paths: Vec<str>, what: str, key: str, page: u64) needs { ttb.sys.Sys, std.sys.Host } {
     if u.hub.asked.any({ a => a.what == what && a.key == key }) { return }
     // What was asked to be opened before is no longer wanted.
-    if what != "list" && what != "image" && what != "state" { u.hub.drop_asked({ a => a != "list" && a != "state" }) }
+    if what == "item" || what == "diff" { u.hub.drop_asked({ a => a == "item" || a == "diff" || a == "image" }) }
     if u.hub.token == "-" {
         u.hub.token = std.sys.Env.var_non_empty("GH_TOKEN") ?? std.sys.Env.var_non_empty("GITHUB_TOKEN") ?? ""
         u.hub.from_env = u.hub.token != ""
@@ -313,8 +351,12 @@ fn Ui.ask_github(mut u: Ui, paths: Vec<str>, what: str, key: str, page: u64) nee
     }
     // Read by curl from its input: arguments could be read by everyone on the computer.
     let conf: str = ""
-    if what == "state" { conf.push("url = \"https://api.github.com/graphql\"\ndata = \"${paths[1].replace("\\", "\\\\").replace("\"", "\\\"")}\"\n") } else { for p in paths { conf.push(if what == "image" { "url = \"$p\"\n" } else { "url = \"https://api.github.com/$p\"\n" }) } }
-    let token: str = u.hub.token_for(u.hub.slug())
+    if what == "state" || what == "comment" { conf.push("url = \"https://api.github.com/${paths[0]}\"\ndata = \"${paths[1].replace("\\", "\\\\").replace("\"", "\\\"")}\"\n") } else { for p in paths { conf.push(if what == "image" { "url = \"$p\"\n" } else { "url = \"https://api.github.com/$p\"\n" }) } }
+    let token: str = u.hub.token_for(if about_of(key) is .Some(a) { a.slug } else { u.hub.slug() })
+    if what == "comment" && token == "" {
+        u.note = "A comment needs a login: run gh auth login. The text is kept"
+        return
+    }
     if token != "" { conf.push("header = \"Authorization: Bearer $token\"\n") }
     let argv: Vec<str> = ["curl", "-sSL", "--proto", "=https", "--proto-redir", "=https", "--globoff", "--connect-timeout", "10", "--max-time", "40", "--max-filesize", "12000000", "-H", "User-Agent: ttb", "-H", if what == "image" { "Accept: image/*" } else { "Accept: application/vnd.github${if what == "diff" { ".diff" } else { "+json" }}" }, "-w", "\nttb-status %{http_code}\n", "-K", "-"]
     let env: Vec<str> = []
@@ -325,10 +367,23 @@ fn Ui.ask_github(mut u: Ui, paths: Vec<str>, what: str, key: str, page: u64) nee
     if proxy != "" { for k in ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] { env.push("$k=$proxy") } }
     let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { ttb.sys.SysError { .. } => {
         u.hub.failed(key, "This needs curl, which isn't here")
+        if what != "list" && what != "state" { u.note = "This needs curl, which isn't here" }
+        u.hub.wait = ""
         return
     } }
-    // Far less than a pipe holds.
-    let _ = ttb.sys.write_some(c.stdin, std.bytes.of_str(conf))
+    // Mostly far less than a pipe holds; a long comment goes in pieces.
+    let all: Vec<u8> = std.bytes.of_str(conf)
+    let sent: u64 = 0
+    for _ in 0..400 {
+        let n: u64 = ttb.sys.write_some(c.stdin, all[sent..all.len()]) ?? all.len()
+        sent = std.num.min(sent + n, all.len())
+        if sent == all.len() { break }
+        if n == 0 { ttb.sys.pause(5) }
+    }
+    if sent < all.len() {
+        // Without its end it could be taken for a shorter one.
+        let _ = c.kill_group()
+    }
     ttb.sys.close(c.stdin)
     c.stdin = -1
     u.hub.asked.push(Asked { child: c, out: std.bytes.Bytes.new(), until: std.sys.Clock.now() + 45000 * MS, what: what.clone(), key: key.clone(), page })
@@ -367,6 +422,12 @@ fn Ui.ask_list(mut u: Ui, page: u64) needs { ttb.sys.Sys, std.sys.Host } {
     // Only the list of issues can be asked by label; it has the pull requests too.
     let kind: str = if u.hub.pulls && u.hub.label == "" { "pulls" } else { "issues" }
     let path: str = "repos/$h/$kind?state=${if u.hub.closed { "closed" } else { "open" }}&sort=updated&direction=desc&per_page=$GH_PAGE&page=$page${if u.hub.label == "" { "" } else { "&labels=${quoted_query(u.hub.label)}" }}"
+    let q: str = u.hub.search()
+    if q != "" {
+        path = "search/issues?q=${quoted_query(q)}&sort=updated&order=desc&per_page=$GH_PAGE&page=$page"
+        // Searches are few: one that was typed over isn't worth its answer.
+        u.hub.drop_asked({ a => a == "list" })
+    }
     let key: str = u.hub.key()
     u.ask_github([path], "list", key, page)
 }
@@ -375,6 +436,10 @@ fn Ui.fill_github(mut u: Ui, mut l: Link, again: bool) needs { ttb.sys.Sys, std.
     if u.hub.repo != u.panel.repo || again {
         u.hub.repo = u.panel.repo.clone()
         u.hub.remotes = if u.panel.repo == "" { [] } else { hub_remotes(u.run(mut l, ["git", "remote", "-v"], u.panel.repo).out) }
+        if u.hub.repo != u.panel.repo || !again {
+            u.hub.query = ""
+            u.hub.pen = Pen {}
+        }
         u.hub.label = ""
         u.hub.open = ""
         if again {
@@ -383,6 +448,12 @@ fn Ui.fill_github(mut u: Ui, mut l: Link, again: bool) needs { ttb.sys.Sys, std.
         }
     }
     u.hub.branch = if u.panel.repo == "" || !u.hub.pulls { "" } else { u.run(mut l, ["git", "symbolic-ref", "--short", "-q", "HEAD"], u.panel.repo).out.trim() }
+    u.hub_list(again)
+    u.github_rows()
+}
+
+/// Asks for the list that is chosen, unless it was just read.
+fn Ui.hub_list(mut u: Ui, again: bool) needs { ttb.sys.Sys, std.sys.Host } {
     if u.hub.slug() != "" {
         let key: str = u.hub.key()
         if !u.hub.lists.any({ x => x.key == key }) {
@@ -395,7 +466,6 @@ fn Ui.fill_github(mut u: Ui, mut l: Link, again: bool) needs { ttb.sys.Sys, std.
             break
         } }
     }
-    u.github_rows()
 }
 
 fn Ui.github_rows(mut u: Ui) needs { std.sys.Host } {
@@ -403,16 +473,19 @@ fn Ui.github_rows(mut u: Ui) needs { std.sys.Host } {
     let slug: str = u.hub.slug()
     let red: u32 = ttb.vt.PALETTE + 1
     if u.panel.repo == "" { rows.push(PanelRow { label: "Not in a git repository" }) } else if slug == "" { rows.push(PanelRow { label: "No remote at github.com" }) } else {
-        rows.push(PanelRow { label: slug, color: ACCENT, act: "remotes", detail: if u.hub.remotes.len() > 1 { "…" } else { "" } })
+        u.hub_field_rows(mut rows)
+        if u.hub.remotes.len() > 1 { rows.push(PanelRow { label: slug, color: ACCENT, act: "remotes", detail: "…" }) }
         if u.hub.label != "" { rows.push(PanelRow { label: "× ${u.hub.label}", act: "label", color: ACCENT }) }
         let key: str = u.hub.key()
+        if !u.hub.lists.any({ x => x.key == key }) { rows.push(PanelRow { label: "…" }) }
         for x in u.hub.lists { if x.key == key {
             if x.why != "" {
                 rows.push(PanelRow { label: x.why.clone(), color: red })
                 rows.push(PanelRow { label: "Retry", act: "again" })
             }
             for r in x.rows(u, ttb.server.epoch()) { rows.push(r.clone()) }
-            if x.items.is_empty() && x.why == "" { rows.push(PanelRow { label: if x.at == 0 { "…" } else { "None" } }) }
+            if x.items.is_empty() && x.why == "" { rows.push(PanelRow { label: if x.at == 0 { "…" } else if u.hub.query != "" { "Nothing found" } else { "None" } }) }
+            if x.items.is_empty() && x.why == "" && x.at != 0 && u.hub.query != "" && !(u.hub.in_text && u.hub.in_comments) { rows.push(PanelRow { label: "Look in texts and comments too", act: "hub-all" }) }
             if x.more { rows.push(PanelRow { label: "Load More", act: "more" }) }
         } }
     }
@@ -499,39 +572,66 @@ fn Ui.github_said(mut u: Ui, what: str, key: str, page: u64, got: Vec<(u64, str)
         if next != 0 && key == u.hub.key() { u.ask_list(next) } else if key == u.hub.key() { u.ask_verdicts() }
         return
     }
-    // Only while it is still being waited for.
-    if !u.panel.open || u.panel.tab != 4 || !u.panel.focus || u.doc.dirty { return }
-    if why != "" {
-        u.note = why
+    if what == "comment" {
+        u.comment_said(key, if got.is_empty() { 0 } else { got[0].0 }, if got.is_empty() { "" } else { got[0].1.clone() })
         return
     }
+    let .Some(a) = about_of(key) else { return }
+    if u.hub.wait == a.n { u.hub.wait = "" }
+    // From its own page it needs only that page.
+    let own: bool = u.hub.fresh == key
+    if own { u.hub.fresh = "" }
+    let to_end: bool = std.mem.replace(mut u.hub.to_end, false)
+    if why != "" {
+        if own || what == "diff" { u.note = why } else {
+            u.hub.broke = a.n.clone()
+            u.hub.broke_why = why
+        }
+        return
+    }
+    // Only while it is still being waited for.
+    if own { if !u.doc.open || u.doc.hub != key { return } } else if !u.panel.open || u.panel.tab != 4 || !u.panel.focus { return }
     if what == "diff" {
-        u.open_diff("#$key", got[0].1)
+        u.open_diff("#${a.n}", got[0].1)
         return
     }
     let pull: bool = got.len() > 3
     let files: Vec<Patch> = if pull { patches(got[3].1) } else { [] }
     let merge: str = if got.len() > 6 { verdict_page(got[2].1, if got[4].0 == 200 { got[4].1.clone() } else { "" }, if got[5].0 == 200 { got[5].1.clone() } else { "" }, if got[6].0 == 200 { got[6].1.clone() } else { "" }) } else { "" }
-    let page: str = github_page(got[0].1, if got.len() > 1 { got[1].1.clone() } else { "" }, if pull { got[2].1.clone() } else { "" }, files, merge)
+    let page: str = github_page(got[0].1, if got.len() > 1 && got[1].0 == 200 { got[1].1.clone() } else { "" }, if pull { got[2].1.clone() } else { "" }, files, merge, ttb.server.epoch())
     if pull {
-        u.hub.open = key.clone()
+        u.hub.open = a.n.clone()
         u.hub.files = files
     }
-    u.panel.focus = false
-    u.doc = text_doc("page", "#$key", "", page)
+    let row: u64 = if own { u.doc.row } else { 0 }
+    // A file that was open stays beside it.
+    u.put_by_doc()
+    if u.doc.dirty {
+        u.note = "${u.doc.title} has unsaved changes"
+        return
+    }
+    let focus: bool = !own || u.doc.focus
+    if !own { u.panel.focus = false }
+    u.doc = text_doc("page", "#${a.n}", "", page)
+    u.doc.hub = key.clone()
+    u.doc.focus = focus
     let _ = u.show_look([])
     // Nothing to go back to: it was never a file.
     u.doc.source.clear()
     u.doc.raw = page
+    let last: u64 = u.doc.lines.len().saturating_sub(1)
+    u.doc.row = if to_end { last } else { std.num.min(row, last) }
     u.hub_images()
 }
 
 /// Enter on a row.
 fn Ui.open_github(mut u: Ui, mut l: Link, act: str, n: str) needs { ttb.sys.Sys, std.sys.Host } {
-    let at: str = "repos/${u.hub.slug()}"
     match act {
-        "issue" => u.ask_github(["$at/issues/$n", "$at/issues/$n/comments?per_page=100"], "item", n, 0),
-        "pull" => u.ask_github(["$at/issues/$n", "$at/issues/$n/comments?per_page=100", "$at/pulls/$n", "$at/pulls/$n/files?per_page=100", "$at/pulls/$n/reviews?per_page=100", "$at/commits/pull/$n/head/check-runs?per_page=100", "$at/commits/pull/$n/head/status?per_page=100"], "item", n, 0),
+        "issue" | "pull" => u.ask_item(About { kind: act.clone(), slug: u.hub.slug(), n: n.clone() }),
+        "hub-retry" => u.ask_item(About { kind: if u.hub.pulls { "pull" } else { "issue" }, slug: u.hub.slug(), n: n.clone() }),
+        "hub-find" => u.hub.field = true,
+        "hub-where" => u.hub.wide = !u.hub.wide,
+        "hub-in" | "hub-all" => u.hub_in(n),
         "patch" => for f in u.hub.files { if f.path == n {
             if f.text == "" { u.note = "GitHub shows no patch for $n" } else { u.open_diff(n, f.text) }
             break
@@ -560,10 +660,12 @@ fn Ui.open_github(mut u: Ui, mut l: Link, act: str, n: str) needs { ttb.sys.Sys,
         },
         _ => {},
     }
+    if act != "again" && act != "label" { u.github_rows() }
 }
 
 /// What was picked in a menu of the tab.
-fn Ui.github_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+fn Ui.github_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.issue_act(mut l, name, arg)? { return true }
     match name {
         "GithubLabel" => u.hub.label = arg.clone(),
         "GithubRemote" => {
@@ -585,8 +687,27 @@ fn Ui.github_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { tt
 }
 
 /// The keys of the GitHub tab.
-fn Ui.github_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { ttb.sys.Sys, std.sys.Host } {
+fn Ui.github_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let id: str = if act == "issue" || act == "pull" { "$act ${u.hub.slug()} $arg" } else { "" }
     match s {
+        "/" if u.hub.slug() != "" => {
+            u.hub.field = true
+            u.panel.at = 0
+            u.github_rows()
+            return
+        },
+        " " if act == "hub-in" || act == "hub-where" => {
+            u.open_github(mut l, act, arg)
+            return
+        },
+        "m" => {
+            u.hub_menu(act, arg)
+            return
+        },
+        "c" | "a" | "w" => {
+            if id != "" && (s != "w" || act == "issue") { let _ = u.issue_act(mut l, if s == "c" { "GithubComment" } else if s == "a" { "GithubToAgent" } else { "GithubStart" }, id)? }
+            return
+        },
         "i" | "p" => {
             u.hub.pulls = s == "p"
             u.hub.label = ""
@@ -600,13 +721,13 @@ fn Ui.github_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { 
             u.open_github(mut l, "remotes", "")
             return
         },
-        "d" if u.hub.pulls && (act == "pull" || act == "labels") => {
-            u.ask_github(["repos/${u.hub.slug()}/pulls/$arg"], "diff", arg, 0)
+        "d" if act == "pull" => {
+            u.ask_github(["repos/${u.hub.slug()}/pulls/$arg"], "diff", id, 0)
             return
         },
         "b" if u.hub.slug() != "" => {
-            let there: str = if act == "pull" || act == "issue" || act == "labels" { "/${if u.hub.pulls { "pull" } else { "issues" }}/$arg" } else { "" }
-            let _ = u.github_act(mut l, "OpenLink", "https://github.com/${u.hub.slug()}$there")
+            let there: str = if act == "pull" || act == "issue" { "/${if u.hub.pulls { "pull" } else { "issues" }}/$arg" } else { "" }
+            let _ = u.github_act(mut l, "OpenLink", "https://github.com/${u.hub.slug()}$there")?
             return
         },
         _ => return,

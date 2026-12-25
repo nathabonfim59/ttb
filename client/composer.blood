@@ -43,7 +43,10 @@ pub fn naming(line: str, col: u64, first: bool) -> Option<(u8, u64, str)> {
 }
 
 /// Opens the box for the agent in front, or puts it away.
-fn Ui.compose_message(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.compose_message(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } { u.compose_with(mut l, "")? }
+
+/// The same with something to say below what is already there.
+fn Ui.compose_with(mut u: Ui, mut l: Link, more: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
     let who: str = if st.get_view("agent") is .Some(a) { ttb.server.text(a, "agent") } else { "" }
     if who == "" {
@@ -56,6 +59,7 @@ fn Ui.compose_message(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host 
     } }
     let text: str = ""
     for d in u.drafts { if d.0 == u.active { text = d.1.clone() } }
+    if more != "" && !text.contains(more) { text = if text == "" { more.clone() } else { "$text\n\n$more" } }
     let d: Doc = text_doc("file", "", "", text)
     d.row = d.lines.len() - 1
     d.col = d.lines[d.row].len()
@@ -66,6 +70,11 @@ fn Ui.compose_message(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host 
 fn Ui.put_away(mut u: Ui) {
     let pane: u64 = u.finder.tab
     let text: str = std.text.join(u.finder.draft[0].lines, "\n")
+    if u.finder.about != "" {
+        u.hub.keep_draft(u.finder.about.clone(), text)
+        u.finder.open = false
+        return
+    }
     u.drafts.retain { d => d.0 != pane }
     if text.trim() != "" { u.drafts.push((pane, text)) }
     u.finder.open = false
@@ -103,6 +112,8 @@ fn Ui.late_enter(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
 
 /// Looks up what can stand at the cursor.
 fn Ui.offer(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    // The files and commands are an agent's.
+    if u.finder.about != "" { return }
     let line: str = u.finder.draft[0].lines[u.finder.draft[0].row].clone()
     let at: Option<(u8, u64, str)> = naming(line, u.finder.draft[0].col, u.finder.draft[0].row == 0)
     let .Some(n) = at else {
@@ -209,6 +220,12 @@ fn Ui.write_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
             i += line
             continue
         }
+        // Everyone can read a comment, so Enter alone doesn't send it.
+        if b[i] == 19 && u.finder.about != "" {
+            u.send_comment()
+            i += 1
+            continue
+        }
         if b[i] == 26 || b[i] == 25 {
             if b[i] == 26 { u.finder.draft[0].undo() } else { u.finder.draft[0].redo() }
             i += 1
@@ -271,7 +288,7 @@ fn Ui.write_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
         let room: u64 = u.finder.draft[0].room
         match k {
             .Escape => if some { u.finder.draft[0].mark = .None } else { u.put_away() },
-            .Enter => u.send_message(mut l)?,
+            .Enter => if u.finder.about != "" { u.write_in("\n") } else { u.send_message(mut l)? },
             .Up => u.finder.draft[0].step(false, room),
             .Down => u.finder.draft[0].step(true, room),
             .Left => u.finder.draft[0].along(false),
@@ -370,7 +387,7 @@ fn Ui.draw_writing(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         let used: u64 = put(mut rows, y + 1 + show + r, x + 2, w - 4, u.finder.hits[i].label, 0, attr)
         if used + 12 < w { put(mut rows, y + 1 + show + r, x + 4 + used, w - 6 - used, u.say(u.finder.hits[i].detail), 0, if attr == 0 { ttb.vt.DIM } else { attr }) }
     }
-    let said: str = u.say("Enter send  ^J new line  @ files  / commands  Esc close").clone()
+    let said: str = u.say(if u.finder.about != "" { "^S comment  Esc close" } else { "Enter send  ^J new line  @ files  / commands  Esc close" }).clone()
     u.hints(mut rows, y + h - 2, x + 2, w - 4, said, 0, ttb.vt.DIM, true)
     let (line, start, _) = all[here]
     (y + 1 + here - from, x + 2 + std.num.min(columns(u.finder.draft[0].lines[line][start..u.finder.draft[0].lines[line].len()], col - start), room))

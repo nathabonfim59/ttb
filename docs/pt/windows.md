@@ -95,7 +95,7 @@ instalador, use *Aplicativos instalados* nas configurações do Windows, que dei
 ## Compilação
 {: #build}
 
-O Blood compila no Linux e o resultado é ligado no Windows. Com Blood 0.0.19 e LLVM 19 no Linux:
+O Blood compila no Linux e o resultado é ligado no Windows. Com Blood 0.0.23 e LLVM 19 no Linux:
 
 ```sh
 BLOOD_CC=clang-19 scripts/windows-objects.sh objects

@@ -101,8 +101,9 @@ fn piece_rows(id: u32, cols: u64, rows: u64) -> Vec<ttb.vt.Row> {
 }
 
 /// Columns and rows a picture takes: its own size, or less so that it fits.
-pub fn fitting(w: u64, h: u64, cols: u64, rows: u64) -> (u64, u64) {
-    let (cw, ch) = (w.to_f64() / ttb.vt.CELL_W.to_f64(), h.to_f64() / ttb.vt.CELL_H.to_f64())
+/// `cell` is how wide and high a cell is.
+pub fn fitting(w: u64, h: u64, cols: u64, rows: u64, cell: (u64, u64)) -> (u64, u64) {
+    let (cw, ch) = (w.to_f64() / cell.0.to_f64(), h.to_f64() / cell.1.to_f64())
     let k: f64 = std.f64.min(1.0, std.f64.min(cols.to_f64() / cw, rows.to_f64() / ch))
     (std.num.clamp((cw * k).round().to_u64(), 1, cols), std.num.clamp((ch * k).round().to_u64(), 1, rows))
 }
@@ -217,7 +218,7 @@ fn Doc.pages(mut d: Doc, source: str, width: u64, t: Theme) {
             if plain.trim() != "" { for r in markdown(plain, width) { d.page.push(r.clone()) } }
             plain = ""
             let im: image.Image = d.images[i].1.clone()
-            let (cols, rows) = fitting(im.w.to_u64(), im.h.to_u64(), width, IMAGE_ROWS)
+            let (cols, rows) = fitting(im.w.to_u64(), im.h.to_u64(), width, IMAGE_ROWS, (d.cell_w, d.cell_h))
             d.page.push(ttb.vt.blank_rows(1, width)[0].clone())
             for r in piece_rows(d.gen | d.pics.len().to_u32(), cols, rows) { d.page.push(r.clone()) }
             d.page.push(ttb.vt.blank_rows(1, width)[0].clone())
@@ -231,9 +232,22 @@ fn Doc.pages(mut d: Doc, source: str, width: u64, t: Theme) {
     if plain.trim() != "" || d.page.is_empty() { for r in markdown(plain, width) { d.page.push(r.clone()) } }
 }
 
+/// How wide and high the cells of the document are, in pixels.
+fn Ui.doc_cell(u: Ui) -> (u64, u64) {
+    let .Some(g) = u.glass else { return (ttb.vt.CELL_W, ttb.vt.CELL_H) }
+    if u.stands() { (std.num.max(g.0, 1), std.num.max(g.1, 1)) } else { (std.num.max(g.2, 1), std.num.max(g.3, 1)) }
+}
+
+/// The columns there are for a rendered page.
+fn Ui.page_room(u: Ui) -> u64 { std.num.max(u.doc_box().1.saturating_sub(2), 20) }
+
 /// Shows what a file looks like in place of its text. `whole` has the bytes of one that isn't text.
 fn Ui.show_look(mut u: Ui, whole: [u8]) -> bool {
-    let width: u64 = std.num.max(u.doc_box().1.saturating_sub(2), 20)
+    let width: u64 = u.page_room()
+    u.doc.page_wide = width
+    let cell: (u64, u64) = u.doc_cell()
+    u.doc.cell_w = cell.0
+    u.doc.cell_h = cell.1
     let text: str = if whole.len() == 0 { u.doc.text() } else { "" }
     u.pic_gen = (u.pic_gen + 1) % 0x7fffff
     u.doc.gen = u.pic_gen << 8

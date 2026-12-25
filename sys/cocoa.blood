@@ -11,6 +11,11 @@ pub struct Area {
     pub h: f64
 }
 
+/// An object, for the messages that Blood sends by their name.
+@derive(Copy)
+@repr(transparent)
+pub struct Thing { priv raw: u64 }
+
 @derive(Copy)
 @repr(C)
 pub struct Spot2 {
@@ -74,12 +79,13 @@ pub fn give_two(o: u64, name: str, a: f64, b: f64) -> u64 needs { Sys } {
 }
 
 pub fn give_area(o: u64, name: str, r: Area, a: u64, b: u64, c: u64) -> u64 needs { Sys } {
-    if std.os.target() is .MacOs { return Sys.send_with_area(o, Sys.selector(cstr(name)), r.x, r.y, r.w, r.h, a, b, c) }
+    if std.os.target() is .MacOs { return Sys.send_with_area(o, Sys.selector(cstr(name)), r, a, b, c) }
     0
 }
 
-pub fn area(o: u64, name: str) -> Area needs { Sys } {
-    if std.os.target() is .MacOs { return Sys.send_area(o, Sys.selector(cstr(name))) }
+/// Where a window or a view is, in what it is in.
+pub fn frame(o: u64) -> Area needs { Sys } {
+    if std.os.target() is .MacOs { return Sys.frame_of(Thing { raw: o }) }
     Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
 }
 
@@ -89,8 +95,7 @@ pub fn spot(o: u64, name: str) -> Spot2 needs { Sys } {
 }
 
 pub fn area_to_screen(window: u64, r: Area) -> Area needs { Sys } {
-    // A struct of four numbers goes in the registers four numbers go in; Blood would pass its address.
-    if std.os.target() is .MacOs { return Sys.area_area(window, Sys.selector(cstr("convertRectToScreen:")), r.x, r.y, r.w, r.h) }
+    if std.os.target() is .MacOs { return Sys.to_screen(Thing { raw: window }, r) }
     r
 }
 
@@ -370,7 +375,7 @@ pub fn set_part(p: u64, inside: u64, name: str, value: str, valued: bool, on: bo
         if valued { let _ = msg1(p, "setAccessibilityValue:", words(value)) }
         let _ = msg1(p, "setAccessibilitySelected:", if on { 1 } else { 0 })
         let _ = msg1(p, "setAccessibilityFocused:", if keys { 1 } else { 0 })
-        let _ = Sys.area_area(p, Sys.selector(cstr("setAccessibilityFrameInParentSpace:")), x, y, w, h)
+        Sys.send_only_area(p, Sys.selector(cstr("setAccessibilityFrameInParentSpace:")), Area { x, y, w, h })
     }
 }
 
@@ -453,7 +458,7 @@ pub fn view_yes(view: u64, cmd: u64) -> u64 { 1 }
 
 fn drag_place(view: u64, info: u64) -> str needs { Sys } {
     let p: Spot2 = spot(info, "draggingLocation")
-    "${p.x.to_i64()} ${(area(view, "frame").h - p.y).to_i64()}"
+    "${p.x.to_i64()} ${(frame(view).h - p.y).to_i64()}"
 }
 
 /// 1 lets it be copied here.
