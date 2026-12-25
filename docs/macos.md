@@ -1,14 +1,15 @@
 # On macOS
 
-ttb runs on macOS 15 or newer with Apple silicon, in a window of its own or in any terminal.
+ttb runs on macOS 15 or newer, with Apple silicon or an Intel processor, in a window of its own or in any terminal.
 
 ## Install
 
-A release has `ttb-VERSION-macos-arm64.app.zip` with `ttb.app`, and a `.tar.gz` with only the program. The app is not
+A release has `ttb-VERSION-macos-arm64.app.zip` with `ttb.app`, and a `.tar.gz` with only the program; for an Intel
+Mac they have `macos-x86_64` in the name. The app is not
 signed by a developer Apple knows, so macOS refuses it when a browser fetched it. `curl` avoids that:
 
 ```sh
-v=VERSION; f=ttb-$v-macos-arm64.app.zip
+v=VERSION; f=ttb-$v-macos-arm64.app.zip       # Intel: macos-x86_64
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
 shasum -a 256 --ignore-missing -c SHA256SUMS

@@ -1,17 +1,17 @@
 # No macOS
 {: #on-macos}
 
-O ttb roda no macOS 15 ou mais novo com Apple silicon, em uma janela própria ou em qualquer terminal.
+O ttb roda no macOS 15 ou mais novo, com Apple silicon ou processador Intel, em uma janela própria ou em qualquer terminal.
 
 ## Instalação
 {: #install}
 
-Cada versão tem o `ttb-VERSION-macos-arm64.app.zip`, com o `ttb.app`, e um `.tar.gz` só com o programa. O app não é
+Cada versão tem o `ttb-VERSION-macos-arm64.app.zip`, com o `ttb.app`, e um `.tar.gz` só com o programa; para um Mac com Intel, o nome tem `macos-x86_64`. O app não é
 assinado por um desenvolvedor que a Apple conheça, então o macOS o recusa quando foi baixado por um navegador. O `curl`
 evita isso:
 
 ```sh
-v=VERSION; f=ttb-$v-macos-arm64.app.zip
+v=VERSION; f=ttb-$v-macos-arm64.app.zip       # Intel: macos-x86_64
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
 shasum -a 256 --ignore-missing -c SHA256SUMS

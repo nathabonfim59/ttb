@@ -1,15 +1,15 @@
 # 在 macOS 上
 {: #on-macos}
 
-ttb 支持搭载 Apple 芯片、运行 macOS 15 或更高版本的 Mac，可以使用自己的窗口，也可以在任意终端里运行。
+ttb 支持搭载 Apple 芯片或 Intel 处理器、运行 macOS 15 或更高版本的 Mac，可以使用自己的窗口，也可以在任意终端里运行。
 
 ## 安装
 {: #install}
 
-每个版本都提供包含 `ttb.app` 的 `ttb-VERSION-macos-arm64.app.zip`，以及只含程序的 `.tar.gz`。应用没有经过 Apple 认可的开发者签名，所以用浏览器下载时，macOS 会拒绝打开。用 `curl` 可以避免：
+每个版本都提供包含 `ttb.app` 的 `ttb-VERSION-macos-arm64.app.zip`，以及只含程序的 `.tar.gz`；Intel Mac 对应的文件名里是 `macos-x86_64`。应用没有经过 Apple 认可的开发者签名，所以用浏览器下载时，macOS 会拒绝打开。用 `curl` 可以避免：
 
 ```sh
-v=VERSION; f=ttb-$v-macos-arm64.app.zip
+v=VERSION; f=ttb-$v-macos-arm64.app.zip       # Intel: macos-x86_64
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
 shasum -a 256 --ignore-missing -c SHA256SUMS

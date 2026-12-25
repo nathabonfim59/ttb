@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Packs a release build: a tarball, a Debian and an Arch package, an AppImage, and their checksums.
-# Needs dpkg-deb, zstd, mksquashfs and curl. Usage: scripts/package.sh bin/ttb OUT-FOLDER
+# Packs a release build: a tarball, a Debian, an RPM and an Arch package, an AppImage, and their checksums.
+# Needs dpkg-deb, rpmbuild, zstd, mksquashfs and curl. Usage: scripts/package.sh bin/ttb OUT-FOLDER
 set -euo pipefail
 t=$(realpath "$1"); mkdir -p "$2"; out=$(realpath "$2"); cd "$(dirname "$0")/.."
 v=$("$t" version | cut -d' ' -f2); [ -n "$v" ]
-# What the three kinds of package call the processor.
+# What the kinds of package call the processor.
 case $(uname -m) in x86_64) cpu=x86_64; debcpu=amd64;; aarch64) cpu=arm64; debcpu=arm64;; *) echo "no packages for $(uname -m)"; exit 1;; esac
 archcpu=$(uname -m)
 # The packages promise glibc 2.34.
@@ -28,8 +28,8 @@ install -Dm644 packaging/ttb.desktop "$r/usr/share/applications/ttb.desktop"
 install -Dm644 packaging/ttb.svg "$r/usr/share/icons/hicolor/scalable/apps/ttb.svg"
 install -Dm644 -t "$r/usr/share/licenses/ttb" LICENSE licenses/*
 size=$(du -sk "$r" | cut -f1); about="Terminal with persistent sessions, panes, remote machines and coding agents"
-# In both systems a nightly build has to sort before the release it leads to.
-deb=${v/-nightly/\~nightly}; arch=${v/-nightly./nightly}
+# In all of them a nightly build has to sort before the release it leads to.
+deb=${v/-nightly/\~nightly}; rpm=$deb; arch=${v/-nightly./nightly}
 {
     echo "pkgname = ttb"; echo "pkgbase = ttb"; echo "pkgver = $arch-1"; echo "pkgdesc = $about"
     echo "url = https://github.com/nathabonfim59/ttb"; echo "builddate = $SOURCE_DATE_EPOCH"; echo "packager = nathabonfim59 <nathabonfim59@users.noreply.github.com>"
@@ -39,7 +39,42 @@ deb=${v/-nightly/\~nightly}; arch=${v/-nightly./nightly}
     echo "optdepend = github-cli: the GitHub tab"; echo "optdepend = curl: news of updates"
 } > "$r/.PKGINFO"
 (cd "$r" && pack --zstd -cf "$out/ttb-$arch-1-$archcpu.pkg.tar.zst" .PKGINFO usr)
-rm "$r/.PKGINFO"; mkdir "$r/DEBIAN" "$r/usr/share/doc"; mv "$r/usr/share/licenses/ttb" "$r/usr/share/doc/ttb"; rmdir "$r/usr/share/licenses"
+rm "$r/.PKGINFO"
+# The RPM package, from the same files. Nothing is compiled, stripped or searched for what it needs.
+cat > "$work/ttb.spec" <<S
+Name: ttb
+Version: $rpm
+Release: 1
+Summary: $about
+License: MIT
+URL: https://github.com/nathabonfim59/ttb
+Packager: nathabonfim59 <nathabonfim59@users.noreply.github.com>
+AutoReqProv: no
+Requires: libc.so.6(GLIBC_2.34)(64bit)
+Recommends: fontconfig
+Recommends: git
+Recommends: openssh-clients
+Suggests: gh
+Suggests: curl
+Conflicts: ttb59
+Obsoletes: ttb59 < $rpm
+%description
+$about.
+%install
+cp -a "$r/." "%{buildroot}/"
+%files
+%defattr(-,root,root)
+/usr/bin/ttb
+/usr/bin/ttb59
+/usr/share/applications/ttb.desktop
+/usr/share/icons/hicolor/scalable/apps/ttb.svg
+/usr/share/licenses/ttb
+S
+rpmbuild -bb --quiet --target "$archcpu-linux" --define "_topdir $work/rpm" --define "_rpmdir $work" --define "_build_name_fmt made.rpm" \
+    --define "__os_install_post %{nil}" --define "debug_package %{nil}" --define "_build_id_links none" --define "_buildhost ttb" \
+    --define "_binary_payload w19.zstdio" --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" "$work/ttb.spec"
+mv "$work/made.rpm" "$out/ttb-$rpm-1.$archcpu.rpm"
+mkdir "$r/DEBIAN" "$r/usr/share/doc"; mv "$r/usr/share/licenses/ttb" "$r/usr/share/doc/ttb"; rmdir "$r/usr/share/licenses"
 mv "$r/usr/share/doc/ttb/LICENSE" "$r/usr/share/doc/ttb/copyright"
 cat > "$r/DEBIAN/control" <<C
 Package: ttb
@@ -69,5 +104,5 @@ echo "The first part of this file is the loader of https://github.com/AppImage/t
 app=ttb-$v-linux-$cpu.AppImage
 (unset SOURCE_DATE_EPOCH; mksquashfs "$a" "$work/files" -root-owned -noappend -no-xattrs -comp zstd -mkfs-time "$epoch" -all-time "$epoch" -quiet -no-progress >/dev/null)
 cat "$work/loader" "$work/files" > "$out/$app"; chmod 755 "$out/$app"
-cd "$out" && sha256sum "ttb-$v-linux-$cpu.tar.gz" "$app" "ttb-$arch-1-$archcpu.pkg.tar.zst" "ttb_$deb-1_$debcpu.deb" > SHA256SUMS
+cd "$out" && sha256sum "ttb-$v-linux-$cpu.tar.gz" "$app" "ttb-$arch-1-$archcpu.pkg.tar.zst" "ttb_$deb-1_$debcpu.deb" "ttb-$rpm-1.$archcpu.rpm" > SHA256SUMS
 cat SHA256SUMS
