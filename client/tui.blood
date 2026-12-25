@@ -50,6 +50,15 @@ struct Ui {
     shown: Vec<str> = []
     stale: bool = true
     selection: Option<Selection> = .None
+    /// What was marked at the last step of the pointer, and what the last gesture marked.
+    swept: str = ""
+    pub chosen: str = ""
+    /// Rows from the end to where marking began, after the program cleared everything.
+    anchor_up: Option<u64> = .None
+    /// Rows the held pointer is past the pane, up when negative, its column, and when to move on.
+    pub past: i64 = 0
+    reach: u64 = 0
+    crept_at: u64 = 0
     dragging: bool = false
     /// The button went down where a click means something, and nothing was dragged since.
     tapped: bool = false
@@ -515,6 +524,7 @@ fn arrange_here(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
 fn arrange(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let rects: Vec<ttb.server.Rect> = lay_out(mut u)
     u.side_stale = true
+    let (seen, marked) = (u.seen_now(), u.selection)
     u.views.clear()
     u.selection = .None
     for r in rects {
@@ -529,6 +539,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { F
         u.views.push(View { id: r.pane, term })
     }
     u.rects = rects
+    u.seen_again(seen, marked)
 }
 
 /// Takes one event in; true when the layout has to be read again.
@@ -538,13 +549,19 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
         let id: u64 = ttb.server.num(v, "pane") ?? 0
         let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(v, "data")), .Standard) catch { std.Malformed { .. } => [] }
         let told: Vec<str> = []
+        let (went, was, left, cleared): (u64, u64, u64, bool) = (0, 0, 0, false)
         for w in mut u.views {
             if w.id != id { continue }
             let old: u64 = w.term.old()
+            let gone: u64 = w.term.gone()
             w.term.feed(bytes)
             // What is being read stays in place while more is printed.
             if w.back() { w.scroll = std.num.min(w.scroll + w.term.old().saturating_sub(old), w.term.old()) }
-            if w.term.old() < old { u.selection = .None }
+            went = w.term.gone().saturating_sub(gone)
+            was = old + w.term.rows
+            left = w.term.old()
+            // All that was above is gone, whatever came after it.
+            cleared = old > 0 && went >= old
             // The daemon already answered these.
             w.term.replies.clear()
             for e in std.mem.replace(mut w.term.events, []) {
@@ -555,6 +572,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
                 }
             }
         }
+        if went > 0 { u.marks_rise(id, went, was, left, cleared) }
         for x in told { u.take(id, x) }
     }
     if kind == "agent" && ttb.server.text(v, "status") == "waiting" { u.step_aside(ttb.server.num(v, "pane") ?? 0) }

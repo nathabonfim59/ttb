@@ -79,7 +79,7 @@ Tab и Shift-Tab переходит на другую, а ввод ищет по
 | `copy_on_select` | `false` | |
 | `window_backdrop` | `"auto"` | что видно сквозь прозрачное окно на Windows и macOS: `off` — просто то, что за ним; иначе macOS это размывает, а у Windows есть `mica`, `mica-alt`, `acrylic` и `blur` |
 | `macos_option_as_alt` | `false` | Option на Mac работает для программ как Alt, а не вводит знаки |
-| `program_clipboard` | `false` | программы на этой машине могут класть в буфер обмена текст (OSC 52) и картинки (OSC 5522); о другой машине см. [там](remote.md#copying-from-there) |
+| `program_clipboard` | `true` | программы на этой машине могут класть в буфер обмена текст (OSC 52) и картинки (OSC 5522); о другой машине см. [там](remote.md#copying-from-there) |
 | `mouse_scroll_multiplier` | `1` | |
 | `smooth_scroll` | `true` | в окне: поворот колеса растягивается на несколько мгновений |
 | `prompt_editor` | `true` | подсказки и цвета в строке ввода |

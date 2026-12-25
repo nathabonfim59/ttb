@@ -1,0 +1,100 @@
+/// Marking text in a terminal that goes on printing: what is marked stays on its text, and is copied
+/// even if the program draws everything again before the button is let go.
+namespace ttb.client
+
+/// Milliseconds between two steps past an edge.
+const CREEP: u64 = 40
+/// More rows than this are not read again at each step of the pointer.
+const SWEEP_ROWS: u64 = 1000
+
+fn risen(p: Spot, n: u64) -> Spot { if p.line < n { Spot { line: 0, col: 0 } } else { Spot { line: p.line - n, col: p.col } } }
+
+/// The oldest rows of a pane went; `was` is how many rows it had.
+fn Ui.marks_rise(mut u: Ui, pane: u64, gone: u64, was: u64, old: u64, cleared: bool) {
+    let held: bool = u.dragging && u.active == pane
+    if u.selection is .Some(s) && s.pane == pane {
+        u.selection = if cleared || (s.from.line < gone && s.to.line < gone) { .None } else { .Some(Selection { pane, from: risen(s.from, gone), to: risen(s.to, gone), history: old }) }
+    }
+    if !held { return }
+    // Mostly the same comes again, so the place is kept from the end.
+    if cleared { u.anchor_up = .Some(was.saturating_sub(u.anchor.line)) } else { u.anchor = risen(u.anchor, gone) }
+}
+
+/// Where the marking began, also after everything was drawn again.
+fn Ui.anchored(mut u: Ui, rows: u64) {
+    if std.mem.replace(mut u.anchor_up, .None) is .Some(up) { u.anchor = Spot { line: rows.saturating_sub(up), col: u.anchor.col } }
+}
+
+/// Marks from where the button went down to here.
+fn Ui.sweep_to(mut u: Ui, to: Spot, rows: u64, old: u64) {
+    u.anchored(rows)
+    if to == u.anchor && u.selection.is_none() { return }
+    u.selection = .Some(Selection { pane: u.active, from: u.anchor, to, history: old })
+    u.keep_swept()
+}
+
+/// Remembers what is marked, in case the program clears it.
+fn Ui.keep_swept(mut u: Ui) {
+    let .Some(s) = u.selection else { return }
+    u.swept = if std.num.max(s.from.line, s.to.line) - std.num.min(s.from.line, s.to.line) > SWEEP_ROWS { "" } else { u.copied() }
+}
+
+/// What the gesture that ends now marked; "" when it was no marking, or that of a program.
+fn Ui.chosen_now(mut u: Ui) -> str {
+    let swept: str = std.mem.replace(mut u.swept, "")
+    u.past = 0
+    if !(u.dragging || u.writes() || (u.doc_held && !u.nv_has())) { return "" }
+    let s: str = u.copied()
+    if s == "" && u.dragging { swept } else { s }
+}
+
+/// While the button is held past an edge of the pane, its text comes along.
+fn Ui.creep(mut u: Ui, now: u64) {
+    if !u.dragging || u.past == 0 || u.selection.is_none() || now < u.crept_at { return }
+    u.crept_at = now + CREEP * MS
+    let up: bool = u.past < 0
+    let n: u64 = std.num.min((if up { 0 - u.past } else { u.past }).to_u64(), 8)
+    for i in 0..u.views.len() {
+        if u.views[i].id != u.active || u.views[i].term.in_alt() { continue }
+        let old: u64 = u.views[i].term.old()
+        u.views[i].part = 0
+        u.views[i].scroll = if up { std.num.min(u.views[i].scroll + n, old) } else { u.views[i].scroll.saturating_sub(n) }
+        let rows: u64 = u.views[i].term.rows
+        let to: Spot = spot(u, u.active, if up { 0 } else { rows - 1 }, u.reach)
+        u.sweep_to(to, old + rows, old)
+    }
+}
+
+/// How a pane was before it is read again.
+struct Seen {
+    pane: u64
+    rows: u64
+    cols: u64
+    all: u64
+    scroll: u64
+    part: u64
+}
+
+fn Ui.seen_now(u: Ui) -> Vec<Seen> {
+    let out: Vec<Seen> = []
+    for v in u.views { out.push(Seen { pane: v.id, rows: v.term.rows, cols: v.term.cols, all: v.term.old() + v.term.rows, scroll: v.scroll, part: v.part }) }
+    out
+}
+
+/// Panes that kept their size go on where they were, with what is marked in them.
+fn Ui.seen_again(mut u: Ui, seen: Vec<Seen>, marked: Option<Selection>) {
+    for i in 0..u.views.len() {
+        let (id, rows, cols, old) = (u.views[i].id, u.views[i].term.rows, u.views[i].term.cols, u.views[i].term.old())
+        for x in seen {
+            if x.pane != id || x.rows != rows || x.cols != cols { continue }
+            u.views[i].scroll = std.num.min(x.scroll, old)
+            u.views[i].part = if x.scroll <= old { x.part } else { 0 }
+            let all: u64 = old + rows
+            if u.dragging && u.active == id { u.anchor = moved(u.anchor, x.all, all) }
+            if marked is .Some(s) && s.pane == id { u.selection = .Some(Selection { pane: id, from: moved(s.from, x.all, all), to: moved(s.to, x.all, all), history: old }) }
+        }
+    }
+}
+
+/// The same place when it is counted from the end.
+fn moved(p: Spot, was: u64, now: u64) -> Spot { if now >= was { Spot { line: p.line + (now - was), col: p.col } } else { risen(p, was - now) } }

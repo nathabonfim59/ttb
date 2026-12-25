@@ -67,7 +67,7 @@ check "then it copies a picture" "$(q "bash -c 'exec -a ssh python3 farbox one.p
 check "which is what others paste" "$(timeout 3 wl-paste -t image/png | cmp - one.png && echo same)" same
 check "a picture that isn't one is refused" "$(q "bash -c 'exec -a ssh python3 farbox cells image/png x4'")" "copy says EINVAL"
 "$t" send $p "printf '\\033]52;c;aGVsbG8=\\007'" --enter; sleep 0.8; check "and with the setting, programs here copy text" "$(timeout 3 wl-paste -n)" hello
-echo '{}' > conf/config.json; sleep 2.4; check "without it, they don't" "$(q 'python3 farbox one.png image/png')" "copy says EPERM"
+echo '{"program_clipboard": false}' > conf/config.json; sleep 2.4; check "without it, they don't" "$(q 'python3 farbox one.png image/png')" "copy says EPERM"
 kill $win; wait $win 2>/dev/null; win=
 "$t" send $p 'python3 farbox one.png image/png x5' --enter; sleep 4.6; check "without a client there is no clipboard" "$("$t" capture $p | grep -a 'copy says' | tail -1)" "copy says ENOSYS"
 exit $bad

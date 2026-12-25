@@ -9,6 +9,10 @@
 - Search Everywhere puts names with the typed word first: *pane* finds *Close Pane* before *New Tab*.
 - Text in the terminals and files has room to the edge. Only one button on a screen is filled, fields can be told from buttons, and switches show better what is on.
 - A workspace that is open on two computers, or in two windows, is in use in one of them at a time. The other says where, with *Take Back*. Before, both gave the terminals their own size, and the one that connected again kept taking it; see [One workspace, two computers](https://nathabonfim59.github.io/ttb/remote.html#one-workspace-two-computers).
+- Fixed: with *Copy on select*, any later click copied the old selection again, over what Claude Code or another program had copied since. On macOS and Windows a plain click even emptied the clipboard.
+- Fixed: what is marked got lost when a program cleared the screen, when the tabs changed or when the scrollback was full. It stays on its text now, and is copied as it was marked.
+- Marking past the edge of a terminal scrolls it. Reading back in one isn't interrupted any more when something about the tabs changes.
+- Programs on this computer may copy (OSC 52) from the start, as in other terminals. *Programs may copy* turns it off.
 - Tab at the prompt opens its menu right under the word instead of in a box in the middle. What all entries share is typed at once, Tab and the arrows go through them, typing narrows them, and Enter runs the line until one is marked.
 - The interface speaks Portuguese: *Language* in Settings, Appearance. `"gui_language": "pt-BR"`.
 - Fixed: buttons such as *Find* and *More* above files and in the panel were English in every language.
