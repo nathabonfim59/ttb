@@ -18,7 +18,7 @@ Tab и Shift-Tab переходит на другую, а ввод ищет по
 | Ключ | По умолчанию | |
 |---|---|---|
 | `theme_preset` | `"dark"` | встроенная тема или имя вашей собственной |
-| `font_family`, `font_size` | автоматически, `15` | шрифт окна; Ctrl-+ и Ctrl-- меняют размер до Ctrl-0 или закрытия окна |
+| `font_family`, `font_size` | автоматически, `15` | шрифт окна; Ctrl-+ и Ctrl-\- меняют размер до Ctrl-0 или закрытия окна |
 | `cursor_style` | `"block"` | или `bar`, `underline` |
 | `gui_language` | `"en"` | также `zh-CN`, `ja-JP`, `ru-RU` и `pt-BR`; некоторые длинные сообщения и командная строка остаются на английском |
 | `theme_follow_system` | `false` | в окне; использует `theme_preset_light` и `theme_preset_dark` |
