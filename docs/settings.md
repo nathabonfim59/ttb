@@ -1,7 +1,9 @@
 # Settings
 
 *Settings…* (Ctrl-, in the window, Ctrl-B `s` in a terminal) changes most of these. In the window they are on pages at
-the left: a click or Tab and Shift-Tab goes to another, and typing searches all of them. They are kept in
+the left: a click or Tab and Shift-Tab goes to another, and typing searches all of them. Settings that belong together
+stand on a card. Where there are two or three choices, press the one you want, or Enter for the next; where there are
+more, Enter opens a list of them and Esc goes back. They are kept in
 `~/.config/ttb/config.json`; every key is optional, and edits apply
 at once.
 

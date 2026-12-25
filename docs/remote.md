@@ -16,11 +16,12 @@ ttb machine rm devbox
 They are kept in `~/.config/ttb/servers.json`.
 
 **SSH Machines…** in Search Everywhere or the settings lists saved machines, with a form for each: address, key, jump
-host, proxy, how to sign in and more. *Defaults for Every Machine* holds what isn't set there. It also adds and removes port
-forwards that open with the connection, and imports what `~/.ssh/config` has. **Edit or Save This SSH Machine…** in the menu
-of an `ssh` tab opens the form for where you are. *Test* (Ctrl-T) in the form tries the machine before you save it, on a
-connection of its own: it says how long signing in took, or what stopped it. Everything is kept as options for `ssh` in `servers.json`; passwords
-are never in it.
+host, proxy, how to sign in and more. *Defaults for Every Machine* holds what isn't set there. It also adds and removes
+port forwards that open with the connection, and imports what `~/.ssh/config` has. **Edit or Save This SSH Machine…** in
+the menu of an `ssh` tab opens the form for where you are. The form begins with what most machines need, and *More
+options* (Ctrl-O) has the rest. *Test* (Ctrl-T) in the form tries the machine before you save it, on a connection of its
+own: it says how long signing in took, or what stopped it. Everything is kept as options for `ssh` in `servers.json`;
+passwords are never in it.
 
 ![The saved machines build, devbox and shop-server, and rows to add one or to import them from the configuration of ssh.](assets/manual/machines-light.webp "SSH Machines…")
 
