@@ -102,6 +102,8 @@ nesta aba* copia isso e o que vier de lá depois, até a janela fechar. A seta a
 - *Sempre permitir nesta máquina* fica guardado, também para uma máquina que não estava salva, que passa a estar.
 - *Não perguntar de novo nesta aba* recusa sem perguntar.
 
+![Um aviso no canto inferior direito: devbox quer copiar para a área de transferência, com a primeira linha do texto e os botões Permitir nesta aba, uma seta e Agora não.](../assets/manual/asking-light.webp "Um programa em devbox quer copiar duas linhas.")
+
 O aviso não recebe teclas e some depois de 20 segundos. Em um terminal sem mouse, *Responder a um pedido de cópia…* na busca
 abre as mesmas opções. Para voltar atrás, mude a permissão ao editar a máquina, ou use o comando:
 
