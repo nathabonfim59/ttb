@@ -1,0 +1,56 @@
+/// A workspace that is in use elsewhere. One client has it at a time, and its terminals have the size they have
+/// there; here they are let go of, and what shows is who has them and how to take them back.
+namespace ttb.client
+
+/// Whether another client has the workspace shown here. Servers up to 0.2.2 don't say.
+pub fn Ui.guest(u: Ui) -> bool { u.space.get_view("yours").is_some() && !ttb.server.flag(u.space, "yours") }
+
+/// Where it is in use, for people. `holder` is "window", "terminal", or one of them "on" a machine.
+fn used_where(holder: str, host: str) -> str {
+    if holder == "" { return "Nobody has this workspace now" }
+    let at: u64 = holder.find(" on ") catch { NotFound { .. } => return if host != "" { "In use on $host" } else if holder == "window" { "In use in another window" } else { "In use in another terminal" } }
+    "In use on ${holder[at + 4..holder.len()]}"
+}
+
+/// Takes the workspace over from whoever has it.
+fn Ui.take_back(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.guest() {
+        u.note = "the terminals are yours already"
+        return
+    }
+    u.space = l.call("attach", l.showing(u.ws, u.windowed, "take"))?
+    arrange(mut u, mut l)?
+}
+
+/// What only means something with the terminals in front.
+fn for_terminals(name: str) -> bool { ["Split", "ClosePane", "NextPane", "PrevPane", "SwapPane", "ResizePane", "ZoomPane", "FocusPane"].any({ x => name.starts_with(x) }) }
+
+fn Ui.draw_guest(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    let room: ttb.server.Rect = u.pane_room()
+    if room.rows < 5 || room.cols < 14 { return }
+    let top: u64 = room.row + (room.rows - 5) * 2 / 5
+    let title: str = u.say(used_where(ttb.server.text(u.space, "holder"), u.host))
+    let about: str = u.say("The terminals have the size they have there")
+    for t in [(title, 0u64, ttb.vt.BOLD), (about, 1, ttb.vt.DIM)] {
+        let n: u64 = std.num.min(breadth(t.0), room.cols)
+        // Painted letters are of all widths, so there is room at both sides.
+        let side: u64 = if u.windowed && u.conf.painted { std.num.min((room.cols - n) / 2, 6) } else { 0 }
+        let from: u64 = room.col + (room.cols - n) / 2 - side
+        for c in from..from + n + side * 2 { rows[top + t.1].cells[c] = ttb.vt.Cell {} }
+        put(mut rows, top + t.1, from + side, n, t.0, 0, t.2)
+        if side > 0 { tag(mut rows, top + t.1, from, from + n + side * 2, TAG_MIDDLE) }
+    }
+    let word: str = u.say("Take Back")
+    let n: u64 = std.num.min(breadth(word) + 4, room.cols)
+    let c: u64 = room.col + (room.cols - n) / 2
+    put(mut rows, top + 3, c, n, "  $word  ", 0, if u.windowed && u.conf.painted { 0 } else { ttb.vt.INVERSE })
+    if u.windowed && u.conf.painted { tag(mut rows, top + 3, c, c + n, TAG_MAIN) }
+    u.buttons.push(Button { row: top + 3, from: c, to: c + n, keys: "\0TakeBack", name: word })
+}
+
+test "where a workspace is in use" {
+    assert used_where("window on desk", "box") == "In use on desk"
+    assert used_where("window", "box") == "In use on box"
+    assert used_where("terminal", "") == "In use in another terminal"
+    assert used_where("", "box") == "Nobody has this workspace now"
+}

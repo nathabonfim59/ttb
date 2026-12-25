@@ -71,6 +71,11 @@ struct Conn {
     /// Gets the output of this pane.
     pane: u64 = 0
     events: bool = false
+    /// Takes part in who has a workspace, and has it: its terminals have the size there. See `hold`.
+    claims: bool = false
+    holds: bool = false
+    /// Tells a client that connects again from others.
+    who: str = ""
 }
 
 /// A closed tab: its layout, and the folder of each pane.
@@ -483,8 +488,17 @@ fn pump_conns(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host }
         if d.conns[i].io.ended || d.conns[i].io.too_long || !d.conns[i].io.flush(fd) || d.conns[i].io.unsent() > MAX_UNREAD { over.push(d.conns[i].id) }
     }
     for id in over {
-        for c in d.conns { if c.id == id { ttb.sys.close(c.fd) } }
+        let left: u64 = 0
+        let far: bool = false
+        for c in d.conns { if c.id == id {
+            if c.holds {
+                left = c.ws
+                far = c.kind.contains(" on ")
+            }
+            ttb.sys.close(c.fd)
+        } }
         d.conns.retain { c => c.id != id }
+        if left != 0 { pass_on(mut d, left, !far) }
     }
 }
 
@@ -724,7 +738,9 @@ fn space_json(d: Daemon, w: Workspace) -> str {
     let showing: Vec<str> = []
     for c in d.conns { if c.ws == w.id && c.kind != "" { showing.push(c.kind.clone()) } }
     for t in w.tabs { tabs.push(tab_json(d, t)) }
-    "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"clients\":${std.json.encode(showing)},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
+    let holder: str = ""
+    for c in d.conns { if c.ws == w.id && c.holds { holder = c.kind.clone() } }
+    "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"clients\":${std.json.encode(showing)},\"holder\":${std.json.encode(holder)},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
 }
 
 /// A command line without the settings that `env` gives it.
@@ -820,6 +836,7 @@ fn context(p: Pane) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Fs } {
 }
 
 fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } {
+    if d.conns[conn].claims && !d.conns[conn].holds && changes_terminals(method) && target_space(d, conn, v) == d.conns[conn].ws { fail Fail { msg: "this workspace is in use elsewhere: take it back first" } }
     wake_for(mut d, method, v)
     match method {
         "tab.sleep" | "tab.wake" | "ws.stop" => sleep_request(mut d, method, v)?,
@@ -1337,11 +1354,12 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         },
         "attach" => {
             let s: u64 = find_space(d, text(v, "ws"))?
-            d.conns[conn].ws = d.spaces[s].id
+            hold(mut d, conn, d.spaces[s].id, text(v, "claim"), text(v, "who"))
             d.conns[conn].kind = text(v, "client")
             // An icon without a window makes room.
             if text(v, "client") == "window" { for i in 0..d.conns.len() { if d.conns[i].events { d.conns[i].io.put("{\"event\":\"window\"}") } } }
-            space_json(d, d.spaces[s])
+            let all: str = space_json(d, d.spaces[s])
+            "{\"yours\":${!d.conns[conn].claims || d.conns[conn].holds},${all[1..all.len()]}"
         },
         // The window that came last gets a tab there and comes forward.
         "open" => {
@@ -1359,6 +1377,65 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         },
         _ => fail Fail { msg: "unknown request $method" },
     }
+}
+
+/// One client has a workspace at a time: its terminals have the size they have there, and only it types into them.
+/// "take" gets it from whoever has it, for what somebody did on purpose; "free" only when nobody else has it, for
+/// a client that connects again; "keep" leaves that as it is. Without a word the client is an older one, or a
+/// program, and takes no part. So two clients never take it from each other in turns.
+fn hold(mut d: Daemon, conn: u64, ws: u64, claim: str, who: str) {
+    let was: u64 = d.conns[conn].ws
+    let had: bool = d.conns[conn].holds
+    d.conns[conn].ws = ws
+    d.conns[conn].who = who.clone()
+    d.conns[conn].claims = claim != ""
+    if was != ws || claim == "" {
+        d.conns[conn].holds = false
+        if had && was != 0 && was != ws { pass_on(mut d, was, true) }
+    }
+    if claim != "take" && claim != "free" { return }
+    // The connection it had before may not have ended yet.
+    if claim == "free" { for i in 0..d.conns.len() { if i != conn && d.conns[i].ws == ws && d.conns[i].holds && (who == "" || d.conns[i].who != who) { return } } }
+    if d.conns[conn].holds { return }
+    for i in 0..d.conns.len() { if d.conns[i].ws == ws { d.conns[i].holds = i == conn } }
+    tell_guests(mut d, ws)
+}
+
+/// Whoever had a workspace left it. One that was closed or went elsewhere gives it to the client that came last of
+/// those still showing it; one on another machine may only have lost its connection, so then nobody has it.
+fn pass_on(mut d: Daemon, ws: u64, gone: bool) {
+    let next: Option<u64> = .None
+    for i in 0..d.conns.len() { if d.conns[i].ws == ws && d.conns[i].claims { next = .Some(i) } }
+    let .Some(i) = next else { return }
+    if gone {
+        d.conns[i].holds = true
+        d.conns[i].io.put("{\"event\":\"layout\"}")
+    }
+    tell_guests(mut d, ws)
+}
+
+/// Those that show a workspace without having it read again whose it is.
+fn tell_guests(mut d: Daemon, ws: u64) { for c in mut d.conns { if c.ws == ws && c.claims && !c.holds { c.io.put("{\"event\":\"layout\"}") } } }
+
+/// What only the client that has a workspace may do in it.
+fn changes_terminals(method: str) -> bool {
+    match method {
+        "pane.send" | "pane.resize" | "pane.split" | "pane.swap" | "pane.grow" | "pane.move" | "pane.ratio" | "pane.clear" | "pane.focus" | "pane.close" | "pane.restart" => true,
+        "tab.new" | "tab.move" | "tab.reopen" | "tab.select" | "tab.rename" | "tab.close" | "tab.sleep" | "tab.wake" | "tab.group" => true,
+        "group.new" | "group.edit" | "group.rm" | "group.move" | "group.fold" => true,
+        _ => false,
+    }
+}
+
+/// The workspace a request is about; the one the client shows when it doesn't say.
+fn target_space(d: Daemon, conn: u64, v: std.json.Value) -> u64 {
+    if num(v, "pane") is .Some(id) && id != 0 {
+        for p in d.panes { if p.id == id { return p.ws } }
+        for p in d.sleepers { if p.id == id { return p.ws } }
+    }
+    if num(v, "tab") is .Some(id) && id != 0 { for w in d.spaces { for t in w.tabs { if t.id == id { return w.id } } } }
+    if text(v, "ws") != "" { return d.spaces[find_space(d, text(v, "ws")) catch { Fail { .. } => return d.conns[conn].ws }].id }
+    d.conns[conn].ws
 }
 
 /// The group a request names, if this workspace has it; 0 for none.

@@ -58,7 +58,7 @@ fn place(u: ttb.client.Ui, row: u64, col: u64) -> Place {
 
 /// The boxes that are drawn with rounded corners, outside of a document's text; `float` is one that is
 /// over it.
-pub fn cards_in(rows: Vec<ttb.vt.Row>, doc: Option<(u64, u64)>, float: Option<(u64, u64)> = .None) -> Vec<Card> {
+pub fn cards_in(rows: Vec<ttb.vt.Row>, doc: Option<(u64, u64)>, float: Option<(u64, u64)> = .None, menu: Option<(u64, u64)> = .None) -> Vec<Card> {
     let out: Vec<Card> = []
     for r in 0..rows.len() { for c in 0..rows[r].cells.len() {
         if rows[r].cells[c].ch != 0x256d { continue }
@@ -74,7 +74,7 @@ pub fn cards_in(rows: Vec<ttb.vt.Row>, doc: Option<(u64, u64)>, float: Option<(u
         }
         // A box inside a document belongs to it.
         let inside: bool = if doc is .Some(d) { r > 0 && c > d.0 && c + w < d.1 && rows[r - 1].cells[c].ch != 32 } else { false }
-        let over: bool = float == Option.Some((r, c))
+        let over: bool = float == Option.Some((r, c)) || menu == Option.Some((r, c))
         if (w > 8 && h > 2 && !inside) || over { out.push(Card { row: r, col: c, rows: h, cols: w }) }
     } }
     out
@@ -349,6 +349,18 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
                 let w: f64 = ui[size].long(text, 0)
                 p.word(mut ui[size], text, (PAD + c * cw).to_f64() + (long.to_f64() - w) / 2.0, mid + (ui[size].size * 0.36).round().to_i64(), if on { t.front } else { look.muted }, 0)
             },
+            ttb.client.TAG_MIDDLE => {
+                let quiet: bool = false
+                let text: Vec<u32> = []
+                for k in c..end { if r.cells[k].attr & ttb.vt.DIM != 0 { quiet = true } }
+                for i in 0..words.len() {
+                    if i > 0 { text.push(32) }
+                    for one in words[i] { text.push(one) }
+                }
+                let (size, style) = if quiet { (1u64, 0u32) } else { (0u64, 1u32) }
+                let w: f64 = ui[size].long(text, style)
+                p.word(mut ui[size], text, (PAD + c * cw).to_f64() + (((end - c) * cw).to_f64() - w) / 2.0, mid + (ui[size].size * 0.36).round().to_i64(), if quiet { look.muted } else { t.front }, style)
+            },
             ttb.client.TAG_LETTER => {
                 let side: u64 = a.px(ttb.client.LETTER_SIZE)
                 let x: f64 = mark_at(r, end, cw, a)
@@ -613,7 +625,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     let cursor: Option<(u64, u64)> = given
     let o: ttb.client.Outline = u.outline()
     let room: ttb.server.Rect = u.pane_room()
-    let cards: Vec<Card> = cards_in(rows, o.doc, u.float)
+    let cards: Vec<Card> = cards_in(rows, o.doc, u.float, if u.finder.open { .Some((u.finder_box().0, u.finder_box().1)) } else { .None })
     let ttb.client.Under { rows: below, cursor: at } = move under
     let first: bool = s.shown.len() != rows.len() || cv.low.shown.is_empty()
     let moved: bool = first || cards != s.cards || (s.lanes.any({ x => x.over }) && s.lanes != u.lanes)

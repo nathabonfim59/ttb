@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A workspace that is open on two computers, or in two windows, is in use in one of them at a time. The other says where, with *Take Back*. Before, both gave the terminals their own size, and the one that connected again kept taking it; see [One workspace, two computers](https://nathabonfim59.github.io/ttb/remote.html#one-workspace-two-computers).
+- Fixed: the terminals could keep the size of another computer until an edge was pulled.
+- *Download* beside the name of an open file puts it into `~/Downloads`, now also for a file opened over ssh.
+- A right click on the name of an open file has *Show in Files*, *Save to Downloads* and *Copy Path*. *Show in Files* also finds files in hidden folders and behind links.
+
 ## 0.2.2 (2026-12-24)
 
 - Fixed: on Windows, forgetting a kept password could crash now and then.

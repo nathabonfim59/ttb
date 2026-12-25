@@ -367,6 +367,65 @@ fn Ui.doc_menu(mut u: Ui) {
     u.menu(u.doc.title.clone(), all)
 }
 
+/// The menu of its name.
+fn Ui.name_menu(mut u: Ui) {
+    if u.doc.path == "" {
+        u.doc_menu()
+        return
+    }
+    let all: Vec<(str, str, str)> = []
+    if u.doc.far.is_empty() { all.push(("Show in Files", "DocumentInTree", "")) }
+    all.push(("Save to Downloads", "DocumentKeep", ""))
+    all.push(("Copy Path", "CopyThis", u.doc.path.clone()))
+    all.push(("Give to Agent", "DocumentToAgent", ""))
+    if !u.files.is_empty() { all.push(("Open Files…", "DocumentList", "")) }
+    u.menu(u.doc.title.clone(), all)
+}
+
+/// Opens the tree of files at the file in front, with everything above it unfolded.
+fn Ui.show_in_tree(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let path: str = u.doc.path.clone()
+    u.find_repo(mut l)?
+    let root: str = u.root()
+    if !path.starts_with("${if root == "/" { "" } else { root }}/") {
+        // From another project: the tree shows that one for now. The path may go through a link, so git says
+        // where in the project the folder is.
+        let dir: str = std.path.parent(path) ?? "/"
+        let top: ttb.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel", "--show-prefix"], dir)
+        let said: Vec<str> = top.out.lines()
+        if top.code == 0 && !said.is_empty() {
+            path = "${said[0]}/${if said.len() > 1 { said[1].clone() } else { "" }}${ttb.server.leaf(path)}"
+            if said[0] != root {
+                root = said[0].clone()
+                u.panel.other = root.clone()
+                u.lent = true
+            }
+        } else {
+            root = dir
+            u.panel.other = root.clone()
+            u.lent = true
+        }
+        if u.lent {
+            u.panel.other_for = u.active
+            u.panel.repo = root.clone()
+        }
+    }
+    let up: str = std.path.parent(path) ?? "/"
+    while up.starts_with(root) && up != root {
+        if !u.panel.unfolded.contains(up) { u.panel.unfolded.push(up.clone()) }
+        up = std.path.parent(up) ?? "/"
+    }
+    // It would be missing there.
+    if !u.conf.hidden && path.starts_with(root) && path[root.len()..path.len()].contains("/.") { let _ = u.file_act(mut l, "ToggleHiddenFiles", "")? }
+    u.panel.focus = false
+    u.show_panel(mut l, 1)?
+    for i in 0..u.panel.rows.len() { if u.panel.rows[i].arg == path {
+        u.panel.at = i
+        return
+    } }
+    u.note = "${ttb.server.leaf(path)} isn't in the list"
+}
+
 /// A path that somebody typed: from home, from the top, or from the folder this is about.
 fn Ui.meant_path(u: Ui, s: str) -> str needs { std.sys.Host } {
     if from_top(s) { return s.clone() }
@@ -421,7 +480,7 @@ fn Ui.doc_deed(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb.sys.Sys,
         return
     }
     if name == "DocumentKeep" {
-        u.keep_file(l)
+        u.keep_file(mut l)?
         return
     }
     if name == "DocumentToAgent" {
@@ -449,27 +508,7 @@ fn Ui.doc_deed(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb.sys.Sys,
         return
     }
     if name == "DocumentInTree" {
-        let path: str = u.doc.path.clone()
-        u.find_repo(mut l)?
-        let root: str = u.root()
-        if !path.starts_with("${if root == "/" { "" } else { root }}/") {
-            // From another project: the tree shows that one for now.
-            let dir: str = std.path.parent(path) ?? "/"
-            let top: ttb.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], dir)
-            root = if top.code == 0 { top.out.trim() } else { dir }
-            u.panel.other = root.clone()
-            u.panel.other_for = u.active
-            u.panel.repo = root.clone()
-            u.lent = true
-        }
-        let up: str = std.path.parent(path) ?? "/"
-        while up.starts_with(root) && up != root {
-            if !u.panel.unfolded.contains(up) { u.panel.unfolded.push(up.clone()) }
-            up = std.path.parent(up) ?? "/"
-        }
-        u.panel.focus = false
-        u.show_panel(mut l, 1)?
-        for i in 0..u.panel.rows.len() { if u.panel.rows[i].arg == path { u.panel.at = i } }
+        u.show_in_tree(mut l)?
         return
     }
     if name == "DocumentFind" || name == "DocumentFindNext" || name == "DocumentFindPrev" {
