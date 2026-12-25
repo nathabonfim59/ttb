@@ -153,5 +153,15 @@ message to the machine and back takes.
 The machines are asked when you open the switcher, for at most 20 seconds and without questions. What a machine had last time shows until it answers. One that can't be
 reached says why.
 
+#### One workspace, two computers
+
+A workspace is in use in one place at a time: its terminals have the size they have there, and only what is typed there
+reaches them. Opening it somewhere else takes it over. The window or terminal that had it then says where it is in use,
+and *Take Back* (a click, or Enter) brings it back, at once in the right size.
+
+Nothing else moves it. A computer that lost its connection and finds it again gets its workspace back only if nobody
+took it in the meantime, so two computers never pull it back and forth. This needs ttb after 0.2.2 on both computers and on
+the machine with the workspace; an older one still changes the size whenever its own window does.
+
 When the connection is lost, `attach` and `window` keep showing what was there and try again until the
 machine answers. The shells on it were never interrupted.

@@ -224,17 +224,18 @@ fn Link.later(mut l: Link, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
 /// The name of this computer, "" when it can't be told.
 pub fn this_host() -> str needs { std.sys.Host } { (std.sys.Fs.read_text("/proc/sys/kernel/hostname") catch { _ => std.sys.Env.var("HOSTNAME") ?? std.sys.Env.var("COMPUTERNAME") ?? "" }).trim() }
 
-/// What `attach` needs: the workspace, and who it is that shows it.
-pub fn Link.showing(l: Link, ws: str, windowed: bool) -> str needs { std.sys.Host } {
+/// What `attach` needs: the workspace, who it is that shows it, and whether that one takes it over ("take"),
+/// takes it if nobody has it ("free"), or only looks again ("keep").
+pub fn Link.showing(l: Link, ws: str, windowed: bool, claim: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
     let kind: str = if windowed { "window" } else { "terminal" }
     let me: str = this_host()
     if l.far { kind = "$kind on ${if me == "" { "another machine" } else { me }}" }
-    "{\"ws\":${std.json.encode(ws)},\"client\":${std.json.encode(kind)}}"
+    "{\"ws\":${std.json.encode(ws)},\"client\":${std.json.encode(kind)},\"claim\":\"$claim\",\"who\":${std.json.encode("$me ${ttb.sys.me()}")}}"
 }
 
-/// Takes up the workspace where it was, on a connection that works again.
+/// Takes up the workspace where it was, on a connection that works again. Whoever took it over meanwhile keeps it.
 pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    u.space = l.call("attach", l.showing(u.ws, u.windowed))?
+    u.space = l.call("attach", l.showing(u.ws, u.windowed, if u.guest() { "keep" } else { "free" }))?
     u.note = "Connected again"
     u.began = Map.new()
     u.forward_again(l)
