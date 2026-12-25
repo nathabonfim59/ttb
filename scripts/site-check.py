@@ -4,7 +4,7 @@
 For every language that has a file in docs/_data/lang: that the file has the keys of en.yml, that all pages are there,
 with the same headings (and their ids), code, tables, rows and pictures as in English, the same `code` in the text, and
 the version. In the built site: that every link, picture and #fragment leads somewhere, and that links of a page stay in
-its language. It only reads.
+its language, and that _data/moved.yml leads to places that exist. It only reads.
 """
 import html.parser, pathlib, re, sys, urllib.parse
 
@@ -54,7 +54,16 @@ def page(file):
 config = (docs / "_config.yml").read_text()
 version = re.search(r"^version: (\S+)", config, re.M)[1]
 if f"v={version};" not in (docs / "install.md").read_text(): bad("install.md", f"doesn't have version {version} of _config.yml")
-names = re.findall(r"- \{ page: (\w+)", config)
+names = [n for pages in re.findall(r"- \{ group: \w+, pages: \[([^\]]+)\]", config) for n in pages.split(", ")]
+# Addresses from before: {page: {part: new place}}. A page with a place for "" only leads on, and isn't in the menu.
+moved = {}
+for line in (docs / "_data/moved.yml").read_text().split("\n"):
+    if m := re.match(r"([\w-]+):$", line): here = moved[m[1]] = {}
+    elif m := re.match(r'  "?([\w-]*)"?: (\S+)$', line): here[m[1]] = m[2]
+    elif line and line[0] != "#": bad("moved.yml", f"what is {line!r}?")
+names += [n for n in moved if "" in moved[n]]
+unlisted = {f.stem for f in docs.glob("*.md")} - set(names) - {"index"}
+if unlisted: bad("_config.yml", f"not in the menu: {sorted(unlisted)}")
 english = {n: page(docs / f"{n}.md") for n in names}
 langs = [f.stem for f in sorted((docs / "_data/lang").glob("*.yml"))]
 for lang in langs:
@@ -105,8 +114,17 @@ for name, p in pages.items():
         to = url.path.removeprefix("/ttb/")
         if to == "" or to.endswith("/"): to += "index.html"
         if not (site / to).is_file(): bad(name, f"{link} leads nowhere"); continue
+        if to.endswith(".md"): bad(name, f"{link} wasn't turned into a page: is the text of the link on one line?"); continue
         if url.fragment and url.fragment not in pages[to].ids: bad(name, f"no #{url.fragment} in {to}")
         if tag == "a" and not other and to.endswith(".html") and folder(to) != folder(name): bad(name, f"{link} leaves the language")
+for lang in langs:
+    for n, places in moved.items():
+        folder = "" if lang == "en" else lang + "/"
+        for part, to in places.items():
+            at, _, there = to.partition("#")
+            if f"{folder}{at}" not in pages: bad("moved.yml", f"{n}#{part} leads to {folder}{at}, which isn't there")
+            elif there and there not in pages[folder + at].ids: bad("moved.yml", f"no #{there} in {folder}{at}")
+            if part in pages[f"{folder}{n}.html"].ids: bad("moved.yml", f"{folder}{n}.html still has #{part}")
 print(f"{len(pages)} built pages, {seen} links inside the site")
 print("\n".join(wrong) or "all is well")
 sys.exit(bool(wrong))

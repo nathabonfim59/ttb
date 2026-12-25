@@ -276,8 +276,29 @@ fn Picture.ring(mut p: Picture, x: f64, y: f64, r: f64, thick: f64, color: u32) 
     } }
 }
 
+/// Two rows of a QR code: squares as wide as they are high, in the middle of the cells they are in.
+fn Picture.squares(mut p: Picture, r: ttb.vt.Row, from: u64, to: u64, cw: u64, a: Place) {
+    let c: u64 = from
+    while c < to && r.cells[c].bg != ttb.client.CODE_LIGHT { c += 1 }
+    let end: u64 = c
+    while end < to && r.cells[end].bg == ttb.client.CODE_LIGHT { end += 1 }
+    let side: u64 = a.high / 2
+    let x: u64 = PAD + ((c + end) * cw - (end - c) * side) / 2
+    p.block(x, a.y.to_i64(), (end - c) * side, a.high, ttb.client.CODE_LIGHT & 0xffffff)
+    for k in c..end {
+        let ch: u32 = r.cells[k].base()
+        let (up, down) = (ch == 0x2588 || ch == 0x2580, ch == 0x2588 || ch == 0x2584)
+        if up { p.block(x + (k - c) * side, a.y.to_i64(), side, side, ttb.client.CODE_DARK & 0xffffff) }
+        if down { p.block(x + (k - c) * side, (a.y + side).to_i64(), side, a.high - side, ttb.client.CODE_DARK & 0xffffff) }
+    }
+}
+
 /// One row between two columns: surfaces first, then what is selected, then the letters.
 fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to: u64, cw: u64, a: Place, back: u32, t: ttb.client.Theme, cursor: Option<u64>, boxed: bool) {
+    if a.kind == ttb.client.LINE_CODE {
+        p.squares(r, from, to, cw, a)
+        return
+    }
     let look: Tint = tint(t)
     let left: i64 = PAD.to_i64()
     let (y, ch) = (a.y, a.high)
@@ -524,9 +545,9 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
             if r.cells[end].width != 0 { wide += ui[which[end - from]].wide(r.cells[end].base(), style_of(r.cells[end]) & 1) }
             end += 1
         }
-        // It may go on up to what comes next.
+        // It may go on up to what comes next; the title of a box has its line to itself.
         let next: u64 = end
-        while next < to && (large || next < end + 3) && plain(r.cells[next]) && !done[next - from] { next += 1 }
+        while next < to && (large || a.kind == ttb.client.LINE_TABS || next < end + 3) && plain(r.cells[next]) && !done[next - from] { next += 1 }
         let room: f64 = ((next - c) * cw).to_f64() - (if next > end { cw.to_f64() * 0.5 } else { 0.0 })
         // The letter of an agent is wider than its cell.
         if next < to && done[next - from] && r.cells[next].bg == ttb.client.TAG_LETTER { room = room.min(mark_at(r, next + 1, cw, a) - (ttb.client.LETTER_SIZE / 2.0 + ttb.client.ROW_INSET) * a.unit - at) }

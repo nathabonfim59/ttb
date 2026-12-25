@@ -109,7 +109,13 @@ check "an input method gives Chinese" "$(all)" 你好
 "$dir/source" "$was"; events 'keystroke "u" using control down'; sleep 0.5
 # A file out of Finder.
 mkdir "$dir/drag"; echo x > "$dir/drag/dropped-file.txt"
-osascript -e 'tell application "System Events" to tell process "ttb"' -e 'set position of window 1 to {0, 30}' -e 'set size of window 1 to {620, 420}' -e 'end tell' >/dev/null 2>&1
+# Just after the input method changes, a small window without a name is the program's first. While it
+# goes away, the other can't be reached for a moment.
+for _ in $(seq 20); do
+    events 'set position of window "ttb" of process "ttb" to {0, 30}' >/dev/null; events 'set size of window "ttb" of process "ttb" to {620, 420}' >/dev/null; sleep 0.5
+    at=$(events 'get {position, size} of window "ttb" of process "ttb"'); [ "$at" = "0, 30, 620, 420" ] && break
+done
+check "the window goes to a corner" "$at" "0, 30, 620, 420"
 timeout 30 osascript -e 'tell application "Finder"' -e 'activate' -e "open (POSIX file \"$dir/drag\" as alias)" -e 'delay 1' -e 'set w to front Finder window' -e 'set toolbar visible of w to false' -e 'set statusbar visible of w to false' -e 'set current view of w to icon view' -e 'set bounds of w to {640, 420, 1010, 720}' -e 'set position of item 1 of (POSIX file "'"$dir/drag"'" as alias) to {120, 90}' -e 'delay 1' -e 'get bounds of w' -e 'end tell' 2>&1
 sleep 1; shot drag-before
 timeout 30 osascript -l JavaScript - 760 540 420 200 <<'J' 2>&1

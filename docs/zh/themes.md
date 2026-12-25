@@ -1,0 +1,53 @@
+# 主题
+{: #themes}
+
+在“全局搜索”中选“更换主题…”，浏览列表时会即时显示每个主题。Enter 保留它，Esc 回到之前的主题。
+
+![主题列表：Dark、Light、Harbor、Dracula、Nord、Gruvbox Dark 等。](../assets/manual/themes-light.webp "“更换主题…”列出内置主题，你自己的也在其中。")
+
+共有 13 个：Dark、Light、Harbor、Dracula、Nord、Gruvbox Dark、One Dark Pro、One Light、Catppuccin Mocha、Catppuccin Latte、Rosé Pine、Rosé Pine Dawn 和 Tokyo Night。
+
+## 白天浅色，晚上深色
+{: #light-by-day-dark-by-night}
+
+在设置的“外观”页打开“跟随系统的浅色与深色设置”，并为两者各选一个主题。桌面切换时，ttb 也跟着切换。打开之后，“更换主题…”设置的是当前模式的主题。
+
+## 你自己的主题
+{: #your-own-theme}
+
+把这样的文件放到 `~/.config/ttb/themes/mine.yaml`，再用“更换主题…”选择它：
+
+```yaml
+name: "Mine"
+background: "#101418"
+foreground: "#d8dee9"
+accent: "#88c0d0"
+cursor: "#88c0d0"
+ansi:
+  normal: ["#2e3440", "#bf616a", "#a3be8c", "#ebcb8b", "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0"]
+  bright: ["#4c566a", "#d08770", "#b5d19c", "#f0d99b", "#93b3d3", "#c6a0bf", "#9ad2e2", "#eceff4"]
+```
+
+以下是可选的：
+
+```yaml
+background: { top: "#0d1117", bottom: "#161b22" }   # 或 left 和 right
+selection: "#264f78"
+opacity: 0.95
+background_image:
+  path: "~/Pictures/wall.jpg"
+  opacity: 0.25
+```
+
+“编辑主题颜色…”逐个更改主题的颜色并写入文件。内置主题会先复制一份。该文件夹里的 `.itermcolors` 文件也是主题。无法使用的文件列在主题列表末尾，并注明原因。渐变、图片和选区颜色只在窗口中显示，在终端里不显示。
+
+## 只改一两种颜色
+{: #only-a-color-or-two}
+
+`ansi_colors` 更改十六种颜色中的个别几种，与主题无关：
+
+```json
+{ "ansi_colors": { "color1": "#ff5555", "color4": "#6ea3e0" } }
+```
+
+如果浅色主题上看不清亮色文字，请检查“保持亮色可读”是否打开。

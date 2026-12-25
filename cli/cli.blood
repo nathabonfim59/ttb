@@ -32,7 +32,7 @@ usage: ttb [-m MACHINE] [--json] [-q] <command>
   machine ls | add NAME ADDRESS [-- SSH OPTIONS] | rm NAME | clipboard NAME on|off | install HOST | forward HOST PORT[:THERE]...
                                         -m HOST sends any command there, over ssh
   skill install [--agent claude|agents] [--dir DIR] [--force] | skill show [FILE]
-  phone [--port N] [--listen ADDRESS] [--url URL]
+  phone [--port N] [--tailscale | --listen ADDRESS] [--url URL]
                                         use workspaces from a phone's browser; ls | rm NAME for paired ones
   server start | stop | restart | status | logs
   update [--check]                      get the latest version and put it in place
@@ -58,7 +58,7 @@ fn valued(flag: str) -> bool {
 
 fn known(flag: str) -> bool {
     match flag {
-        "--check" | "--stage" | "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--stay" | "--open" | "--detached" | "--explorer" | "--files" | "--remove" | "--register-explorer-menu" | "--unregister-explorer-menu" => true,
+        "--tailscale" | "--check" | "--stage" | "--json" | "--enter" | "--v" | "--h" | "--vertical" | "--horizontal" | "--scrollback" | "--ansi" | "--plain" | "--help" | "-q" | "--quiet" | "--keep" | "--raw" | "--stdin" | "--paste" | "--changed" | "--all" | "--orphans" | "--no-setup" | "--force" | "--close-panes" | "--stay" | "--open" | "--detached" | "--explorer" | "--files" | "--remove" | "--register-explorer-menu" | "--unregister-explorer-menu" => true,
         _ => false,
     }
 }
@@ -215,6 +215,11 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb.sys.Sys, ttb.sys.PtySys, ttb.sy
             phones(w, json)?
             return 0
         },
+        // For the window, which doesn't wait for it.
+        "tailnet" => {
+            say(ttb.client.tailnet_now(true).json())
+            return 0
+        },
         "doctor" => {
             doctor(json)?
             return 0
@@ -248,7 +253,13 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb.sys.Sys, ttb.sys.PtySys, ttb.sy
         "phone" => {
             let port: u64 = if w.value("--port") == "" { 5959 } else { number(w.value("--port")) ?? 0 }
             if port == 0 || port > 65535 { fail usage("--port takes a number up to 65535") }
-            ttb.phone.run(mut l, if w.value("--listen") == "" { "127.0.0.1" } else { w.value("--listen") }, port.to_u16(), w.value("--url"))?
+            let at: str = if w.value("--listen") == "" { "127.0.0.1" } else { w.value("--listen") }
+            if w.has("--tailscale") {
+                let t: ttb.client.Tailnet = ttb.client.tailnet_now(false)
+                if t.state != "on" { fail ttb.client.Fail { msg: t.lacks() } }
+                at = t.ip.clone()
+            }
+            ttb.phone.run(mut l, at, port.to_u16(), w.value("--url"), w.has("--tailscale"), json)?
         },
         "" | "attach" | "window" => {
             if verb != "window" && std.sys.Env.var("TTB_PANE") is .Some(_) { fail usage("already inside a ttb pane") }

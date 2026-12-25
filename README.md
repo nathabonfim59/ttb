@@ -15,8 +15,9 @@ open panes, type into them, wait for commands and read the result.
 Get the binary from the [releases](https://github.com/nathabonfim59/ttb/releases); [Install](docs/install.md)
 has the steps.
 
-**[Docs](https://nathabonfim59.github.io/ttb/):** [On macOS](docs/macos.md) · [On Windows](docs/windows.md) · [Using it](docs/using.md) · [Settings](docs/settings.md) · [Agents and scripts](docs/agents.md) ·
-[Other machines](docs/remote.md) · [On the phone](docs/phone.md) · [Changelog](CHANGELOG.md)
+**[Docs](https://nathabonfim59.github.io/ttb/overview.html):** [First steps](docs/first-steps.md) · [On macOS](docs/macos.md) · [On Windows](docs/windows.md) ·
+[Keys](docs/keys.md) · [Settings](docs/settings.md) · [Agents](docs/agents.md) · [Commands](docs/commands.md) · [Other machines](docs/remote.md) ·
+[On the phone](docs/phone.md) · [all pages](docs/overview.md) · [Changelog](CHANGELOG.md)
 
 ## Build
 

@@ -55,8 +55,8 @@ ttb machine install wsl:Ubuntu
 ## ほかとの違い
 {: #what-is-different}
 
-- キーは[表](using.md)のとおりですが、「新しいエージェントのタブ」は Ctrl-Alt-Shift-Insert、「表示どおりにコピー」は Ctrl-Alt-Insert です。AltGr のあるキーボードの多くでは、Ctrl-Alt と文字で記号が入力されるためです。
-- `window_backdrop` は、[不透明でない](settings.md)ウィンドウの後ろの見え方を決めます。`mica`、`mica-alt`、`acrylic`、`blur`、`off` から選びます。最初の三つには Windows 11 が必要です。
+- キーは[表](keys.md)のとおりですが、「新しいエージェントのタブ」は Ctrl-Alt-Shift-Insert、「表示どおりにコピー」は Ctrl-Alt-Insert です。AltGr のあるキーボードの多くでは、Ctrl-Alt と文字で記号が入力されるためです。
+- `window_backdrop` は、[不透明でない](all-settings.md)ウィンドウの後ろの見え方を決めます。`mica`、`mica-alt`、`acrylic`、`blur`、`off` から選びます。最初の三つには Windows 11 が必要です。
 - パスワードは資格情報マネージャーに入ります。
 - ttb は Windows 自身の `ssh` を使います。Git のシェルから起動しても同じです。そのシェルでは Git 付属の ssh が優先されますが、それはときどき固まります。`SSH_AUTH_SOCK` が Git のエージェントを指しているときだけは Git のものを使い、応答しなくなれば ttb が起動し直します。
 - Windows の `ssh` は接続を共有できないため、タブ、そのファイル、転送する各ポートが、それぞれサインインします。鍵、エージェント、ttb が保存したパスワードを使えば、気になりません。
@@ -67,7 +67,7 @@ ttb machine install wsl:Ubuntu
 ## 更新
 {: #update}
 
-[ほかの環境](install.md#update)と同じです。Windows は実行中のプログラムのファイルを手放さないため、古いものは `.ttb-old-…` という名前で新しいものの隣に残り、あとの更新で消えます。
+[ほかの環境](update.md)と同じです。Windows は実行中のプログラムのファイルを手放さないため、古いものは `.ttb-old-…` という名前で新しいものの隣に残り、あとの更新で消えます。
 
 ## 削除
 {: #remove}

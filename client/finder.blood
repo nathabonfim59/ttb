@@ -26,6 +26,8 @@ pub struct Hit {
     part: str = ""
     /// Found by this too, though it doesn't show.
     keys: str = ""
+    /// A second line that says more, in the settings of a window.
+    more: str = ""
     /// Its name in the other languages and in the shortcuts file, found only by a part of it.
     others: str = ""
 }
@@ -162,8 +164,8 @@ pub fn Finder.filter(mut f: Finder) {
         // Workspaces first; their tabs once something is typed.
         if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
-        if f.paged && f.query == "" && h.page != f.page && h.page != EVERY_PAGE { continue }
-        let s: i64 = scored(mut m, wanted, "${h.label} ${h.also} ${h.detail} ${h.keys}")
+        if f.paged && f.query == "" && h.page != f.page && (h.page != EVERY_PAGE || f.page == page_named(TAIL_PAGE)) { continue }
+        let s: i64 = scored(mut m, wanted, "${h.label} ${h.also} ${h.detail} ${h.keys} ${h.more}")
         if s < 0 && f.query.len() > 1 && h.others.contains(std.text.ascii_lower_str(f.query)) { s = 1 }
         if s < 0 { continue }
         let one: Hit = h.clone()
@@ -245,11 +247,12 @@ fn Ui.search(mut u: Ui, mut l: Link, tab: u64) needs { ttb.sys.Sys, std.sys.Host
     let now: u64 = seconds_now()
     for a in u.agents_here(l) { all.push(Hit { label: "Agent: $a", detail: "new tab", tab: 2, act: "LaunchAgent", arg: a.clone() }) }
     for s in shells_here(u.conf.shells) { all.push(Hit { label: "Shell: ${s.0}", detail: "new tab", tab: 2, act: "LaunchShell", arg: s.1.clone() }) }
-    for a in actions() { if a.name != "SearchEverywhere" { all.push(Hit { label: a.label.clone(), detail: "${u.say(a.group)}${if a.keys == "" { "" } else { "  ${a.keys}" }}", tab: 1, act: a.name.clone() }) } }
+    for a in u.deeds() { if a.name != "SearchEverywhere" { all.push(Hit { label: a.label.clone(), detail: "${u.say(a.group)}${if a.keys == "" { "" } else { "  ${a.keys}" }}", tab: 1, act: a.name.clone() }) } }
     for h in saved_hosts() { all.push(Hit { label: h.name.clone(), detail: h.host.clone(), tab: 4, act: "Connect", arg: h.name.clone() }) }
     let own: Vec<str> = []
     for h in saved_hosts() { own.push(h.name.clone()) }
     for h in known_machines() { if !own.contains(h) { all.push(Hit { label: h.clone(), detail: "ssh", tab: 4, act: "Connect", arg: h.clone() }) } }
+    for h in u.tail_hits() { all.push(h.clone()) }
     let here: str = ""
     for x in u.side { if x.tab == u.current() { here = x.cwd.clone() } }
     let past: Vec<Hit> = u.past_sessions(mut l, here)
@@ -369,6 +372,10 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
         u.write_keys(mut l, b)?
         return true
     }
+    if u.finder.mode == "code" {
+        u.code_keys(b)
+        return true
+    }
     let i: u64 = 0
     while i < b.len() && u.finder.open {
         // Ctrl-E: what else there is for a row.
@@ -460,7 +467,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
                 u.finder.open = false
                 if count > 0 { let _ = u.act(mut l, "RunPast", u.finder.hits[u.finder.at].arg.clone())? }
             },
-            .Tab | .BackTab if u.finder.paged => u.turn_page((u.finder.page + (if k is .Tab { 1 } else { PAGES.len() - 1 })) % PAGES.len()),
+            .Tab | .BackTab if u.finder.paged => u.turn_page((u.finder.page + (if k is .Tab { 1 } else { u.pages() - 1 })) % u.pages()),
             .Tab | .BackTab => if u.finder.mode == "" {
                 u.finder.only = ""
                 u.finder.tab = (u.finder.tab + (if k is .Tab { 1 } else { 4 })) % 5
@@ -539,6 +546,7 @@ fn Ui.frame(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, h: u64, w: u64
 fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     if u.finder.mode == "form" { return u.draw_form(mut rows) }
     if u.finder.mode == "write" { return u.draw_writing(mut rows) }
+    if u.finder.mode == "code" { return u.draw_code(mut rows) }
     if u.paints() { return u.draw_box_roomy(mut rows) }
     let (y, x, h, w) = u.finder_box()
     let written: Written = u.finder.pen.show(u.finder.query, u.finder.secret, y + 1, x + 4, w.saturating_sub(6))

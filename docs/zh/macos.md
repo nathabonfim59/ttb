@@ -20,7 +20,7 @@ ln -s /Applications/ttb.app/Contents/MacOS/ttb /usr/local/bin/ttb   # 供命令�
 ## 按键
 {: #keys}
 
-Cmd 代替 Ctrl-Shift，这样 Ctrl 就留给终端里的程序。这里没有列出的操作，按[另一张表](using.md)中的按键，把 Ctrl-Shift 换成 Cmd-Shift。所有按键都可以[更改](settings.md)；快捷键中的 `secondary` 在这里指 Cmd，在其他系统上指 Ctrl。
+Cmd 代替 Ctrl-Shift，这样 Ctrl 就留给终端里的程序。这里没有列出的操作，按[另一张表](keys.md)中的按键，把 Ctrl-Shift 换成 Cmd-Shift。所有按键都可以[更改](keys.md#change-them)；快捷键中的 `secondary` 在这里指 Cmd，在其他系统上指 Ctrl。
 
 | | |
 |---|---|

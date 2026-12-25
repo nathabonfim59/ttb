@@ -1,0 +1,93 @@
+# O editor
+{: #the-editor}
+
+O editor é pequeno e está sempre ali: o bastante para corrigir uma linha sem sair da janela. Se você prefere o seu, o
+ttb pode mostrar [o seu Neovim](neovim.md) no lugar dele.
+
+![Um arquivo TypeScript no editor, com o nome e botões para salvar, buscar e substituir no topo.](../assets/manual/editor-light.webp "Um arquivo no editor, com uma marca em cada linha alterada.")
+
+## O básico
+{: #the-basics}
+
+Um arquivo abre em um pequeno editor: Ctrl-S salva, Ctrl-Z e Ctrl-Y desfazem e refazem, Ctrl-F busca, Alt-Z quebra
+linhas longas. Shift com as setas, arrastar ou um clique duplo seleciona, com Ctrl por palavras, e Ctrl-A seleciona
+tudo; Ctrl-C copia, Ctrl-X recorta e digitar substitui.
+
+Quando outro programa muda o arquivo, ele é lido de novo; se você tinha digitado algo, é avisado, e salvar pergunta
+antes.
+
+Se você pressionar Escape com algo não salvo, o ttb avisa e fica; Escape de novo descarta. Tudo o que vem abaixo também
+está em Buscar em tudo pelo nome, e o mais usado em um clique direito.
+
+## Mover-se
+{: #get-around}
+
+O título diz em que função ou tipo você está. *Ir para o arquivo…* também aceita `name:12` e `name:12:5`. Ctrl-G vai
+para uma linha ou `line:column`, Ctrl-T para uma função, um tipo ou um título pelo nome (encontrado pela aparência das
+linhas, não por um servidor de linguagem; o lugar aparece enquanto você escolhe), Ctrl-] para o parêntese
+correspondente. F3 e Shift-F3 encontram o próximo e o anterior.
+
+Na janela, Ctrl-+, Ctrl-\- e Ctrl-0 mudam só o texto do editor enquanto o cursor está nele, e Ctrl com a roda, o que
+está sob o ponteiro, de 50 a 300 %. Isso fica guardado em `editor_zoom`.
+
+## Mudar o texto
+{: #change-text}
+
+Ctrl-R substitui o próximo, todos ou o que está na seleção. Ctrl-/ comenta linhas, Alt-Up e Alt-Down as movem,
+Alt-Shift-Down as duplica, Ctrl-K as exclui, Tab e Shift-Tab mudam o recuo. Juntar, ordenar, maiúsculas e minúsculas e
+remover espaços no fim das linhas estão em *Buscar em tudo*.
+
+Ctrl-D seleciona a palavra, depois a próxima igual a cada toque; Ctrl-Alt-Up e Ctrl-Alt-Down acrescentam um cursor acima
+ou abaixo. Digitar, apagar e colar acontecem em todos. Escape deixa um só.
+
+## Ver o que você mudou
+{: #see-what-you-changed}
+
+Uma marca ao lado do número é verde para linhas novas, azul para alteradas e vermelha onde linhas sumiram, em comparação
+com o que está preparado no git. F7 e Shift-F7 vão de uma à outra. Um clique em uma marca mostra o que havia ali e pode
+trazê-lo de volta.
+
+## Dois arquivos lado a lado
+{: #two-files-side-by-side}
+
+Ctrl-\ mostra o mesmo arquivo duas vezes, lado a lado; abra outro arquivo e cada metade tem o seu. F6 ou um clique vai
+para a outra metade, a roda rola a que está sob o ponteiro, Escape fecha a metade em que você está e deixa o arquivo
+dela aberto.
+
+## Servidores de linguagem
+{: #language-servers}
+
+Quando o servidor de uma linguagem está instalado, ele inicia com o primeiro arquivo dela e termina um minuto depois que
+o último é fechado. O que está errado é sublinhado, contado no título e dito na última linha da tela quando o cursor
+está ali; *Problemas* (F8 no editor) lista tudo isso para todos os arquivos abertos. Nomes são oferecidos enquanto você
+digita e com Ctrl-Space: as setas para cima e para baixo escolhem, Tab ou Enter aceita, Escape dispensa. Uma chamada
+mostra seus argumentos. F12 ou Ctrl-clique vai para onde algo é definido, Shift-F12 lista onde é usado, F1 diz o que é,
+F2 renomeia no projeto inteiro, Ctrl-. (ou Alt-.) oferece correções, Shift-Alt-F formata o arquivo. Alt-Left volta para
+onde você estava e Alt-Right avança de novo. *Ir para o nome no projeto…* está em *Buscar em tudo*. Isso vale para
+arquivos deste computador; `editor_lsp` o desliga. O ttb não instala servidores. Ele procura estes:
+
+| Arquivos | Servidor |
+|---|---|
+| Rust | `rust-analyzer` |
+| TypeScript, JavaScript | `typescript-language-server`, ou `tsc` a partir do TypeScript 7 |
+| Python | `pyright-langserver`, ou `pylsp` |
+| Go | `gopls` |
+| C, C++ | `clangd` |
+| Blood | `blood` |
+
+Se nada acontece, olhe o título e a linha de status: *No language server for …* quer dizer que o programa não está no
+`PATH` com que o ttb foi iniciado. Instale-o e abra o arquivo de novo. *Problemas* conta só o que está errado em
+arquivos abertos.
+
+## Codificação e fins de linha
+{: #encoding-and-line-ends}
+
+UTF-8 com ou sem BOM, UTF-16, GB18030 (e com ele GBK e GB2312) e Windows-1252 são lidos e gravados como eram, e os fins
+de linha também; *Codificação…* e *Fins de linha: LF ou CRLF* os mudam. Um `.editorconfig` define o recuo, os espaços no
+fim das linhas e o último fim de linha. *Salvar como…* (Alt-S) pergunta antes de gravar por cima de um arquivo.
+
+## Passar para um agente
+{: #hand-it-to-an-agent}
+
+O botão direito tem as mais usadas destas ações, *Mostrar em Arquivos* e *Passar ao agente*, que digita `@file#L3-9`
+para o agente da aba.

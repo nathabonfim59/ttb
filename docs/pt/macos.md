@@ -6,8 +6,9 @@ O ttb roda no macOS 15 ou mais novo com Apple silicon, em uma janela própria ou
 ## Instalação
 {: #install}
 
-Cada versão tem o `ttb-VERSION-macos-arm64.app.zip`, com o `ttb.app`, e um `.tar.gz` só com o programa. O app não é assinado
-por um desenvolvedor que a Apple conheça, então o macOS o recusa quando foi baixado por um navegador. O `curl` evita isso:
+Cada versão tem o `ttb-VERSION-macos-arm64.app.zip`, com o `ttb.app`, e um `.tar.gz` só com o programa. O app não é
+assinado por um desenvolvedor que a Apple conheça, então o macOS o recusa quando foi baixado por um navegador. O `curl`
+evita isso:
 
 ```sh
 v=VERSION; f=ttb-$v-macos-arm64.app.zip
@@ -22,8 +23,8 @@ ln -s /Applications/ttb.app/Contents/MacOS/ttb /usr/local/bin/ttb   # para a lin
 {: #keys}
 
 Cmd toma o lugar de Ctrl-Shift, então Ctrl fica para os programas no terminal. O que não está listado tem a tecla da
-[outra tabela](using.md), com Cmd-Shift no lugar de Ctrl-Shift. Todas podem ser [alteradas](settings.md); `secondary` em um
-atalho significa Cmd aqui e Ctrl nos outros sistemas.
+[outra tabela](keys.md), com Cmd-Shift no lugar de Ctrl-Shift. Todas podem ser [alteradas](keys.md#change-them); `secondary` em
+um atalho significa Cmd aqui e Ctrl nos outros sistemas.
 
 | | |
 |---|---|
@@ -46,8 +47,8 @@ atalho significa Cmd aqui e Ctrl nos outros sistemas.
 No editor e nos campos de texto, Cmd faz o que Ctrl faz nos outros sistemas: Cmd-S salva, Cmd-Z desfaz. Cmd-clique abre
 links.
 
-Option digita os sinais do seu teclado, como `@` ou `|` em muitos deles. `"macos_option_as_alt": true` faz dela Alt para os
-programas no terminal.
+Option digita os sinais do seu teclado, como `@` ou `|` em muitos deles. `"macos_option_as_alt": true` faz dela Alt para
+os programas no terminal.
 
 ## O que é diferente
 {: #what-is-different}
@@ -62,9 +63,9 @@ programas no terminal.
 ## O terminal padrão
 {: #the-default-terminal}
 
-*Tornar o ttb o terminal padrão* em *Buscar em tudo* faz o macOS abrir scripts (`.command`), endereços `ssh:` e endereços
-`x-man-page:` com o ttb.app, cada um em uma aba própria. *Abrir Com* no Finder funciona sem isso, também para pastas. Um
-endereço só abre quando é o nome simples de uma máquina ou página.
+*Tornar o ttb o terminal padrão* em *Buscar em tudo* faz o macOS abrir scripts (`.command`), endereços `ssh:` e
+endereços `x-man-page:` com o ttb.app, cada um em uma aba própria. *Abrir Com* no Finder funciona sem isso, também para
+pastas. Um endereço só abre quando é o nome simples de uma máquina ou página.
 
 Um clique em uma notificação do ttb.app traz para a frente o painel de que ela trata. O programa sozinho, fora do app,
 mostra suas notificações pelo *Editor de Scripts*, e um clique nelas não faz nada aqui.
