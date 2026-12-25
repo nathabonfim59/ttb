@@ -29,6 +29,16 @@ struct Clipboard {
     lift: u32 = 0
     lifted: Vec<u8> = []
     lifting: bool = false
+    /// Offers of ours that newer ones took the place of. Someone may have asked for one just before.
+    past: Vec<u32> = []
+}
+
+/// How many of those are remembered; the compositor hears of a new one long before so many.
+const PAST: u64 = 256
+
+fn Clipboard.replaced(mut b: Clipboard, source: u32) {
+    if b.past.len() >= PAST { b.past = b.past.slice(PAST / 2, b.past.len()) }
+    b.past.push(source)
 }
 
 const FILES: str = "text/uri-list"
@@ -48,7 +58,10 @@ fn hand_over(fd: i32, what: [u8]) needs { ttb.sys.Sys } {
 /// Takes files out with the pointer, whose button was pressed at `serial`.
 fn Clipboard.lift_files(mut b: Clipboard, mut c: Conn, what: str, surface: u32, serial: u32) {
     if b.device == 0 { return }
-    if b.lift != 0 { c.send(b.lift, 1, args()) }
+    if b.lift != 0 {
+        c.send(b.lift, 1, args())
+        b.replaced(b.lift)
+    }
     b.lift = c.new_id()
     b.lifted = std.bytes.of_str(what)
     b.lifting = true
@@ -139,6 +152,11 @@ fn Clipboard.event(mut b: Clipboard, mut c: Conn, mut m: Msg, window: u32) -> bo
         }
         return true
     }
+    if b.past.contains(m.obj) {
+        // What it came with has to go, or the next event that brings something gets this instead: a keymap, say.
+        if m.op == 1 { ttb.sys.close(c.take_fd()) }
+        return true
+    }
     m.obj == b.offer || m.obj == b.held
 }
 
@@ -153,7 +171,10 @@ fn Clipboard.offer(mut b: Clipboard, mut c: Conn, what: [u8], kinds: Vec<str>, s
     c.send(b.manager, 0, args().u32(b.source))
     for kind in kinds { c.send(b.source, 0, args().text(kind)) }
     c.send(b.device, 1, args().u32(b.source).u32(serial))
-    if old != 0 { c.send(old, 1, args()) }
+    if old != 0 {
+        c.send(old, 1, args())
+        b.replaced(old)
+    }
 }
 
 /// The text on the clipboard. Another program gets two seconds between pieces to hand it over.
