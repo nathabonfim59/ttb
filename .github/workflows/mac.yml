@@ -7,11 +7,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Blood
         run: |
           set -eu
-          v=0.0.19; a=blood-$v-macos-arm64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
+          v=0.0.23; a=blood-$v-macos-arm64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
           mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
           curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
           grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
@@ -33,22 +33,63 @@ jobs:
         if: always()
       - run: sudo safaridriver --enable && timeout 1500 bash scripts/iphone.sh bin/ttb pics
         if: always()
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: pictures, path: pics }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: ttb-macos-arm64, path: bin/ttb }
+  # Blood has no build for Intel Macs, so the program is built on Apple silicon and tried on Intel.
+  # Without --lto full Blood can't write the objects (anomalyco/blood#179).
+  intel-build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          set -eu
+          v=0.0.23; a=blood-$v-macos-arm64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
+          mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
+          curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
+          grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
+          tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood build --target macos-x64 --lto full -o bin/ttb
+      - run: test "$(lipo -archs bin/ttb)" = x86_64
+      - uses: actions/upload-artifact@v7
+        with: { name: ttb-macos-x86_64, path: bin/ttb }
+  intel:
+    needs: intel-build
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with: { name: ttb-macos-x86_64, path: bin }
+      - run: chmod +x bin/ttb && brew install -q bash coreutils
+      - run: bash scripts/smoke.sh bin/ttb
+      - run: timeout 100 bash scripts/renew.sh bin/ttb
+        if: always()
+      - run: timeout 90 bash scripts/phone.sh bin/ttb
+        if: always()
+      - run: scripts/package-mac.sh bin/ttb dist
+        if: always()
+      - run: timeout 400 bash scripts/mac.sh bin/ttb pics dist
+        if: always()
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: pictures-intel, path: pics }
   arm:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     env: { BLOOD_CC: clang-19 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Blood
         run: |
           set -eu
-          v=0.0.19; a=blood-$v-linux-arm64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
+          v=0.0.23; a=blood-$v-linux-arm64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
           mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
           curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
           grep "  $a\$" SHA256SUMS.txt | sha256sum -c -

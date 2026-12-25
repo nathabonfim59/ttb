@@ -33,6 +33,13 @@ pub struct Doc {
     /// Pictures that Markdown in it names, by that name, and its text when it never was a file.
     images: Vec<(str, image.Image)> = []
     raw: str = ""
+    /// The issue or pull request it is the page of, as `About` says it.
+    hub: str = ""
+    /// The columns a rendered page was laid out for.
+    page_wide: u64 = 0
+    /// How wide and high a cell of it is, for the shape of its pictures.
+    cell_w: u64 = ttb.vt.CELL_W
+    cell_h: u64 = ttb.vt.CELL_H
     gen: u32 = 0
     /// The line and byte each row starts with while long lines wrap, and the columns before the text.
     map: Vec<(u64, u64)> = []
@@ -413,6 +420,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     let edit: bool = u.doc.kind == "file"
     let (wide, high) = u.look_room()
     if !u.doc.full.is_empty() && u.doc.kind == "picture" && u.doc.laid_for != wide * 1000 + high { u.lay_look() }
+    if u.doc.kind == "page" && u.doc.page_wide != 0 && u.doc.page_wide != u.page_room() { u.lay_page() }
     if u.close_up() && u.doc.close[0].room != u.doc_room_cells() { u.lay_close() }
     if h == 0 { return (0, x) }
     for r in 0..h + 1 { for c in x..u.cols - u.panel_width() { rows[r].cells[c] = ttb.vt.Cell {} } }
@@ -426,6 +434,20 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         if painted { tag(mut rows, 0, c, c + taken - 1, TAG_BUTTON) }
         u.buttons.push(Button { row: 0, from: c, to: c + taken - 1, keys: "\0DocumentKeep", name: word })
     }
+    // What one does with an issue is at the end of its header.
+    if u.doc.hub != "" && w >= 40 {
+        let all: Vec<(str, str)> = u.hub_buttons()
+        for b in all { taken += breadth(b.0) + 3 }
+        let c: u64 = x + w - taken
+        for b in all {
+            let n: u64 = breadth(b.0) + 2
+            let painted: bool = u.paints()
+            put(mut rows, 0, c, n, " ${b.0} ", if painted { 0 } else { ACCENT }, if painted { 0 } else { ttb.vt.BOLD })
+            if painted { tag(mut rows, 0, c, c + n, TAG_BUTTON) }
+            u.buttons.push(Button { row: 0, from: c, to: c + n, keys: "\0${b.1}", name: b.0.clone() })
+            c += n + 1
+        }
+    }
     let strip: u64 = u.draw_files(mut rows, x + 1, w - 2 - taken)
     let crumbs: str = u.doc.crumbs()
     let head: u64 = put(mut rows, 0, x + 1 + strip, (w - 2 - taken).saturating_sub(strip), "${if u.doc.kind == "picture" { u.look_title() } else if strip > 0 { "" } else { u.doc.title.clone() }}${if u.doc.dirty && strip == 0 { " ●" } else { "" }}${if edit { "  ${u.doc.row + 1}:${std.text.char_count(u.doc.lines[u.doc.row][0..u.doc.col]) + 1}$crumbs${u.fault_count()}" } else { "" }}${if u.doc.kind == "picture" && !u.doc.full.is_empty() { " Fit  100 % " } else { "   " }}", ACCENT, ttb.vt.BOLD)
@@ -437,7 +459,7 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
             rows[0].cells[c].fg = 0
         }
     }
-    let said: str = if u.nv_has() { "^S save  :q close" } else if edit { "^S save  ^F find  ^R replace  ^G line  ^T names  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  Space fold  ^O other view  Esc close" } else if u.close_up() { "0 fit  + larger  - smaller  Esc back" } else if u.doc.kind == "page" || u.doc.kind == "picture" { if u.doc.charts.is_empty() || !u.doc.full.is_empty() { "^O other view  Esc close" } else { "d diagram  ^O other view  Esc close" } } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }
+    let said: str = if u.nv_has() { "^S save  :q close" } else if edit { "^S save  ^F find  ^R replace  ^G line  ^T names  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  Space fold  ^O other view  Esc close" } else if u.close_up() { "0 fit  + larger  - smaller  Esc back" } else if u.doc.hub != "" { if u.doc.raw.contains("\n### $COMMENT_SIGN ") { "n next comment  Esc close" } else { "Esc close" } } else if u.doc.kind == "page" || u.doc.kind == "picture" { if u.doc.charts.is_empty() || !u.doc.full.is_empty() { "^O other view  Esc close" } else { "d diagram  ^O other view  Esc close" } } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }
     u.hints(mut rows, 0, x + 1 + strip + head, (w - 2 - taken).saturating_sub(strip + head), said, if u.paints() { 0 } else { ACCENT }, if u.paints() { ttb.vt.DIM } else { ttb.vt.BOLD }, false)
     if u.magnified() {
         let tall: u64 = u.doc_tall()
@@ -782,7 +804,7 @@ fn Ui.doc_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.Hos
                 u.doc.keep(true)
                 u.doc.insert(s)
                 u.typed_in(s)
-            } else if s == "q" { u.close_doc() } else if u.doc.patch != "" && (s == " " || s == "z") { u.fold_file(s == "z") } else if u.doc.kind == "log" { u.history_key(mut l, s)? },
+            } else if s == "q" { u.close_doc() } else if u.doc.patch != "" && (s == " " || s == "z") { u.fold_file(s == "z") } else if u.doc.kind == "log" { u.history_key(mut l, s)? } else if u.doc.hub != "" { u.hub_page_key(mut l, s)? },
             _ => {},
         }
     }

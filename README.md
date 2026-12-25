@@ -20,7 +20,7 @@ has the steps.
 
 ## Build
 
-Needs Blood 0.0.19 and Clang 19.
+Needs Blood 0.0.23 and Clang 19.
 
 ```sh
 blood pkg fetch                         # once, for the packages it uses

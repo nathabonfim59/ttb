@@ -287,7 +287,13 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 - **GitHub:** issues and pull requests of the repository, newest activity first, 50 at a time with *Load More*.
   `i` and `p` switch between them, `o` between open and closed, `l` shows only one label, `u` picks the remote (a fork
   starts with `upstream`), `d` shows a pull request's whole diff, `b` opens the row in the browser and `r` reads again.
-  Enter opens a row as a page. A pull request then lists its files below it, and Enter on one opens its patch. Pull
+  `/` or the field on top searches them: the titles, and with *Look in* the texts and comments too. A right click, or `m`, has
+  what can be done with a row: open it in the browser, copy its link, comment, or send it to an agent. `c` writes a comment, which needs
+  a login that may do so; Ctrl-S sends it, and one that is put away is kept while ttb is open. `a` sends it to the agent in front, or
+  lets you choose one; you see the message before it goes. For a pull request the agent can be asked to check it out as well, and
+  `w` starts work on an issue in a worktree of its own. What couldn't be loaded says why, with *Retry* below it.
+  Enter opens a row as a page with its comments; `n` goes to the next one, and *Comment*, *Agent* and *More* are at its top right.
+  A pull request then lists its files below it, and Enter on one opens its patch. Pull
   requests that build on each other stand together, joined by a line, and that of the branch checked out here is on
   top as well. Below each open one is how it is doing: `✓5` checks passed, `✗1/5` failed, `●3/5` passed and the rest still going, whether it
   is approved or changes are wanted, and conflicts. This is read every 20 seconds and takes a login. The page has every

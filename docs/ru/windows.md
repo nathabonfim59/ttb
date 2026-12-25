@@ -93,7 +93,7 @@ ttb machine install wsl:Ubuntu
 ## Сборка
 {: #build}
 
-Blood компилирует на Linux, а результат компонуется на Windows. С Blood 0.0.19 и LLVM 19 на Linux:
+Blood компилирует на Linux, а результат компонуется на Windows. С Blood 0.0.23 и LLVM 19 на Linux:
 
 ```sh
 BLOOD_CC=clang-19 scripts/windows-objects.sh objects

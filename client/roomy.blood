@@ -164,7 +164,6 @@ fn branch_parts(s: str) -> (str, str) {
 fn Ui.panel_foot(u: Ui) -> str {
     match u.panel.tab {
         3 if u.panel.repo != "" => "c commit  s stage  x discard  p push",
-        4 if u.hub.slug() != "" => "b web  u remote  r retry",
         0 => if u.panel.rows.any({ x => x.act == "forward" }) { "space on/off  s keep  x remove" } else { "" },
         _ => "",
     }
@@ -173,13 +172,19 @@ fn Ui.panel_foot(u: Ui) -> str {
 /// Which list the page shows, what of it, and by which label.
 fn Ui.hub_head(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     let c: u64 = x
-    for b in [("Issues", "i", !u.hub.pulls), ("Pulls", "p", u.hub.pulls), (if u.hub.closed { "Closed" } else { "Open" }, "o", false), (if u.hub.label == "" { "Label" } else { "× ${clipped(u.hub.label, 8)}" }, "l", u.hub.label != "")] {
+    // The one in use has nothing to press. Where both don't fit there is one that changes.
+    let all: Vec<(str, str, bool)> = [("Issues", "i", !u.hub.pulls), ("Pulls", "p", u.hub.pulls), ("Open", if u.hub.closed { "o" } else { "" }, !u.hub.closed), ("Closed", if u.hub.closed { "" } else { "o" }, u.hub.closed)]
+    let need: u64 = 0
+    for b in all { need += breadth(u.say(b.0)) + 3 }
+    if need > w + 1 { all = [all[0].clone(), all[1].clone(), (if u.hub.closed { "Closed" } else { "Open" }, "o", false)] }
+    all.push((if u.hub.label == "" { "Label" } else { "× ${clipped(u.hub.label, 8)}" }, "l", u.hub.label != ""))
+    for b in all {
         let word: str = " ${u.say(b.0)} "
         let n: u64 = breadth(word)
         if c + n > x + w { break }
         put(mut rows, 1, c, n, word, 0, if b.2 { ttb.vt.INVERSE } else { 0 })
         tag(mut rows, 1, c, c + n, TAG_BUTTON)
-        u.buttons.push(Button { row: 1, from: c, to: c + n, keys: b.1.clone(), name: u.say(b.0).clone() })
+        if b.1 != "" { u.buttons.push(Button { row: 1, from: c, to: c + n, keys: b.1.clone(), name: u.say(b.0).clone() }) }
         c += n + 1
     }
 }
@@ -200,7 +205,7 @@ fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
         let x: view PanelRow = u.panel.rows[i]
         let some: Vec<u8> = []
         let hub: bool = u.panel.tab == 4
-        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = [LINE_UPPER] } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [LINE_ROW] }
+        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = if u.title_lines(x).1 == "" { [LINE_UPPER] } else { [LINE_UPPER, LINE_MIDDLE] } } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [LINE_ROW] }
         for k in some { high += u.px(line_high(k)) }
         if high > room || out.len() + some.len() > count { break }
         for k in some { out.push((k, i)) }
@@ -225,8 +230,46 @@ fn Ui.show_picked(mut u: Ui) {
     }
 }
 
+/// Where the title of an issue begins, behind its state.
+fn title_from(x: PanelRow, left: u64) -> u64 { left + 4 + breadth(x.label[0..x.label.find(" #") catch { NotFound { .. } => 0 }]) }
+
+/// The title of an issue in the panel: its first line, and the rest or "".
+fn Ui.title_lines(u: Ui, x: PanelRow) -> (str, str) {
+    let at: u64 = x.label.find(" #") catch { NotFound { .. } => return (x.label.clone(), "") }
+    let (_, title) = branch_parts(x.label[at + 1..x.label.len()].clone())
+    two_lines(title, (u.panel_width() - std.num.min(u.panel_width(), 1)).saturating_sub(title_from(x, 0) + 2))
+}
+
+/// Text on two lines, parted between words where that leaves the first one at least half full.
+pub fn two_lines(s: str, room: u64) -> (str, str) {
+    if breadth(s) <= room || room < 8 { return (s.clone(), "") }
+    let n: u64 = 0
+    let at: u64 = 0
+    let gap: u64 = 0
+    for c in s.chars() {
+        n += ttb.vt.char_width(c).to_u64()
+        if c == ' ' && n > room / 2 && n <= room + 1 { gap = at }
+        if n > room { break }
+        at += std.text.from_scalar(c).len()
+    }
+    let cut: u64 = if gap > 0 { gap } else { at }
+    (trimmed_end(s[0..cut].clone()), s[cut..s.len()].trim())
+}
+
+/// What stands two spaces apart, with dots between, as many of them as there is room for.
+pub fn parts_in(s: str, room: u64) -> str {
+    let out: str = ""
+    for p in s.split("  ") {
+        let left: u64 = room.saturating_sub(breadth(out) + 3)
+        if p == "" || left < 4 && breadth(p) > left { continue }
+        out.push(" · ${clipped(p, left)}")
+        if breadth(p) > left { break }
+    }
+    out
+}
+
 /// Rows that are drawn as a button.
-fn is_button(x: PanelRow) -> bool { x.arg == "ScmPush" || x.act == "again" || x.act == "more" || x.act == "forward-add" || x.arg == "ScmInit" }
+fn is_button(x: PanelRow) -> bool { x.arg == "ScmPush" || x.act == "again" || x.act == "more" || x.act == "forward-add" || x.arg == "ScmInit" || x.act == "hub-all" || x.act == "hub-retry" }
 
 fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     let h: u64 = u.rows - 1
@@ -252,32 +295,63 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         let (kind, i) = all[r]
         if kind == LINE_GAP { continue }
         let row: PanelRow = u.panel.rows[i].clone()
-        let on: bool = (u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field)) || i == u.carry.over
+        let on: bool = (u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field)) || i == u.carry.over
         // The lines about one issue are one row.
-        if (kind == LINE_UPPER || kind == LINE_LOWER) && u.panel.focus && u.panel.at < u.panel.rows.len() && u.panel.rows[u.panel.at].arg == row.arg && u.panel.rows[u.panel.at].act != "patch" { on = true }
+        if (kind == LINE_UPPER || kind == LINE_MIDDLE || kind == LINE_LOWER) && u.panel.focus && u.panel.at < u.panel.rows.len() && u.panel.rows[u.panel.at].arg == row.arg && u.panel.rows[u.panel.at].act != "patch" { on = true }
         let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
-        if over is .Some(o) && !on && kind != LINE_HEAD && row.act != "" && (i == o || ((kind == LINE_UPPER || kind == LINE_LOWER) && u.panel.rows[o].arg == row.arg)) && !is_button(row) {
+        if over is .Some(o) && !on && kind != LINE_HEAD && row.act != "" && (i == o || ((kind == LINE_UPPER || kind == LINE_MIDDLE || kind == LINE_LOWER) && u.panel.rows[o].arg == row.arg)) && !is_button(row) {
             attr = ttb.vt.INVERSE
             rows[r + 2].cells[x].bg = TAG_OVER
         }
+        // The field shows by its edge that it is the one in use.
+        if row.act == "hub-find" { attr = 0 }
         if attr != 0 { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
         if kind == LINE_HEAD {
             put(mut rows, r + 2, x + 2, w - 9, u.words.exact(row.label), 0, attr | ttb.vt.BOLD)
             if row.detail != "" { put_end(mut rows, r + 2, end, row.detail, 0, attr | ttb.vt.DIM) }
             continue
         }
-        if kind == LINE_LOWER {
-            let quiet: bool = row.color == ttb.vt.PALETTE + 8
-            put(mut rows, r + 2, x + 5, w - 8, clipped(if quiet { "#${row.arg}  ${row.label}".replace("  ", " · ") } else { row.label }, w - 8), if quiet { 0 } else { row.color }, attr | ttb.vt.DIM)
+        if row.act == "hub-find" {
+            u.draw_hub_field(mut rows, r + 2, x, on)
             continue
         }
-        if kind == LINE_UPPER {
-            // The state, and the title without its number.
-            let at: u64 = row.label.find(" #") catch { NotFound { .. } => 0 }
-            let (_, title) = branch_parts(row.label[at + 1..row.label.len()].clone())
-            let marks: str = row.label[0..at].clone().replace("○", std.text.from_scalar(SIGN_OPEN)).replace("✓", std.text.from_scalar(SIGN_CLOSED))
-            let c: u64 = x + 2 + put(mut rows, r + 2, x + 2, w - 4, marks, row.color, attr) + 2
-            put(mut rows, r + 2, c, u.cols - 2 - c, clipped(title, u.cols - 2 - c), 0, attr)
+        if row.act == "hub-in" {
+            put(mut rows, r + 2, x + 5, w - 12, row.label, 0, attr)
+            put(mut rows, r + 2, end - 4, 4, "    ", 0, attr)
+            tag(mut rows, r + 2, end - 4, end, if row.detail == "on" { TAG_ON } else { TAG_OFF })
+            continue
+        }
+        if kind == LINE_LOWER {
+            // Its number, how it is doing in the color of that, and the rest as far as it fits.
+            let c: u64 = x + 5
+            let quiet: bool = row.color == ttb.vt.PALETTE + 8
+            // What went wrong is alone, to be read whole.
+            let alone: bool = !quiet && row.detail == ""
+            if !alone { c += put(mut rows, r + 2, c, end - c, "#${row.arg}", 0, attr | ttb.vt.DIM) }
+            if !quiet {
+                if !alone { c += put(mut rows, r + 2, c, end.saturating_sub(c), " · ", 0, attr | ttb.vt.DIM) }
+                c += put(mut rows, r + 2, c, end.saturating_sub(c), clipped(row.label, end.saturating_sub(c)), row.color, attr | ttb.vt.DIM)
+            }
+            put(mut rows, r + 2, c, end.saturating_sub(c), parts_in(if quiet { row.label } else { row.detail }, end.saturating_sub(c)), 0, attr | ttb.vt.DIM)
+            continue
+        }
+        if kind == LINE_UPPER || kind == LINE_MIDDLE {
+            // The state, and the title without its number, on two lines where it is long.
+            let (one, two) = u.title_lines(row)
+            let c: u64 = title_from(row, x)
+            if kind == LINE_UPPER {
+                let marks: str = row.label[0..row.label.find(" #") catch { NotFound { .. } => 0 }].clone().replace("○", std.text.from_scalar(SIGN_OPEN)).replace("✓", std.text.from_scalar(SIGN_CLOSED))
+                put(mut rows, r + 2, x + 2, w - 4, marks, row.color, attr)
+            }
+            put(mut rows, r + 2, c, u.cols - 2 - c, if kind == LINE_UPPER { one } else { clipped(two, u.cols - 2 - c) }, 0, attr)
+            continue
+        }
+        if row.act == "patch" {
+            let from: u64 = x + 5
+            let room: u64 = end.saturating_sub(from + 3 + breadth(row.detail) + 2)
+            put(mut rows, r + 2, from, 1, std.text.from_scalar(PAGE), 0, attr)
+            put(mut rows, r + 2, from + 3, room, elided(row.label, room), 0, attr)
+            put_end(mut rows, r + 2, end, row.detail, 0, attr | ttb.vt.DIM)
             continue
         }
         let file: bool = (row.act == "staged" || row.act == "changed" || row.act == "new" || row.act == "merge") && !row.arg.contains("\n")

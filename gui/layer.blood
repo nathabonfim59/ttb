@@ -24,13 +24,34 @@ fn Picture.lay(mut p: Picture, mut f: Face, mut u: ttb.client.Ui, mut s: Layer, 
         let slid: bool = peeks != s.peeks_were && (peeks.any({ k => within(k.at, r) }) || s.peeks_were.any({ k => within(k.at, r) }))
         let same: bool = !slid && r < s.shown.len() && here == was && (here.is_none() || s.shape_was == shape) && s.shown[r].cells == rows[r].cells
         drawn.push(!same)
-        if same { continue }
-        let y: u64 = y0 + r * f.cell_h
-        p.row(mut f, rows[r], x0, y.to_i64(), here, shape, u.theme)
-        p.pieces(f, mut u, rows[r], x0, y.to_i64())
-        from = std.num.min(from, y)
-        to = std.num.max(to, std.num.min(y + f.cell_h, p.h))
     }
+    // Letters can reach into the row above. What one that is gone left there goes with it, so that row is painted too.
+    for r in 1..rows.len() { if drawn[r] { drawn[r - 1] = true } }
+    let bounds: (u64, u64) = (p.clip_top, p.clip_end)
+    let at: u64 = 0
+    while at < rows.len() {
+        if !drawn[at] {
+            at += 1
+            continue
+        }
+        let end: u64 = at
+        while end < rows.len() && drawn[end] { end += 1 }
+        let (top, low) = (y0 + at * f.cell_h, y0 + end * f.cell_h)
+        // Nothing beside these rows is touched; of the one below them only what reaches into them is painted.
+        p.clip_top = std.num.max(bounds.0, if at == 0 { bounds.0 } else { top })
+        p.clip_end = std.num.min(bounds.1, low)
+        for r in at..std.num.min(end + 1, rows.len()) {
+            let here: Option<u64> = if cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
+            let y: i64 = (y0 + r * f.cell_h).to_i64()
+            p.row(mut f, rows[r], x0, y, here, shape, u.theme)
+            p.pieces(f, mut u, rows[r], x0, y)
+        }
+        from = std.num.min(from, top)
+        to = std.num.max(to, std.num.min(low, p.h))
+        at = end
+    }
+    p.clip_top = bounds.0
+    p.clip_end = bounds.1
     let whole: (u64, u64) = (p.clip_top, p.clip_end)
     for k in peeks {
         let any: bool = false

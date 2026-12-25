@@ -77,7 +77,7 @@ ttb machine install wsl:Ubuntu
 ## ビルド
 {: #build}
 
-Blood のコンパイルは Linux で行い、結果を Windows でリンクします。Linux で Blood 0.0.19 と LLVM 19 を使います。
+Blood のコンパイルは Linux で行い、結果を Windows でリンクします。Linux で Blood 0.0.23 と LLVM 19 を使います。
 
 ```sh
 BLOOD_CC=clang-19 scripts/windows-objects.sh objects
