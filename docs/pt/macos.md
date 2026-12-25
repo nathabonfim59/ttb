@@ -36,7 +36,7 @@ atalho significa Cmd aqui e Ctrl nos outros sistemas.
 | Copiar, colar, selecionar tudo | Cmd-C, Cmd-V, Cmd-A |
 | Buscar, próximo, anterior | Cmd-F, Cmd-G, Cmd-Shift-G |
 | Barra lateral, painel lateral, arquivos | Cmd-B, Cmd-J, Cmd-Shift-E |
-| Tamanho da fonte | Cmd-+, Cmd--, Cmd-0 |
+| Tamanho da fonte | Cmd-+, Cmd-\-, Cmd-0 |
 | Limpar o histórico de rolagem | Cmd-K |
 | Configurações | Cmd-, |
 | Nova aba de agente, próximo agente que precisa de você | Cmd-Shift-A, Cmd-Shift-U |

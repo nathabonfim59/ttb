@@ -233,7 +233,7 @@ Tab passa de uma página a outra, Enter abre uma linha, Escape volta para o shel
     caminho* e mais.
   - *Vários cursores:* Ctrl-D seleciona a palavra, depois a próxima igual a cada toque; Ctrl-Alt-Up e Ctrl-Alt-Down
     acrescentam um cursor acima ou abaixo. Digitar, apagar e colar acontecem em todos. Escape deixa um só.
-  - *Tamanho:* na janela, Ctrl-+, Ctrl-- e Ctrl-0 mudam só o texto do editor enquanto o cursor está nele, e Ctrl com a roda,
+  - *Tamanho:* na janela, Ctrl-+, Ctrl-\- e Ctrl-0 mudam só o texto do editor enquanto o cursor está nele, e Ctrl com a roda,
     o que está sob o ponteiro, de 50 a 300 %. Isso fica guardado em `editor_zoom`.
   - *Ir a algum lugar:* o título diz em que função ou tipo você está. *Ir para o arquivo…* também aceita `name:12` e
     `name:12:5`. Ctrl-G vai para uma linha ou `line:column`, Ctrl-T para uma função, um tipo ou um título pelo nome
@@ -320,8 +320,8 @@ Tab passa de uma página a outra, Enter abre uma linha, Escape volta para o shel
   com `upstream`), `d` mostra o diff inteiro de um pull request, `b` abre a linha no navegador e `r` lê de novo.
   Enter abre uma linha como página. Um pull request então lista os arquivos dele embaixo, e Enter em um abre o patch. Pull
   requests que dependem uns dos outros ficam juntos, ligados por uma linha, e o da branch em checkout aqui também fica no
-  topo. Abaixo de cada um aberto está a situação dele: `✓5` verificações passaram, `✗1/5` falharam, `●3/5` ainda em
-  andamento, se está aprovado ou se pedem mudanças, e conflitos. Isso é lido a cada 20 segundos e exige um login. A página tem
+  topo. Abaixo de cada um aberto está a situação dele: `✓5` verificações passaram, `✗1/5` falharam, `●3/5` passaram e
+  o resto ainda está em andamento, se está aprovado ou se pedem mudanças, e conflitos. Isso é lido a cada 20 segundos e exige um login. A página tem
   todas as verificações, quem o revisou e se é possível fazer o merge.
   Com várias contas no GitHub CLI, uma que consiga ver o repositório é encontrada e guardada para o dono dele.
   O login é `GH_TOKEN`, `GITHUB_TOKEN` ou o do GitHub CLI; repositórios públicos funcionam sem login, com 60 pedidos por hora.

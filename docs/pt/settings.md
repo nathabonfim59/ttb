@@ -17,7 +17,7 @@ servem para um terminal; *Outro nome…* aceita qualquer outra.
 | Chave | Padrão | |
 |---|---|---|
 | `theme_preset` | `"dark"` | um tema embutido, ou o nome do seu |
-| `font_family`, `font_size` | automático, `15` | a fonte da janela; Ctrl-+ e Ctrl-- mudam o tamanho até Ctrl-0 ou até a janela fechar |
+| `font_family`, `font_size` | automático, `15` | a fonte da janela; Ctrl-+ e Ctrl-\- mudam o tamanho até Ctrl-0 ou até a janela fechar |
 | `cursor_style` | `"block"` | ou `bar`, `underline` |
 | `gui_language` | `"en"` | também `zh-CN`, `ja-JP`, `ru-RU` e `pt-BR`; algumas mensagens mais longas e a linha de comando continuam em inglês |
 | `theme_follow_system` | `false` | na janela; usa `theme_preset_light` e `theme_preset_dark` |

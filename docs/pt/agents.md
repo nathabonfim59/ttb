@@ -81,7 +81,7 @@ em vez disso um pequeno arquivo de extensão. Codex e TraeCode pedem que você c
 - **Muse** limpa o ambiente dos hooks dele, então eles procuram o painel no ambiente do próprio Muse.
 - **Empryo** é instruído por `EMPRYO_HOOK_ENV` a passar adiante as variáveis do ttb. Ele também roda os hooks do Claude Code,
   do Codex e do Copilot; o que eles informam conta como sendo do Empryo.
-- **Prime Agent** documenta extensões para a 0.9. Não encontrei nada sobre elas na 0.10, que foi reescrita do zero.
+- **Prime Agent** documenta extensões para a 0.9. Não há nada sobre elas na documentação da 0.10, que foi reescrita do zero.
 
 ## Escrever uma mensagem mais longa
 {: #writing-a-longer-message}
