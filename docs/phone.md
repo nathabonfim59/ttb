@@ -1,7 +1,7 @@
 # On the phone
 
 `ttb phone` lets a phone or tablet work in the panes of this computer, in its browser. Nothing has to be installed there.
-It runs until you end it with Ctrl-C.
+It runs until you end it with Ctrl-C. The page on the phone is in English.
 
 ```sh
 ttb phone

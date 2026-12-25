@@ -23,6 +23,13 @@ k ctrl+shift+y; sleep 0.8; shot inbox; k ctrl+shift+y; k ctrl+alt+shift+y; sleep
 k alt+2; sleep 0.5; k ctrl+shift+i; w 'Please also check the empty cart, see @tot'; sleep 0.8; shot message; k Escape; k Escape
 "$t" machine add devbox sam@devbox.example >/dev/null; "$t" machine add shop-server deploy@shop.example >/dev/null
 k alt+1; find 'ssh machines'; shot machines; k Return; sleep 0.5; k Down; k Down; k Return; sleep 0.6; shot form; k Escape; k Escape; k Escape
+cp "$here/farcopy.py" "$dir/work/devbox"
+cat > "$dir/work/far" <<'T'
+cd; clear; printf '\e[32msam@devbox\e[0m:\e[34m~/api\e[0m$ '
+exec -a ssh python3 devbox 'npm run migrate\nnpm test' 6
+T
+k alt+1; sleep 0.4; # Escape twice asks bash for completions.
+"$t" send "%${q[0]}" --key C-c; sleep 0.3; "$t" send "%${q[0]}" "bash ~/far" --enter; sleep 2; shot asking; sleep 5
 k alt+1; sleep 0.4; find 'go to file'; w 'total.ts'; sleep 0.8; k Return; sleep 1.2; k Down; k Down; k Down; shot editor
 # The same place with a Neovim, where one is installed.
 if command -v nvim >/dev/null; then

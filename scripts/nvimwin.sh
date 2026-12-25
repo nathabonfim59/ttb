@@ -30,6 +30,10 @@ shot() { import -window "$id" "$pics/nvimwin-$1.png"; }
 open() { press ctrl+shift+p; type "go to file"; press Return; type "$1"; sleep 0.4; press Return; sleep 1; }
 # xdotool changes the layout for a letter that isn't on it, and back: that needs time.
 up; open a.txt; check "Neovim runs for a file" "$(count)" 1; shot open
+# The cursor is a block, and a bar while typing. The colored pixels in the columns it is in say which.
+shape() { import -window "$id" "$dir/c.png"; convert "$dir/c.png" -fuzz 2% -fill white -opaque "#7fb4ca" -format '%c' histogram:info:- | awk -F: '/#FFFFFF/{print $1 + 0}'; }
+sed -i 's/^{/{"cursor_blink":false,/' "$dir/conf/config.json"; sleep 2.4; a=$(shape); type i; b=$(shape); press Escape; c=$(shape)
+check "the cursor is a block, and a bar while typing" "$([ $((a - b)) -gt 40 ] && [ $((c - b)) -gt 40 ] && echo yes || echo "$a $b $c")" yes
 type 'iAb '; xdotool type --delay 250 'é'; sleep 0.3; type '{ '; press Escape; type ':w'; press Return; file "typed text is saved" a.txt "Ab é{ one two"
 type '0cwQuick'; xdotool key --delay 0 Escape j; sleep 0.3; type 'x:w'; press Return; file "a key right after escape is one of its own" a.txt "Quick é{ one two
 thre"

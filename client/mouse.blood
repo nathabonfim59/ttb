@@ -176,6 +176,9 @@ fn tab_at(u: Ui, col: u64) -> Option<u64> {
 pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: u32, force: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.dragging = false
     u.tapped = false
+    u.swept = ""
+    u.anchor_up = .None
+    u.past = 0
     if u.finder.open {
         if u.in_finder(row, col) {
             // The second click of a double one isn't meant for what the first one opened.
@@ -187,6 +190,8 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         // A right click elsewhere asks for the menu there.
         if button != 2 { return }
     }
+    if u.press_ending(mut l, button, row, col)? { return }
+    if u.on_ask(row, col) && u.button_at(row, col) == "" { return }
     u.right_at = if button == 2 { .Some(u.outer_cell(row, col)) } else { .None }
     u.doc_held = false
     let keys: str = if button == 0 { u.button_at(row, col) } else { "" }
@@ -322,6 +327,8 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         let report: str = if force || !u.conf.mouse_apps { "" } else { mouse_report(u.views[i].term.modes(), button, at.1, at.2, true, false) }
         if report != "" {
             u.held_button = .Some(button)
+            // The program marks for itself now.
+            if button == 0 { u.selection = .None }
             send_keys(u, mut l, std.bytes.of_str(report))?
             return
         }
@@ -337,6 +344,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         if force && count == 1 && u.selection is .Some(s) && s.pane == at.0 {
             u.anchor = s.from
             u.selection = .Some(Selection { pane: at.0, from: s.from, to: here, history: s.history })
+            u.keep_swept()
             return
         }
         u.tapped = mine && count == 1 && !force && u.selection.is_none()
@@ -345,6 +353,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         if count >= 2 {
             let (a, b) = if count == 2 { u.word_at(u.views[i].term, here) } else { (Spot { line: here.line, col: 0 }, Spot { line: here.line, col: u.views[i].term.cols - 1 }) }
             u.selection = .Some(Selection { pane: at.0, from: a, to: b, history: u.views[i].term.old() })
+            u.keep_swept()
         }
     }
 }
@@ -456,14 +465,17 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, 
                 let s: str = mouse_report(u.views[i].term.modes(), b, y, x, true, true)
                 send_keys(u, mut l, std.bytes.of_str(s))?
             } else if u.dragging {
-                let to: Spot = spot(u, u.active, y, x)
-                if to != u.anchor || u.selection.is_some() { u.selection = .Some(Selection { pane: u.active, from: u.anchor, to, history: u.views[i].term.old() }) }
+                u.reach = x
+                u.past = if row < r.row { row.to_i64() - r.row.to_i64() } else if row >= r.row + r.rows { (row - r.row - r.rows + 1).to_i64() } else { 0 }
+                let old: u64 = u.views[i].term.old()
+                u.sweep_to(spot(u, u.active, y, x), old + u.views[i].term.rows, old)
             }
         }
     }
 }
 
 pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    u.chosen = u.chosen_now()
     u.dragging = false
     u.pointer = Spot { line: row, col }
     if u.finder.pen.held || u.seek.pen.held {
@@ -656,7 +668,7 @@ fn Ui.mouse(mut u: Ui, mut l: Link, e: MouseEvent, mut clicks: (u64, u64, u64, u
     } else {
         u.release(mut l, e.row, e.col)?
         // The terminal outside has the clipboard.
-        let s: str = if u.nv_shows() { "" } else { u.copied() }
+        let s: str = std.mem.replace(mut u.chosen, "")
         if s != "" {
             write_tty("\x1b]52;c;${std.enc.base64_str(std.bytes.of_str(s), .Standard)}\x07")
             u.note = "copied"

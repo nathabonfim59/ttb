@@ -125,3 +125,58 @@ test "a screen reader's press takes the row it was told" {
     } }
     assert rows == 2 && pages == PAGES.len()
 }
+
+test "a few choices stand beside each other, and more of them are a list" {
+    let u: Ui = painted()
+    let few: Vec<(u64, u64, str)> = u.segments("startup_mode", 90, 60)
+    assert few.len() == 3 && few[0].2 == "normal" && few[2].1 == 90 && few[0].1 == few[1].0
+    assert u.segments("bell", 90, 60).is_empty() && u.segments("font_size", 90, 60).is_empty() && u.segments("startup_mode", 90, 10).is_empty()
+    assert u.value_name("when-busy") == "When busy" && u.value_name("ja-JP") == "日本語" && u.value_name("15") == "15" && u.value_name("") == ""
+}
+
+test "settings that belong together lie on one card" {
+    let u: Ui = painted()
+    let all: Vec<Hit> = []
+    for k in ["theme_preset", "theme_follow_system", "font_family"] { all.push(Hit { label: k.clone(), act: "Setting", arg: k.clone(), part: place_of_setting(k).1 }) }
+    u.finder = Finder { open: true, mode: "pick", title: "Settings", all, paged: true }
+    u.filter_hits()
+    let kinds: Vec<u8> = []
+    for l in u.box_lines() { kinds.push(l.0) }
+    assert kinds == [LINE_HEAD, LINE_UPPER, LINE_LOWER, LINE_UPPER, LINE_LOWER, LINE_GAP, LINE_HEAD, LINE_UPPER, LINE_LOWER]
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+    let _ = u.draw_box_roomy(mut rows)
+    let (y, x, _, _) = u.box_place()
+    let col: u64 = x + PAGE_COLS + 6
+    // The search and the first name are above it.
+    assert u.card_rows(y + 3, col) == (y + 3, y + 7) && u.card_rows(y + 6, col) == (y + 3, y + 7) && u.card_rows(y + 2, col) == (0, 0) && u.card_rows(y + 9, col).0 == y + 9
+}
+
+test "the form of a machine begins with what most of them need" {
+    let u: Ui = painted()
+    u.form("Add a Machine", "HostSave", "", with_plain(host_form(Host { name: "", host: "", options: [] }, true)))
+    u.shorten_form()
+    assert u.finder.asked() == HOST_FEW && u.finder.fields.len() > HOST_FEW
+    let _ = u.finder.form_key(.Up)
+    assert u.finder.at == HOST_FEW - 1
+    // One that says more shows all of it.
+    u.form("Edit the Machine", "HostSave", "", with_plain(host_form(Host { name: "a", host: "b", options: ["-C"] }, true)))
+    u.shorten_form()
+    assert u.finder.asked() == u.finder.fields.len()
+}
+
+/// The two fields of the passwords, as the form has them.
+fn with_plain(all: Vec<Field>) -> Vec<Field> {
+    let out: Vec<Field> = []
+    for i in 0..all.len() {
+        if i == 4 { for x in ["Password", "Passphrase of the Key"] { out.push(Field { label: x.clone(), hidden: true }) } }
+        out.push(all[i].clone())
+    }
+    out
+}
+
+test "comments can be read in every theme, and a word that begins a name counts" {
+    for t in built_in() { assert contrast(legible(t.ansi[8], t), t.back) >= 4.5 }
+    let f: Finder = Finder { open: true, query: "pane", all: [Hit { label: "New Tab", tab: 1, act: "NewTab", others: "newtab|opens a pane", often: 9.0 }, Hit { label: "Close Pane", tab: 1, act: "ClosePane" }] }
+    f.filter()
+    assert f.hits.len() == 2 && f.hits[0].label == "Close Pane"
+}

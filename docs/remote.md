@@ -16,11 +16,12 @@ ttb machine rm devbox
 They are kept in `~/.config/ttb/servers.json`.
 
 **SSH Machines…** in Search Everywhere or the settings lists saved machines, with a form for each: address, key, jump
-host, proxy, how to sign in and more. *Defaults for Every Machine* holds what isn't set there. It also adds and removes port
-forwards that open with the connection, and imports what `~/.ssh/config` has. **Edit or Save This SSH Machine…** in the menu
-of an `ssh` tab opens the form for where you are. *Test* (Ctrl-T) in the form tries the machine before you save it, on a
-connection of its own: it says how long signing in took, or what stopped it. Everything is kept as options for `ssh` in `servers.json`; passwords
-are never in it.
+host, proxy, how to sign in and more. *Defaults for Every Machine* holds what isn't set there. It also adds and removes
+port forwards that open with the connection, and imports what `~/.ssh/config` has. **Edit or Save This SSH Machine…** in
+the menu of an `ssh` tab opens the form for where you are. The form begins with what most machines need, and *More
+options* (Ctrl-O) has the rest. *Test* (Ctrl-T) in the form tries the machine before you save it, on a connection of its
+own: it says how long signing in took, or what stopped it. Everything is kept as options for `ssh` in `servers.json`;
+passwords are never in it.
 
 ![The saved machines build, devbox and shop-server, and rows to add one or to import them from the configuration of ssh.](assets/manual/machines-light.webp "SSH Machines…")
 
@@ -84,15 +85,27 @@ typed yourself, Files needs a key or an agent. Deleting a folder deletes everyth
 
 ## Copying from there
 
-A program on another machine can put text (OSC 52, OSC 5522) or a PNG, JPEG, GIF or WebP picture
-(OSC 5522) of up to 16 MiB on the clipboard here, when you allow it for that saved machine:
+When a program on another machine wants to put text (OSC 52, OSC 5522) or a PNG, JPEG, GIF or WebP picture
+(OSC 5522) of up to 16 MiB on the clipboard here, a notice in the lower right corner says which machine it is
+and what it would copy. *Allow in This Tab* copies it, and what comes from there later, until the window closes.
+The arrow beside it has more:
+
+- *Allow Once* copies only this.
+- *Always Allow on This Machine* is kept, also for a machine that wasn't saved, which it then is.
+- *Don't Ask Again in This Tab* refuses without asking.
+
+![A notice in the lower right corner: devbox wants to copy to your clipboard, with the first line of the text and the buttons Allow in This Tab, an arrow and Not Now.](assets/manual/asking-light.webp "A program on devbox wants to copy two lines.")
+
+The notice takes no keys and goes away after 20 seconds. In a terminal without a mouse, *Answer a Request to
+Copy…* in Search Everywhere opens the same choices. To take an answer back, set *Its Programs May Copy Here*
+where you edit the machine, or use the command:
 
 ```sh
-ttb machine clipboard devbox on
+ttb machine clipboard devbox off
 ```
 
-It is off to begin with, because anything that prints to the terminal could then replace what you
-copied. The program hears `DONE`, `EPERM` when it isn't allowed, `EINVAL` when the data isn't what it
+Without your answer nothing is copied, because anything that prints to the terminal could then replace what you
+copied. The program hears `DONE`, `EPERM` when it isn't allowed yet, also while the notice asks, `EINVAL` when the data isn't what it
 says, and `ENOSYS` when nobody shows the pane, or for a picture in a terminal instead of a window.
 [copier.py](https://github.com/nathabonfim59/ttb/blob/main/scripts/copier.py) is a small program that
 does this. What is on the clipboard here can't be read from there.

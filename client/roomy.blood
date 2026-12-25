@@ -113,7 +113,7 @@ fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         }
         if kind == LINE_HEAD {
             let c: u64 = 1
-            if x.group != 0 { c += put(mut rows, i, c, 2, "◆ ", ACCENT, 0) }
+            if x.group != 0 { c += put(mut rows, i, c, 2, "◆ ", tile_color(x.color), 0) }
             if x.folded { c += put(mut rows, i, c, 3, "▸  ", 0, ttb.vt.DIM) }
             put(mut rows, i, c, w - 4 - c, elided(u.say(if x.label == "Ungrouped" { "Other tabs" } else { x.label }), w - 4 - c), 0, ttb.vt.BOLD)
             nth += 1
@@ -341,6 +341,11 @@ fn Ui.box_lines(u: Ui) -> Vec<(u8, u64)> {
             if i > 0 { out.push((LINE_GAP, i)) }
             out.push((LINE_HEAD, i))
         }
+        // Cards with a name above, until something is typed.
+        if f.paged && f.query == "" && (if i == 0 { f.hits[i].part != "" } else { f.hits[i].part != f.hits[i - 1].part }) {
+            if i > 0 { out.push((LINE_GAP, i)) }
+            if f.hits[i].part != "" { out.push((LINE_HEAD, i)) }
+        }
         if f.hits[i].act == "Setting" && f.paged {
             out.push((LINE_UPPER, i))
             out.push((LINE_LOWER, i))
@@ -364,7 +369,7 @@ fn Ui.box_heads(u: Ui) -> Vec<u8> {
 fn Ui.box_room(u: Ui) -> u64 {
     let used: u64 = u.px(line_high(LINE_EDGE)) * 2
     for k in u.box_heads() { used += u.px(line_high(k)) }
-    std.num.min(u.px(LIST_HIGH), u.high_from(1).saturating_sub(used))
+    std.num.min(u.px(if u.finder.paged { SHEET_HIGH } else { LIST_HIGH }), u.high_from(1).saturating_sub(used))
 }
 
 /// The part of the list that shows, always with the row picked.
@@ -405,7 +410,7 @@ fn Ui.box_place(u: Ui) -> (u64, u64, u64, u64) {
     for l in u.box_shown() { high += u.px(line_high(l.0)) }
     let cell: u64 = std.num.max(u.px(ROW_HIGH), 1)
     if f.mode == "pick" && f.beside is .Some(at) {
-        let most: u64 = breadth(u.say(f.title)) + 6
+        let most: u64 = std.num.max(breadth(u.say(f.title)) + 6, breadth(u.say("Type to search")) + 10)
         for x in f.all { most = std.num.max(most, breadth(if x.also != "" { x.also } else { u.say(x.label) }) + (if x.detail == "" { 8 } else { breadth(x.detail) + 11 })) }
         wide = std.num.min(std.num.max(most, 26), wide)
         let tall: u64 = std.num.max((high + cell - 1) / cell, rows)
@@ -449,6 +454,9 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     u.frame(mut rows, y, x, h, w, "")
     let end: u64 = x + w - 3
     let left: u64 = if f.paged { x + PAGE_COLS } else { x }
+    // What stands in a card is further in.
+    let deep: u64 = if f.paged { 4 } else { 3 }
+    if f.paged { end -= 1 }
     let kinds: Vec<u8> = heads.clone()
     for l in shown { kinds.push(l.0) }
     if shown.is_empty() && f.mode != "ask" && f.mode != "record" { kinds.push(LINE_ITEM) }
@@ -466,7 +474,9 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
             pages.push(LINE_PAGE)
             let on: bool = f.query == "" && !u.only_changed && i == f.page
             if on { for c in x..x + PAGE_COLS { rows[y + 2 + i].cells[c].attr = ttb.vt.INVERSE } }
-            put(mut rows, y + 2 + i, x + 3, PAGE_COLS - 5, u.say(PAGES[i]), 0, if on { ttb.vt.INVERSE } else { 0 })
+            let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
+            put(mut rows, y + 2 + i, x + 2, 1, std.text.from_scalar(SIGN_PAGES + i.to_u32()), if on { ACCENT } else { 0 }, attr)
+            put(mut rows, y + 2 + i, x + 5, PAGE_COLS - 7, u.say(PAGES[i]), 0, attr)
         }
         while pages.len() < h { pages.push(LINE_EDGE) }
         u.lay_lane(y, x, PAGE_COLS, pages, true)
@@ -492,24 +502,27 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     if f.heads() > 0 { u.draw_places(mut rows, y + heads.len() - 1) }
     let top: u64 = y + heads.len()
     if shown.is_empty() && f.mode != "ask" && f.mode != "record" { put(mut rows, top, left + 3, end - left - 3, u.say("Nothing matches"), 0, ttb.vt.DIM) }
+    let free: u64 = end
     for r in 0..shown.len() {
         let (kind, i) = shown[r]
         let at: u64 = top + r
         let it: Hit = f.hits[i].clone()
         if kind == LINE_GAP { continue }
         if kind == LINE_HEAD {
-            put(mut rows, at, x + 3, w - 6, u.say(TABS[it.tab]), 0, ttb.vt.BOLD)
+            put(mut rows, at, left + 3, end - left - 3, u.say(if f.paged { it.part } else { TABS[it.tab] }), 0, ttb.vt.BOLD)
             continue
         }
         let on: bool = i == f.at
         let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
         if on { for c in left..x + w { rows[at].cells[c].attr = attr } }
         if kind == LINE_LOWER {
-            put(mut rows, at, left + 3, end - left - 3, clipped(u.say(about(it.arg)), end - left - 3), 0, attr | ttb.vt.DIM)
+            // What stands in the middle of the row at its end keeps its place.
+            let long: u64 = free.saturating_sub(left + deep + 1)
+            put(mut rows, at, left + deep, long, clipped(u.say(about(it.arg)), long), 0, attr | ttb.vt.DIM)
             continue
         }
         let label: str = if it.also != "" { it.also.clone() } else if it.act == "Connect" || it.act == "MachineLook" || it.act == "LookAt" || f.paged { u.say(it.label).clone() } else { it.label.clone() }
-        let c: u64 = left + 3
+        let c: u64 = left + deep
         if f.numbered() && w > 20 {
             if i < 9 { put(mut rows, at, c, 1, "${i + 1}", 0, attr | ttb.vt.DIM) }
             c += 2
@@ -524,9 +537,17 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         if it.act == "Setting" && f.paged {
             // A switch, or the value on a button.
             if it.detail.starts_with("on") && it.kind == "switch" { tag(mut rows, at, end - 4, end, TAG_ON) } else if it.kind == "switch" { tag(mut rows, at, end - 4, end, TAG_OFF) } else {
-                let said: str = " ${clipped(detail, 24)} "
-                stop = put_end(mut rows, at, end, said, 0, attr)
-                tag(mut rows, at, stop, end, TAG_BUTTON)
+                let few: Vec<(u64, u64, str)> = u.segments(it.arg, end, (end - c) / 2 + 4)
+                if few.is_empty() {
+                    let more: str = if it.kind == "choice" || it.kind == "theme" || it.kind == "font" { "${std.text.from_scalar(SIGN_DOWN)} " } else { "" }
+                    stop = put_end(mut rows, at, end, " ${clipped(u.value_name(detail), 24)} $more", 0, attr)
+                    tag(mut rows, at, stop, end, TAG_BUTTON)
+                } else {
+                    let now: str = it.detail.split("  ")[0].clone()
+                    for x in few { put(mut rows, at, x.0, x.1 - x.0, " ${u.value_name(x.2)} ", 0, if x.2 == now { ttb.vt.INVERSE } else { 0 }) }
+                    stop = few[0].0
+                    tag(mut rows, at, stop, end, TAG_FEW)
+                }
             }
             if it.kind == "switch" { stop = end - 4 }
         } else if it.act == "Shortcut" {
@@ -548,9 +569,11 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
             let long: u64 = std.num.min(breadth(detail), (end - c).saturating_sub(std.num.min(breadth(label), (end - c) / 2) + 2))
             stop = put_end(mut rows, at, end, elided(detail, long), 0, attr | ttb.vt.DIM)
         }
+        free = stop
         let used: u64 = put(mut rows, at, c, stop.saturating_sub(c + 1), clipped(label, stop.saturating_sub(c + 1)), 0, attr)
         if own && c + used + 2 < stop { put(mut rows, at, c + used + 1, 1, "•", ACCENT, attr) }
-        if it.color is .Some(k) && c + used + 5 < stop { put(mut rows, at, c + used + 2, 2, "██", ttb.vt.RGB | k, 0) }
+        // Without more to say, the patches stand below each other at the end.
+        if it.color is .Some(k) && it.detail == "" && c + used + 5 < stop { put(mut rows, at, stop - 3, 2, "██", ttb.vt.RGB | k, attr) } else if it.color is .Some(k) && c + used + 5 < stop { put(mut rows, at, c + used + 2, 2, "██", ttb.vt.RGB | k, attr) }
     }
     (field, std.num.min(from + written.caret, end))
 }

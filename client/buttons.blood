@@ -44,10 +44,33 @@ pub fn hints_in(s: str) -> Vec<(str, str)> {
     out
 }
 
+/// Hints with each word in the language chosen; the table has them with a capital letter.
+pub fn Words.hints(w: Words, text: str) -> str {
+    if w.whole.len() == 0 { return text.clone() }
+    let out: Vec<str> = []
+    for part in text.split("  ") {
+        let at: u64 = part.find(" ") catch { NotFound { .. } => 0 }
+        if at == 0 || at + 1 >= part.len() || part.byte(at + 1) < 'a' || part.byte(at + 1) > 'z' {
+            out.push(part.clone())
+            continue
+        }
+        let first: str = std.text.from_scalar(part.byte(at + 1).to_u32() - 32)
+        let rest: str = part[at + 2..part.len()].clone()
+        let word: str = "$first$rest"
+        let said: str = w.exact(word)
+        if said == word { out.push(part.clone()) } else {
+            let key: str = part[0..at].clone()
+            out.push("$key $said")
+        }
+    }
+    std.text.join(out, "  ")
+}
+
 /// Draws hints and remembers where they are. `rows` in a list are opened by a click, so Enter isn't
 /// offered there.
 fn Ui.hints(mut u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, x: u64, width: u64, text: str, fg: u32, attr: u16, over: bool) {
     let painted: bool = u.windowed && u.conf.painted
+    let text: str = u.words.hints(text)
     if !painted { put(mut rows, row, x, width, text, fg, attr) }
     let c: u64 = 0
     for h in hints_in(text) {
@@ -63,10 +86,11 @@ fn Ui.hints(mut u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, x: u64, width: u64, 
                 c += put(mut rows, row, x + c, width.saturating_sub(c), word, fg, attr) + 2
                 continue
             }
-            let n: u64 = breadth(word) + 2
+            // In a box there is room for wide letters.
+            let n: u64 = breadth(word) + (if over { 3 } else { 2 })
             if c + n > width { break }
             put(mut rows, row, x + c, n, " $word ", 0, 0)
-            tag(mut rows, row, x + c, x + c + n, if h.0 == "\r" && over && u.finder.mode == "form" { TAG_MAIN } else { TAG_BUTTON })
+            tag(mut rows, row, x + c, x + c + n, if h.0 == "\r" && over && (u.finder.mode == "form" || !u.finder.draft.is_empty()) { TAG_MAIN } else { TAG_BUTTON })
             u.buttons.push(Button { row, from: x + c, to: x + c + n, keys: h.0.clone(), name: word.clone(), over })
             c += n + 1
             continue
@@ -90,4 +114,11 @@ fn Ui.button_at(u: Ui, row: u64, col: u64) -> str {
 test "hints are read" {
     let h: Vec<(str, str)> = hints_in("Open issues: i p  b web  ^S save  Esc close  . hidden files")
     assert h.len() == 5 && h[0].0 == "" && h[1] == ("b", "web") && h[2].0 == "\x13" && h[3].0 == "\x1b" && h[4].1 == "hidden files"
+}
+
+test "the words of hints are translated, their keys stay" {
+    let w: Words = words("pt-BR")
+    assert w.hints("Enter open  / find  m more  . hidden files") == "Enter Abrir  / Buscar  m Mais  . Arquivos ocultos"
+    assert w.hints("Esc close") == "Esc Fechar" && w.hints("^B zoing  Open issues: i p") == "^B zoing  Open issues: i p"
+    assert words("en").hints("/ find") == "/ find"
 }

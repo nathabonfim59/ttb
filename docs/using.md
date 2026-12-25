@@ -130,6 +130,7 @@ same ones.
 - **Open Folder as Group…** makes one for a folder, and so does **Pin as Group** in the menu of a repository's header.
   Tabs whose folder is inside join by themselves; with folders inside each other, the deepest one wins.
 - A tab only leaves a group when you take it out: drag it onto a tab or header below the pinned groups.
+- **Color…** in the menu of its header changes the color of the `◆`: one of the theme's, or any other, like `#7fb4ca`.
 - Drag headers to change the order of pinned groups. *Delete Group* in its menu keeps its tabs open.
 
 ## Addresses and paths
@@ -160,8 +161,10 @@ A click places the caret in the line you type. Select part of the line and type 
 Backspace or cut it with Ctrl-X. Ctrl-Z takes back the last change. This works in bash, zsh and fish, where ttb also
 suggests the rest of the line instead of fish. If a prompt takes most of the row, what you type starts on the next one.
 
-In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab offers
-completions with descriptions and Ctrl-R searches the history. Tab also knows the values many flags take, and looks up names
+In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab opens
+a menu of completions with descriptions under the word, and Ctrl-R searches the history. In the menu Tab and the arrows
+go from one to the next, Enter or a click takes the marked one, and typing narrows it; while none is marked, Enter runs
+the line. Tab also knows the values many flags take, and looks up names
 where the shell is: branches, `make` targets, `npm` scripts, `cargo` packages, containers, units and `ssh` hosts. Each can be switched off in the settings.
 
 ![A shell where git s is typed and the rest, tatus -s, stands behind it in gray.](assets/manual/suggest-light.webp "“git s” is typed, the rest is a suggestion. Right takes it.")
@@ -208,7 +211,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
     Path* and more.
   - *Several cursors:* Ctrl-D selects the word, then the same again with each press; Ctrl-Alt-Up and Ctrl-Alt-Down add a
     cursor above or below. Typing, deleting and pasting happen at all of them. Escape leaves one.
-  - *Size:* in the window, Ctrl-+, Ctrl-- and Ctrl-0 change the text of the editor alone while the cursor is in it, and
+  - *Size:* in the window, Ctrl-+, Ctrl-\- and Ctrl-0 change the text of the editor alone while the cursor is in it, and
     Ctrl with the wheel the one below the pointer, from 50 to 300 %. It is kept as `editor_zoom`.
   - *Going somewhere:* the title says which function or type you are in. Go to File takes `name:12` and `name:12:5` too. Ctrl-G to a line or `line:column`, Ctrl-T to a function, type or heading by name (found by how
     lines look, not by a language server; the place shows while you choose), Ctrl-] to the matching bracket. F3 and Shift-F3 find the next and the previous.
@@ -285,7 +288,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   starts with `upstream`), `d` shows a pull request's whole diff, `b` opens the row in the browser and `r` reads again.
   Enter opens a row as a page. A pull request then lists its files below it, and Enter on one opens its patch. Pull
   requests that build on each other stand together, joined by a line, and that of the branch checked out here is on
-  top as well. Below each open one is how it is doing: `✓5` checks passed, `✗1/5` failed, `●3/5` still going, whether it
+  top as well. Below each open one is how it is doing: `✓5` checks passed, `✗1/5` failed, `●3/5` passed and the rest still going, whether it
   is approved or changes are wanted, and conflicts. This is read every 20 seconds and takes a login. The page has every
   check, who reviewed it and whether it can be merged.
   With several accounts in the GitHub CLI, one that can see the repository is found and kept for its owner.

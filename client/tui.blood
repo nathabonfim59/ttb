@@ -50,6 +50,21 @@ struct Ui {
     shown: Vec<str> = []
     stale: bool = true
     selection: Option<Selection> = .None
+    /// Another machine's program that waits to copy, the tabs where it may and where it isn't asked about.
+    asks_copy: Option<CopyAsk> = .None
+    copy_tabs: Vec<(u64, str)> = []
+    copy_hushed: Vec<(u64, str)> = []
+    ask_at: Option<(u64, u64)> = .None
+    ask_spot: Option<ttb.server.Rect> = .None
+    /// What was marked at the last step of the pointer, and what the last gesture marked.
+    swept: str = ""
+    pub chosen: str = ""
+    /// Rows from the end to where marking began, after the program cleared everything.
+    anchor_up: Option<u64> = .None
+    /// Rows the held pointer is past the pane, up when negative, its column, and when to move on.
+    pub past: i64 = 0
+    reach: u64 = 0
+    crept_at: u64 = 0
     dragging: bool = false
     /// The button went down where a click means something, and nothing was dragged since.
     tapped: bool = false
@@ -109,6 +124,8 @@ struct Ui {
     pub lanes: Vec<Lane> = []
     /// Pixels between what is left of the terminals and them.
     pub inset: u64 = 0
+    /// The same above them.
+    pub above: u64 = 0
     /// The height of a pane's cell in pixels, 0 in a terminal.
     pub cell_px: u64 = 0
     /// The terminals by themselves, when they are apart; one or none.
@@ -149,6 +166,8 @@ struct Ui {
     pub glass_cursor: Option<(u64, u64)> = .None
     /// The dots of agents that work are paler every other moment.
     paler: bool = false
+    /// The menu of Tab at the prompt.
+    endings: Endings = Endings {}
     /// Those to suggest, the best first.
     good_lines: Vec<str> = []
     /// The processor time of each process when the panel was last filled, and when that was.
@@ -511,6 +530,7 @@ fn arrange_here(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
 fn arrange(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let rects: Vec<ttb.server.Rect> = lay_out(mut u)
     u.side_stale = true
+    let (seen, marked) = (u.seen_now(), u.selection)
     u.views.clear()
     u.selection = .None
     for r in rects {
@@ -525,6 +545,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { F
         u.views.push(View { id: r.pane, term })
     }
     u.rects = rects
+    u.seen_again(seen, marked)
 }
 
 /// Takes one event in; true when the layout has to be read again.
@@ -534,13 +555,19 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
         let id: u64 = ttb.server.num(v, "pane") ?? 0
         let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(v, "data")), .Standard) catch { std.Malformed { .. } => [] }
         let told: Vec<str> = []
+        let (went, was, left, cleared): (u64, u64, u64, bool) = (0, 0, 0, false)
         for w in mut u.views {
             if w.id != id { continue }
             let old: u64 = w.term.old()
+            let gone: u64 = w.term.gone()
             w.term.feed(bytes)
             // What is being read stays in place while more is printed.
             if w.back() { w.scroll = std.num.min(w.scroll + w.term.old().saturating_sub(old), w.term.old()) }
-            if w.term.old() < old { u.selection = .None }
+            went = w.term.gone().saturating_sub(gone)
+            was = old + w.term.rows
+            left = w.term.old()
+            // All that was above is gone, whatever came after it.
+            cleared = old > 0 && went >= old
             // The daemon already answered these.
             w.term.replies.clear()
             for e in std.mem.replace(mut w.term.events, []) {
@@ -551,6 +578,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
                 }
             }
         }
+        if went > 0 { u.marks_rise(id, went, was, left, cleared) }
         for x in told { u.take(id, x) }
     }
     if kind == "agent" && ttb.server.text(v, "status") == "waiting" { u.step_aside(ttb.server.num(v, "pane") ?? 0) }
@@ -647,6 +675,9 @@ pub fn Ui.cursor_shape(u: Ui) -> str {
     }
     u.conf.cursor.clone()
 }
+
+/// The same in an open file: what Neovim's mode asks for, and a bar where our own editor writes.
+pub fn Ui.page_cursor(u: Ui) -> str { if u.nv_typing() && u.nv_shows() { u.nv_cursor().0 } else { "bar" } }
 
 /// Something other than the shell takes the keys.
 pub fn Ui.covered(u: Ui) -> bool { u.finder.open || u.find.open || u.panel.focus || (u.doc.open && u.doc.focus) }
@@ -925,7 +956,7 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb.vt.Row>, landing: Option<Landing>)
     // Every cell no pane covers is a divider. With no pane at all, as in the inbox before an agent is picked, nothing is.
     if u.rects.is_empty() { return .None }
     // Painted it is quiet: what is in the terminals is what one looks at.
-    let wall: ttb.vt.Cell = if u.paints() { ttb.vt.Cell { ch: 0x2502, fg: ttb.vt.RGB | mixed(u.theme.back, u.theme.front, TINT_EDGE.to_f64() / 100.0) } } else { ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } }
+    let wall: ttb.vt.Cell = if u.paints() { ttb.vt.Cell { ch: 0x2502, fg: ttb.vt.RGB | mixed(u.theme.back, mixed(u.theme.front, u.theme.accent, TINT_HUE.to_f64() / 100.0), TINT_SPLIT.to_f64() / 100.0) } } else { ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } }
     for r in mut rows { for c in mut r.cells { c = wall.clone() } }
     wall.ch = 0x2500
     for x in u.rects { if x.row > 0 { for c in x.col..(x.col + x.cols) { rows[x.row - 1].cells[c] = wall.clone() } } }
@@ -968,6 +999,7 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb.vt.Row>, landing: Option<Landing>)
             if x.pane == u.active && w.term.modes().cursor_visible && !w.back() { cursor = .Some((x.row + w.term.cur().row, x.col + w.term.cur().col)) }
         }
     }
+    u.draw_endings(mut rows)
     u.draw_bar(mut rows)
     u.draw_landing(mut rows, landing)
     u.draw_badge(mut rows)
@@ -1003,6 +1035,7 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb.vt.Row>, at: Option<(u64, u64)>) 
     rows[u.rows - 1] = status_row(u)
     if u.flash { for c in mut rows[u.rows - 1].cells { c.attr ^= ttb.vt.INVERSE } }
     u.draw_told(mut rows)
+    u.draw_ask(mut rows)
     if u.finder.open { cursor = .Some(u.draw_finder(mut rows)) }
     if !u.switching.is_empty() {
         u.draw_switcher(mut rows)

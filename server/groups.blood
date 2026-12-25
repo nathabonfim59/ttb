@@ -1,9 +1,24 @@
 /// Pinned groups of the sidebar: kept with the workspace, so every window onto it shows the same.
 namespace ttb.server
 
+/// The colors a group can have by name; what they look like is up to the theme.
+pub const GROUP_COLORS: [str; 6] = ["red", "yellow", "green", "cyan", "blue", "magenta"]
+
+/// Whether that is a color for a group: a name, `#rrggbb`, or "" for that of the theme.
+pub fn is_group_color(s: str) -> bool {
+    if s == "" { return true }
+    for x in GROUP_COLORS { if x == s { return true } }
+    if s.len() != 7 || s.byte(0) != '#' { return false }
+    for i in 1..7u64 {
+        let b: u8 = s.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) { return false }
+    }
+    true
+}
+
 fn groups_json(w: Workspace) -> str {
     let all: Vec<str> = []
-    for g in w.groups { all.push("{\"id\":${g.id},\"name\":${std.json.encode(g.name)},\"folder\":${std.json.encode(g.folder)}}") }
+    for g in w.groups { all.push("{\"id\":${g.id},\"name\":${std.json.encode(g.name)},\"folder\":${std.json.encode(g.folder)},\"color\":${std.json.encode(g.color)}}") }
     "\"groups\":[${std.text.join(all, ",")}],\"folded\":${std.json.encode(w.folded)}"
 }
 
@@ -72,6 +87,8 @@ fn groups(mut d: Daemon, method: str, v: std.json.Value) -> str needs { ttb.sys.
         if !found { fail Fail { msg: "no such tab or group in one workspace" } }
     } else {
         let folder: str = folder_of(v)?
+        let color: str = text(v, "color")
+        if !is_group_color(color) { fail Fail { msg: "$color is not a color: use a name such as red, or one like #7fb4ca" } }
         let found: bool = false
         for i in 0..d.spaces.len() {
             if !has_group(d.spaces[i], id) { continue }
@@ -99,6 +116,7 @@ fn groups(mut d: Daemon, method: str, v: std.json.Value) -> str needs { ttb.sys.
                     let one: Group = g.clone()
                     if g.id == id && text(v, "name") != "" { one.name = text(v, "name") }
                     if g.id == id && v.get_view("folder").is_some() { one.folder = folder.clone() }
+                    if g.id == id && v.get_view("color").is_some() { one.color = color.clone() }
                     now.push(one)
                 }
             }
@@ -130,4 +148,9 @@ test "the deepest folder wins, and a name that only starts the same does not" {
     let all: Vec<Group> = [Group { id: 1, name: "a", folder: "/x" }, Group { id: 2, name: "b", folder: "/x/y" }, Group { id: 3, name: "c" }]
     assert group_for(all, "/x/y/z", "") == 2 && group_for(all, "/x/yy", "") == 1 && group_for(all, "/xy", "") == 0
     assert group_for(all, "/trees/one", "/x/y") == 2
+}
+
+test "a color of a group is a name or six digits" {
+    for x in ["", "red", "magenta", "#7fb4ca", "#ABCDEF"] { assert is_group_color(x) }
+    for x in ["pink", "#fff", "#12345g", "7fb4ca", "#1234567"] { assert !is_group_color(x) }
 }

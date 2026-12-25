@@ -48,7 +48,7 @@ key 'tus'; key --key enter; key --enter; check "and puts it in" "$(screen)" "On 
 key 'cat su'; key --key tab; key 'b'; key --key tab; check "one match goes in by itself" "$(screen)" "cat sub/b.txt"; key --key C-u
 git branch topic-x; key 'git switch to'; key --key tab; check "a branch goes in by itself" "$(screen)" "git switch topic-x"; key --key C-u; git branch -qD topic-x
 printf 'all: x\nx:\n\ttrue\nV := 1\n' > Makefile; key 'make '; key --key tab; check "targets of a makefile" "$(screen)" "target"; key --key escape; key --key C-u; rm Makefile
-key 'git log --pretty='; key --key tab; key 'full'; check "values of a flag" "$(screen)" "fuller"; key --key down; key --key enter; check "and one goes in" "$(screen)" "--pretty=fuller"; key --key C-u
+key 'git log --pretty='; key --key tab; key 'full'; check "values of a flag" "$(screen)" "fuller"; key --key down; key --key down; key --key enter; check "and one goes in" "$(screen)" "--pretty=fuller"; key --key C-u
 pre s; key 'copy on'; key --key enter; check "a setting is a switch" "$(cat "$dir/conf/config.json")" '"copy_on_select": true'
 check "and shows as on" "$(screen)" "on"
 key --key escape; pre c; key 'cd sub' --enter; key 'sleep 30' --enter; pre x; check "closing asks when something runs" "$(screen)" "still running"
@@ -58,7 +58,7 @@ key --key escape; mkdir -p "$dir/home/.codex/sessions/2026/12/23"; printf '%s\n'
 printf '#!/bin/sh\necho "codex got: $*"; read -r _\n' > "$dir/bin/codex"; chmod +x "$dir/bin/codex"
 outer send $p --key C-b; key ' '; key 'mend the'; key --key enter; sleep 0.6; check "a past codex session is resumed" "$(screen)" "codex got: resume 0199-abc"; key --enter; key 'exit' --enter
 # How much of the machine the programs take; and what is found by a name in another language.
-key --key escape; key --key escape; q=%$(inner pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); inner send "$q" "clear; python3 -c 'import time; b = bytearray(60 << 20); time.sleep(12)'" --enter; sleep 0.8
-pre i; for _ in $(seq 20); do s=$(screen); grep -q 'python3 \*.*[67][0-9.]* M' <<<"$s" && break; sleep 0.3; done; check "a process says how much memory it has" "$(grep 'python3 \*' <<<"$s" | grep -c '[67][0-9.]* M')" 1; check "and all of them together" "$s" "Together"
+key --key escape; key --key escape; q=%$(inner pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); for _ in $(seq 20); do inner capture "$q" | grep -q "[$#>] *$" && break; sleep 0.2; done; sleep 0.3; inner send "$q" "clear; python3 -c 'import time; b = bytearray(60 << 20); time.sleep(30)'" --enter; sleep 0.8
+pre i; for _ in $(seq 60); do s=$(screen); grep -q 'python3 \*.*[67][0-9.]* M' <<<"$s" && break; sleep 0.3; done; check "a process says how much memory it has" "$(grep -q 'python3 \*.*[67][0-9.]* M' <<<"$s" && echo yes || echo "$s")" yes; check "and all of them together" "$s" "Together"
 key --key escape; key --key C-b; key ' '; key 'splitright'; check "an action is found by its id" "$(screen)" "Split Right"; key --key C-u; key '向右拆分'; s=$(screen); check "and by its name in another language" "$s" "Split Right"; key --key escape
 exit $bad

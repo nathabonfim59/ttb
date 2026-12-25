@@ -1,8 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (2026-12-25)
 
+- The window is designed anew, after the [guidelines of Hex](https://github.com/anomalyco/hex/blob/HEAD/docs/design-system.md): the terminals and files lie on a raised sheet with round corners, and everything around them is a darker, quieter frame, made from the colors of any theme: its accent is in the frame, the lines, the marked row and the main button, and a theme with a `selection` has it on marked rows. [DESIGN.md](https://github.com/nathabonfim59/ttb/blob/main/DESIGN.md) has the rules.
+- Settings that belong together stand on a card with a name. Two or three choices are beside each other and pressed directly; more of them, and themes, open a list, and Esc goes back to the setting. Values are words now, such as *When busy*, also in the other languages.
+- The form of a machine begins with the seven fields that most machines need; *More options* has the rest.
+- The marked line of a diff keeps its colors, comments can be read in every theme, and the headers of files and of the panel are quieter. The inbox and the Kanban have room around their rows and don't count empty columns.
+- Search Everywhere puts names with the typed word first: *pane* finds *Close Pane* before *New Tab*.
+- Text in the terminals and files has room to the edge. Only one button on a screen is filled, fields can be told from buttons, and switches show better what is on.
 - A workspace that is open on two computers, or in two windows, is in use in one of them at a time. The other says where, with *Take Back*. Before, both gave the terminals their own size, and the one that connected again kept taking it; see [One workspace, two computers](https://nathabonfim59.github.io/ttb/remote.html#one-workspace-two-computers).
+- Fixed: with *Copy on select*, any later click copied the old selection again, over what Claude Code or another program had copied since. On macOS and Windows a plain click even emptied the clipboard.
+- Fixed: what is marked got lost when a program cleared the screen, when the tabs changed or when the scrollback was full. It stays on its text now, and is copied as it was marked.
+- Marking past the edge of a terminal scrolls it. Reading back in one isn't interrupted any more when something about the tabs changes.
+- A program on another machine that wants to copy is no longer just refused: a notice in the corner shows what it would copy, with *Allow in This Tab* and, beside it, *Allow Once*, *Always Allow on This Machine* and *Don't Ask Again in This Tab*.
+- Programs on this computer may copy (OSC 52) from the start, as in other terminals. *Programs may copy* turns it off.
+- Tab at the prompt opens its menu right under the word instead of in a box in the middle. What all entries share is typed at once, Tab and the arrows go through them, typing narrows them, and Enter runs the line until one is marked.
+- The interface speaks Portuguese: *Language* in Settings, Appearance. `"gui_language": "pt-BR"`.
+- Fixed: buttons such as *Find* and *More* above files and in the panel were English in every language.
+- The site and the manual are in Portuguese, Chinese, Japanese and Russian too, with a switch at the top.
+- *Color…* in the menu of a pinned group gives it a color: one of the theme's, or any other.
+- *Round frame around the terminals* in Settings, Appearance, takes the frame away, so that the terminals reach the edges. `terminal_frame`.
+- Fixed: marks such as the sign of the page in the settings were always blue. They have the theme's accent.
+- Fixed: in the window the cursor was a bar in every mode of Neovim. It is what the mode asks for, a block at first.
 - Fixed: the terminals could keep the size of another computer until an edge was pulled.
 - *Download* beside the name of an open file puts it into `~/Downloads`, now also for a file opened over ssh.
 - A right click on the name of an open file has *Show in Files*, *Save to Downloads* and *Copy Path*. *Show in Files* also finds files in hidden folders and behind links.

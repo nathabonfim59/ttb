@@ -1,0 +1,161 @@
+/// A program on another machine wants to copy to the clipboard here. A small notice says so and asks: for this
+/// tab, once, or always for that machine. It takes no keys, so nobody allows it by typing on.
+namespace ttb.client
+
+/// Seconds the notice stays.
+const ASK_STAYS: u64 = 20
+
+/// So many milliseconds after it came it takes no answer: a click then was meant for what was there before.
+const ASK_WAITS: u64 = 500
+
+struct CopyAsk {
+    pane: u64
+    tab: u64
+    host: str
+    kind: str
+    data: std.bytes.Bytes
+    until: u64
+}
+
+/// The first line of what would be copied, without what isn't text, and how many lines follow it.
+pub fn first_line(s: str) -> (str, u64) {
+    let all: Vec<str> = s.trim().lines()
+    if all.is_empty() { return ("", 0) }
+    let out: str = ""
+    let n: u64 = 0
+    for c in all[0].chars() {
+        if n == 200 { break }
+        // Marks that turn text around could make it look like something else.
+        if c < 32 || (c >= 127 && c < 160) || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) { continue }
+        out.push(std.text.from_scalar(c))
+        n += 1
+    }
+    (out, all.len() - 1)
+}
+
+/// Whether programs of a machine may copy from this tab, until the window closes.
+fn Ui.tab_may_copy(u: Ui, tab: u64, host: str) -> bool { u.copy_tabs.any({ x => x.0 == tab && x.1 == host }) }
+
+/// Asks about what came from there, unless that was answered for this tab.
+fn Ui.ask_copy(mut u: Ui, t: Taking, tab: u64, host: str) needs { std.sys.Host } {
+    if u.copy_hushed.any({ x => x.0 == tab && x.1 == host }) { return }
+    // While its menu is open it stays what one is about to allow.
+    if u.asks_copy.is_some() && u.finder.open { return }
+    u.asks_copy = .Some(CopyAsk { pane: t.pane, tab, host: host.clone(), kind: t.kind.clone(), data: t.data.clone(), until: std.sys.Clock.now() + ASK_STAYS * 1000 * MS })
+}
+
+/// Takes the notice away after a while, but not while its menu is open.
+fn Ui.settle_ask(mut u: Ui, now: u64) {
+    let .Some(a) = u.asks_copy else { return }
+    if u.finder.open { u.asks_copy = .Some(CopyAsk { pane: a.pane, tab: a.tab, host: a.host.clone(), kind: a.kind.clone(), data: a.data.clone(), until: std.num.max(a.until, now + 5000 * MS) }) } else if now >= a.until { u.asks_copy = .None }
+}
+
+/// What was answered; false when `name` is something else.
+fn Ui.answer_copy(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if name != "CopyAnswer" && name != "CopyInTab" && name != "CopyOnce" && name != "CopyAlways" && name != "CopyRefuse" && name != "CopyNotNow" { return false }
+    let .Some(a) = u.asks_copy.clone() else {
+        u.note = "no program is asking to copy"
+        return true
+    }
+    if std.sys.Clock.now() + ASK_STAYS * 1000 * MS < a.until + ASK_WAITS * MS { return true }
+    let bare: str = without_user(a.host)
+    if name == "CopyAnswer" {
+        u.right_at = u.ask_at
+        u.menu("Copying from {}".replace("{}", bare), [("Allow in This Tab", "CopyInTab", ""), ("Allow Once", "CopyOnce", ""), ("Always Allow on This Machine", "CopyAlways", ""), ("Don't Ask Again in This Tab", "CopyRefuse", "")])
+        return true
+    }
+    u.asks_copy = .None
+    if name == "CopyNotNow" { return true }
+    if name == "CopyRefuse" {
+        u.copy_hushed.push((a.tab, a.host.clone()))
+        return true
+    }
+    if name == "CopyInTab" { u.copy_tabs.push((a.tab, a.host.clone())) }
+    let said: str = "copied"
+    if name == "CopyAlways" {
+        let all: Vec<Host> = saved_hosts()
+        let at: u64 = all.len()
+        for i in 0..all.len() { if at == all.len() && (all[i].name == a.host || without_user(address(all[i].host).0) == bare) { at = i } }
+        if at == all.len() {
+            let h: Host = u.host_in(mut l, a.pane) ?? Host { name: "", host: a.host.clone(), options: [] }
+            h.name = bare.clone()
+            let n: u64 = 2
+            while all.any({ x => x.name == h.name }) {
+                h.name = "$bare-$n"
+                n += 1
+            }
+            all.push(h)
+        }
+        all[at].clipboard = true
+        // Without it, this once is what is left.
+        said = if save_hosts(all) { "copied; $bare may always copy here" } else { "couldn't write servers.json" }
+    }
+    if a.kind == "text/plain" { u.to_copy = std.text.from_utf8_lossy(a.data.view_of()) } else { u.image_to_copy = .Some((a.kind.clone(), a.data.clone())) }
+    u.note = said
+    true
+}
+
+/// Whether the notice is all that is in front; the rest is not dimmed for it.
+pub fn Ui.only_asks(u: Ui) -> bool { u.ask_spot.is_some() && !u.finder.open && u.switching.is_empty() }
+
+fn Ui.on_ask(u: Ui, row: u64, col: u64) -> bool { if u.ask_spot is .Some(r) { row >= r.row && row < r.row + r.rows && col >= r.col && col < r.col + r.cols } else { false } }
+
+/// Draws the notice at the lower right of the terminals.
+fn Ui.draw_ask(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    u.ask_spot = .None
+    // Its own menu stands in its place, and what else is open comes first.
+    if u.finder.open || !u.switching.is_empty() { return }
+    let .Some(a) = u.asks_copy else { return }
+    let title: str = u.say("${without_user(a.host)} wants to copy to your clipboard")
+    let about: str = if a.kind == "text/plain" {
+        let (first, more) = first_line(std.text.from_utf8_lossy(a.data.view_of()))
+        if more == 0 { first } else { "${elided(first, 24)}  ${u.say("${more + 1} lines in all")}" }
+    } else { u.say("a picture of ${a.data.len() / 1024 + 1} KB") }
+    let (yes, no) = (u.say("Allow in This Tab"), u.say("Not Now"))
+    let painted: bool = u.paints()
+    let (long, short) = (breadth(yes) + 4, breadth(no) + 4)
+    let room: ttb.server.Rect = u.pane_room()
+    let w: u64 = std.num.min(std.num.max(std.num.max(breadth(title), std.num.min(breadth(about), 44)) + 4, long + short + 10), room.cols.saturating_sub(2))
+    if w < long + 9 || room.rows < 8 { return }
+    let kinds: Vec<u8> = [LINE_EDGE, LINE_ROW, LINE_TEXT, LINE_GAP, LINE_ROW, LINE_EDGE]
+    let h: u64 = kinds.len()
+    let y: u64 = u.rows - 1 - h
+    let x: u64 = room.col + room.cols - w - 1
+    u.frame(mut rows, y, x, h, w, "")
+    let _ = u.lanes.pop() catch { _ => return }
+    u.lay_lane(y, x, w, kinds, true)
+    // It stands as far from the lower edge as from the right one, whatever its rows add up to.
+    let foot: u64 = u.grid_top(u.rows).saturating_sub(u.px(12.0))
+    if painted && !u.lanes.is_empty() {
+        let i: u64 = u.lanes.len() - 1
+        let last: u64 = u.lanes[i].tops[h]
+        for t in mut u.lanes[i].tops { t = (foot + t).saturating_sub(last) }
+    }
+    put(mut rows, y + 1, x + 2, w - 4, elided(title, w - 4), 0, ttb.vt.BOLD)
+    put(mut rows, y + 2, x + 2, w - 4, elided(about, w - 4), 0, ttb.vt.DIM)
+    let c: u64 = x + 2
+    let r: u64 = y + 4
+    let plain: u16 = if painted { 0 } else { ttb.vt.INVERSE }
+    put(mut rows, r, c, long, "  $yes  ", 0, plain)
+    put(mut rows, r, c + long + 1, 3, if painted { " ${std.text.from_scalar(SIGN_DOWN)} " } else { " ▾ " }, 0, plain)
+    if painted {
+        tag(mut rows, r, c, c + long, TAG_MAIN)
+        tag(mut rows, r, c + long + 1, c + long + 4, TAG_BUTTON)
+    }
+    u.buttons.push(Button { row: r, from: c, to: c + long, keys: "\0CopyInTab", name: yes })
+    u.buttons.push(Button { row: r, from: c + long + 1, to: c + long + 4, keys: "\0CopyAnswer", name: u.say("More") })
+    let from: u64 = c + long + 5
+    if from + short + 1 < x + w {
+        put(mut rows, r, from, short, "  $no  ", 0, 0)
+        if painted { tag(mut rows, r, from, from + short, TAG_BUTTON) }
+        u.buttons.push(Button { row: r, from, to: from + short, keys: "\0CopyNotNow", name: no })
+    }
+    u.ask_at = .Some((r, c + long + 1))
+    u.ask_spot = .Some(ttb.server.Rect { pane: 0, row: y, col: x, rows: h, cols: w })
+}
+
+test "what a program wants to copy is shown without tricks" {
+    assert first_line("one\ntwo\nthree\n") == ("one", 2)
+    assert first_line("rm \u{202e}x\u{7}") == ("rm x", 0)
+    assert first_line("") == ("", 0)
+}

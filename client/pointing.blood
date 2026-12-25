@@ -16,7 +16,7 @@ pub fn Ui.finder_box(u: Ui) -> (u64, u64, u64, u64) {
         // Below the click, or as far up as it has to be.
         return (std.num.min(at.0 + 1, (u.rows - 1).saturating_sub(h)), std.num.min(at.1, u.cols - w), h, w)
     }
-    if f.mode == "form" { h = std.num.min(f.fields.len() * u.form_step() + (if u.form_step() == 1 { 4 } else { 3 }), u.rows) }
+    if f.mode == "form" { h = std.num.min(f.asked() * u.form_step() + (if u.form_step() == 1 { 4 } else { 3 }), u.rows) }
     // A short list doesn't move the box, only its end.
     let full: u64 = if f.mode == "form" { h } else { std.num.max(h, std.num.min(u.most_listed() + 4, u.rows)) }
     (std.num.min((u.rows - full) / 3, 6), (u.cols - w) / 2, h, w)
@@ -37,11 +37,11 @@ fn Ui.outer_cell(u: Ui, row: u64, col: u64) -> (u64, u64) {
     if row < FAR { return (row, col) }
     let .Some(s) = u.sizes else { return (0, 0) }
     let r: ttb.server.Rect = u.pane_room()
-    (r.row + (row - FAR) * s.3 / s.1, r.col + ((col - FAR) * s.2 + u.inset) / s.0)
+    (r.row + ((row - FAR) * s.3 + u.above) / s.1, r.col + ((col - FAR) * s.2 + u.inset) / s.0)
 }
 
 /// Many fields stand closer together.
-fn Ui.form_step(u: Ui) -> u64 { if u.finder.fields.len() * 2 + 3 > u.rows || u.finder.fields.len() > 8 { 1 } else { 2 } }
+fn Ui.form_step(u: Ui) -> u64 { if u.finder.asked() * 2 + 3 > u.rows || u.finder.asked() > 8 { 1 } else { 2 } }
 
 fn Ui.in_finder(u: Ui, row: u64, col: u64) -> bool {
     let (y, x, h, w) = u.finder_box()
@@ -58,7 +58,7 @@ fn Ui.finder_row(u: Ui, row: u64, col: u64) -> Option<u64> {
         if row <= y || row + 2 >= y + h && step == 1 || row + 1 >= y + h || (row - y - 1) % step != 0 { return .None }
         let from: u64 = if step == 1 && h > 4 && f.at >= h - 4 { f.at - (h - 4) + 1 } else { 0 }
         let i: u64 = from + (row - y - 1) / step
-        return if i < f.fields.len() { .Some(i) } else { .None }
+        return if i < f.asked() { .Some(i) } else { .None }
     }
     if u.paints() { return if u.box_row(row, col) is .Some(p) && !p.0 { .Some(p.1) } else { .None } }
     let list: u64 = u.finder_list()
@@ -126,6 +126,15 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
     let .Some(i) = u.finder_row(row, col) else { return true }
     if u.finder.mode == "form" && i != u.finder.at { u.finder.pen = Pen {} }
     u.finder.at = i
+    // One of the choices beside each other is taken, whichever it is.
+    if u.finder.paged && u.finder.hits[i].act == "Setting" {
+        let end: u64 = x + u.finder_box().3 - 4
+        let key: str = u.finder.hits[i].arg.clone()
+        for c in u.segments(key, end, (end - (x + PAGE_COLS + 4)) / 2 + 4) { if col >= c.0 && col < c.1 {
+            u.change_setting("${c.2}\t$key")
+            return true
+        } }
+    }
     if u.finder.mode != "form" { return u.finder_keys(mut l, [13])? }
     // A click on a field with choices takes the next one.
     if !u.finder.fields[i].choices.is_empty() { let _ = u.finder.form_key(.Right) }

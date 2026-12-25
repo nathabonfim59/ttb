@@ -335,7 +335,7 @@ fn Window.spot(w: Window, u: ttb.client.Ui, f: Face, cv: Canvas) -> (u64, u64) {
         for s in cv.skin { seen = row < s.shown.len() && col < s.shown[row].cells.len() && s.shown[row].cells[col].ch == ttb.client.SEE }
         if u.pulls_edge() || (!seen && !u.pulls()) { return (row, col) }
         let r: ttb.server.Rect = u.pane_room()
-        let down: u64 = std.num.clamp(py, r.row * ch, (r.row + r.rows) * ch + u.slack - 1) - r.row * ch
+        let down: u64 = std.num.clamp(py, r.row * ch + u.above, (r.row + r.rows) * ch + u.slack - 1) - r.row * ch - u.above
         let right: u64 = std.num.clamp(px, r.col * cw + u.inset, (r.col + r.cols) * cw - 1) - r.col * cw - u.inset
         py = down
         at = (ttb.client.FAR + down / f.cell_h, ttb.client.FAR + right / f.cell_w)
@@ -344,6 +344,20 @@ fn Window.spot(w: Window, u: ttb.client.Ui, f: Face, cv: Canvas) -> (u64, u64) {
     let part: u64 = u.part_at(at.0, at.1)
     let first: u64 = if at.0 >= ttb.client.FAR { ttb.client.FAR } else { 0 }
     if part > 0 && at.0 > first && py % f.cell_h < part && u.part_at(at.0 - 1, at.1) == part { (at.0 - 1, at.1) } else { at }
+}
+
+/// How many rows the pointer is above (negative) or below the pane in use.
+fn Window.past(w: Window, u: ttb.client.Ui, f: Face, cv: Canvas) -> i64 {
+    let y: f64 = w.y * cv.scale.to_f64() - PAD.to_f64()
+    for r in u.rects {
+        if r.pane != u.active { continue }
+        let far: bool = r.row >= ttb.client.FAR && !cv.around.is_empty()
+        let top: u64 = if far { u.pane_room().row * cv.around[0].cell_h + u.above + (r.row - ttb.client.FAR) * f.cell_h } else { r.row * f.cell_h }
+        let end: u64 = top + r.rows * f.cell_h
+        if y < top.to_f64() { return 0 - 1 - ((top.to_f64() - y) / f.cell_h.to_f64()).to_i64() }
+        if y > end.to_f64() { return 1 + ((y - end.to_f64()) / f.cell_h.to_f64()).to_i64() }
+    }
+    0
 }
 
 /// Carries out what the pointer and the shortcuts asked for.
@@ -371,6 +385,8 @@ fn Window.act(mut w: Window, mut u: ttb.client.Ui, mut l: ttb.client.Link, f: Fa
             },
             .Move => {
                 u.drag(mut l, row, col)?
+                let past: i64 = w.past(u, f, cv)
+                if past != 0 { u.past = past }
                 w.look_as(u.pointer_over(row, col, w.keys.chief()))
             },
             .Hover => {
@@ -379,7 +395,8 @@ fn Window.act(mut w: Window, mut u: ttb.client.Ui, mut l: ttb.client.Link, f: Fa
             },
             .Release => {
                 u.release(mut l, row, col)?
-                if u.conf.copy_on_select && !u.nv_typing() { w.give(u.copied())? }
+                let s: str = std.mem.replace(mut u.chosen, "")
+                if u.conf.copy_on_select { w.give(s)? }
                 w.look_as(u.pointer_over(row, col, w.keys.chief()))
             },
             .Slide(by) if u.slides(row, col) != 0 && !w.zooms(u) => {
@@ -593,7 +610,7 @@ fn Window.show(mut w: Window) {
 /// Puts text on the clipboard.
 fn Window.give(mut w: Window, text: str) needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } { w.give_as(std.bytes.of_str(text), [TEXT, "UTF8_STRING", "text/plain"])? }
 
-fn Window.give_as(mut w: Window, what: [u8], kinds: Vec<str>) needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } { if w.on_mac() { w.give_mac(what, kinds) } else if w.on_win() { w.give_win(what, kinds) } else if w.x11.is_empty() { w.clip.offer(mut w.conn, what, kinds, w.serial) } else { w.x11[0].offer(mut w.conn, what, kinds)? } }
+fn Window.give_as(mut w: Window, what: [u8], kinds: Vec<str>) needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } { if what.len() == 0 { return } else if w.on_mac() { w.give_mac(what, kinds) } else if w.on_win() { w.give_win(what, kinds) } else if w.x11.is_empty() { w.clip.offer(mut w.conn, what, kinds, w.serial) } else { w.x11[0].offer(mut w.conn, what, kinds)? } }
 
 /// The text on the clipboard.
 fn Window.take(mut w: Window) -> str needs { ttb.sys.Sys, std.sys.Clock } fails { ttb.client.Fail } { if w.on_mac() { take_mac() } else if w.on_win() { w.take_win() } else if w.x11.is_empty() { w.clip.read(mut w.conn)? } else { w.x11[0].read(mut w.conn)? } }
@@ -898,7 +915,7 @@ fn Window.paint(mut w: Window, mut u: ttb.client.Ui, mut f: Face, mut cv: Canvas
             if below.cursor is .Some(c) && c.0 < below.rows.len() {
                 if w.ime.text != "" { below.cursor = .Some((c.0, draw_composed(w.ime.text, mut below.rows[c.0], c.1))) }
                 let r: ttb.server.Rect = u.pane_room()
-                if w.on_mac() { w.caret_mac((PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) } else if w.on_win() { ttb.sys.place_input(w.win[0].hwnd, PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w, PAD + r.row * g[0].cell_h + c.0 * f.cell_h) } else if !w.x11.is_empty() { w.place_ibus(PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w, PAD + r.row * g[0].cell_h + c.0 * f.cell_h, f.cell_w, f.cell_h)? } else { w.ime.place(mut w.conn, (PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) }
+                if w.on_mac() { w.caret_mac((PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + u.above + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) } else if w.on_win() { ttb.sys.place_input(w.win[0].hwnd, PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w, PAD + r.row * g[0].cell_h + u.above + c.0 * f.cell_h) } else if !w.x11.is_empty() { w.place_ibus(PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w, PAD + r.row * g[0].cell_h + u.above + c.0 * f.cell_h, f.cell_w, f.cell_h)? } else { w.ime.place(mut w.conn, (PAD + r.col * g[0].cell_w + u.inset + c.1 * f.cell_w) / cv.scale, (PAD + r.row * g[0].cell_h + u.above + c.0 * f.cell_h) / cv.scale, f.cell_w / cv.scale, f.cell_h / cv.scale) }
             }
             if !u.lit { below.cursor = .None }
             let skins: Vec<Skin> = std.mem.replace(mut cv.skin, [])
@@ -978,6 +995,7 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             let (cw, ch) = (f.cell_w, f.cell_h)
             u.sizes = .None
             u.inset = 0
+            u.above = 0
             u.slack = 0
             u.unit = 0.0
             for g in mut cv.around {
@@ -996,7 +1014,10 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
                 cw = g.cell_w
                 ch = g.cell_h
                 u.sizes = .Some((cw, ch, f.cell_w, f.cell_h))
-                if !cv.skin.is_empty() { u.inset = cw * 3 / 4 }
+                if !cv.skin.is_empty() {
+                    u.inset = u.px(ttb.client.TEXT_ROOM)
+                    u.above = u.px(ttb.client.TEXT_ROOM * 0.75)
+                }
             }
             u.glass = .None
             if !cv.skin.is_empty() && !cv.around.is_empty() && u.unit > 0.0 {
