@@ -192,6 +192,8 @@ Tab 在各页之间切换，Enter 打开一行，Esc 返回 shell。
 
   ![GitHub 页，列出打开的议题及其标签。](../assets/manual/github-light.webp "仓库的议题，最近有活动的在前。")
 
+  ![议题的页面，有说明和两条评论。](../assets/manual/issue-light.webp "议题的页面。评论、智能体和更多操作在右上角。")
+
 
 窗格处于 `ssh` 中时，“文件”页显示[另一台机器](remote.md#files)。
 

@@ -192,6 +192,8 @@ Tab でページを移り、Enter で行を開き、Escape でシェルに戻り
 
   ![「GitHub」ページ。オープンの issue とラベルの一覧。](../assets/manual/github-light.webp "リポジトリの issue。動きの新しい順に並びます。")
 
+  ![issue のページ。説明と二つのコメント。](../assets/manual/issue-light.webp "issue のページ。コメント、エージェント、その他の操作は右上にあります。")
+
 
 ペインが `ssh` の中にあるとき、「ファイル」には[相手のマシン](remote.md#files)が表示されます。
 

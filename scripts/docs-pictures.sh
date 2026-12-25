@@ -11,7 +11,7 @@ k ctrl+shift+p; w 'pane'; shot search; k Escape
 find 'keyboard shortcuts'; sleep 0.4; shot keys; k Escape; k Escape
 find 'new worktree tab'; sleep 0.8; shot worktree; k Escape; k Escape
 k ctrl+shift+g; sleep 1.5; shot changes
-at $((W - 341)) 20 1; sleep 1; shot info; at $((W - 41)) 20 1; sleep 2; shot github; at $((W - 285)) 20 1; sleep 0.8; k ctrl+shift+e; sleep 0.4
+at $((W - 341)) 20 1; sleep 1; shot info; at $((W - 41)) 20 1; sleep 2; shot github; at $((W - 200)) 125 1; sleep 1.5; shot issue; at $((W / 2)) $((H - 90)) 1; k Escape; k Escape; at $((W - 285)) 20 1; sleep 0.8; k ctrl+shift+e; sleep 0.4
 # At the prompt, in a tab whose history has what a person ran.
 printf 'HISTCONTROL=ignorespace\n' >> "$dir/work/.bashrc"; printf 'npm run dev\ngit switch -c checkout-steps\nnpm test -- checkout\ngit push -u origin checkout-steps\nssh devbox\n' > "$dir/work/.bash_history"
 "$t" "$a" >/dev/null 2>&1; sleep 1.2; p=%$(panes | tail -1); "$t" tab rename "$("$t" tab ls --json | grep -o '"id":[0-9]*' | cut -d: -f2 | tail -1)" "Prompt" >/dev/null 2>&1; find 'prompt'; sleep 0.4

@@ -305,6 +305,8 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 
   ![The GitHub page with a list of open issues and their labels.](assets/manual/github-light.webp "The issues of the repository, newest activity first.")
 
+  ![The page of an issue with its description and two comments.](assets/manual/issue-light.webp "The page of an issue. Comment, Agent and More are at its top right.")
+
 
 When the pane is in `ssh`, Files shows [the other machine](remote.md#files).
 

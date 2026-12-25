@@ -336,6 +336,8 @@ Tab passa de uma página a outra, Enter abre uma linha, Escape volta para o shel
 
   ![A página GitHub com uma lista de issues abertas e suas etiquetas.](../assets/manual/github-light.webp "As issues do repositório, primeiro as de atividade mais recente.")
 
+  ![A página de uma issue, com a descrição e dois comentários.](../assets/manual/issue-light.webp "A página de uma issue. Comentar, agente e mais ficam no canto superior direito.")
+
 
 Quando o painel está em `ssh`, a página Arquivos mostra [a outra máquina](remote.md#files).
 

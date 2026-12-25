@@ -17,6 +17,15 @@ import sys
 s = open(sys.argv[1]).read()
 s = s.replace('[item(100 + i, "Filler") for i in range(49)]', '[item(212 - i, x, labels=[{"name": l}] if l else []) for i, (x, l) in enumerate([("Cart total is wrong after removing a coupon", "bug"), ("Show delivery dates on the product page", "feature"), ("Search returns nothing for words with accents", "bug"), ("Document the webhook retry schedule", "docs"), ("Checkout button is hidden behind the keyboard on small phones", "bug"), ("Let shop owners export orders as CSV", "feature"), ("Upgrade the image service", "")])]')
 s = s.replace("Broken thing", "Payment form loses focus after an error").replace('"Lower"', '"Split the checkout into steps"').replace('"Upper"', '"Remember the last delivery address"').replace("them/thing", "acme/storefront").replace("them:", "acme:")
+# People, times and a talk, so that a page has something to read.
+s = s.replace("import json, os, re, sys, urllib.parse", """import json, os, re, sys, time, urllib.parse
+def past(h): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - h * 3600))
+WHO = ["noor", "sam", "kim", "leo"]""", 1)
+s = s.replace('"updated_at": "2026-01-01T00:00:00Z", "user": {"login": "someone"}', '"created_at": past(50 + n % 9), "updated_at": past(2 + (212 - n if n > 99 else n % 3) * 7), "user": {"login": WHO[n % 4]}')
+s = s.replace('comments=1, labels=[{"name": "bug"}]', 'comments=2, labels=[{"name": "bug"}]')
+i = s.index('body="- step **one**'); j = s.index('after it"', i) + len('after it"')
+s = s[:i] + 'comments=2, labels=[{"name": "bug"}], body="After a payment is refused, the cursor is gone from the form. One has to click into it again to correct the number.\\n\\n1. Pay with a card that is refused\\n2. Close the message\\n3. Type: nothing happens\\n\\nSeen in `src/checkout/payment.ts` since the new steps."' + s[j:]
+s = s.replace('[{"user": {"login": "other"}, "created_at": "2026-01-02T00:00:00Z", "body": "I see it *too*"}]', '[{"user": {"login": "kim"}, "created_at": past(20), "body": "Same in Firefox. The message takes the focus and **never gives it back**."}, {"user": {"login": "leo"}, "created_at": past(3), "body": "It should go to the first field with an error. See #211 for the same thing on the product page."}]')
 open(sys.argv[1], "w").write(s)
 P
 export PATH="$fake/bin:$PATH"; printf 'PS1="\\[\\e[34m\\]\\W\\[\\e[0m\\] \\$ "\n' > "$dir/work/.bashrc"
