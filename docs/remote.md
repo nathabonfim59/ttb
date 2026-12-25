@@ -159,9 +159,10 @@ A workspace is in use in one place at a time: its terminals have the size they h
 reaches them. Opening it somewhere else takes it over. The window or terminal that had it then says where it is in use,
 and *Take Back* (a click, or Enter) brings it back, at once in the right size.
 
-Nothing else moves it. A computer that lost its connection and finds it again gets its workspace back only if nobody
-took it in the meantime, so two computers never pull it back and forth. This needs ttb after 0.2.2 on both computers and on
-the machine with the workspace; an older one still changes the size whenever its own window does.
+Nothing else moves it, except that a window closed on the machine of the workspace leaves it to the one that waits.
+A computer that lost its connection and finds it again gets its workspace back only if nobody took it in the meantime,
+so two computers never pull it back and forth. This needs ttb after 0.2.2 on both computers and on the machine with the
+workspace; an older one still changes the size whenever its own window does.
 
 When the connection is lost, `attach` and `window` keep showing what was there and try again until the
 machine answers. The shells on it were never interrupted.
