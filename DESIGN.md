@@ -12,8 +12,8 @@ file has a color or a length of its own.
 
 1. **The terminals are the content.** Everything else is frame: darker, quieter, and gone when it isn't needed.
 2. **Tone before lines.** What belongs together lies on one surface. A line only separates rows of one card, or two terminals.
-3. **One main action.** At most one button on a screen is filled with the text color. States aren't actions.
-4. **Color means something.** The accent marks focus and what is on. Green, yellow and red are states, and always come
+3. **One main action.** At most one button on a screen is filled with the accent. States aren't actions.
+4. **Color means something.** The accent marks focus, what is chosen or on, and the main action. Green, yellow and red are states, and always come
    with a sign, a letter or a word.
 5. **See it, press it.** A few choices stand beside each other and are pressed directly. More of them open a list. Nothing
    has to be pressed again and again to go through its values.
@@ -26,10 +26,10 @@ From the back to the front:
 
 | Surface | Dark theme | Light theme | What is on it |
 |---|---|---|---|
-| Frame | background, 42 % to black | background, 6 % to text | sidebar, panel, status row, tabs on top, pages of the settings |
+| Frame | background with 6 % of the accent, then 42 % to black | background, 6 % to tone | sidebar, panel, status row, tabs on top, pages of the settings |
 | Sheet | background | background | terminals, open files |
-| Box | 5 % to text | background | Search Everywhere, menus, settings, forms |
-| Card | 9 % to text | 3 % to text | groups of settings |
+| Box | 5 % to tone | background | Search Everywhere, menus, settings, forms |
+| Card | 9 % to tone | 3 % to tone | groups of settings |
 
 The sheet has round corners, a fine edge, and 6 px of frame at its free sides. When a theme's background is black
 already, nothing is deeper, so its frame is a little brighter instead. Only boxes have a shadow. What is behind a box
@@ -37,16 +37,19 @@ steps back, except behind a menu at the pointer.
 
 ## Color
 
+Everything comes from the theme. *Tone* is its text color with 45 % of its accent: surfaces and lines are mixed with it, so
+that they have the hue of the theme and aren't gray. A test holds every built-in theme to the contrasts below.
+
 | Role | Made from | At least |
 |---|---|---|
 | Text | the theme's text | 4.5:1 |
 | Muted: headings, details, signs | 76 % to text | 4.5:1 |
-| Marked row | 14 % to text | |
-| Button | 9 % to text, edge 24 % | |
-| Main button | text color, with the background's color as its text | 4.5:1 |
-| Edge of a field, a switch that is off | 45 % to text | 3:1 |
+| Marked row | the theme's `selection`, or 24 % to the accent; weaker where text on it would be hard to read | 4.5:1 for the text on it |
+| Button | 9 % to tone, edge 24 % | |
+| Main button | accent, with the background or the text color on it, whichever reads better; the text color where neither does | 4.5:1 |
+| Edge of a field, a switch that is off | 45 % to tone | 3:1 |
 | Edge of the field in use, a switch that is on | accent, or 52 % to text where the accent is too weak | 3:1 |
-| Line between rows / between terminals | 13 % / 17 % to text | |
+| Line between rows / between terminals | 13 % / 17 % to tone | |
 
 ## Text
 
@@ -67,7 +70,7 @@ every row.
 | Field on top of a box | 52 |
 | Buttons and switches | 26 and 16 |
 
-The mark of a row stays 6 px clear of its list, and 4 px clear of the edge of its card. Rows answer to the pointer at
+A control stands in the middle of its row, also when the row has two lines. The mark of a row stays 6 px clear of its list, and 4 px clear of the edge of its card. Rows answer to the pointer at
 once, without a fade.
 
 ## Corners
@@ -83,7 +86,7 @@ What lies inside something round is less round by its distance from the edge: a 
 | Two or three choices | all of them beside each other; the one in use lies on top |
 | More choices, a theme, a font | the value with an arrow; it opens a list that starts at the one in use |
 | A number or text | the value as a button; Enter asks for a new one |
-| Something to do | a button with a verb; without an edge in the header of a file or panel, where it steps back |
+| Something to do | a button with a verb; in the header of a file or panel a small muted word without a surface |
 | Many fields | the ones that most people need, and *More options* |
 
 A value reads as words: "When busy", never `when-busy`; a language is written in itself.

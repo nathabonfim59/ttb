@@ -251,6 +251,13 @@ fn split_colors(line: str, half: u64) -> Vec<u32> {
     out
 }
 
+/// The color of a piece of code. Comments are quiet, and still text that has to be read: painted, one that is
+/// too close to the background steps towards the text.
+fn Ui.clear_tone(u: Ui, c: u32) -> u32 {
+    if c != ttb.vt.PALETTE + 8 || !u.paints() || u.theme.ansi.len() < 9 { return c }
+    ttb.vt.RGB | legible(u.theme.ansi[8], u.theme)
+}
+
 fn tone_color(t: syntax.Tone) -> u32 {
     let n: u32 = match t {
         .Keyword => 5
@@ -422,8 +429,16 @@ fn Ui.draw_doc(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     let strip: u64 = u.draw_files(mut rows, x + 1, w - 2 - taken)
     let crumbs: str = u.doc.crumbs()
     let head: u64 = put(mut rows, 0, x + 1 + strip, (w - 2 - taken).saturating_sub(strip), "${if u.doc.kind == "picture" { u.look_title() } else if strip > 0 { "" } else { u.doc.title.clone() }}${if u.doc.dirty && strip == 0 { " ●" } else { "" }}${if edit { "  ${u.doc.row + 1}:${std.text.char_count(u.doc.lines[u.doc.row][0..u.doc.col]) + 1}$crumbs${u.fault_count()}" } else { "" }}${if u.doc.kind == "picture" && !u.doc.full.is_empty() { " Fit  100 % " } else { "   " }}", ACCENT, ttb.vt.BOLD)
+    // Only the name is loud; where the cursor is stands behind it.
+    if u.paints() && edit {
+        let name: u64 = if strip > 0 { 0 } else { breadth(u.doc.title) + (if u.doc.dirty { 2 } else { 0 }) }
+        for c in x + 1 + strip + std.num.min(name, head)..x + 1 + strip + head {
+            rows[0].cells[c].attr = ttb.vt.DIM
+            rows[0].cells[c].fg = 0
+        }
+    }
     let said: str = if u.nv_has() { "^S save  :q close" } else if edit { "^S save  ^F find  ^R replace  ^G line  ^T names  Esc close" } else if u.doc.kind == "split" || u.doc.kind == "diff" { "Enter file  Space fold  ^O other view  Esc close" } else if u.close_up() { "0 fit  + larger  - smaller  Esc back" } else if u.doc.kind == "page" || u.doc.kind == "picture" { if u.doc.charts.is_empty() || !u.doc.full.is_empty() { "^O other view  Esc close" } else { "d diagram  ^O other view  Esc close" } } else if u.doc.kind == "hex" { "^S save  ^F find  ^Z undo  Tab text or hex  ^O text  Esc close" } else if u.doc.kind == "log" { "Enter show  m more  a branches  / filter  Esc close" } else { "Esc close" }
-    u.hints(mut rows, 0, x + 1 + strip + head, (w - 2 - taken).saturating_sub(strip + head), said, ACCENT, ttb.vt.BOLD, false)
+    u.hints(mut rows, 0, x + 1 + strip + head, (w - 2 - taken).saturating_sub(strip + head), said, if u.paints() { 0 } else { ACCENT }, if u.paints() { ttb.vt.DIM } else { ttb.vt.BOLD }, false)
     if u.magnified() {
         let tall: u64 = u.doc_tall()
         let deep: Vec<ttb.vt.Row> = ttb.vt.blank_rows(tall + 1, u.doc_box().1)
@@ -476,7 +491,7 @@ fn Ui.draw_text(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) ->
             let cw: u64 = if ch == 9 { 4 - col % 4 } else { ttb.vt.char_width(ch).to_u64() }
             if col >= u.doc.left && col + cw <= u.doc.left + room && ch >= 32 && !(ch >= 127 && ch < 160) && cw > 0 {
                 let c: u64 = x + gutter + col - u.doc.left
-                rows[r + 1].cells[c] = ttb.vt.Cell { ch, fg: if k < colors.len() { colors[k] } else { 0 }, width: cw.to_u8() }
+                rows[r + 1].cells[c] = ttb.vt.Cell { ch, fg: if k < colors.len() { u.clear_tone(colors[k]) } else { 0 }, width: cw.to_u8() }
                 if held_in(marked, i, byte) { inverse.push(c) }
                 if cw == 2 { rows[r + 1].cells[c + 1] = ttb.vt.Cell { ch: 0, width: 0 } }
             }
@@ -496,7 +511,11 @@ fn Ui.draw_text(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) ->
         if u.doc.kind == "hex" { if i == u.doc.row && u.doc.focus {
             let (from, n) = u.doc.twin()
             for c in from..from + n { if c >= u.doc.left && c < u.doc.left + room { rows[r + 1].cells[x + gutter + c - u.doc.left].attr |= ttb.vt.INVERSE } }
-        } } else if !edit && u.doc.kind != "picture" && i == u.doc.row && u.doc.focus && marked.is_empty() { for c in x..x + w { rows[r + 1].cells[c].attr |= ttb.vt.INVERSE } }
+        } } else if !edit && u.doc.kind != "picture" && i == u.doc.row && u.doc.focus && marked.is_empty() {
+            // Painted, the colors of the line stay as they are.
+            let held: u32 = ttb.vt.RGB | mixed(u.theme.back, u.theme.accent, 0.18)
+            for c in x..x + w { if u.paints() { rows[r + 1].cells[c].bg = held } else { rows[r + 1].cells[c].attr |= ttb.vt.INVERSE } }
+        }
     }
     u.draw_changed(mut rows, x, h, gutter)
     u.draw_faults(mut rows, x, h, gutter, room)

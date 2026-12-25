@@ -351,20 +351,23 @@ fn Ui.draw_entry(u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, x: u64, w: u64, e: 
     for r in row..std.num.min(row + 2, u.rows - 1) { for c in x..x + w { rows[r].cells[c].attr = attr } }
     let age: str = if e.status == "waiting" || e.status == "done" { aged(e.secs) } else { "" }
     if row + 1 >= u.rows { return }
-    put(mut rows, row, x + 1, 1, "●", if on && !u.paints() { 0 } else if e.status == "exited" { ttb.vt.PALETTE + 8 } else { status_color(e.status) }, attr)
-    put(mut rows, row, x + 3, w.saturating_sub(5 + age.len()), clipped(e.title, w.saturating_sub(5 + age.len())), 0, if e.needs() { attr | ttb.vt.BOLD } else { attr })
-    put(mut rows, row, x + w - 1 - age.len(), age.len(), age, 0, if on && !u.paints() { attr } else { attr | ttb.vt.DIM })
+    // Painted, everything stands clear of the edge of a marked row.
+    let m: u64 = if u.paints() { 1 } else { 0 }
+    put(mut rows, row, x + 1 + m, 1, "●", if on && !u.paints() { 0 } else if e.status == "exited" { ttb.vt.PALETTE + 8 } else { status_color(e.status) }, attr)
+    put(mut rows, row, x + 3 + m, w.saturating_sub(5 + age.len() + m * 2), clipped(e.title, w.saturating_sub(5 + age.len() + m * 2)), 0, if e.needs() { attr | ttb.vt.BOLD } else { attr })
+    put(mut rows, row, x + w - 1 - m - age.len(), age.len(), age, 0, if on && !u.paints() { attr } else { attr | ttb.vt.DIM })
     if row + 2 >= u.rows { return }
     let what: str = if e.reason != "" { e.reason.clone() } else { e.status.clone() }
-    let _ = put(mut rows, row + 1, x + 3, w.saturating_sub(4), clipped(if w < 34 && e.reason != "" { what } else { "${e.agent}${if e.of > 1 { " · pane ${e.nth}/${e.of}" } else { "" }} · $what" }, w.saturating_sub(5)), 0, if on && !u.paints() { attr } else { attr | ttb.vt.DIM })
+    let _ = put(mut rows, row + 1, x + 3 + m, w.saturating_sub(4 + m), clipped(if w < 34 && e.reason != "" { what } else { "${e.agent}${if e.of > 1 { " · pane ${e.nth}/${e.of}" } else { "" }} · $what" }, w.saturating_sub(5 + m)), 0, if on && !u.paints() { attr } else { attr | ttb.vt.DIM })
 }
 
 /// The rows of the list of agents as the window paints it, below its head: under what they need.
 fn Ui.agent_lines(u: Ui, all: Vec<Entry>) -> Vec<(u8, u64)> {
-    let out: Vec<(u8, u64)> = []
+    // Some room below the head.
+    let out: Vec<(u8, u64)> = [(LINE_GAP, 0)]
     for i in u.first_entry(all)..all.len() {
-        if out.is_empty() || need_of(all[i]) != need_of(all[i - 1]) {
-            if !out.is_empty() { out.push((LINE_GAP, i)) }
+        if out.len() == 1 || need_of(all[i]) != need_of(all[i - 1]) {
+            if out.len() > 1 { out.push((LINE_GAP, i)) }
             out.push((LINE_HEAD, i))
         }
         out.push((LINE_UPPER, i))
@@ -411,7 +414,7 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         if from != to { u.show_picked_text(mut rows, 0, c + 2 + before, Written { text: "", caret: 0, from: 0, to: breadth(u.inbox.query[from..to]) }) }
     }
     if left > 0 {
-        put(mut rows, 0, 1, left - 3, u.say("Projects"), 0, if u.paints() { ttb.vt.BOLD | ttb.vt.DIM } else { ttb.vt.BOLD })
+        put(mut rows, 0, if u.paints() { 2 } else { 1 }, left - 4, u.say("Projects"), 0, if u.paints() { ttb.vt.BOLD | ttb.vt.DIM } else { ttb.vt.BOLD })
         for i in 0..u.inbox.projects.len() + 1 {
             if i + 2 >= u.rows { break }
             let name: str = if i == 0 { "" } else { u.inbox.projects[i - 1].clone() }
@@ -431,12 +434,16 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
     let r: u64 = 1
     if u.paints() { for l in u.agent_lines(all) {
         if r + 1 >= u.rows { break }
+        if l.0 == LINE_GAP {
+            r += 1
+            continue
+        }
         let e: view Entry = all[l.1]
         if l.0 == LINE_HEAD {
             let n: u64 = 0
             for x in all { if need_of(x) == need_of(e) { n += 1 } }
-            put(mut rows, r, left + 1, wide - 7, u.say(need_of(e)), 0, ttb.vt.BOLD)
-            put_end(mut rows, r, end - 2, "$n", 0, 0)
+            put(mut rows, r, left + 2, wide - 8, u.say(need_of(e)), 0, ttb.vt.BOLD)
+            put_end(mut rows, r, end - 3, "$n", 0, 0)
         }
         if l.0 == LINE_UPPER { u.draw_entry(mut rows, r, left, wide - 1, e) }
         r += 1
@@ -446,7 +453,7 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         r += 2
     } }
     if all.is_empty() { put(mut rows, r, left + 1, wide - 3, u.say(if u.inbox.all.is_empty() { "No agent is running" } else { "No agent needs you" }), 0, ttb.vt.DIM) }
-    if r + 3 < u.rows && (more > 0 || u.inbox.others) { let _ = put(mut rows, if all.is_empty() { r + 2 } else { r + 1 }, left + 1, wide - 3, u.say(if u.inbox.others { "▾ Other agents" } else { "▸ Other agents ($more)" }), 0, ttb.vt.DIM) }
+    if r + 3 < u.rows && (more > 0 || u.inbox.others) { let _ = put(mut rows, if all.is_empty() { r + 2 } else { r + 1 }, left + (if u.paints() { 2 } else { 1 }), wide - 4, u.say(if u.inbox.others { "▾ Other agents" } else { "▸ Other agents ($more)" }), 0, ttb.vt.DIM) }
 }
 
 /// The first entry on screen, so that the one picked shows.
@@ -465,8 +472,9 @@ fn Ui.draw_board(u: Ui, mut rows: Vec<ttb.vt.Row>) {
         for e in all { if column_of(e.status) == k { cards.push(e.clone()) } }
         if u.paints() {
             // The dot has the color, the name doesn't need it.
-            put(mut rows, 2, k * w + 1, 1, "●", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { ttb.vt.PALETTE + 8 }, 0)
-            put(mut rows, 2, k * w + 3, w - 4, "${u.say(COLUMNS.split(" ")[k])} ${cards.len()}", 0, ttb.vt.BOLD)
+            put(mut rows, 2, k * w + 2, 1, "●", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { ttb.vt.PALETTE + 8 }, 0)
+            put(mut rows, 2, k * w + 4, w - 7, u.say(COLUMNS.split(" ")[k]), 0, ttb.vt.BOLD)
+            if !cards.is_empty() { put_end(mut rows, 2, k * w + w - 3, "${cards.len()}", 0, ttb.vt.DIM) }
         } else { put(mut rows, 2, k * w + 1, w - 2, "${u.say(COLUMNS.split(" ")[k])} ${cards.len()}", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { 0 }, ttb.vt.BOLD) }
         let room: u64 = std.num.max(u.rows.saturating_sub(5) / 3, 1)
         let first: u64 = 0
