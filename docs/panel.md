@@ -1,0 +1,43 @@
+# The panel
+
+The panel at the right shows what belongs to the pane in front: its processes, the files around it, and its repository.
+
+| Page | Opens with | In a terminal |
+|---|---|---|
+| Info | *Right Panel: Info* | Ctrl-B `i` |
+| [Files](files.md) | Ctrl-Shift-E | Ctrl-B `e` |
+| [Search](search.md#in-files) | *Right Panel: Search* | Ctrl-B `f` |
+| [Changes](changes.md) | Ctrl-Shift-G | Ctrl-B `g` |
+| [GitHub](github.md) | *Right Panel: GitHub* | Ctrl-B `G` |
+
+The same key again closes it. Ctrl-Shift-J only shows or hides the panel, on the page it had.
+
+## Move around
+
+Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
+
+Up and Down choose a row, `r` reads most pages again, and a right click or `m` has what can be done with a row. Letters
+such as `s` for *stage* only mean something while the panel has the keys. Escape gives them back to the shell and leaves
+the panel open.
+
+Drag its edge to change its width. When you see *the window is too narrow for the panel*, make the window wider or hide
+the sidebar with Ctrl-Shift-B. Whether it is open, its page and its width are kept.
+
+## Info
+
+The shell, folder, branch, changes, processes and ports of the pane, with the processor and memory each process takes.
+
+Enter copies a branch or host, opens the changes, or offers what can be done with the folder.
+
+![The Info page with the pane, shell, folder, branch, changes, processes and ports.](assets/manual/info-light.webp "The Info page of a pane.")
+
+- The process marked with `*` is the one in front, which gets your keys. The processor's share is that since the last
+  look, of one core.
+- When an agent runs there, its status is in the list. In a workspace on another machine, *Distance* is how long a
+  message there and back takes.
+- Ports that a program listens on are at the end. Enter opens one in the browser.
+
+*Add a Forward…* below the ports (or `+`) opens a form: a port is enough. In a pane on this machine it asks which saved
+machine it is for.
+
+[Ports](ports.md) has more on that.

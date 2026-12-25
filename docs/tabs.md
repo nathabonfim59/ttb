@@ -1,0 +1,73 @@
+# Tabs and panes
+
+`ttb` opens the workspace in this terminal, `ttb window` in a window of its own. A server in the background owns the
+shells: closing either leaves them running.
+
+With the tray icon on, closing the window by its frame leaves the icon: it still says which agents need you, and a click
+opens the window again. *Close Window (shells keep running)*, Ctrl-Shift-Q, closes both.
+
+A **workspace** has **tabs**, a tab has one or more **panes**, and each pane is a shell.
+
+## Open and close tabs
+
+**New Tab With…**, on a right click on the `+` or below the tabs, offers your other shells, saved machines and the
+agents you used last. **Recently Closed Tabs…** lists what can be reopened.
+
+Tabs are in the sidebar, or with `tab_bar_position` set to `top` in a strip above the panes. In both a middle click
+closes a tab, a double click names it and a right click has the rest.
+
+A new tab starts in the folder of the pane you were in; `working_directory` in the [settings](all-settings.md) changes
+that. Ctrl-Shift-T opens one, and **Reopen Closed Tab**, Alt-Shift-T, brings back the last one you closed, with its
+splits and folders.
+
+Closing asks only when something would be lost: a program that still runs, or a file with unsaved changes. The first
+answer is *Keep it open*. *Ask before closing* in the settings makes it always ask, or never.
+
+## Split a tab
+
+Ctrl-Shift-D puts a new shell to the right, Ctrl-Alt-Shift-D below. In a tab that is on another machine, or runs a shell
+that you picked, the new pane has the same.
+
+- Alt and an arrow go to the pane on that side. Going left and then right again ends where you began.
+- Ctrl-B and Shift with `H` `J` `K` `L`, or Ctrl and an arrow, move the edge. With the mouse, drag the line.
+- *Swap Pane Next* and *Swap Pane Previous*, Ctrl-B `}` and `{`, trade places.
+- *Zoom Pane*, Ctrl-Shift-Enter, lets one pane fill the tab. The others go on behind it.
+
+## Scroll back
+
+A scrollbar shows at a pane's right edge while you scroll; drag it to go anywhere in the scrollback. A zoomed pane says
+so in its corner, and a click there brings the others back.
+
+Shift-PageUp and Shift-PageDown go by pages. Typing goes back to the end. A pane keeps 10,000 lines, which
+`scrollback_limit` changes for new panes, and *Clear Scrollback* empties. To look for something in it, see
+[Find anything](search.md#in-the-scrollback).
+
+## Dragging
+
+- Drag the line between two panes to give one of them more room.
+- In the window, a pane shows a grip in the middle of its top row when the pointer is there: drag the pane by it. With
+  Alt held, drag from anywhere in the pane, which works in a terminal too.
+- The place it would land is tinted. Beside a pane it joins that row or column; in a pane's middle the two trade places;
+  at the outer edge it gets that whole side.
+- Drag the edge of the sidebar, the panel or an open file to make it wider; the width is kept. A double click on the
+  edge goes back to the usual width, and for a file from half to two thirds to a third.
+- Drop a pane on the sidebar and it gets a tab of its own. Drag a tab from the sidebar over the panes and it becomes
+  part of the tab you see. Nothing restarts.
+
+## Workspaces
+
+**New Workspace…**, Ctrl-Shift-N, asks for a name and makes up one of two words if you give none. **Switch Workspace…**,
+Ctrl-Shift-O, lists them, and those of [other machines](remote-workspaces.md) with them. *Rename Workspace…* and *Delete
+Workspace…* are in Search Everywhere; deleting one ends its shells.
+
+A window shows one workspace. **Open Workspace in Another Window** opens a second window. The same workspace is
+[in use in one place at a time](remote-workspaces.md#one-workspace-two-computers).
+
+## Hibernate
+
+**Hibernate Tab** in Search Everywhere or a tab's menu ends the programs of a tab and keeps its place, folder and what
+it showed. The sidebar marks it `z`; opening it, or typing into it with `ttb send`, starts its shells again, and an
+agent goes on with its session. It asks first when something is running. **Stop Workspace…** does that to a whole
+workspace.
+
+This frees memory without losing your place. On the command line it is `ttb tab sleep @3` and `ttb ws stop NAME`.

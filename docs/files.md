@@ -1,0 +1,68 @@
+# Files
+
+Ctrl-Shift-E, or Ctrl-B `e`, shows the files of the repository, or of the folder when it isn't in one.
+
+When the pane is in `ssh`, Files shows [the other machine](remote-files.md).
+
+## Find and open
+
+- Enter opens a file, or folds a folder open and shut.
+- `.` shows hidden files, `/` goes to a file by name, and letters on the right are what git says.
+- `m` or a right click offers new files and folders, renaming, deleting and copying the path.
+
+Each tab has its own open files, which come back after a restart, and fills or docks them by itself (*Document: Fill
+Window or Dock*).
+
+A tab keeps the files you open; their names are at the top, `●` marks unsaved ones. Click one, or use Alt-PageUp and
+Alt-PageDown. Escape closes the one in front.
+
+**Download** puts the file into `~/Downloads` of this computer, also from another machine. A right click on a name has
+*Show in Files*, which opens the tree with the file picked, whatever project it is in, *Copy Path* and more.
+
+The letters are those of `git status`: `M` is changed, `A` is staged as new, `?` is new to git, `!` is in conflict.
+
+## Beside the terminal, or instead of it
+
+A file opens beside the terminals. Ctrl-Shift-Enter in it, or *Document: Fill Window or Dock*, lets it fill the room and
+docks it again. Ctrl-Shift-. goes between the file and the shell. *Document: Third Width*, *Half Width* and *Two-Thirds
+Width* set its share, or drag its edge.
+
+*Open files* in the settings, *Editor*, chooses how the next one opens.
+
+## Drop and drag
+
+Drop files from another program on a terminal to type their paths, or on a folder of the Files tab to copy them there; a
+name that is taken asks first. A folder dropped on the sidebar becomes a pinned group. In the window, a file or folder
+of the Files tab can be dragged out to another program. In a far workspace both copy between the machines, up to 12 MB.
+
+## Markdown and diagrams
+
+Ctrl-O renders Markdown and Mermaid files, and goes back.
+
+Mermaid diagrams inside Markdown are drawn: flowcharts, sequences, states, classes, entities, pies, Gantt charts, mind
+maps and timelines. Other kinds stay code.
+
+`d` or a double click shows a diagram by itself: `+`, `-` or Ctrl and the wheel change its size in the window, the
+arrows, the wheel or a drag move it, `0` or a double click fits it, and Escape goes back.
+
+A picture on a line of its own is shown there too; in issues and pull requests only when GitHub hosts it, so nobody else
+learns that you read them.
+
+## Pictures
+
+Pictures (PNG, JPEG, GIF, WebP, BMP, ICO, SVG) open as pictures, whatever they are called, in a terminal as colored
+blocks. Ctrl and the wheel, or `+` and `-`, look closer; the wheel, a drag or the arrows move around. `0` fits the
+picture and `1` shows it at its own size, as do the words in the title and a double click.
+
+*Save to Downloads* and *Copy the Picture* (in the window) are in the right-click menu.
+
+## Any file as bytes
+
+Ctrl-O on any other file shows its bytes, as files that aren't text always are. Type over the digits, or press Tab to
+type over the text beside them.
+
+There, Ctrl-F takes text, `x1f 8b` for bytes and `@1f0` for an offset. The last row says what the bytes at the cursor
+are as numbers.
+
+Files of up to 4 GiB open this way, a part at a time, and saving writes only the bytes you changed; on another machine
+reached with ssh alone the limit is 16 MB.
