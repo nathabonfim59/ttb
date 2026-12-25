@@ -11,6 +11,8 @@
 - A workspace that is open on two computers, or in two windows, is in use in one of them at a time. The other says where, with *Take Back*. Before, both gave the terminals their own size, and the one that connected again kept taking it; see [One workspace, two computers](https://nathabonfim59.github.io/ttb/remote.html#one-workspace-two-computers).
 - Tab at the prompt opens its menu right under the word instead of in a box in the middle. What all entries share is typed at once, Tab and the arrows go through them, typing narrows them, and Enter runs the line until one is marked.
 - The interface speaks Portuguese: *Language* in Settings, Appearance. `"gui_language": "pt-BR"`.
+- Fixed: buttons such as *Find* and *More* above files and in the panel were English in every language.
+- The site and the manual are in Portuguese, Chinese, Japanese and Russian too, with a switch at the top.
 - *Color…* in the menu of a pinned group gives it a color: one of the theme's, or any other.
 - *Round frame around the terminals* in Settings, Appearance, takes the frame away, so that the terminals reach the edges. `terminal_frame`.
 - Fixed: marks such as the sign of the page in the settings were always blue. They have the theme's accent.

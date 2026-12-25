@@ -211,7 +211,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
     Path* and more.
   - *Several cursors:* Ctrl-D selects the word, then the same again with each press; Ctrl-Alt-Up and Ctrl-Alt-Down add a
     cursor above or below. Typing, deleting and pasting happen at all of them. Escape leaves one.
-  - *Size:* in the window, Ctrl-+, Ctrl-- and Ctrl-0 change the text of the editor alone while the cursor is in it, and
+  - *Size:* in the window, Ctrl-+, Ctrl-\- and Ctrl-0 change the text of the editor alone while the cursor is in it, and
     Ctrl with the wheel the one below the pointer, from 50 to 300 %. It is kept as `editor_zoom`.
   - *Going somewhere:* the title says which function or type you are in. Go to File takes `name:12` and `name:12:5` too. Ctrl-G to a line or `line:column`, Ctrl-T to a function, type or heading by name (found by how
     lines look, not by a language server; the place shows while you choose), Ctrl-] to the matching bracket. F3 and Shift-F3 find the next and the previous.
@@ -288,7 +288,7 @@ Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
   starts with `upstream`), `d` shows a pull request's whole diff, `b` opens the row in the browser and `r` reads again.
   Enter opens a row as a page. A pull request then lists its files below it, and Enter on one opens its patch. Pull
   requests that build on each other stand together, joined by a line, and that of the branch checked out here is on
-  top as well. Below each open one is how it is doing: `✓5` checks passed, `✗1/5` failed, `●3/5` still going, whether it
+  top as well. Below each open one is how it is doing: `✓5` checks passed, `✗1/5` failed, `●3/5` passed and the rest still going, whether it
   is approved or changes are wanted, and conflicts. This is read every 20 seconds and takes a login. The page has every
   check, who reviewed it and whether it can be merged.
   With several accounts in the GitHub CLI, one that can see the repository is found and kept for its owner.

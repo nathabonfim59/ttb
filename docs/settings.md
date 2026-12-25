@@ -18,7 +18,7 @@ suit a terminal; *Another Name…* takes any other.
 | Key | Default | |
 |---|---|---|
 | `theme_preset` | `"dark"` | a built-in theme, or the name of your own |
-| `font_family`, `font_size` | automatic, `15` | the window's font; Ctrl-+ and Ctrl-- change the size until Ctrl-0 or the window closes |
+| `font_family`, `font_size` | automatic, `15` | the window's font; Ctrl-+ and Ctrl-\- change the size until Ctrl-0 or the window closes |
 | `cursor_style` | `"block"` | or `bar`, `underline` |
 | `gui_language` | `"en"` | also `zh-CN`, `ja-JP`, `ru-RU` and `pt-BR`; some longer messages and the command line stay English |
 | `theme_follow_system` | `false` | in the window; uses `theme_preset_light` and `theme_preset_dark` |

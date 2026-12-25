@@ -33,7 +33,7 @@ shortcut means Cmd here and Ctrl elsewhere.
 | Copy, paste, select all | Cmd-C, Cmd-V, Cmd-A |
 | Find, next, previous | Cmd-F, Cmd-G, Cmd-Shift-G |
 | Sidebar, panel, files | Cmd-B, Cmd-J, Cmd-Shift-E |
-| Font size | Cmd-+, Cmd--, Cmd-0 |
+| Font size | Cmd-+, Cmd-\-, Cmd-0 |
 | Clear the scrollback | Cmd-K |
 | Settings | Cmd-, |
 | New agent tab, next agent that needs you | Cmd-Shift-A, Cmd-Shift-U |

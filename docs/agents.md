@@ -77,7 +77,7 @@ trust new hooks before they run them.
 - **Muse** clears the environment of its hooks, so they look for their pane in that of Muse itself.
 - **Empryo** is told by `EMPRYO_HOOK_ENV` to pass on ttb's variables. It also runs the hooks of Claude Code, Codex and
   Copilot; what they report counts as Empryo's.
-- **Prime Agent** documents extensions for 0.9. I found nothing about them in 0.10, which was written anew.
+- **Prime Agent** documents extensions for 0.9. There is nothing about them in the documentation of 0.10, which was written anew.
 
 ## Writing a longer message
 
