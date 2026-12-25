@@ -1,0 +1,37 @@
+namespace ttb.client
+
+fn endings_of(base: str, word: str, rests: Vec<str>) -> Endings {
+    let e: Endings = Endings { open: true, base: base.clone(), word: word.clone() }
+    for r in rests { e.all.push(Hit { label: "$word$r", act: "Complete", arg: r.clone() }) }
+    e
+}
+
+test "typing narrows the menu and backspace widens it" {
+    let e: Endings = endings_of("git ", "ch", ["eckout ", "erry ", "erry-pick "])
+    assert e.fitting("git ch").len() == 3 && e.fitting("git cherry").len() == 2
+    assert e.fitting("git cherry")[1] == (2u64, "-pick ")
+    // Before the word, in another line, or once it is complete, there is nothing to offer.
+    assert e.fitting("git c").is_empty() && e.fitting("ls ch").is_empty() && e.fitting("git checkout ").is_empty()
+}
+
+test "what all of them begin with" {
+    assert shared_start(endings_of("", "ch", ["eckout ", "erry "]).fitting("ch")) == "e"
+    assert shared_start(endings_of("", "", ["a ", "b "]).fitting("")) == "" && shared_start([]) == ""
+    // Never half of an escaped blank, nor of a letter.
+    assert shared_start(endings_of("cd ", "", ["My\\ Music/", "My\\(1\\)/"]).fitting("cd ")) == "My"
+    assert shared_start(endings_of("cd ", "", ["é/", "è/"]).fitting("cd ")) == ""
+}
+
+test "the menu goes where there is room" {
+    assert endings_place(24, 3, 5) == (false, 5u64) && endings_place(24, 22, 5) == (true, 5u64)
+    assert endings_place(40, 0, 300) == (false, 10u64) && endings_place(8, 6, 9) == (true, 4u64)
+    assert endings_place(2, 0, 5).1 == 0 && cut_to("abcdef", 4) == "abc…" && cut_to("abc", 4) == "abc"
+}
+
+test "marks around the terminals have the theme's accent" {
+    for t in built_in() {
+        let quiet: u32 = mixed(t.back, t.front, TINT_MUTED.to_f64() / 100.0)
+        for back in [t.back, held_of(t, quiet)] { assert contrast(clear_on(t.accent, back, t.front, 3.0), back) >= 3.0 }
+        assert contrast(t.front, held_of(t, quiet)) >= 4.5
+    }
+}

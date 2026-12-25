@@ -130,6 +130,7 @@ same ones.
 - **Open Folder as Group…** makes one for a folder, and so does **Pin as Group** in the menu of a repository's header.
   Tabs whose folder is inside join by themselves; with folders inside each other, the deepest one wins.
 - A tab only leaves a group when you take it out: drag it onto a tab or header below the pinned groups.
+- **Color…** in the menu of its header changes the color of the `◆`: one of the theme's, or any other, like `#7fb4ca`.
 - Drag headers to change the order of pinned groups. *Delete Group* in its menu keeps its tabs open.
 
 ## Addresses and paths
@@ -160,8 +161,10 @@ A click places the caret in the line you type. Select part of the line and type 
 Backspace or cut it with Ctrl-X. Ctrl-Z takes back the last change. This works in bash, zsh and fish, where ttb also
 suggests the rest of the line instead of fish. If a prompt takes most of the row, what you type starts on the next one.
 
-In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab offers
-completions with descriptions and Ctrl-R searches the history. Tab also knows the values many flags take, and looks up names
+In bash, zsh and PowerShell, a gray suggestion from your history follows what you type: Right takes it. Tab opens
+a menu of completions with descriptions under the word, and Ctrl-R searches the history. In the menu Tab and the arrows
+go from one to the next, Enter or a click takes the marked one, and typing narrows it; while none is marked, Enter runs
+the line. Tab also knows the values many flags take, and looks up names
 where the shell is: branches, `make` targets, `npm` scripts, `cargo` packages, containers, units and `ssh` hosts. Each can be switched off in the settings.
 
 ![A shell where git s is typed and the rest, tatus -s, stands behind it in gray.](assets/manual/suggest-light.webp "“git s” is typed, the rest is a suggestion. Right takes it.")

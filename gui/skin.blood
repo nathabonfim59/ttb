@@ -15,6 +15,8 @@ struct Skin {
     /// The text of a document that has cells of its own, and its cursor.
     deep: Vec<ttb.vt.Row> = []
     deep_cursor: Option<(u64, u64)> = .None
+    /// The shape of the cursor there.
+    shape: str = ""
 }
 
 /// A box over everything else, in cells.
@@ -34,34 +36,18 @@ pub fn mixed(a: u32, b: u32, part: u32) -> u32 {
     out
 }
 
-/// What surfaces and lines are mixed with: the theme's text with much of its accent, so that they have its hue.
-fn tone_of(t: ttb.client.Theme) -> u32 { mixed(t.front, t.accent, ttb.client.TINT_HUE) }
-
 /// What is around the terminals: deeper than they are, so that they lie on top.
 pub fn frame_of(t: ttb.client.Theme) -> u32 {
-    let light: u32 = mixed(t.back, tone_of(t), ttb.client.TINT_FRAME_LIGHT)
+    let light: u32 = mixed(t.back, ttb.client.tone_of(t), ttb.client.TINT_FRAME_LIGHT)
     if ttb.client.is_light(t) { return light }
     let deep: u32 = mixed(mixed(t.back, t.accent, ttb.client.TINT_FRAME_HUE), 0, ttb.client.TINT_FRAME_DARK)
     // Nothing is deeper than black.
     if ttb.client.contrast(t.back, 0) < 1.1 { light } else { deep }
 }
 
-/// What a marked row lies on: the theme's own color for what is selected, or its accent, as strong as
-/// the text on it, small text too, stays readable.
-pub fn held_of(t: ttb.client.Theme, muted: u32) -> u32 {
-    let goal: u32 = t.select ?? mixed(t.back, t.accent, ttb.client.TINT_HELD)
-    let part: u32 = 100
-    while part > 30 {
-        let c: u32 = mixed(t.back, goal, part)
-        if ttb.client.contrast(t.front, c) >= 4.5 && ttb.client.contrast(muted, c) >= 4.5 { return c }
-        part -= 10
-    }
-    mixed(t.back, t.front, ttb.client.TINT_HOVER)
-}
-
 fn tint(t: ttb.client.Theme) -> Tint {
     let light: bool = ttb.client.is_light(t)
-    let tone: u32 = tone_of(t)
+    let tone: u32 = ttb.client.tone_of(t)
     let muted: u32 = mixed(t.back, t.front, ttb.client.TINT_MUTED)
     let card: u32 = if light { t.back } else { mixed(t.back, tone, ttb.client.TINT_BOX) }
     // The text on the accent is the theme's background or its text, whichever can be read.
@@ -70,7 +56,7 @@ fn tint(t: ttb.client.Theme) -> Tint {
     Tint {
         side: frame_of(t),
         line: mixed(t.back, tone, ttb.client.TINT_LINE),
-        held: held_of(t, muted),
+        held: ttb.client.held_of(t, muted),
         faint: mixed(t.back, tone, ttb.client.TINT_HOVER),
         muted,
         card,
@@ -560,7 +546,8 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
             let style: u32 = if a.kind == ttb.client.LINE_HEAD { if x.attr & ttb.vt.BOLD != 0 { 1 } else { 0 } } else { style_of(x) & 1 }
             let color: u32 = rgb_of(t, x.fg, t.front)
             // Headings are told apart by their place and weight; color is for what something is.
-            if x.fg == 0x0100_0004 && !ttb.client.is_sign(x.base()) && x.base() != 0x2022 && x.base() != 0x25cf && x.base() != 0x25a3 && !(x.base() >= '0' && x.base() <= '9' && x.attr & ttb.vt.INVERSE != 0) { color = t.front }
+            if x.fg == ttb.client.ACCENT { color = ttb.client.clear_on(color, if x.attr & ttb.vt.INVERSE != 0 { look.held } else { back }, t.front, 3.0) }
+            if x.fg == ttb.client.ACCENT && !ttb.client.is_sign(x.base()) && x.base() != 0x2022 && x.base() != 0x25cf && x.base() != 0x25a3 && x.base() != 0x25c6 && !(x.base() >= '0' && x.base() <= '9' && x.attr & ttb.vt.INVERSE != 0) { color = t.front }
             if x.bg == ttb.client.TAG_QUIET { color = look.muted }
             if x.attr & ttb.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.muted } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb.client.LINE_HEAD && x.fg == 0 { color = look.muted }
             let w: f64 = ui[face].wide(x.base(), style)
@@ -599,7 +586,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
             if x.base() == 0x25c6 {
                 // A pinned group: a small tile.
                 let side: u64 = a.px(ttb.client.DOT_SIZE)
-                p.round(pen.to_i64(), mid - (side / 2).to_i64(), side, side, side.to_f64() * 0.3, t.accent, 255)
+                p.round(pen.to_i64(), mid - (side / 2).to_i64(), side, side, side.to_f64() * 0.3, ttb.client.clear_on(color, back, t.front, 3.0), 255)
                 pen += cw.to_f64() * 1.3
                 continue
             }
@@ -680,7 +667,7 @@ fn Picture.around(mut p: Picture, mut ui: Vec<Face>, mut g: Face, mut u: ttb.cli
                 lines.push(k)
                 one.cells[k].ch = 32
             } }
-            p.row(mut g, one, PAD + c * cw, a.y.to_i64(), here, "bar", t)
+            p.row(mut g, one, PAD + c * cw, a.y.to_i64(), here, u.page_cursor(), t)
             for k in lines { p.block(PAD + (c + k) * cw + cw / 2, a.y.to_i64(), line, long, look.edge) }
             p.pieces(g, mut u, one, PAD + c * cw, a.y.to_i64())
         } else {
@@ -787,12 +774,16 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
         deep_cursor = u.glass_cursor
         cursor = .None
     }
-    let anew: bool = deep.len() != s.deep.len() || deep_cursor != s.deep_cursor
+    // In Neovim it changes with the mode, where it stands.
+    let shape: str = u.page_cursor()
+    let turned_shape: bool = shape != s.shape
+    s.shape = shape.clone()
+    let anew: bool = deep.len() != s.deep.len() || deep_cursor != s.deep_cursor || (turned_shape && deep_cursor.is_some())
     if !anew { for i in 0..deep.len() { if deep[i].cells != s.deep[i].cells { anew = true } } }
     if deep.is_empty() != s.deep.is_empty() || (anew && !cards.is_empty()) { moved = true }
     let turned: Vec<bool> = []
     for r in 0..rows.len() {
-        let same: bool = !first && rows[r].cells == s.shown[r].cells && (cursor == s.cursor_was || !((if cursor is .Some(c) { c.0 == r } else { false }) || (if s.cursor_was is .Some(c) { c.0 == r } else { false })))
+        let same: bool = !first && rows[r].cells == s.shown[r].cells && (cursor == s.cursor_was && !turned_shape || !((if cursor is .Some(c) { c.0 == r } else { false }) || (if s.cursor_was is .Some(c) { c.0 == r } else { false })))
         // A row can be somewhere else though it says the same.
         if same && s.lanes != u.lanes { for x in u.lanes { if !x.over && r >= x.row && r < x.row + x.kinds.len() && !s.lanes.contains(x) { same = false } } }
         turned.push(!same)
@@ -881,7 +872,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
                 } }
                 let y: i64 = (top + u.above + r * zh).to_i64()
                 let here: Option<u64> = if deep_cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
-                cv.p.row(mut glass[0], line, x + u.inset, y, here, "bar", u.theme)
+                cv.p.row(mut glass[0], line, x + u.inset, y, here, shape, u.theme)
                 for k in bars { cv.p.block(x + u.inset + k * zw + zw / 2, y, std.num.max(u.px(1.0), 1), zh, tint(u.theme).edge) }
                 cv.p.pieces(glass[0], mut u, line, x + inside, y)
             }
@@ -898,7 +889,16 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
         let end: u64 = if o.panel > 0 { PAD + rows[0].cells.len().saturating_sub(o.panel) * cw } else { cv.p.w.saturating_sub(PAD) }
         let top: u64 = PAD + (if o.strip { ch } else { 0 })
         let foot: u64 = place(u, rows.len() - 1, 0).y
-        cv.p.sheet(x, top, end.saturating_sub(x), foot.saturating_sub(top), ttb.client.CORNER_BOX * u.unit, std.num.max(u.px(1.0), 1), u.theme, o.panel == 0)
+        let line: u64 = std.num.max(u.px(1.0), 1)
+        if u.conf.framed { cv.p.sheet(x, top, end.saturating_sub(x), foot.saturating_sub(top), ttb.client.CORNER_BOX * u.unit, line, u.theme, o.panel == 0) } else {
+            // Without it the terminals reach to what is beside them, and a line is all there is between.
+            let color: u32 = tint(u.theme).line
+            let (a, b) = (if o.side > 0 { x } else { 0 }, if o.panel > 0 { end } else { cv.p.w })
+            if o.strip { cv.p.fill(a, top, b.saturating_sub(a), line, color) }
+            cv.p.fill(a, foot.saturating_sub(line), b.saturating_sub(a), line, color)
+            if o.side > 0 { cv.p.fill(x, 0, line, foot, color) }
+            if o.panel > 0 { cv.p.fill(end.saturating_sub(line), 0, line, foot, color) }
+        }
     }
     if !cards.is_empty() {
         // On a light theme less of it is enough, and a menu at the pointer leaves the rest as it is.

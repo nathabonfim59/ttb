@@ -9,6 +9,12 @@
 - Search Everywhere puts names with the typed word first: *pane* finds *Close Pane* before *New Tab*.
 - Text in the terminals and files has room to the edge. Only one button on a screen is filled, fields can be told from buttons, and switches show better what is on.
 - A workspace that is open on two computers, or in two windows, is in use in one of them at a time. The other says where, with *Take Back*. Before, both gave the terminals their own size, and the one that connected again kept taking it; see [One workspace, two computers](https://nathabonfim59.github.io/ttb/remote.html#one-workspace-two-computers).
+- Tab at the prompt opens its menu right under the word instead of in a box in the middle. What all entries share is typed at once, Tab and the arrows go through them, typing narrows them, and Enter runs the line until one is marked.
+- The interface speaks Portuguese: *Language* in Settings, Appearance. `"gui_language": "pt-BR"`.
+- *Color…* in the menu of a pinned group gives it a color: one of the theme's, or any other.
+- *Round frame around the terminals* in Settings, Appearance, takes the frame away, so that the terminals reach the edges. `terminal_frame`.
+- Fixed: marks such as the sign of the page in the settings were always blue. They have the theme's accent.
+- Fixed: in the window the cursor was a bar in every mode of Neovim. It is what the mode asks for, a block at first.
 - Fixed: the terminals could keep the size of another computer until an edge was pulled.
 - *Download* beside the name of an open file puts it into `~/Downloads`, now also for a file opened over ssh.
 - A right click on the name of an open file has *Show in Files*, *Save to Downloads* and *Copy Path*. *Show in Files* also finds files in hidden folders and behind links.

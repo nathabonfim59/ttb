@@ -205,11 +205,31 @@ fn Ui.side_menu(mut u: Ui, x: SideRow) {
         }
         u.menu(x.label, all)
     } else if x.group != 0 {
-        let all: Vec<(str, str, str)> = [("New Tab", "GroupTab", id.clone()), ("Rename…", "GroupName", id.clone()), ("Set Folder…", "GroupSetFolder", id.clone()), ("Use Current Tab's Folder", "GroupHere", id.clone())]
+        let all: Vec<(str, str, str)> = [("New Tab", "GroupTab", id.clone()), ("Rename…", "GroupName", id.clone()), ("Color…", "GroupColor", id.clone()), ("Set Folder…", "GroupSetFolder", id.clone()), ("Use Current Tab's Folder", "GroupHere", id.clone())]
         if x.folder != "" { all.push(("Clear Folder", "GroupNoFolder", id.clone())) }
         all.push(("Delete Group (its tabs stay)", "GroupDelete", id))
         u.menu(x.label, all)
     } else if x.folder != "" { u.menu(x.label, [("Pin as Group", "GroupFolder", x.folder.clone()), ("Copy Path", "GroupCopy", x.folder.clone())]) }
+}
+
+/// The colors a group can have, beginning at the one it has.
+fn Ui.group_colors(mut u: Ui, id: str) {
+    let now: str = ""
+    for x in u.side { if x.key != "" && "${x.group}" == id { now = x.color.clone() } }
+    let hits: Vec<Hit> = [Hit { label: "Accent", act: "GroupPaint", arg: "\t$id", color: .Some(u.theme.accent) }]
+    let names: Vec<str> = ["Red", "Yellow", "Green", "Cyan", "Blue", "Magenta"]
+    let at: u64 = 0
+    for i in 0..names.len() {
+        let name: str = ttb.server.GROUP_COLORS[i].clone()
+        if name == now { at = i + 1 }
+        let n: u64 = (tile_color(name) & 255).to_u64()
+        hits.push(Hit { label: names[i].clone(), act: "GroupPaint", arg: "$name\t$id", color: if n < u.theme.ansi.len() { .Some(u.theme.ansi[n]) } else { .None } })
+    }
+    hits.push(Hit { label: "Another Color…", act: "GroupPaintOwn", arg: id.clone(), color: if now.starts_with("#") { hex(now) } else { .None } })
+    if now.starts_with("#") { at = hits.len() - 1 }
+    u.finder = Finder { open: true, mode: "pick", title: "Color of the group", all: hits, beside: u.right_at }
+    u.filter_hits()
+    u.finder.at = at
 }
 
 /// Asks for the rest of an action; the answer comes back as the first of two parts.
@@ -258,6 +278,13 @@ fn Ui.group_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb.sys.Sys
         "GroupTab" => for x in u.side.clone() { if "${x.group}" == id && x.key != "" { u.tab_in(mut l, x)? } },
         "GroupName" => if f.len() == 1 { u.group_ask("Group name", name, id) } else { let _ = l.call("group.edit", "{\"group\":$id,\"name\":$said}")? },
         "GroupSetFolder" => if f.len() == 1 { u.group_ask("Folder of the group", name, id) } else { let _ = l.call("group.edit", "{\"group\":$id,\"folder\":$said}")? },
+        "GroupColor" => u.group_colors(id),
+        "GroupPaint" => {
+            let color: str = if f.len() == 2 { f[0].trim().clone() } else { "" }
+            if color.len() == 6 && hex(color).is_some() { color = "#$color" }
+            if !ttb.server.is_group_color(color) { u.note = "a color looks like #7fb4ca" } else { let _ = l.call("group.edit", "{\"group\":$id,\"color\":${std.json.encode(color)}}")? }
+        },
+        "GroupPaintOwn" => u.group_ask("Color, such as #7fb4ca", "GroupPaint", id),
         "GroupHere" => for x in u.side.clone() { if x.tab == u.current() && x.cwd != "" { let _ = l.call("group.edit", "{\"group\":$id,\"folder\":${std.json.encode(x.cwd)}}")? } },
         "GroupNoFolder" => { let _ = l.call("group.edit", "{\"group\":$id,\"folder\":\"\"}")? },
         "GroupDelete" => { let _ = l.call("group.rm", "{\"group\":$id}")? },

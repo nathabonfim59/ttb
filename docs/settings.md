@@ -20,7 +20,7 @@ suit a terminal; *Another Name…* takes any other.
 | `theme_preset` | `"dark"` | a built-in theme, or the name of your own |
 | `font_family`, `font_size` | automatic, `15` | the window's font; Ctrl-+ and Ctrl-- change the size until Ctrl-0 or the window closes |
 | `cursor_style` | `"block"` | or `bar`, `underline` |
-| `gui_language` | `"en"` | also `zh-CN`, `ja-JP` and `ru-RU`; some longer messages and the command line stay English |
+| `gui_language` | `"en"` | also `zh-CN`, `ja-JP`, `ru-RU` and `pt-BR`; some longer messages and the command line stay English |
 | `theme_follow_system` | `false` | in the window; uses `theme_preset_light` and `theme_preset_dark` |
 | `show_tray_icon` | `true` | an icon that says when an agent needs you, also after the last window was closed |
 | `ansi_colors` | | single colors over those of the theme: `{"color1": "#ff5555"}`, from `color0` to `color15` |
@@ -45,6 +45,7 @@ suit a terminal; *Another Name…* takes any other.
 | `font_thicken` | `false` | heavier strokes, for light text most of all |
 | `font_features` | | OpenType features by their four letters, like `{"zero": 1, "ss01": true}`; naming any turns ligatures on, unless `calt`, `liga` and `clig` are named as `0` |
 | `ui_style` | `"graphical"` | how the window shows what is around the terminals: `graphical` paints it with letters of the interface font, or `cells`, as in a terminal |
+| `terminal_frame` | `true` | in the window: terminals and files lie on a sheet with round corners; off, they reach to what is beside them |
 | `ui_font_family`, `ui_font_size` | your system's interface font, a little smaller than the terminals | the font of everything around the terminals; the size from 12 to 24. Open files keep `font_family`. Rows, buttons and gaps grow with the size |
 | `font_family_bold`, `font_family_italic` | the family's own | |
 | `font_fallbacks` | `[]` | fonts to try, in order, for characters the first one lacks; after them any installed font that has the character. Emoji are in color with the font your system uses for them, like Noto Color Emoji, or one named here |

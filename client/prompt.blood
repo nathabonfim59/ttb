@@ -152,6 +152,7 @@ fn Ui.draw_typed(u: Ui, pane: u64, t: ttb.vt.Term, mut rows: Vec<ttb.vt.Row>, x:
     }
     if !l.end || t.cur().pending { return }
     c = t.cur().col
+    if u.endings.open && u.endings.at.is_some() { return }
     for ch in ghost(u.good_lines, l.text).chars() {
         let w: u64 = ttb.vt.char_width(ch).to_u64()
         if w != 1 || c >= x.cols { break }
@@ -179,6 +180,7 @@ fn Ui.prompt_key(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, s
     let found: Option<Typed> = .None
     for v in u.views { if v.id == u.active { found = u.typing(v.id, v.term) } }
     let .Some(t) = found else { return false }
+    if u.endings_key(mut l, b, t.text)? { return true }
     if std.text.from_utf8_lossy(b) == "\x1b\r" {
         u.insert_newline(mut l)?
         return true
@@ -283,7 +285,7 @@ fn Ui.complete(mut u: Ui, mut l: Link, text: str) -> bool needs { ttb.sys.Sys, s
     // The files and programs there are not the ones here.
     let away: bool = false
     for x in u.side { if x.tab == u.current() && x.host { away = true } }
-    if away { return u.complete_far(mut l, before, word)? }
+    if away { return u.complete_far(mut l, text, before, word)? }
     // Quoting is the shell's business.
     if word.contains("\"") || word.contains("'") || word.contains("$$") || word.contains("\\") || word.contains("`") { return false }
     let all: Vec<Hit> = []
@@ -324,18 +326,11 @@ fn Ui.complete(mut u: Ui, mut l: Link, text: str) -> bool needs { ttb.sys.Sys, s
             }
         }
     }
-    if all.is_empty() { return false }
-    if all.len() == 1 {
-        send_keys(u, mut l, std.bytes.of_str(all[0].arg))?
-        return true
-    }
-    u.finder = Finder { open: true, mode: "pick", title: "Complete ${if word == "" { "here" } else { word }}", all }
-    u.filter_hits()
-    true
+    u.offer_endings(mut l, text, word, move all)?
 }
 
 /// Files and folders of the machine the shell is on, when it says where it is.
-fn Ui.complete_far(mut u: Ui, mut l: Link, before: Vec<str>, word: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+fn Ui.complete_far(mut u: Ui, mut l: Link, text: str, before: Vec<str>, word: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if (before.is_empty() && !word.contains("/")) || word.starts_with("-") { return false }
     for x in ["\"", "'", "$$", "\\", "`"] { if word.contains(x) { return false } }
     let cut: u64 = 0
@@ -354,15 +349,7 @@ fn Ui.complete_far(mut u: Ui, mut l: Link, before: Vec<str>, word: str) -> bool 
         let rest: str = f.name[leaf.len()..f.name.len()].clone()
         all.push(Hit { label: "$head${f.name}${if f.kind == "d" { "/" } else { "" }}", act: "Complete", arg: "${escaped(rest)}${if f.kind == "d" { "/" } else if f.kind == "l" { "" } else { " " }}" })
     }
-    if all.is_empty() { return false }
-    if all.len() == 1 {
-        if all[0].arg == "" { return false }
-        send_keys(u, mut l, std.bytes.of_str(all[0].arg))?
-        return true
-    }
-    u.finder = Finder { open: true, mode: "pick", title: "Complete ${if word == "" { "here" } else { word }}", all }
-    u.filter_hits()
-    true
+    u.offer_endings(mut l, text, word, move all)?
 }
 
 /// A piece of a file name as a shell reads it back.

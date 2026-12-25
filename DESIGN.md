@@ -31,7 +31,8 @@ From the back to the front:
 | Box | 5 % to tone | background | Search Everywhere, menus, settings, forms |
 | Card | 9 % to tone | 3 % to tone | groups of settings |
 
-The sheet has round corners, a fine edge, and 6 px of frame at its free sides. When a theme's background is black
+The sheet has round corners, a fine edge, and 6 px of frame at its free sides. *Round frame around the terminals* turns that
+off: then a single line is all there is between the terminals and what is beside them. When a theme's background is black
 already, nothing is deeper, so its frame is a little brighter instead. Only boxes have a shadow. What is behind a box
 steps back, except behind a menu at the pointer.
 
@@ -49,6 +50,8 @@ that they have the hue of the theme and aren't gray. A test holds every built-in
 | Main button | accent, with the background or the text color on it, whichever reads better; the text color where neither does | 4.5:1 |
 | Edge of a field, a switch that is off | 45 % to tone | 3:1 |
 | Edge of the field in use, a switch that is on | accent, or 52 % to text where the accent is too weak | 3:1 |
+| Marks: the sign of the page in use, a changed setting, news | accent, with some of the text color where it is too weak | 3:1 |
+| Tile of a group | accent, or the color chosen for it, made clear the same way | 3:1 |
 | Line between rows / between terminals | 13 % / 17 % to tone | |
 
 ## Text
@@ -87,6 +90,7 @@ What lies inside something round is less round by its distance from the edge: a 
 | More choices, a theme, a font | the value with an arrow; it opens a list that starts at the one in use |
 | A number or text | the value as a button; Enter asks for a new one |
 | Something to do | a button with a verb; in the header of a file or panel a small muted word without a surface |
+| The rest of a word that is typed | a menu right under the word, in the font of the text; nothing is marked at first |
 | Many fields | the ones that most people need, and *More options* |
 
 A value reads as words: "When busy", never `when-busy`; a language is written in itself.
