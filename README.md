@@ -65,7 +65,7 @@ ttb -m devbox attach           # the same on another machine, after `ttb machine
 - Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests
 - A small editor, or your own Neovim in its place; undo and find, diffs in one or two columns, rendered Markdown with Mermaid diagrams, pictures, and any file byte by byte
 - At the prompt (bash, zsh, PowerShell): lines of several lines, suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish and nushell bring their own
-- Themes (13, your own YAML with gradients and pictures, or `.itermcolors`), `config.json`, settings and shortcut pages; English, Chinese, Japanese and Russian
+- Themes (13, your own YAML with gradients and pictures, or `.itermcolors`), `config.json`, settings and shortcut pages; English, Portuguese, Chinese, Japanese and Russian
 - Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, a tray icon with the agents, input methods
 - Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself; ports of a remote workspace are forwarded by themselves
 - Shell integration for bash, zsh, fish, nushell and PowerShell, with a history for each pane if you like
