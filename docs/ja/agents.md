@@ -60,7 +60,7 @@ Claude Code、Codex、Gemini、Qwen、Copilot、Kimi、Vibe、Goose、CodeBuddy�
 - **jcode** では、`config.toml` の `[hooks]` の表に、すでにあるコマンドと並べて、イベントごとに一行を加えます。jcode は全セッションのフックを一つのサーバーから実行し、どの端末のものかを伝えません。ttb は、セッションとフォルダーからペインを見つけます。同じフォルダーの新しい二つを区別できなければ、状態は画面から読み取ります。
 - **Muse** はフックの環境変数を消すので、フックは Muse 自身の環境変数から自分のペインを探します。
 - **Empryo** には、`EMPRYO_HOOK_ENV` で ttb の変数を渡すよう指示します。Empryo は Claude Code、Codex、Copilot のフックも実行し、それらの報告は Empryo のものとして扱います。
-- **Prime Agent** は、0.9 の拡張機能についてはドキュメントがあります。書き直された 0.10 については、何も見つかりませんでした。
+- **Prime Agent** は、0.9 の拡張機能についてはドキュメントがあります。書き直された 0.10 については、ドキュメントに記載がありません。
 
 ## 長いメッセージを書く
 {: #writing-a-longer-message}
