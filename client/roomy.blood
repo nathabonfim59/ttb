@@ -6,6 +6,15 @@ namespace ttb.client
 /// How many pixels a list between a first row and the status line has.
 fn Ui.high_from(u: Ui, row: u64) -> u64 { u.grid_top(u.rows).saturating_sub(u.grid_top(row)) }
 
+/// Whether the switch between tabs and agents stands below the list of the sidebar.
+fn Ui.side_foot(u: Ui) -> bool { u.conf.agent_switch && u.rows > 3 }
+
+/// How many lines of its list the sidebar can show: every one takes a row of the grid, however low it is.
+fn Ui.side_slots(u: Ui) -> u64 { u.rows.saturating_sub(if u.side_foot() { 2 } else { 1 }) }
+
+/// How many pixels there are for that list.
+fn Ui.side_room(u: Ui) -> u64 { u.high_from(0).saturating_sub(if u.side_foot() { u.px(line_high(LINE_FOOT)) } else { 0 }) }
+
 /// The rows of the sidebar: what each is, and the entry of `side` it is about. In a terminal there is
 /// one for every entry.
 fn Ui.side_lines(u: Ui) -> Vec<(u8, u64)> {
@@ -25,10 +34,26 @@ fn Ui.side_lines(u: Ui) -> Vec<(u8, u64)> {
     if painted {
         for x in out { high += u.px(line_high(x.0)) }
         // A long list has no room to give away.
-        if high + u.px(line_high(LINE_FOOT)) > u.high_from(0) { out.retain { x => x.0 != LINE_GAP } }
+        if high > u.side_room() || out.len() > u.side_slots() { out.retain { x => x.0 != LINE_GAP } }
     }
     out
 }
+
+/// The line that is at the top when the last one is at the bottom; 0 when all of them fit.
+fn Ui.side_most(u: Ui) -> u64 {
+    let all: Vec<(u8, u64)> = u.side_lines()
+    let at: u64 = all.len()
+    let high: u64 = 0
+    while at > 0 && all.len() - at < u.side_slots() {
+        if u.paints() { high += u.px(line_high(all[at - 1].0)) }
+        if u.paints() && high > u.side_room() { break }
+        at -= 1
+    }
+    std.num.min(at, all.len().saturating_sub(1))
+}
+
+/// Moves the list of the sidebar by lines, as far as there is more of it.
+fn Ui.turn_side(mut u: Ui, up: bool, by: u64) { u.side_top = if up { u.side_top.saturating_sub(by) } else { std.num.min(u.side_top + by, u.side_most()) } }
 
 /// What the sidebar has at a line of the screen.
 fn Ui.side_kind(u: Ui, row: u64) -> u8 {
@@ -83,7 +108,7 @@ fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
     let height: u64 = u.rows - 1
     for r in 0..height { for c in 0..w - 1 { rows[r].cells[c] = ttb.vt.Cell {} } }
     let all: Vec<(u8, u64)> = u.side_lines()
-    let foot: bool = u.conf.agent_switch && height > 2
+    let foot: bool = u.side_foot()
     let kinds: Vec<u8> = []
     for r in 0..height { kinds.push(if foot && r + 1 == height { LINE_FOOT } else if r + u.side_top < all.len() { all[r + u.side_top].0 } else { LINE_ROW }) }
     u.lay_lane(0, 0, w, kinds, false)
