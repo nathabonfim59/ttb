@@ -1,15 +1,15 @@
 # macOS で使う
 {: #on-macos}
 
-ttb は Apple シリコンの macOS 15 以降で、専用のウィンドウでも、どの端末の中でも動きます。
+ttb は Apple シリコンまたは Intel の Mac の macOS 15 以降で、専用のウィンドウでも、どの端末の中でも動きます。
 
 ## インストール
 {: #install}
 
-リリースには、`ttb.app` の入った `ttb-VERSION-macos-arm64.app.zip` と、プログラムだけの `.tar.gz` があります。アプリは Apple が知る開発者の署名を持たないため、ブラウザーで取得したものは macOS に拒否されます。`curl` なら拒否されません。
+リリースには、`ttb.app` の入った `ttb-VERSION-macos-arm64.app.zip` と、プログラムだけの `.tar.gz` があります。Intel の Mac 用は名前に `macos-x86_64` が入ります。アプリは Apple が知る開発者の署名を持たないため、ブラウザーで取得したものは macOS に拒否されます。`curl` なら拒否されません。
 
 ```sh
-v=VERSION; f=ttb-$v-macos-arm64.app.zip
+v=VERSION; f=ttb-$v-macos-arm64.app.zip       # Intel: macos-x86_64
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
 shasum -a 256 --ignore-missing -c SHA256SUMS

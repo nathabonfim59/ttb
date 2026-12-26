@@ -7,7 +7,7 @@ ttb was called ttb59 up to 0.1.0: see [what becomes of what you have](update.md#
 ttb runs on 64-bit Linux: glibc 2.34 or newer, on an x86-64-v3 processor (AVX2, most since 2013) or on arm64.
 
 ```sh
-v=0.2.4; f=ttb-$v-linux-x86_64.tar.gz       # or linux-arm64
+v=0.2.6; f=ttb-$v-linux-x86_64.tar.gz       # or linux-arm64
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
@@ -31,6 +31,8 @@ There are packages too, with an entry in the desktop's menu:
 
 ```sh
 sudo apt install ./ttb_*_amd64.deb              # Debian, Ubuntu
+sudo dnf install ./ttb-*.x86_64.rpm             # Fedora
+sudo zypper install --allow-unsigned-rpm ./ttb-*.x86_64.rpm   # openSUSE
 sudo pacman -U ttb-*-x86_64.pkg.tar.zst         # Arch
 ```
 
@@ -41,7 +43,7 @@ it is the command. It copies the program to `~/.local/share/ttb/appimage`, becau
 chmod +x ttb-*-linux-x86_64.AppImage && ./ttb-*-linux-x86_64.AppImage
 ```
 
-For arm64 they are `linux-arm64`, `_arm64.deb` and `-aarch64.pkg.tar.zst`.
+For arm64 they are `linux-arm64`, `_arm64.deb`, `.aarch64.rpm` and `-aarch64.pkg.tar.zst`.
 
 To build it yourself, see the [README](https://github.com/nathabonfim59/ttb#build).
 

@@ -34,6 +34,8 @@ Também há pacotes, com uma entrada no menu da área de trabalho:
 
 ```sh
 sudo apt install ./ttb_*_amd64.deb              # Debian, Ubuntu
+sudo dnf install ./ttb-*.x86_64.rpm             # Fedora
+sudo zypper install --allow-unsigned-rpm ./ttb-*.x86_64.rpm   # openSUSE
 sudo pacman -U ttb-*-x86_64.pkg.tar.zst         # Arch
 ```
 
@@ -44,7 +46,7 @@ comando. Ele copia o programa para `~/.local/share/ttb/appimage`, porque seus sh
 chmod +x ttb-*-linux-x86_64.AppImage && ./ttb-*-linux-x86_64.AppImage
 ```
 
-Para arm64, os nomes são `linux-arm64`, `_arm64.deb` e `-aarch64.pkg.tar.zst`.
+Para arm64, os nomes são `linux-arm64`, `_arm64.deb`, `.aarch64.rpm` e `-aarch64.pkg.tar.zst`.
 
 Para compilar você mesmo, veja o [README](https://github.com/nathabonfim59/ttb#build).
 

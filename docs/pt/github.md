@@ -12,7 +12,7 @@ Não usa o GitHub? Desligue-o em [Módulos](settings.md#modules) nas configuraç
 
 Issues e pull requests do repositório, primeiro os de atividade mais recente, 50 por vez com *Carregar mais*.
 
-- `i` e `p` alternam entre eles, `o` entre abertos e fechados, `l` mostra só uma etiqueta, `u` escolhe o remoto (um fork
+- `i` e `p` alternam entre eles, `o` entre abertos e fechados, `f` ou o sinal à direita mostra os filtros, `l` mostra só uma etiqueta, `u` escolhe o remoto (um fork
   começa com `upstream`), `d` mostra o diff inteiro de um pull request, `b` abre a linha no navegador e `r` lê de novo.
 - `/` ou o campo no topo busca neles: nos títulos e, com *Buscar em*, também nos textos e comentários.
 - O botão direito, ou `m`, mostra o que dá para fazer com uma linha: abrir no navegador, copiar o link, comentar ou

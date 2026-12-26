@@ -1,17 +1,17 @@
 # На macOS
 {: #on-macos}
 
-ttb работает на macOS 15 или новее с Apple silicon, в собственном окне или в любом терминале.
+ttb работает на macOS 15 или новее, с Apple silicon или процессором Intel, в собственном окне или в любом терминале.
 
 ## Установка
 {: #install}
 
-В выпуске есть `ttb-VERSION-macos-arm64.app.zip` с `ttb.app` и `.tar.gz` с одной только программой. Приложение не
+В выпуске есть `ttb-VERSION-macos-arm64.app.zip` с `ttb.app` и `.tar.gz` с одной только программой; для Mac с Intel в имени стоит `macos-x86_64`. Приложение не
 подписано разработчиком, которого знает Apple, поэтому macOS не принимает его, если его загрузил браузер. С `curl` этого
 не происходит:
 
 ```sh
-v=VERSION; f=ttb-$v-macos-arm64.app.zip
+v=VERSION; f=ttb-$v-macos-arm64.app.zip       # Intel: macos-x86_64
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
 curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
 shasum -a 256 --ignore-missing -c SHA256SUMS
