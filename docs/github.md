@@ -10,7 +10,7 @@ Not using GitHub? Turn it off under [Modules](settings.md#modules) in the settin
 
 Issues and pull requests of the repository, newest activity first, 50 at a time with *Load More*.
 
-- `i` and `p` switch between them, `o` between open and closed, `l` shows only one label, `u` picks the remote (a fork
+- `i` and `p` switch between them, `o` between open and closed, `f` or the sign on the right shows both filters, `l` shows only one label, `u` picks the remote (a fork
   starts with `upstream`), `d` shows a pull request's whole diff, `b` opens the row in the browser and `r` reads again.
 - `/` or the field on top searches them: the titles, and with *Look in* the texts and comments too.
 - A right click, or `m`, has what can be done with a row: open it in the browser, copy its link, comment, or send it to

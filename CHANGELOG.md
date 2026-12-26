@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6 (2026-12-26)
+
+- Fixed: a menu over the sidebar took the names of the tabs above it away, and a click there could pick something in the menu.
+- In the GitHub tab, *Issues* and *Pulls* stand alone, and a sign on the right (or `f`) shows the filters: a switch between open and closed, and the label. An empty list says what there is none of.
+- A panel that is too narrow for all its tabs has three dots with a menu for the rest, instead of cutting them off.
+
 ## 0.2.5 (2026-12-25)
 
 - Modules, a page of the settings for what not everyone uses. *GitHub* is on; turned off, its tab leaves the panel and nothing asks GitHub for issues. *Tailscale* is off.
