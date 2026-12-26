@@ -33,6 +33,72 @@ test "a line of the sidebar is the entry that is painted there" {
     assert u.side_row(3) is .Some(y) && y.label == "other"
 }
 
+/// Sections of one tab each on a branch, and below them a tab outside of any.
+fn sections(n: u64) -> Vec<SideRow> {
+    let out: Vec<SideRow> = []
+    for i in 1..=n {
+        out.push(SideRow { tab: 0, label: "project-$i", key: "p$i" })
+        out.push(SideRow { tab: i, label: "Tab $i", branch: "main" })
+    }
+    out.push(SideRow { tab: 0, label: "Ungrouped", key: "-" })
+    out.push(SideRow { tab: 99, label: "Last" })
+    out
+}
+
+/// The labels of the sidebar as they are drawn, from the top.
+fn side_drawn(mut u: Ui) -> str {
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+    u.lanes.clear()
+    u.draw_side(mut rows)
+    let out: str = ""
+    for r in rows {
+        for c in 0..u.side_width() - 1 { out.push(std.text.from_scalar(if r.cells[c].ch == 0 { 32 } else { r.cells[c].ch })) }
+        out.push("\n")
+    }
+    out
+}
+
+test "the last tab of the sidebar shows however many lines are above it" {
+    // The gaps are lower than a row of the grid, so there can be more lines than rows though there is room.
+    // A window of 960 pixels has 28 of them for the list; seven sections and the last one are 30 lines with gaps.
+    for n in 0..8u64 {
+        let u: Ui = painted()
+        u.rows = 30
+        u.side = sections(n)
+        assert u.side_most() == 0
+        let said: str = side_drawn(mut u)
+        assert said.contains("Other tabs") && said.contains("Last")
+    }
+    // At every height of the window, the end of the list can be reached and is all there.
+    for n in 1..12u64 { for tall in 6..40u64 { for painted_too in [true, false] {
+        let u: Ui = painted()
+        u.conf.painted = painted_too
+        u.rows = tall
+        u.side = sections(n)
+        u.turn_side(false, 1000)
+        assert side_drawn(mut u).contains("Last")
+        assert u.side_top == u.side_most()
+    } } }
+}
+
+test "the sidebar scrolls until its last row is at the bottom, and back" {
+    let u: Ui = painted()
+    u.side = sections(12)
+    for _ in 0..50 { u.turn_side(false, 3) }
+    let all: Vec<(u8, u64)> = u.side_lines()
+    let high: u64 = 0
+    for i in u.side_top..all.len() { high += u.px(line_high(all[i].0)) }
+    assert high <= u.side_room() && high + u.px(line_high(all[u.side_top - 1].0)) > u.side_room()
+    for _ in 0..50 { u.turn_side(true, 3) }
+    assert u.side_top == 0
+    // What fits stays where it is, and a list that got shorter comes back down.
+    u.turn_side(false, 1000)
+    u.side = sections(2)
+    assert side_drawn(mut u).contains("project-1") && u.side_top == 0
+    u.turn_side(false, 3)
+    assert u.side_top == 0
+}
+
 test "Search Everywhere groups what it found, and a click finds it" {
     let u: Ui = painted()
     let all: Vec<Hit> = []
