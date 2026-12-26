@@ -8,6 +8,8 @@ struct Skin {
     text: Vec<Face>
     lanes: Vec<ttb.client.Lane> = []
     shown: Vec<ttb.vt.Row> = []
+    /// The rows without the cards.
+    beneath: Vec<ttb.vt.Row> = []
     cursor_was: Option<(u64, u64)> = .None
     cards: Vec<Card> = []
     /// What is behind the cards, with their shadows, so that only they are painted when they change.
@@ -784,6 +786,8 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     let o: ttb.client.Outline = u.outline()
     let room: ttb.server.Rect = u.pane_room()
     let cards: Vec<Card> = cards_in(rows, o.doc, u.float, if u.finder.open { .Some((u.finder_box().0, u.finder_box().1)) } else { .None })
+    let beneath: Vec<ttb.vt.Row> = std.mem.replace(mut u.beneath, [])
+    if beneath.len() != rows.len() { beneath = rows.clone() }
     let ttb.client.Under { rows: below, cursor: at } = move under
     let first: bool = s.shown.len() != rows.len() || cv.low.shown.is_empty()
     let moved: bool = first || cards != s.cards || (s.lanes.any({ x => x.over }) && s.lanes != u.lanes)
@@ -815,6 +819,8 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     if !cards.is_empty() && !moved {
         let stirred: bool = at != cv.low.cursor_was || u.peeks != cv.low.peeks_were || below.len() != cv.low.shown.len() || s.behind.len() != cv.p.px.len()
         if !stirred { for i in 0..below.len() { if below[i].cells != cv.low.shown[i].cells { stirred = true } } }
+        // What a name behind a card says now can show beside it.
+        if beneath.len() != s.beneath.len() { stirred = true } else { for r in 0..beneath.len() { if beneath[r].cells != s.beneath[r].cells { stirred = true } } }
         if !stirred { for r in 0..rows.len() { if turned[r] { for c in 0..rows[r].cells.len() { if rows[r].cells[c] != s.shown[r].cells[c] && !cards.any({ k => r >= k.row && r < k.row + k.rows && c >= k.col && c < k.col + k.cols }) { stirred = true } } } } }
         if !stirred {
             if !turned.any({ x => x }) { return (0, 0) }
@@ -861,12 +867,14 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     let done: (u64, u64) = cv.p.lay(mut f, mut u, mut cv.low, move below, at, peeks, PAD + room.col * cw + u.inset, y + u.above)
     cv.p.clip_top = 0
     cv.p.clip_end = 1000000
-    // What a card covers isn't drawn below it: letters there have other widths and would stick out.
+    // A card isn't drawn as cells too. Behind it is what was there before it, since a list's rows are higher
+    // than cells and those the card has aren't the ones that it covers.
     let bare: Vec<ttb.vt.Row> = rows.clone()
+    let own: Vec<Card> = cards_in(beneath, o.doc, u.float)
     for k in cards { for r in k.row..k.row + k.rows { for c in k.col..k.col + k.cols {
         let inside: bool = some && r >= room.row && r < room.row + room.rows && c >= room.col && c < room.col + room.cols
         // The lines beside the lists go on below it.
-        bare[r].cells[c] = if inside { ttb.vt.Cell { ch: ttb.client.SEE } } else if r + 1 < rows.len() && (c + 1 == o.side || (o.panel > 0 && c + o.panel == rows[r].cells.len())) { ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } } else { ttb.vt.Cell {} }
+        bare[r].cells[c] = if inside { ttb.vt.Cell { ch: ttb.client.SEE } } else if !own.any({ x => r >= x.row && r < x.row + x.rows && c >= x.col && c < x.col + x.cols }) { beneath[r].cells[c].clone() } else if r + 1 < rows.len() && (c + 1 == o.side || (o.panel > 0 && c + o.panel == rows[r].cells.len())) { ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } } else { ttb.vt.Cell {} }
     } } }
     for r in 0..rows.len() { if moved || turned[r] {
         let here: Option<u64> = if cursor is .Some(c) && c.0 == r && !cards.any({ k => r >= k.row && r < k.row + k.rows }) { .Some(c.1) } else { .None }
@@ -933,6 +941,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     }
     if cards.is_empty() { s.behind = [] }
     s.shown = rows
+    s.beneath = move beneath
     s.cursor_was = cursor
     s.cards = cards
     s.lanes = u.lanes.clone()

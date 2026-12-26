@@ -81,6 +81,8 @@ struct Hub {
     in_text: bool = false
     in_comments: bool = false
     wide: bool = false
+    /// Whether the filters show.
+    filters: bool = false
     field: bool = false
     pen: Pen = Pen {}
     /// When what was typed gets searched for, 0 when it was.
@@ -333,6 +335,19 @@ fn Hub.slug(h: Hub) -> str {
     if h.remotes.is_empty() { "" } else { h.remotes[0].1.clone() }
 }
 
+/// What an empty list says, so that it isn't taken for all there is.
+fn Hub.none(h: Hub) -> str {
+    if h.label != "" { return "None" }
+    if h.pulls { if h.closed { "No closed pull requests" } else { "No open pull requests" } } else if h.closed { "No closed issues" } else { "No open issues" }
+}
+
+/// The word of the switch. In English *Open* is also what one does, and other languages have two words.
+fn Ui.hub_state(u: Ui, closed: bool) -> str {
+    if closed { return u.say("Closed").clone() }
+    let word: str = u.say("Open ones").clone()
+    if word == "Open ones" { "Open" } else { word }
+}
+
 fn Hub.key(h: Hub) -> str { "${h.slug()} ${h.pulls} ${h.closed} ${h.label}\t${h.search()}" }
 
 /// Asks for paths below the API, answered in that order.
@@ -475,6 +490,10 @@ fn Ui.github_rows(mut u: Ui) needs { std.sys.Host } {
     if u.panel.repo == "" { rows.push(PanelRow { label: "Not in a git repository" }) } else if slug == "" { rows.push(PanelRow { label: "No remote at github.com" }) } else {
         u.hub_field_rows(mut rows)
         if u.hub.remotes.len() > 1 { rows.push(PanelRow { label: slug, color: ACCENT, act: "remotes", detail: "…" }) }
+        if u.hub.filters {
+            rows.push(PanelRow { label: "Show", detail: u.hub_state(u.hub.closed), act: "hub-state" })
+            if u.hub.label == "" { rows.push(PanelRow { label: "Label", detail: "…", act: "labels" }) }
+        } else if u.hub.closed { rows.push(PanelRow { label: "× ${u.say("Closed only")}", act: "hub-open", color: ACCENT }) }
         if u.hub.label != "" { rows.push(PanelRow { label: "× ${u.hub.label}", act: "label", color: ACCENT }) }
         let key: str = u.hub.key()
         if !u.hub.lists.any({ x => x.key == key }) { rows.push(PanelRow { label: "…" }) }
@@ -484,7 +503,7 @@ fn Ui.github_rows(mut u: Ui) needs { std.sys.Host } {
                 rows.push(PanelRow { label: "Retry", act: "again" })
             }
             for r in x.rows(u, ttb.server.epoch()) { rows.push(r.clone()) }
-            if x.items.is_empty() && x.why == "" { rows.push(PanelRow { label: if x.at == 0 { "…" } else if u.hub.query != "" { "Nothing found" } else { "None" } }) }
+            if x.items.is_empty() && x.why == "" { rows.push(PanelRow { label: if x.at == 0 { "…" } else if u.hub.query != "" { "Nothing found" } else { u.hub.none() } }) }
             if x.items.is_empty() && x.why == "" && x.at != 0 && u.hub.query != "" && !(u.hub.in_text && u.hub.in_comments) { rows.push(PanelRow { label: "Look in texts and comments too", act: "hub-all" }) }
             if x.more { rows.push(PanelRow { label: "Load More", act: "more" }) }
         } }
@@ -636,6 +655,13 @@ fn Ui.open_github(mut u: Ui, mut l: Link, act: str, n: str) needs { ttb.sys.Sys,
             if f.text == "" { u.note = "GitHub shows no patch for $n" } else { u.open_diff(n, f.text) }
             break
         } },
+        "hub-state" | "hub-open" => {
+            // The row stays picked, to go back at once.
+            let at: u64 = u.panel.at
+            u.hub.closed = !u.hub.closed
+            u.fill_github(mut l, false)
+            u.panel.at = std.num.min(at, u.panel.rows.len().saturating_sub(1))
+        },
         "more" => {
             let key: str = u.hub.key()
             for x in u.hub.lists { if x.key == key {
@@ -651,7 +677,14 @@ fn Ui.open_github(mut u: Ui, mut l: Link, act: str, n: str) needs { ttb.sys.Sys,
         "labels" => {
             let rows: Vec<(str, str, str)> = []
             for x in u.hub.lists { if x.key == u.hub.key() { for y in x.items { if n == "" || "${y.n}" == n { for b in y.labels { if !rows.any({ r => r.0 == b }) { rows.push((b.clone(), "GithubLabel", b.clone())) } } } } } }
-            if rows.is_empty() { u.note = "nothing here has a label" } else { u.menu("Only with the label", rows) }
+            if rows.is_empty() { u.note = "nothing here has a label" } else {
+                if n == "" && u.paints() {
+                    // Below its row, where that shows.
+                    let lines: Vec<(u8, u64)> = u.panel_lines()
+                    for r in 0..lines.len() { if u.panel.rows[lines[r].1].act == "labels" { u.right_at = .Some((r + 2, u.cols - u.panel_width() + 2)) } }
+                }
+                u.menu("Only with the label", rows)
+            }
         },
         "remotes" => if u.hub.remotes.len() > 1 {
             let rows: Vec<(str, str, str)> = []
@@ -713,6 +746,13 @@ fn Ui.github_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { 
             u.hub.label = ""
         },
         "o" => u.hub.closed = !u.hub.closed,
+        "f" if u.hub.slug() != "" => {
+            u.hub.filters = !u.hub.filters
+            u.panel.at = 0
+            u.github_rows()
+            if u.hub.filters { for i in 0..u.panel.rows.len() { if u.panel.rows[i].act == "hub-state" { u.panel.at = i } } }
+            return
+        },
         "l" => {
             u.open_github(mut l, if u.hub.label == "" { "labels" } else { "label" }, "")
             return

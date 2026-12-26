@@ -57,6 +57,8 @@ trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -
 git init -q -b main . 2>/dev/null; git remote add origin git@github.com:me/thing.git; git remote add upstream https://github.com/them/thing
 pre G; sleep 0.8; s=$(screen); check "the project a fork is of" "$s" "them/thing"; check "issues are listed" "$s" "#7 Broken thing"; check "with their labels" "$s" "bug"
 check "the login isn't on the command line" "$(cat "$fake/argv" | grep -c gh-secret)" 0; check "but is used" "$(cat "$fake/asked")" "Bearer gh-secret"
+key f; sleep 0.3; check "the filters are asked for" "$(screen)" "Show Open"; key --enter; sleep 0.8; s=$(screen); check "and switch to what is closed" "$s" "Show Closed"
+key f; sleep 0.3; check "which is said when they are folded" "$(screen)" "× Closed only"; key o; sleep 0.8; check "and gone with it" "$(screen | grep -c "Closed only")" 0
 key l; key 'bug' --enter; sleep 0.6; s=$(screen); check "one label" "$s" "× bug"; check "and only that" "$(echo "$s" | grep -c Filler)" 0; key l; sleep 0.3
 outer send $p "$(printf '\e[B%.0s' $(seq 110))"; sleep 0.4; check "there is more" "$(screen)" "Load More"; key --enter; sleep 0.8; key --key up; check "and it comes" "$(screen)" "#60 From long ago"
 key o; sleep 0.6; key o; sleep 0.3; key --key down --key down; key --enter; sleep 0.8; s=$(screen); check "an issue opens" "$s" "• step one"; check "with what was said" "$s" "I see it too"; check "its picture is shown" "$(echo "$s" | grep -c "a shot") $(grep -c "user-attachments/assets/1\"" "$fake/asked")" "0 1"; check "but none from elsewhere" "$(echo "$s" | grep -c elsewhere) $(grep -c example.org "$fake/asked")" "1 0"; key --key escape

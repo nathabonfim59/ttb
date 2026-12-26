@@ -169,24 +169,31 @@ fn Ui.panel_foot(u: Ui) -> str {
     }
 }
 
-/// Which list the page shows, what of it, and by which label.
+/// What the page lists, and at the end the sign that shows and hides the filters.
 fn Ui.hub_head(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     let c: u64 = x
-    // The one in use has nothing to press. Where both don't fit there is one that changes.
-    let all: Vec<(str, str, bool)> = [("Issues", "i", !u.hub.pulls), ("Pulls", "p", u.hub.pulls), ("Open", if u.hub.closed { "o" } else { "" }, !u.hub.closed), ("Closed", if u.hub.closed { "" } else { "o" }, u.hub.closed)]
-    let need: u64 = 0
-    for b in all { need += breadth(u.say(b.0)) + 3 }
-    if need > w + 1 { all = [all[0].clone(), all[1].clone(), (if u.hub.closed { "Closed" } else { "Open" }, "o", false)] }
-    all.push((if u.hub.label == "" { "Label" } else { "× ${clipped(u.hub.label, 8)}" }, "l", u.hub.label != ""))
-    for b in all {
-        let word: str = " ${u.say(b.0)} "
-        let n: u64 = breadth(word)
-        if c + n > x + w { break }
-        put(mut rows, 1, c, n, word, 0, if b.2 { ttb.vt.INVERSE } else { 0 })
-        tag(mut rows, 1, c, c + n, TAG_BUTTON)
-        if b.1 != "" { u.buttons.push(Button { row: 1, from: c, to: c + n, keys: b.1.clone(), name: u.say(b.0).clone() }) }
-        c += n + 1
+    for b in [("Issues", "i", !u.hub.pulls), ("Pulls", "p", u.hub.pulls)] {
+        c += u.hub_button(mut rows, c, " ${u.say(b.0)} ", b.1, u.say(b.0), b.2) + 1
     }
+    let sign: str = " ${std.text.from_scalar(SIGN_FILTER)} "
+    if c + breadth(sign) <= x + w { let _ = u.hub_button(mut rows, x + w - breadth(sign), sign, "f", u.say("Filter"), u.hub.filters) }
+}
+
+/// The two parts of the switch between open and closed: from, up to, what it says.
+fn Ui.hub_states(u: Ui) -> [(u64, u64, str); 2] {
+    let end: u64 = u.cols - 2
+    let (one, two) = (" ${u.hub_state(false)} ", " ${u.hub_state(true)} ")
+    let mid: u64 = end - breadth(two)
+    [(mid - breadth(one), mid, one), (mid, end, two)]
+}
+
+/// One of them; answers how wide it is.
+fn Ui.hub_button(mut u: Ui, mut rows: Vec<ttb.vt.Row>, c: u64, word: str, key: str, name: str, on: bool) -> u64 {
+    let n: u64 = breadth(word)
+    put(mut rows, 1, c, n, word, 0, if on { ttb.vt.INVERSE } else { 0 })
+    tag(mut rows, 1, c, c + n, TAG_BUTTON)
+    u.buttons.push(Button { row: 1, from: c, to: c + n, keys: key.clone(), name: name.clone() })
+    n
 }
 
 /// The rows of the panel from the first that shows: what each is, and which of `rows` it is about.
@@ -319,6 +326,14 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             put(mut rows, r + 2, x + 5, w - 12, row.label, 0, attr)
             put(mut rows, r + 2, end - 4, 4, "    ", 0, attr)
             tag(mut rows, r + 2, end - 4, end, if row.detail == "on" { TAG_ON } else { TAG_OFF })
+            continue
+        }
+        if row.act == "hub-state" {
+            // As in the settings, both can be seen and the one in use is filled.
+            put(mut rows, r + 2, x + 2, w / 3, u.words.exact(row.label), 0, attr)
+            let two: [(u64, u64, str); 2] = u.hub_states()
+            for k in 0..2u64 { put(mut rows, r + 2, two[k].0, two[k].1 - two[k].0, two[k].2, 0, if u.hub.closed == (k == 1) { ttb.vt.INVERSE } else { 0 }) }
+            tag(mut rows, r + 2, two[0].0, two[1].1, TAG_FEW)
             continue
         }
         if kind == LINE_LOWER {

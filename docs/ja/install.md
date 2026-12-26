@@ -32,6 +32,8 @@ ttb doctor
 
 ```sh
 sudo apt install ./ttb_*_amd64.deb              # Debian、Ubuntu
+sudo dnf install ./ttb-*.x86_64.rpm             # Fedora
+sudo zypper install --allow-unsigned-rpm ./ttb-*.x86_64.rpm   # openSUSE
 sudo pacman -U ttb-*-x86_64.pkg.tar.zst         # Arch
 ```
 
@@ -41,7 +43,7 @@ sudo pacman -U ttb-*-x86_64.pkg.tar.zst         # Arch
 chmod +x ttb-*-linux-x86_64.AppImage && ./ttb-*-linux-x86_64.AppImage
 ```
 
-arm64 用の名前は `linux-arm64`、`_arm64.deb`、`-aarch64.pkg.tar.zst` です。
+arm64 用の名前は `linux-arm64`、`_arm64.deb`、`.aarch64.rpm`、`-aarch64.pkg.tar.zst` です。
 
 自分でビルドする方法は [README](https://github.com/nathabonfim59/ttb#build) にあります。
 

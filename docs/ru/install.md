@@ -34,6 +34,8 @@ ttb doctor
 
 ```sh
 sudo apt install ./ttb_*_amd64.deb              # Debian, Ubuntu
+sudo dnf install ./ttb-*.x86_64.rpm             # Fedora
+sudo zypper install --allow-unsigned-rpm ./ttb-*.x86_64.rpm   # openSUSE
 sudo pacman -U ttb-*-x86_64.pkg.tar.zst         # Arch
 ```
 
@@ -44,7 +46,7 @@ sudo pacman -U ttb-*-x86_64.pkg.tar.zst         # Arch
 chmod +x ttb-*-linux-x86_64.AppImage && ./ttb-*-linux-x86_64.AppImage
 ```
 
-Для arm64 в именах стоит `linux-arm64`, `_arm64.deb` и `-aarch64.pkg.tar.zst`.
+Для arm64 в именах стоит `linux-arm64`, `_arm64.deb`, `.aarch64.rpm` и `-aarch64.pkg.tar.zst`.
 
 Как собрать самостоятельно, написано в [README](https://github.com/nathabonfim59/ttb#build).
 

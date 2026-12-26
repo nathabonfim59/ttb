@@ -88,20 +88,47 @@ fn Ui.over_inbox(u: Ui, row: u64, col: u64) -> str {
     if more > 0 && row <= lines.len() + 2 { HAND } else { ARROW }
 }
 
-/// The tabs of the panel with the columns they take, from its edge.
+/// The tabs of the panel with the columns they take, from its edge. Those there is no room for are behind
+/// `MORE_TAB`; the one in use always shows.
 fn Ui.panel_tabs(u: Ui) -> Vec<(u64, u64, u64)> {
-    let wide: u64 = 0
-    for i in 0..u.panels() { wide += breadth(u.say(PANELS[i])) + 2 }
+    let room: u64 = u.panel_width()
+    let shown: Vec<u64> = []
+    let wide: u64 = 1
+    for i in 0..u.panels() {
+        shown.push(i)
+        wide += breadth(u.panel_name(i)) + 2
+    }
+    if wide > room {
+        wide += breadth(u.panel_name(MORE_TAB)) + 2
+        while wide > room && shown.len() > 1 {
+            let k: u64 = shown.len() - 1
+            if shown[k] == u.panel.tab { k -= 1 }
+            wide -= breadth(u.panel_name(shown[k])) + 2
+            let _ = shown.remove(k) catch { _ => break }
+        }
+        shown.push(MORE_TAB)
+    }
     // Apart, where there is room for it.
-    let gap: u64 = if u.paints() && wide + 6 <= u.panel_width() { 1 } else { 0 }
+    let gap: u64 = if u.paints() && wide + shown.len() <= room { 1 } else { 0 }
     let out: Vec<(u64, u64, u64)> = []
     let c: u64 = 1 + gap
-    for i in 0..u.panels() {
-        let n: u64 = breadth(u.say(PANELS[i])) + 2
+    for i in shown {
+        let n: u64 = breadth(u.panel_name(i)) + 2
         out.push((i, c, c + n))
         c += n + gap
     }
     out
+}
+
+fn Ui.panel_name(u: Ui, tab: u64) -> str { if tab == MORE_TAB { "…" } else { u.say(PANELS[tab]).clone() } }
+
+/// The tabs without room, as a menu below the button for them.
+fn Ui.more_panels(mut u: Ui) {
+    let there: Vec<(u64, u64, u64)> = u.panel_tabs()
+    let all: Vec<(str, str, str)> = []
+    for i in 0..u.panels() { if !there.any({ t => t.0 == i }) { all.push((PANELS[i].clone(), "ShowRightPanel${PANELS[i]}", "")) } }
+    for t in there { if t.0 == MORE_TAB { u.right_at = .Some((0, u.cols - u.panel_width() + t.1)) } }
+    u.menu("More", all)
 }
 
 fn Ui.over_panel(u: Ui, row: u64, col: u64) -> str {

@@ -1,10 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.2.6 (2026-12-26)
+
+- Fixed: a menu over the sidebar took the names of the tabs above it away, and a click there could pick something in the menu.
+- In the GitHub tab, *Issues* and *Pulls* stand alone, and a sign on the right (or `f`) shows the filters: a switch between open and closed, and the label. An empty list says what there is none of.
+- A panel that is too narrow for all its tabs has three dots with a menu for the rest, instead of cutting them off.
+
+## 0.2.5 (2026-12-25)
 
 - Modules, a page of the settings for what not everyone uses. *GitHub* is on; turned off, its tab leaves the panel and nothing asks GitHub for issues. *Tailscale* is off.
 - With *Tailscale* on, the settings have a page for it. It helps to install it and to log in, and then shows the other machines of your network: those that answer `ssh` are also in *New Tab With…* and Search Everywhere, and are saved with the user name when you first go there.
 - *Connect a Phone…* shows a QR code for the phone's camera, over Tailscale: encrypted on the way, and only reachable from your own network. It lasts as long as the window; `ttb phone --tailscale` does the same in a tab.
+- An `.rpm` package for Fedora and openSUSE, on x86-64 and arm64.
+- Intel Macs have a build of their own: `macos-x86_64`.
+- The manual is made anew: 33 shorter pages in six groups, with first steps, a list of all commands and help for when something doesn't work. Old links lead to the right place.
 - Fixed: the title of a box could be cut off although there was room.
 
 ## 0.2.4 (2026-12-25)

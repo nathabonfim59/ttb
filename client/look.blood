@@ -193,6 +193,7 @@ pub const SIGN_OPEN: u32 = 0x10eee9
 pub const SIGN_CLOSED: u32 = 0x10eeea
 /// Takes the room of a sign, so that what follows stands below what follows one.
 pub const SIGN_NONE: u32 = 0x10eeeb
+pub const SIGN_FILTER: u32 = 0x10eeec
 
 /// The signs of the pages of the settings, in their order.
 pub const SIGN_PAGES: u32 = 0x10eed0
@@ -211,7 +212,7 @@ pub const PAGE_SIGNS: [str; 11] = [
 ]
 
 /// Whether a character is drawn as one of the signs.
-pub fn is_sign(c: u32) -> bool { c == SIGN_RIGHT || c == SIGN_DOWN || c >= FOLDER && c <= SIGN_NONE || c >= SIGN_PAGES && c < SIGN_PAGES + 11 }
+pub fn is_sign(c: u32) -> bool { c == SIGN_RIGHT || c == SIGN_DOWN || c >= FOLDER && c <= SIGN_FILTER || c >= SIGN_PAGES && c < SIGN_PAGES + 11 }
 
 /// Signs as lines (`l x y x y …`) and circles (`c x y radius`, `d` a filled one) on 16 by 16.
 pub fn sign_lines(c: u32) -> str {
@@ -221,6 +222,7 @@ pub fn sign_lines(c: u32) -> str {
         SIGN_BRANCH => "c 4.5 3.6 1.8;c 4.5 12.4 1.8;c 11.5 5.2 1.8;l 4.5 5.4 4.5 10.6;l 11.5 7 11.2 8.4 10.2 9.3 8.6 9.7 5.6 10.8",
         SIGN_PLUS => "l 8 3.5 8 12.5;l 3.5 8 12.5 8",
         SIGN_DOWN => "l 4 6.2 8 10.2 12 6.2",
+        SIGN_FILTER => "l 2.6 4.6 13.4 4.6;l 4.8 8 11.2 8;l 6.8 11.4 9.2 11.4",
         SIGN_RIGHT => "l 6.2 4 10.2 8 6.2 12",
         SIGN_OPEN => "c 8 8 5.6;d 8 8 1.3",
         SIGN_CLOSED => "c 8 8 5.6;l 5.6 8.2 7.3 9.9 10.5 6.3",
@@ -331,11 +333,25 @@ pub fn Ui.row_under(u: Ui, py: u64, col: u64) -> u64 {
         let x: view Lane = u.lanes[i]
         let n: u64 = x.kinds.len()
         if col < x.col || col >= x.col + x.cols || py < x.tops[0] || py >= x.tops[n] { continue }
-        for k in 0..n { if py < x.tops[k + 1] { return x.row + k } }
+        for k in 0..n { if py < x.tops[k + 1] { return if x.over { x.row + k } else { u.beside_box(x.row + k, py, col) } } }
     }
     let .Some(s) = u.sizes else { return py }
     if py >= u.grid_top(u.rows) { return u.rows - 1 }
-    std.num.min(py / s.1, u.rows.saturating_sub(2))
+    u.beside_box(std.num.min(py / s.1, u.rows.saturating_sub(2)), py, col)
+}
+
+/// This row, unless its cell belongs to a box that is painted elsewhere: then the pointer isn't on the box,
+/// and the last row stands for that.
+fn Ui.beside_box(u: Ui, row: u64, py: u64, col: u64) -> u64 {
+    if !u.finder.open { return row }
+    for x in u.lanes {
+        if !x.over || col < x.col || col >= x.col + x.cols || row < x.row || row >= x.row + x.kinds.len() { continue }
+        // Lists beside each other are one box.
+        let last: u64 = 0
+        for l in u.lanes { if l.over && l.row == x.row { last = std.num.max(last, l.tops[l.tops.len() - 1]) } }
+        if py < x.tops[0] || py >= last { return u.rows - 1 }
+    }
+    row
 }
 
 /// How many of these rows fit from `from` on into a height in pixels.
@@ -400,4 +416,11 @@ test "rows of different heights are found again" {
     for r in 3..7u64 { assert u.row_under(u.place_of(r, 40).1, 40) == r }
     // Beside the box it is the grid.
     assert u.row_under(100, 28) == 3 && u.place_of(4, 28).1 == 128 && u.fitting([LINE_ITEM, LINE_ITEM, LINE_ITEM], 0, 100) == 2
+    // A box that is painted lower than its cells isn't under the pointer where the list has them.
+    u.lay_lane(1, 0, 20, [LINE_EDGE, LINE_ITEM, LINE_ITEM], true)
+    u.sink_lane(0.0)
+    let (_, y, _, _) = u.place_in(2, 5, false)
+    assert u.row_under(y, 5) == 2
+    u.finder.open = true
+    assert u.row_under(y, 5) == 19 && u.row_under(y, 24) == 2 && u.row_under(u.place_of(2, 5).1, 5) == 2
 }
