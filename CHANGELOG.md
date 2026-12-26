@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.7 (2026-12-26)
 
 - Fixed: the wheel turned the list of tabs far past its end, until one row was left at the top of an empty sidebar. It stops when the last row is at the bottom.
 - Fixed: with many sections in the sidebar, the last tab could be missing although there was room for it.
