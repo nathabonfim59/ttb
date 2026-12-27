@@ -34,7 +34,7 @@ pre f; key 'needle'; sleep 0.6; check "searches as you type" "$(screen)" "2: nee
 check "hidden and ignored files are left out" "$(screen | grep -c 'env\|skip.log')" 0
 esc() { outer send $p "$(printf '\033')$1"; sleep 0.8; }
 esc w; check "whole words" "$(screen | grep -c needles)" 0; esc w; esc c; check "match case" "$(screen | grep -c 'let Needle')" 0; esc c
-key --key C-u; key 'need.*1'; esc r; check "regular expressions" "$(screen)" "1: let Needle = 1"; key --key C-u; key 'need('; sleep 0.6; check "a wrong one says why" "$(screen | grep -ci 'unmatched\|parenthes')" 1; esc r
+key --key C-u; key 'need.*1'; esc r; check "regular expressions" "$(screen)" "1: let Needle = 1"; key --key C-u; key 'need('; sleep 0.6; check "a wrong one says why" "$(screen)" "a ( has no ) that closes it"; esc r
 key --key C-u; key 'needle'; sleep 0.6; key --key down; key --key enter; check "a file folds" "$(screen)" "▸ src/a.txt 2"; key --key enter; key --key down --key down; key --key enter
 check "a match opens in the editor" "$(screen)" "src/a.txt"; key 'X'; check "with the cursor on it" "$(screen)" "Xneedles"
 exit $bad

@@ -78,6 +78,8 @@ pub struct Doc {
     now: Map<u64, u8> = Map.new()
     /// Where a selection began, as line and byte; the cursor is its other end.
     mark: Option<(u64, u64)> = .None
+    /// How a text is looked for just now.
+    ways: Ways = Ways {}
     /// What the file on disk was like when it was read, and like after a change that was told about.
     stamp: str = ""
     clash: str = ""
@@ -158,18 +160,20 @@ pub fn Doc.find(mut d: Doc, want: str) -> bool {
     d.sought = want.clone()
     d.mark = .None
     if d.kind == "hex" { return d.find_bytes(want) }
-    let w: str = std.text.ascii_lower_str(want)
-    if w == "" { return false }
+    if want == "" { return false }
+    let s: Sought = match sought(want, d.ways) {
+        .Ok(x) => x,
+        .Err(_) => return false,
+    }
     let n: u64 = d.lines.len()
     for i in 0..n + 1 {
         let row: u64 = (d.row + i) % n
-        let l: str = std.text.ascii_lower_str(d.lines[row])
-        let from: u64 = if i == 0 { std.num.min(d.col + 1, l.len()) } else { 0 }
-        from = l.floor_char_boundary(from)
-        let at: u64 = l.find_from(w, from) catch { NotFound { .. } => continue }
-        d.row = row
-        d.col = at
-        return true
+        for x in s.all(d.lines[row]) {
+            if i == 0 && x.0 <= d.col { continue }
+            d.row = row
+            d.col = x.0
+            return true
+        }
     }
     false
 }

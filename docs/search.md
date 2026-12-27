@@ -51,6 +51,7 @@ Searches as you type, in the repositories of every pane, this one's first.
 
 - Alt-C matches case, Alt-W whole words and Alt-R takes a regular expression, as does text between slashes, like
   `/fn \w+/`.
+- A wrong expression is told below the field, in words. The same three switches are in the field of *Find in this File*.
 - Down goes to the results, and Enter on a file folds it.
 - Hidden files are searched when Files shows them.
 - At most 2,000 matches are shown, and 100 for each file.

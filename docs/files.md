@@ -10,6 +10,8 @@ When the pane is in `ssh`, Files shows [the other machine](remote-files.md).
 - `.` shows hidden files, `/` goes to a file by name. Names have the color of what git says, with its letter on the right;
   a dot marks a folder with changes in it.
 - `m` or a right click offers new files and folders, renaming, deleting and copying the path.
+- *Go to File* lists names first, each with its folder, and those used lately at the top. Enter opens one and Alt-Enter
+  opens it beside the file in front; `name:12` goes to a line.
 - A new name is typed in its row. Below it stands why a name can't be used, Escape leaves everything as it was, and
   nothing that is there is ever replaced.
 - Folders that hold only one folder share a row, such as `src/checkout`; what you do there is done to the last of them.

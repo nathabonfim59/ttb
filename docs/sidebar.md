@@ -42,6 +42,9 @@ Ctrl and a click pick more tabs, Shift and a click all up to there; a right clic
 Menus open at the pointer. Rows of every menu can be clicked; a click beside a menu closes it. Hints like `^S save` can
 be clicked too; the window draws each key as a cap. Menus there show which keys do the same.
 
+Entries that belong together stand together in a menu, what deletes is red and last, and the row it is for stays
+marked. A short menu has no field: just type, and it appears. Home and End go to the first and the last entry.
+
 ## Pinned groups
 
 A pinned group has a `◆`, stands above the others and stays when it is empty. Every window onto the workspace shows the

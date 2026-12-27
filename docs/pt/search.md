@@ -56,6 +56,7 @@ Busca enquanto você digita, nos repositórios de todos os painéis, o deste pri
 
 - Alt-C diferencia maiúsculas, Alt-W busca palavras inteiras e Alt-R aceita uma expressão regular, assim como texto
   entre barras, como `/fn \w+/`.
+- Uma expressão errada é explicada abaixo do campo. As mesmas três opções estão no campo de busca dentro de um arquivo.
 - A seta para baixo vai para os resultados, e Enter em um arquivo o recolhe.
 - Arquivos ocultos entram na busca quando a página Arquivos os mostra.
 - São mostrados no máximo 2.000 resultados, e 100 por arquivo.

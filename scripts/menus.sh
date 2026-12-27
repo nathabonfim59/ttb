@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Menus without a field, going to a file, and fields that say what is wrong. Usage: scripts/menus.sh bin/ttb
+set -uo pipefail
+here=$(realpath "$(dirname "$0")"); . "$here/inside.sh"
+raw() { for x in "$@"; do outer send $p "$x" >/dev/null; sleep 0.2; done; sleep 0.3; }
+# A press of the right button in a cell, counted from 1.
+right() { raw $'\e['"<2;$1;$2M" $'\e['"<2;$1;$2m"; }
+row_of() { screen | grep -nF -- "$1" | head -1 | cut -d: -f1; }
+everywhere() { pre ' '; key "$1" --enter; }
+git init -q -b main .; mkdir -p src/total src/cart; for f in src/total/index.ts src/cart/subtotal.ts src/cart/total.ts; do echo x > $f; done
+printf 'Coupon one\ncoupons two\na coupon three\n' > notes.txt; git add -A; git commit -qm one; echo y >> src/cart/total.ts
+
+right 5 30; s=$(screen); check "a short menu has its entries" "$s" "New Tab With…"; check "and no field" "$(grep -c '›' <<< "$s")" 0
+check "a line between its groups" "$(grep -A3 'New Tab With' <<< "$s")" "────"
+raw $'\e[F'; raw $'\r'; check "End and Enter take the last entry" "$(screen)" "older"; key --key escape
+right 5 30; key 'group'; s=$(screen); check "typing still filters" "$(grep -c 'New Tab With' <<< "$s")" 0; check "in a field" "$s" "› group"; key --key escape
+right 5 33; check "a menu far down is whole" "$(screen)" "Open Folder as Group…"; key --key escape
+pre e; key m; s=$(screen); check "what deletes is last" "$(grep -A1 'Delete…' <<< "$s" | tail -1)" "╰"; key --key escape; key --key escape
+
+everywhere 'go to file'; s=$(screen); check "going to a file says what the keys do" "$s" "Alt-Enter open beside"; check "and how many there are" "$s" "4 files"
+key 'total'; s=$(screen); check "the name comes first, then its folder" "$s" "total.ts  src/cart"; check "with git's mark" "$(grep 'total.ts  src/cart' <<< "$s" | head -1)" "M"
+at=$(row_of ' total.ts  src/cart'); below=$(row_of 'subtotal.ts  src/cart'); last=$(row_of 'index.ts  src/total'); check "names before folders, beginnings before the middle" "$((at < below && below < last))" 1
+key 'zz'; check "nothing matches" "$(screen)" "Nothing matches"; key --key escape
+# All at once: the keys are there before the files are.
+pre ' '; key 'go to file'; outer send $p $'\rsubtotal\r'; sleep 1; check "an early Enter waits for the files" "$(screen)" "src/cart/subtotal.ts"
+everywhere 'go to file'; key 'index'; raw $'\e\r'; s=$(screen); check "Alt-Enter opens beside" "$s" "index.ts ×"; check "with the other still there" "$s" "subtotal.ts ×"
+raw $'\e'; raw $'\e'; raw $'\e'
+
+inner open notes.txt >/dev/null 2>&1; everywhere 'go to file'; s=$(screen); check "what was used lately is first" "$(($(grep -nF 'index.ts  src/total' <<< "$s" | cut -d: -f1) < $(grep -nF ' total.ts  src/cart' <<< "$s" | cut -d: -f1)))" 1; key 'notes' --enter
+raw $'\x06'; check "finding in a file has its switches" "$(screen)" "Aa"; key 'coupon'; raw $'\ec'; raw $'\r'; check "match case" "$(screen)" "2:1"
+raw $'\x06'; raw $'\x15'; key 'coupon'; raw $'\ew'; raw $'\r'; check "whole words" "$(screen)" "3:3"
+raw $'\x06'; raw $'\ec' $'\ew' $'\er'; raw $'\x15'; key 'coup('; raw $'\r'; check "a wrong expression says what is wrong" "$(screen)" "a ( has no ) that closes it"
+raw $'\x15'; check "until one types on" "$(screen | grep -c 'that closes it')" 0; key '^C.*e$'; raw $'\r'; check "a regular expression" "$(screen)" "1:1"
+raw $'\x07'; key 'abc'; raw $'\r'; check "a line is a number" "$(screen)" "a line is a number, like 12 or 12:5"
+exit $bad

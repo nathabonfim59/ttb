@@ -432,6 +432,9 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
                 // Inside of the row, so that it doesn't reach into those beside it.
                 let ring: u64 = a.px(ttb.client.RING)
                 p.edged(x0.to_i64(), top, x1.saturating_sub(x0), high, corner, ring, color, look.focus)
+            } else if r.cells[c].bg == ttb.client.TAG_ASKED {
+                // A menu is open for it.
+                p.edged(x0.to_i64(), top, x1.saturating_sub(x0), high, corner, line, color, look.focus)
             } else if !(boxed && a.kind == ttb.client.LINE_LOWER) { p.round(x0.to_i64(), top, x1.saturating_sub(x0), high, corner, color, 255) }
             p.clip_top = was
             p.clip_end = till
@@ -500,6 +503,28 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
     if below is .Some(x) {
         let thick: u64 = a.px(ttb.client.LINE_THICK)
         p.round(x.0.to_i64(), (y + ch - thick - a.px(ttb.client.LINE_OFF)).to_i64(), x.1, thick, thick.to_f64() / 2.0, x.2, 255)
+    }
+    // Where something can be typed or chosen, below the switches that are in it.
+    c = from
+    while c < to {
+        let end: u64 = c
+        while end < to && r.cells[end].attr & ttb.vt.UNDERLINE != 0 { end += 1 }
+        if end > c + 2 {
+            let high: u64 = std.num.min(a.px(ttb.client.TYPED_HIGH), ch)
+            let (x, y) = (left + (c * cw).to_i64() - cw.to_i64(), mid - (high / 2).to_i64())
+            let long: u64 = (end - c) * cw + cw
+            // The one that is typed into has an edge.
+            let here: bool = false
+            for k in c..end { if r.cells[k].bg == ttb.client.TAG_FIELD { here = true } }
+            // It is a hole rather than a button, with an edge that can be told apart.
+            // One with choices is pressed like a button.
+            let fill: u32 = if state[c - from] == 0 { t.back } else { ttb.client.look_of(t, t.back, ttb.client.TAG_WORD, state[c - from], false).fill }
+            // The one that has the keys has a ring, not only another color.
+            p.edged(x, y, long, high, corner, if here { a.px(ttb.client.RING) } else { line }, fill, if here { look.focus } else { mixed(t.back, look.tone, ttb.client.TINT_FIELD) })
+            // Its switches lie in it.
+            for k in c..end { lies[k - from] = fill }
+        }
+        c = std.num.max(end, c + 1)
     }
     // Keys, buttons, letters and switches. On a card they stand in the middle of both lines of a row.
     let at: i64 = if a.gap > 0 && a.kind == ttb.client.LINE_UPPER { (y + ch).to_i64() } else { mid }
@@ -693,25 +718,6 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         }
         c = end
     }
-    // Where something can be typed or chosen.
-    c = from
-    while c < to {
-        let end: u64 = c
-        while end < to && r.cells[end].attr & ttb.vt.UNDERLINE != 0 { end += 1 }
-        if end > c + 2 {
-            let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), ch)
-            let (x, y) = (left + (c * cw).to_i64() - cw.to_i64(), mid - (high / 2).to_i64())
-            let long: u64 = (end - c) * cw + cw
-            // The one that is typed into has an edge.
-            let here: bool = false
-            for k in c..end { if r.cells[k].bg == ttb.client.TAG_FIELD { here = true } }
-            // It is a hole rather than a button, with an edge that can be told apart.
-            // One with choices is pressed like a button.
-            let fill: u32 = if state[c - from] == 0 { t.back } else { ttb.client.look_of(t, t.back, ttb.client.TAG_WORD, state[c - from], false).fill }
-            p.edged(x, y, long, high, corner, line, fill, if here { look.focus } else { mixed(t.back, look.tone, ttb.client.TINT_FIELD) })
-        }
-        c = std.num.max(end, c + 1)
-    }
     // Letters: a word begins at its cell and goes on as wide as it is.
     let pen: f64 = 0.0
     c = from
@@ -719,7 +725,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
     // Where each letter begins, for the pointer.
     let begins: Vec<(u64, i64)> = []
     let which: Vec<u64> = []
-    for k in from..to { which.push(if large { 2 } else if a.kind == ttb.client.LINE_HEAD || a.kind == ttb.client.LINE_LOWER || (r.cells[k].attr & ttb.vt.DIM != 0 && !picked[k - from]) { 1 } else { 0 }) }
+    for k in from..to { which.push(if large && r.cells[k].bg != ttb.client.TAG_END { 2 } else if a.kind == ttb.client.LINE_HEAD || a.kind == ttb.client.LINE_LOWER || (r.cells[k].attr & ttb.vt.DIM != 0 && !picked[k - from]) { 1 } else { 0 }) }
     while c < to {
         let one: ttb.vt.Cell = r.cells[c]
         let at: f64 = (PAD + c * cw).to_f64()
@@ -765,6 +771,9 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             if x.bg == ttb.client.TAG_LOSS { color = ttb.client.read_on(t.ansi[1], lies[k - from], t) }
             if x.attr & ttb.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.muted } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb.client.LINE_HEAD && x.fg == 0 { color = look.muted }
             if headed && x.fg == 0 { color = ttb.client.read_on(color, lies[k - from], t) }
+            // A little more room between a name and what is said about it.
+            if boxed && plain(x) && k > c && k + 1 < end && r.cells[k - 1].attr & ttb.vt.DIM == 0 && r.cells[k + 1].attr & ttb.vt.DIM != 0 { pen += ttb.client.NAME_GAP * a.unit }
+            if x.bg == ttb.client.TAG_MATCH { color = ttb.client.read_on(t.accent, lies[k - from], t) }
             if clear[k - from] && x.base() != 0x25cf && x.base() != 0x2022 { color = ttb.client.read_on(if x.fg == 0 || x.fg == ttb.client.ACCENT { t.front } else { color }, lies[k - from], t) }
             if x.bg == ttb.client.TAG_NAMED && x.fg != 0 { color = ttb.client.read_on(rgb_of(t, x.fg, t.front), lies[k - from], t) }
             let w: f64 = ui[face].wide(x.base(), style)
@@ -1044,6 +1053,7 @@ fn Picture.card(mut p: Picture, mut ui: Vec<Face>, g: Face, u: ttb.client.Ui, ro
             }
             p.strip(mut ui, line, c, stop, cw, a, back, t, here, true)
             if a.kind == ttb.client.LINE_FIELD || a.kind == ttb.client.LINE_TABS && u.finder.mode == "" { p.block(PAD + c * cw, (a.y + a.high - unit).to_i64(), (stop - c) * cw, unit, look.line) }
+            if a.kind == ttb.client.LINE_KEYS { p.block(PAD + c * cw, a.y.to_i64(), (stop - c) * cw, unit, look.line) }
             if c > k.col { p.block(PAD + c * cw, a.y.to_i64(), unit, a.high, look.line) }
             c = stop
         }

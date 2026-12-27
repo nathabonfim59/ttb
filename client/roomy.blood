@@ -127,9 +127,10 @@ fn Ui.counts_at(u: Ui, row: u64) -> u64 {
 
 /// Tints a row of the sidebar while the pointer is over it; answers how its text is written then.
 fn Ui.tint_side(u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, w: u64) -> u16 {
-    if u.side_on != .Some(row) || u.finder.open { return 0 }
+    if u.side_on != .Some(row) || u.finder.open && !u.menu_there() { return 0 }
     for c in 0..w - 1 { rows[row].cells[c].attr = ttb.vt.INVERSE }
-    rows[row].cells[0].bg = TAG_OVER
+    // While its menu is open it stays marked.
+    if u.paints() { rows[row].cells[0].bg = if u.finder.open { TAG_ASKED } else { TAG_OVER } }
     ttb.vt.INVERSE
 }
 
@@ -191,7 +192,7 @@ fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         let on: bool = x.tab == u.current() && (x.pane == 0 || x.pane == u.active)
         let attr: u16 = if on { ttb.vt.INVERSE } else if u.picked.contains(x.tab) { ttb.vt.INVERSE | ttb.vt.DIM } else { 0 }
         for c in 0..w - 1 { rows[i].cells[c].attr = attr }
-        if attr == 0 { attr = u.tint_side(mut rows, i, w) }
+        if attr == 0 || u.menu_there() && u.side_on == Option.Some(i) { attr = u.tint_side(mut rows, i, w) }
         let news: bool = u.unread.contains(x.tab)
         if x.status != "" { put(mut rows, i, 1, 1, "●", status_color(x.status), if u.paler && x.status == "working" { attr | ttb.vt.DIM } else { attr }) } else if news { put(mut rows, i, 1, 1, "•", ACCENT, attr) } else if x.asleep { put(mut rows, i, 1, 1, "z", 0, attr | ttb.vt.DIM) }
         let end: u64 = w - 2
@@ -410,6 +411,8 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             attr = ttb.vt.INVERSE
             rows[r + 2].cells[x].bg = TAG_OVER
         }
+        // Its menu is open.
+        if on && u.menu_there() && u.finder.beside is .Some(b) && b.1 >= x { rows[r + 2].cells[x].bg = TAG_ASKED }
         // The field shows by its edge that it is the one in use.
         if row.act == "hub-find" { attr = 0 }
         if u.panel.tab == 1 {
@@ -550,6 +553,8 @@ fn Ui.draw_tree_row(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, next: u64, x: 
         rows[y].cells[x].bg = TAG_REST
     }
     if on && i == u.panel.at && u.panel.focus && u.touch.keyed && i != u.carry.over { rows[y].cells[x].bg = TAG_KEYED }
+    // Its menu is open.
+    if i == u.panel.at && u.menu_there() && u.finder.beside is .Some(b) && b.1 >= x { rows[y].cells[x].bg = TAG_ASKED }
     if attr != 0 { for k in x..u.panel_end() { rows[y].cells[k].attr = attr } }
     let end: u64 = u.panel_end() - 2
     if row.act == "" && row.color == ACCENT {
@@ -588,8 +593,9 @@ fn Ui.draw_guides(u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, depth: u64, 
 fn Ui.box_lines(u: Ui) -> Vec<(u8, u64)> {
     let out: Vec<(u8, u64)> = []
     let f: view Finder = u.finder
-    let kind: u8 = if f.beside.is_some() { LINE_ROW } else { LINE_ITEM }
+    let kind: u8 = if f.beside.is_some() || f.goes() { LINE_ROW } else { LINE_ITEM }
     for i in 0..f.hits.len() {
+        if f.parted(i) { out.push((LINE_GAP, i)) }
         if f.mode == "" && (i == 0 || f.hits[i].tab != f.hits[i - 1].tab) {
             if i > 0 { out.push((LINE_GAP, i)) }
             out.push((LINE_HEAD, i))
@@ -612,8 +618,10 @@ fn Ui.box_heads(u: Ui) -> Vec<u8> {
     let f: view Finder = u.finder
     if f.mode == "" { return if f.heads() > 0 { [LINE_FIELD, LINE_TABS, LINE_ITEM] } else { [LINE_FIELD, LINE_TABS] } }
     if f.paged { return [LINE_FIELD, LINE_EDGE] }
-    let out: Vec<u8> = if f.beside.is_some() { [LINE_HEAD, LINE_ROW] } else { [LINE_TABS, LINE_ITEM] }
-    if f.mode == "record" { out.push(LINE_ROW) }
+    if f.goes() { return [LINE_FIELD] }
+    let out: Vec<u8> = [if f.untitled { LINE_EDGE } else if f.beside.is_some() { LINE_HEAD } else { LINE_TABS }]
+    if !f.hushed() { out.push(if f.beside.is_some() { LINE_ROW } else { LINE_ITEM }) }
+    if f.mode == "record" { out.push(LINE_ROW) } else if f.mode == "ask" && f.fault { out.push(LINE_HEAD) }
     if f.heads() > 0 { out.push(LINE_ITEM) }
     out
 }
@@ -622,6 +630,7 @@ fn Ui.box_heads(u: Ui) -> Vec<u8> {
 fn Ui.box_room(u: Ui) -> u64 {
     let used: u64 = u.px(line_high(LINE_EDGE)) * 2
     for k in u.box_heads() { used += u.px(line_high(k)) }
+    if u.finder.foot != "" { used += u.px(line_high(LINE_KEYS)) }
     std.num.min(u.px(if u.finder.paged { SHEET_HIGH } else { LIST_HIGH }), u.high_from(1).saturating_sub(used))
 }
 
@@ -643,7 +652,7 @@ fn Ui.box_shown(u: Ui) -> Vec<(u8, u64)> {
         if all[i].1 == u.finder.at { last = i }
     }
     let room: u64 = u.box_room()
-    let most: u64 = u.rows.saturating_sub(u.box_heads().len() + 3)
+    let most: u64 = u.rows.saturating_sub(u.box_heads().len() + 3 + (if u.finder.foot != "" { 1 } else { 0 }))
     let from: u64 = 0
     let n: u64 = std.num.min(u.fitting(kinds, 0, room), most)
     // Of the language picked everything shows, not only the row the keys are on.
@@ -670,17 +679,20 @@ fn Ui.box_place(u: Ui) -> (u64, u64, u64, u64) {
     let f: view Finder = u.finder
     let rows: u64 = u.box_heads().len() + std.num.max(u.box_shown().len(), if f.mode == "ask" || f.mode == "record" { 0 } else { 1 }) + 1
     if f.paged { rows = std.num.max(rows, u.pages().len() + 3) }
+    let foot: u64 = if f.foot != "" { u.px(line_high(LINE_KEYS)) } else { 0 }
+    if foot > 0 { rows += 1 }
     let wide: u64 = std.num.min(u.cols.saturating_sub(2), if f.paged { PAGED_COLS } else { BOX_COLS })
-    let high: u64 = u.px(line_high(LINE_EDGE))
+    let high: u64 = u.px(line_high(LINE_EDGE)) + foot
     for k in u.box_heads() { high += u.px(line_high(k)) }
     for l in u.box_shown() { high += u.px(line_high(l.0)) }
     let cell: u64 = std.num.max(u.px(ROW_HIGH), 1)
     if f.mode == "pick" && f.beside is .Some(at) {
-        let most: u64 = std.num.max(breadth(u.say(f.title)) + 6, breadth(u.say("Type to search")) + 10)
+        let most: u64 = std.num.max(if f.untitled { 0 } else { breadth(u.say(f.title)) + 6 }, breadth(u.say("Type to search")) + 10)
         for x in f.all { most = std.num.max(most, breadth(if x.also != "" { x.also } else { u.say(x.label) }) + (if x.cap != "" { breadth(u.keys_text(x.cap)) + caps_of(x.cap).len() + 9 } else if x.detail == "" { 8 } else { breadth(x.detail) + 11 })) }
         wide = std.num.min(std.num.max(most, 26), wide)
         let tall: u64 = std.num.max((high + cell - 1) / cell, rows)
-        return (std.num.min(at.0 + 1, (u.rows - 1).saturating_sub(tall)), std.num.min(at.1, u.cols - wide), rows, wide)
+        let (y, x) = menu_at(at, tall, wide, (u.rows, u.cols))
+        return (y, x, rows, wide)
     }
     // A short list doesn't move the box, only its end.
     let full: u64 = high - std.num.min(high, high) + u.box_room()
@@ -715,11 +727,13 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     if f.paged { end -= 1 }
     let kinds: Vec<u8> = heads.clone()
     for l in shown { kinds.push(l.0) }
-    if shown.is_empty() && f.mode != "ask" && f.mode != "record" { kinds.push(LINE_ITEM) }
+    if shown.is_empty() && f.mode != "ask" && f.mode != "record" { kinds.push(if f.goes() { LINE_ROW } else { LINE_ITEM }) }
+    if f.foot != "" { kinds.push(LINE_KEYS) }
+    let hushed: bool = f.hushed()
     let field: u64 = y
     let from: u64 = x + 6
-    if f.mode != "" && !f.paged {
-        put(mut rows, y, x + 3, w - 6, clipped(u.say(f.title), w - 5), 0, ttb.vt.BOLD)
+    if !f.tops() {
+        if !f.untitled { let _ = put(mut rows, y, x + 3, w - 6, clipped(u.say(f.title), w - 5), 0, ttb.vt.BOLD) }
         field = y + 1
         if f.mode == "ask" || f.mode == "record" { from = x + 3 }
     }
@@ -743,14 +757,25 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     } else {
         kinds.push(LINE_EDGE)
         u.lay_lane(y, x, w, kinds, true)
+    if f.mode == "pick" && f.beside is .Some(at) { u.hang_lane(at.0) }
     }
     let room: u64 = end - from
+    let ways: bool = u.seeks_here()
+    if ways { room = room.saturating_sub(13) }
+    let count: str = if f.goes() { u.count_said() } else { "" }
+    if count != "" { room = room.saturating_sub(breadth(count) + 2) }
     let written: Written = u.finder.pen.show(f.query, f.secret, field, from, room)
     let q: str = written.text.clone()
-    if f.mode == "ask" || f.mode == "record" { for c in from..end { rows[field].cells[c].attr = ttb.vt.UNDERLINE } } else { put(mut rows, field, x + 3, 1, std.text.from_scalar(SIGN_FIND), 0, ttb.vt.DIM) }
-    let empty: str = if f.mode == "record" { "Press the keys…" } else if f.mode == "ask" { "" } else if f.paged { "Search settings" } else if f.mode == "" { "Search Everywhere" } else { "Type to search" }
-    put(mut rows, field, from, room, if q == "" { u.say(empty) } else { q }, 0, (if q == "" { ttb.vt.DIM } else { 0 }) | (if f.mode == "ask" || f.mode == "record" { ttb.vt.UNDERLINE } else { 0 }))
+    let typed: bool = f.mode == "ask" || f.mode == "record"
+    if typed { for c in from..end { rows[field].cells[c].attr = ttb.vt.UNDERLINE } } else if !hushed { put(mut rows, field, x + 3, 1, std.text.from_scalar(SIGN_FIND), 0, ttb.vt.DIM) }
+    let empty: str = if f.mode == "record" { "Press the keys…" } else if f.mode == "ask" { "" } else if f.paged { "Search settings" } else if f.mode == "" { "Search Everywhere" } else if f.goes() { GO_TO_FILE } else { "Type to search" }
+    if !hushed { put(mut rows, field, from, room, if q == "" { u.say(empty) } else { q }, 0, (if q == "" { ttb.vt.DIM } else { 0 }) | (if typed { ttb.vt.UNDERLINE } else { 0 })) }
+    if typed { tag(mut rows, field, from, from + room, TAG_FIELD) }
     if q != "" { u.show_picked_text(mut rows, field, from, written) }
+    if ways { let _ = u.draw_ways(mut rows, field, end - 1, u.seek.here, true) }
+    if count != "" { put_end(mut rows, field, end, count, 0, ttb.vt.DIM) }
+    if f.mode == "ask" && f.fault { put(mut rows, field + 1, from, end - from, clipped(u.say(f.said), end - from), ttb.vt.PALETTE + 1, 0) }
+    if f.foot != "" { u.hints(mut rows, y + h - 2, x + 3, w - 6, f.foot, 0, ttb.vt.DIM, true) }
     if f.mode == "record" { put(mut rows, y + 2, x + 3, w - 6, u.say("Esc keeps the old ones, Backspace takes one back or leaves none"), 0, ttb.vt.DIM) }
     if f.mode == "" {
         for c in u.box_tabs() {
@@ -761,13 +786,16 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     }
     if f.heads() > 0 { u.draw_places(mut rows, y + heads.len() - 1) }
     let top: u64 = y + heads.len()
-    if shown.is_empty() && f.mode != "ask" && f.mode != "record" { put(mut rows, top, left + 3, end - left - 3, u.say("Nothing matches"), 0, ttb.vt.DIM) }
+    if shown.is_empty() && f.mode != "ask" && f.mode != "record" { put(mut rows, top, left + 3, end - left - 3, u.nothing_said(), 0, ttb.vt.DIM) }
     let free: u64 = end
     for r in 0..shown.len() {
         let (kind, i) = shown[r]
         let at: u64 = top + r
         let it: Hit = f.hits[i].clone()
-        if kind == LINE_GAP { continue }
+        if kind == LINE_GAP {
+            if f.parted(i) { for c in x + 2..x + w - 2 { rows[at].cells[c] = ttb.vt.Cell { ch: 0x2500, attr: ttb.vt.DIM } } }
+            continue
+        }
         if kind == LINE_HEAD {
             put(mut rows, at, left + 3, end - left - 3, u.say(if f.paged { it.part } else { TABS[it.tab] }), 0, ttb.vt.BOLD)
             continue
@@ -775,6 +803,10 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         let on: bool = i == f.at
         let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
         if on { for c in left..x + w { rows[at].cells[c].attr = attr } }
+        if it.is_file(f) {
+            u.draw_file_hit(mut rows, at, left + deep, end, it, attr)
+            continue
+        }
         if kind == LINE_LOWER {
             // What stands in the middle of the row at its end keeps its place.
             let long: u64 = free.saturating_sub(left + deep + 1)
@@ -847,7 +879,7 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         // Without more to say, the patches stand below each other at the end.
         if it.color is .Some(k) && it.detail == "" && c + used + 5 < stop { put(mut rows, at, stop - 3, 2, "██", ttb.vt.RGB | k, attr) } else if it.color is .Some(k) && c + used + 5 < stop { put(mut rows, at, c + used + 2, 2, "██", ttb.vt.RGB | k, attr) }
     }
-    (field, std.num.min(from + written.caret, end))
+    (field, std.num.min(from + written.caret, from + room))
 }
 
 /// The tabs of Search Everywhere with the columns they take.

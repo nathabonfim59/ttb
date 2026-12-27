@@ -12,6 +12,8 @@ Quando o painel está em `ssh`, a página Arquivos mostra [a outra máquina](rem
 - `.` mostra os arquivos ocultos, `/` vai a um arquivo pelo nome. Os nomes têm a cor do que o git diz, com a letra dele à
   direita; um ponto marca uma pasta com alterações dentro.
 - `m` ou o botão direito oferece novos arquivos e pastas, renomear, excluir e copiar o caminho.
+- *Ir para o arquivo* lista primeiro os nomes, cada um com a sua pasta, e os usados há pouco no topo. Enter abre e Alt-Enter
+  abre ao lado do arquivo da frente; `nome:12` vai a uma linha.
 - Um nome novo é digitado na própria linha. Abaixo dela aparece por que um nome não pode ser usado, Escape deixa tudo como
   estava, e nada do que já existe é substituído.
 - Pastas com uma única pasta dividem a linha com ela, como `src/checkout`; o que você faz ali vale para a última delas.
