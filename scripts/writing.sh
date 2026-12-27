@@ -23,6 +23,10 @@ key --key C-g; key 1 --enter; key --key tab; key '  '; save; check "tab goes by 
 key --key C-f; key 'cat' --enter; check "searching counts" "$(screen)" "of 3"; key $'\eOR'; check "f3 goes on" "$(screen)" "2 of 3"; key $'\e[1;2R'; check "and back" "$(screen)" "1 of 3"
 # Another file beside it, with changes in the first.
 key 'zz'; pre .; sleep 0.3; open ./b.txt; s=$(screen); check "another file opens beside it" "$s" "second file"; check "the one before stays, unsaved" "$s" "a.rs ●"
+# The end of each tab closes it: at once, or after a question when something would be lost.
+shut() { local n q; n=$(screen | head -1); q=${n%%"$1"*}; key "$(printf '\e[<0;%d;1M\e[<0;%d;1m' $((${#q} + ${#1})) $((${#q} + ${#1})))"; }
+shut 'a.rs ●'; s=$(screen); check "its dot asks before closing it" "$s" "a.rs has unsaved changes"; check "and can save it first" "$s" "Save and Close"; key --key enter; check "enter keeps it" "$(screen | head -1)" "a.rs ●"
+shut 'b.txt ×'; check "one without changes closes, and the other stays in front" "$(screen | head -1 | grep -c 'b.txt ×') $(screen | grep -c 'fn two')" "0 1"; pre .; sleep 0.3; open ./b.txt
 key $'\e[5;3~'; check "alt and page up goes back" "$(screen)" "fn two"; check "with what was typed" "$(screen)" "zz"; save; key --key escape; check "closing shows the other" "$(screen)" "second file"
 key $'\es'; key --key C-u; key 'sub.txt' --enter; check "saved under another name" "$(cat sub.txt)" "second file"; check "which is open now" "$(screen)" "sub.txt  1:1"
 key $'\es'; key --key C-u; key 'b.txt' --enter; check "not over a file without asking" "$(screen)" "b.txt is there already"; key --key escape

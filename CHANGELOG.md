@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The sidebar moves to the tab in front whenever that is another one. A new tab below the end of a long list was opened out of sight.
+- The tabs of the panel, and those on top, have a button at each end that hides some of them, and the one that is cut off there fades. A click on it or the wheel moves the row, and the tab in use always comes into view. In the panel this replaces the three dots and their menu.
+- The names of open files have the same buttons in place of `‹` and `+2`, which only said that there are more.
+- Open files have tabs: the one in front is part of the page below it, and each has a button that closes it, as the middle mouse button does. It is a dot while there are unsaved changes, and then asks first, with *Save and Close* among the answers. *Close File* is in Search Everywhere as well.
+- Fixed: going to the previous file changed the order of the files, so that a second time led back again.
+
 ## 0.2.7 (2026-12-26)
 
 - Fixed: the wheel turned the list of tabs far past its end, until one row was left at the top of an empty sidebar. It stops when the last row is at the bottom.

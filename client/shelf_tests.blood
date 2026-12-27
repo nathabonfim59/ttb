@@ -1,0 +1,234 @@
+namespace ttb.client
+
+test "every tab of a row can be reached, and nothing overlaps" {
+    let wide: Vec<u64> = [6, 9, 12, 5, 20, 7, 8]
+    for gap in 0..2u64 { for room in 28..90u64 {
+        let most: u64 = shelf_most(wide, gap, room)
+        for from in 0..9u64 {
+            let s: Shelf = shelf(wide, gap, room, from)
+            assert s.from <= most && s.back == (s.from > 0) && s.next == (s.from < most)
+            let end: u64 = 0
+            for x in s.row(0, room) {
+                assert x.1 >= end && x.2 > x.1 && x.2 <= room
+                end = x.2
+            }
+            // Whatever is asked for shows whole, and what shows already moves nothing.
+            for i in 0..wide.len() {
+                let to: u64 = shelf_show(wide, gap, room, from, i)
+                assert shelf(wide, gap, room, to).whole(wide, i)
+                if s.whole(wide, i) { assert to == s.from }
+            }
+        }
+        // The buttons lead to the end and back, always further.
+        let at: u64 = 0
+        let n: u64 = 0
+        while at < most {
+            let to: u64 = shelf_turn(wide, gap, room, at, false)
+            assert to > at
+            at = to
+        }
+        while at > 0 {
+            let to: u64 = shelf_turn(wide, gap, room, at, true)
+            assert to < at && shelf(wide, gap, room, to).whole(wide, at - 1)
+            at = to
+            n += 1
+        }
+        assert n < 7
+    } }
+    assert shelf(wide, 0, 67, 5).from == 0 && !shelf(wide, 0, 67, 0).next && shelf([], 0, 10, 0).spots.is_empty()
+}
+
+/// A workspace of tabs that show as `1 tab`, `2 tab` and so on, with one of them in front.
+fn tabs_there(n: u64, front: u64) -> std.json.Value {
+    let all: Vec<str> = []
+    for i in 1..=n { all.push("{\"id\":$i,\"name\":\"tab\"}") }
+    std.json.decode<std.json.Value>("{\"active_tab\":$front,\"tabs\":[${std.text.join(all, ",")}]}") catch { _ => .Null }
+}
+
+fn listed(n: u64) -> Vec<SideRow> {
+    let out: Vec<SideRow> = [SideRow { tab: 0, label: "shop", key: "a" }]
+    for i in 1..=n { out.push(SideRow { tab: i, label: "tab $i" }) }
+    out
+}
+
+test "the sidebar keeps the tab in front in view until it is turned" {
+    for painted_too in [true, false] {
+        let u: Ui = painted()
+        u.conf.painted = painted_too
+        u.side = listed(60)
+        u.space = tabs_there(60, 1)
+        assert side_drawn(mut u).contains("shop") && u.side_top == 0
+        for to in [40u64, 60, 41, 2, 1, 30] {
+            u.space = tabs_there(60, to)
+            assert side_drawn(mut u).contains("tab $to ")
+            let kept: u64 = u.side_top
+            let _ = side_drawn(mut u)
+            assert u.side_top == kept
+        }
+        // The first of a group brings its name along.
+        u.space = tabs_there(60, 1)
+        assert side_drawn(mut u).contains("shop")
+        // Turned away from it, the list stays there.
+        u.turn_side(false, 1000)
+        assert !side_drawn(mut u).contains("tab 1 ") && u.side_top == u.side_most()
+        u.turn_side(true, 1000)
+        // One that is new is in front before the list has it.
+        u.space = tabs_there(61, 61)
+        assert side_drawn(mut u).contains("tab 1 ")
+        u.side = listed(61)
+        assert side_drawn(mut u).contains("tab 61 ")
+    }
+}
+
+test "the strip on top has buttons for the tabs that have no room" {
+    for painted_too in [true, false] {
+        let u: Ui = painted()
+        u.conf.painted = painted_too
+        u.conf.tabs_top = true
+        u.space = tabs_there(40, 1)
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+        u.draw_strip(mut rows)
+        let all: Vec<(u64, u64, u64)> = u.chips()
+        assert all[0].0 == 1 && all[all.len() - 1].0 == NEXT_TAB && u.pointer_over(0, all[all.len() - 1].1, false) == HAND
+        u.space = tabs_there(40, 40)
+        u.draw_strip(mut rows)
+        all = u.chips()
+        assert all[0].0 == BACK_TAB && all[all.len() - 1].0 == 40 && rows[0].text().contains("40 tab")
+        assert u.strip_place(all[1].1) + 1 == all[1].0 && u.strip_place(all[0].1) == u.strip_place(all[1].1)
+        // Moved by hand it stays, though the tab in front is not among those that show.
+        for _ in 0..40 { u.turn_strip(true) }
+        u.draw_strip(mut rows)
+        assert u.chips()[0].0 == 1 && !u.chips().any({ x => x.0 == 40 })
+        // The names come later than the tabs and are longer; the one in front stays in view.
+        u.space = tabs_there(40, 39)
+        u.draw_strip(mut rows)
+        u.space = tabs_there(40, 40)
+        u.draw_strip(mut rows)
+        for i in 1..=40u64 { u.names.insert(i, SideRow { tab: i, label: "a longer name" }) }
+        u.draw_strip(mut rows)
+        let last: (u64, u64, u64) = u.chips()[u.chips().len() - 1]
+        assert last.0 == 40 && last.2 - last.1 == u.chip_wide(40)
+        // At every width it can be drawn, with the tab in front in it.
+        for wide in 12..120u64 {
+            u.cols = wide
+            let some: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+            u.draw_strip(mut some)
+            assert u.chips().any({ x => x.0 == 40 })
+        }
+    }
+}
+
+test "the panel's tabs move to the one in use, and its buttons to the others" {
+    for painted_too in [true, false] {
+        let u: Ui = painted()
+        u.conf.painted = painted_too
+        u.panel.open = true
+        u.conf.panel_cols = 30
+        u.reveal_panel()
+        assert u.panel_tabs()[0].0 == 0 && u.panel_tabs()[u.panel_tabs().len() - 1].0 == NEXT_TAB
+        u.panel.tab = 4
+        u.reveal_panel()
+        let all: Vec<(u64, u64, u64)> = u.panel_tabs()
+        assert all[0].0 == BACK_TAB && all[all.len() - 1].0 == 4 && all[all.len() - 1].2 <= 30
+        while u.panel_tabs()[0].0 == BACK_TAB { u.turn_panel(true) }
+        u.reveal_panel()
+        assert u.panel_tabs()[0].0 == 0
+        assert u.wheel_panel(false) && u.panel_tabs()[1].0 == 1
+        let right: u64 = u.cols - u.panel_width()
+        for t in u.panel_tabs() { assert u.pointer_over(0, right + t.1, false) == HAND && t.2 <= 30 }
+        // With room for all there is nothing to turn.
+        u.conf.panel_cols = 60
+        assert !u.wheel_panel(false) && u.panel_tabs().len() == 5
+    }
+}
+
+test "the names of open files keep the one in front in view, with buttons for the others" {
+    for painted_too in [true, false] {
+        let u: Ui = painted()
+        u.conf.painted = painted_too
+        let open: Vec<str> = ["checkout.ts", "payments.ts", "store.ts", "a-name-that-is-far-longer-than-all-of-the-others-are.ts", "b.ts", "router.ts", "last.ts"]
+        for i in 1..open.len() { u.files.push(text_doc("file", open[i], open[i], "x")) }
+        u.doc = text_doc("file", open[0], open[0], "x")
+        for w in 20..110u64 {
+            let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+            for i in 0..open.len() {
+                while u.doc.path != open[i] { u.step_doc(true) }
+                assert u.draw_files(mut rows, 5, w) <= w
+                let end: u64 = 0
+                for c in u.doc_chips {
+                    assert c.0 >= end && c.1 > c.0 && c.1 <= 5 + w
+                    end = c.1
+                }
+                if i != 3 {
+                    let s: Shelf = shelf(u.files_wide(), 1, u.files_room, u.files_from)
+                    assert s.whole(u.files_wide(), i)
+                }
+            }
+        }
+        // Turned to the start they stay there, until another file is in front.
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+        let _ = u.draw_files(mut rows, 5, 50)
+        assert u.doc_chips[0].2 == BACK_TAB
+        for _ in 0..7 { u.turn_files(true) }
+        rows = ttb.vt.blank_rows(u.rows, u.cols)
+        let _ = u.draw_files(mut rows, 5, 50)
+        assert rows[0].text().contains("checkout.ts") && !rows[0].text().contains("last.ts") && u.doc_chips[u.doc_chips.len() - 1].2 == NEXT_TAB
+        assert u.wheel_files(false) && u.files_from == 1
+        u.show_doc(4)
+        rows = ttb.vt.blank_rows(u.rows, u.cols)
+        let _ = u.draw_files(mut rows, 5, 50)
+        assert rows[0].text().contains("b.ts")
+        // With room for all there is nothing to turn.
+        let _ = u.draw_files(mut rows, 5, 1000)
+        assert !u.wheel_files(true)
+    }
+}
+
+test "a file closes by its tab, and one with unsaved changes says so" {
+    for painted_too in [true, false] {
+        let u: Ui = painted()
+        u.conf.painted = painted_too
+        for n in ["src/a.ts", "src/b.ts"] { u.files.push(text_doc("file", n, "/x/$n", "x")) }
+        u.doc = text_doc("file", "src/c.ts", "/x/src/c.ts", "x")
+        u.file_at = 2
+        u.files[0].dirty = true
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+        let _ = u.draw_files(mut rows, 5, 80)
+        // Each has its button, inside its own tab, and the dot stands where that is.
+        assert u.doc_shuts.len() == 3 && u.doc_shuts[2].2 == FRONT_FILE && u.shut_at(u.doc_chips[1].0).is_none()
+        for i in 0..3u64 { assert u.doc_shuts[i].0 > u.doc_chips[i].0 + 5 && u.doc_shuts[i].1 == u.doc_chips[i].1 && u.shut_at(u.doc_shuts[i].0) == .Some(u.doc_shuts[i].2) }
+        assert rows[0].cells[u.doc_chips[0].1 - 2].ch == 0x25cf && rows[0].cells[u.doc_chips[1].1 - 2].ch != 0x25cf
+        if painted_too {
+            assert rows[0].cells[u.doc_chips[2].0].bg == TAG_FILE && rows[0].cells[u.doc_chips[1].0].bg == 0
+            // The pointer on it makes the dot a button.
+            u.rest_on_files(0, u.doc_shuts[0].0)
+            rows = ttb.vt.blank_rows(u.rows, u.cols)
+            let _ = u.draw_files(mut rows, 5, 80)
+            assert rows[0].cells[u.doc_chips[0].0].bg == TAG_PILL && rows[0].cells[u.doc_chips[0].1 - 2].ch == SIGN_CLOSE && rows[0].cells[u.doc_chips[0].1 - 2].bg == TAG_NEAR
+        }
+        // Alone it has its whole title, in a terminal without a tab; what isn't a file to come back to has no tab.
+        u.files.clear()
+        u.file_at = 0
+        rows = ttb.vt.blank_rows(u.rows, u.cols)
+        if painted_too { assert u.draw_files(mut rows, 5, 80) > 0 && rows[0].text().contains("src/c.ts") && u.doc_shuts.len() == 1 } else { assert u.draw_files(mut rows, 5, 80) == 0 }
+        u.doc.kind = "diff"
+        assert u.draw_files(mut rows, 5, 80) == 0 && u.doc_shuts.is_empty()
+    }
+}
+
+test "going from file to file leaves their tabs where they are" {
+    let u: Ui = painted()
+    let open: Vec<str> = ["a", "b", "c", "d"]
+    for n in open.slice(0, 3) { u.files.push(text_doc("file", n, n, "x")) }
+    u.doc = text_doc("file", "d", "d", "x")
+    u.file_at = 3
+    let said: str = ""
+    for on in [false, false, false, false, true, true, false, true] {
+        u.step_doc(on)
+        said.push(u.doc.title)
+        let order: Vec<str> = []
+        for x in u.doc_order() { order.push(x.1.clone()) }
+        assert order == open
+    }
+    assert said == "cbadabab"
+}

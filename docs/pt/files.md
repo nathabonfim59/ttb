@@ -16,7 +16,8 @@ Cada aba tem seus próprios arquivos abertos, que voltam depois de um reinício,
 inteira por conta própria (*Documento: preencher a janela ou ao lado*).
 
 Uma aba guarda os arquivos que você abre; os nomes ficam no topo, e `●` marca os não salvos. Clique em um ou use
-Alt-PageUp e Alt-PageDown. Escape fecha o que está na frente.
+Alt-PageUp e Alt-PageDown. Escape fecha o que está na frente; o `×` de uma aba ou o botão do meio fecha
+qualquer um. Com alterações não salvas, pergunta antes.
 
 **Baixar** põe o arquivo em `~/Downloads` deste computador, também a partir de outra máquina. O botão direito em um nome
 tem *Mostrar em Arquivos*, que abre a árvore com o arquivo escolhido, seja qual for o projeto dele, *Copiar caminho* e
