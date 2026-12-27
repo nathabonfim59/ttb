@@ -962,7 +962,10 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
                 } }
                 let y: i64 = (top + u.above + r * zh).to_i64()
                 let here: Option<u64> = if deep_cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
+                let knobs: Vec<(u64, u64)> = take_knobs(mut line)
+                if u.draws_diff() { cv.p.to_edges(line, x, wide, u.inset, zw, y, zh) }
                 cv.p.row(mut glass[0], line, x + u.inset, y, here, shape, u.theme)
+                for k in knobs { cv.p.knob(mut s.text, deep[r].cells.slice(k.0, k.1), x + u.inset + k.0 * zw, y, (k.1 - k.0) * zw, zh, u.unit, u.theme) }
                 for k in bars { cv.p.block(x + u.inset + k * zw + zw / 2, y, std.num.max(u.px(1.0), 1), zh, tint(u.theme).edge) }
                 cv.p.pieces(glass[0], mut u, line, x + inside, y)
             }
@@ -1043,4 +1046,50 @@ fn skin(conf: ttb.client.Settings) -> Vec<Skin> needs { ttb.sys.Sys, std.sys.Hos
     let out: Vec<Skin> = []
     out.push(Skin { text })
     out
+}
+
+/// Where buttons are in a row of a document that has cells of its own. Their cells are empty after that,
+/// on what is before them.
+fn take_knobs(mut line: ttb.vt.Row) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let c: u64 = 0
+    while c < line.cells.len() {
+        if line.cells[c].bg != ttb.client.TAG_BUTTON {
+            c += 1
+            continue
+        }
+        let from: u64 = c
+        let under: u32 = if from > 0 { line.cells[from - 1].bg } else { 0 }
+        while c < line.cells.len() && line.cells[c].bg == ttb.client.TAG_BUTTON {
+            line.cells[c] = ttb.vt.Cell { bg: under }
+            c += 1
+        }
+        out.push((from, c))
+    }
+    out
+}
+
+/// A button like those of the lists, as high as a line of the document allows.
+fn Picture.knob(mut p: Picture, mut ui: Vec<Face>, cells: Vec<ttb.vt.Cell>, x: u64, y: i64, w: u64, h: u64, unit: f64, t: ttb.client.Theme) {
+    let look: Tint = tint(t)
+    let text: Vec<u32> = []
+    for c in cells { if c.width != 0 { text.push(c.base()) } }
+    while !text.is_empty() && text[0] == 32 { let _ = try text.remove(0) }
+    while !text.is_empty() && text[text.len() - 1] == 32 { let _ = try text.pop() }
+    let line: u64 = std.num.max(unit.round().to_u64(), 1)
+    let high: u64 = std.num.min((ttb.client.BUTTON_HIGH * unit).round().to_u64(), h.saturating_sub(line * 2))
+    let mid: i64 = y + (h / 2).to_i64()
+    p.edged(x.to_i64(), mid - (high / 2).to_i64(), w, high, ttb.client.CORNER_ROW * unit, line, look.faint, look.edge)
+    let long: f64 = ui[1].long(text, 0)
+    let _ = p.word(mut ui[1], text, x.to_f64() + (w.to_f64() - long) / 2.0, mid + (ui[1].size * 0.36).round().to_i64(), t.front, 0)
+}
+
+/// Takes the surface of a row on to both sides of the page, past its first and last cell.
+fn Picture.to_edges(mut p: Picture, line: ttb.vt.Row, x: u64, wide: u64, inset: u64, cw: u64, y: i64, h: u64) {
+    let n: u64 = line.cells.len()
+    if n == 0 { return }
+    let (a, b): (u32, u32) = (line.cells[0].bg, line.cells[n - 1].bg)
+    if a >> 24 == 2 { p.block(x, y, inset, h, a & 0xffffff) }
+    let end: u64 = inset + n * cw
+    if b >> 24 == 2 && wide > end { p.block(x + end, y, wide - end, h, b & 0xffffff) }
 }

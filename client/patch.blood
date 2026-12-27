@@ -1,0 +1,319 @@
+/// What git's text of a diff says, file by file, and a patch for one change of it alone.
+namespace ttb.client
+
+/// A line of a file in a diff. `old` and `new` count from 1: the lines it has there, or for one that
+/// is only on the other side, the next one.
+pub struct PatchLine {
+    /// ' ', '-', '+', or '@' where another part of the file begins.
+    sign: u8
+    text: str = ""
+    old: u64 = 0
+    new: u64 = 0
+    /// Which change of the file it is part of, from 1; 0 for none.
+    block: u64 = 0
+    /// Nothing ends it: it is the last one of its file.
+    bare: bool = false
+}
+
+pub struct PatchFile {
+    path: str
+    /// What it was called, when that was something else.
+    was: str = ""
+    /// "", "new", "deleted", "renamed", "copied" or "conflict".
+    state: str = ""
+    /// Its modes when they changed, as git writes them.
+    mode_was: str = ""
+    mode_now: str = ""
+    binary: bool = false
+    /// Too large to be compared at all.
+    large: bool = false
+    /// Compared with more than one other, as after a merge.
+    many: bool = false
+    /// What git calls the old text, by which it can be read.
+    blob: str = ""
+    add: u64 = 0
+    gone: u64 = 0
+    blocks: u64 = 0
+    lines: Vec<PatchLine> = []
+}
+
+/// A path as git writes it: in quotes when it has something unusual in it, with a tab after one with spaces.
+fn plain_path(raw: str) -> str {
+    let s: str = if raw.ends_with("\t") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+    if s.len() < 2 || !s.starts_with("\"") || !s.ends_with("\"") { return s }
+    let b: Vec<u8> = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let i: u64 = 1
+    while i + 1 < b.len() {
+        if b[i] != '\\' || i + 2 >= b.len() {
+            out.push(b[i])
+            i += 1
+            continue
+        }
+        let c: u8 = b[i + 1]
+        if c >= '0' && c <= '3' && i + 4 < b.len() {
+            out.push(((c - '0').to_u64() * 64 + (b[i + 2] - '0').to_u64() % 8 * 8 + (b[i + 3] - '0').to_u64() % 8).to_u8())
+            i += 4
+            continue
+        }
+        out.push(match c { 'n' => 10, 't' => 9, 'r' => 13, 'a' => 7, 'b' => 8, 'f' => 12, 'v' => 11, _ => c })
+        i += 2
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The path after `a/` or `b/`, "" when it is no file.
+fn side_path(raw: str) -> str {
+    let p: str = plain_path(raw)
+    if p.starts_with("a/") || p.starts_with("b/") { p[2..p.len()].clone() } else { "" }
+}
+
+/// `-12,3` as two numbers; without the second it is 1.
+fn span_in(s: str) -> (u64, u64) {
+    let rest: str = s[1..s.len()].clone()
+    let f: Vec<str> = rest.split(",")
+    (std.num.parse_u64(f[0]) ?? 0, if f.len() > 1 { std.num.parse_u64(f[1]) ?? 0 } else { 1 })
+}
+
+/// What is before the first file, such as the message of a commit, and the files.
+pub fn patch_of(text: str) -> (Vec<str>, Vec<PatchFile>) {
+    let before: Vec<str> = []
+    let files: Vec<PatchFile> = []
+    // How many lines are left of the part, where the next one is, and the change it may go on.
+    let (old_left, new_left): (u64, u64) = (0, 0)
+    let (old, new): (u64, u64) = (0, 0)
+    let inside: bool = false
+    let going: bool = false
+    let sides: u64 = 1
+    let all: Vec<str> = text.split("\n")
+    let last: u64 = all.len()
+    if last > 0 && all[last - 1] == "" { last -= 1 }
+    for i in 0..last {
+        let raw: str = all[i].clone()
+        let n: u64 = files.len()
+        if n > 0 && raw.starts_with("\\ ") {
+            let k: u64 = files[n - 1].lines.len()
+            if k > 0 { files[n - 1].lines[k - 1].bare = true }
+            continue
+        }
+        if inside && sides > 1 && (raw.starts_with("@@@") || raw.starts_with("diff --")) { inside = false }
+        if inside && sides == 1 && old_left == 0 && new_left == 0 { inside = false }
+        if inside {
+            let cut: u64 = std.num.min(sides, raw.len())
+            let signs: str = raw.clone()
+            let (minus, plus): (bool, bool) = (false, false)
+            for k in 0..cut { if signs.byte(k) == '-' { minus = true } else if signs.byte(k) == '+' { plus = true } }
+            let sign: u8 = if minus { '-' } else if plus { '+' } else { ' ' }
+            if sign != ' ' && !going { files[n - 1].blocks += 1 }
+            going = sign != ' '
+            if sign == '-' { files[n - 1].gone += 1 } else if sign == '+' { files[n - 1].add += 1 }
+            let rest: str = if signs.is_char_boundary(cut) { signs[cut..signs.len()].clone() } else { "" }
+            let block: u64 = if going { files[n - 1].blocks } else { 0 }
+            files[n - 1].lines.push(PatchLine { sign, text: rest, old, new, block })
+            // Of several old sides the first one is counted.
+            let first: u8 = if signs.len() > 0 { signs.byte(0) } else { ' ' }
+            if (minus && first == '-') || (!minus && first != '+') {
+                old += 1
+                old_left = old_left.saturating_sub(1)
+            }
+            if !minus {
+                new += 1
+                new_left = new_left.saturating_sub(1)
+            }
+            continue
+        }
+        if raw.starts_with("diff --git ") {
+            sides = 1
+            // Both names are the same unless lines below say so, and then those count.
+            let both: str = raw[11..raw.len()].clone()
+            let halves: Vec<str> = both.split(if both.ends_with("\"") { " \"b/" } else { " b/" })
+            let end: str = halves[halves.len() - 1].clone()
+            let path: str = if halves.len() < 2 { "" } else if both.ends_with("\"") { side_path("\"b/$end") } else { end }
+            files.push(PatchFile { path })
+            continue
+        }
+        if raw.starts_with("diff --cc ") || raw.starts_with("diff --combined ") {
+            let at: u64 = if raw.starts_with("diff --cc ") { 10 } else { 16 }
+            files.push(PatchFile { path: plain_path(raw[at..raw.len()].clone()), many: true })
+            continue
+        }
+        if raw.starts_with("* Unmerged path ") {
+            let path: str = plain_path(raw[16..raw.len()].clone())
+            if !files.any({ f => f.path == path }) { files.push(PatchFile { path, state: "conflict" }) }
+            continue
+        }
+        if n == 0 {
+            before.push(raw.clone())
+            continue
+        }
+        let s: str = raw.clone()
+        if s.starts_with("@@") {
+            sides = 0
+            while sides + 1 < s.len() && s.byte(sides + 1) == '@' { sides += 1 }
+            let spans: Vec<str> = []
+            for w in s.split(" ") { if spans.len() <= sides && (w.starts_with("-") || w.starts_with("+")) { spans.push(w.clone()) } }
+            if spans.len() < 2 { continue }
+            let (a, b) = (span_in(spans[0]), span_in(spans[spans.len() - 1]))
+            // Where there is nothing, git names the line before.
+            old = if a.1 == 0 { a.0 + 1 } else { a.0 }
+            new = if b.1 == 0 { b.0 + 1 } else { b.0 }
+            old_left = a.1
+            new_left = b.1
+            inside = true
+            going = false
+            files[n - 1].lines.push(PatchLine { sign: '@', old, new })
+        } else if s.starts_with("--- ") {
+            let p: str = side_path(s[4..s.len()].clone())
+            if p != "" && p != files[n - 1].path && files[n - 1].state == "" { files[n - 1].was = p }
+        } else if s.starts_with("+++ ") {
+            let p: str = side_path(s[4..s.len()].clone())
+            if p != "" { files[n - 1].path = p }
+        } else if s.starts_with("new file mode ") { files[n - 1].state = "new" } else if s.starts_with("deleted file mode ") { files[n - 1].state = "deleted" } else if s.starts_with("old mode ") { files[n - 1].mode_was = s[9..s.len()].trim() } else if s.starts_with("new mode ") { files[n - 1].mode_now = s[9..s.len()].trim() } else if s.starts_with("rename from ") || s.starts_with("copy from ") {
+            let from: u64 = if s.starts_with("copy") { 10 } else { 12 }
+            files[n - 1].state = if s.starts_with("copy") { "copied" } else { "renamed" }
+            files[n - 1].was = plain_path(s[from..s.len()].clone())
+        } else if s.starts_with("rename to ") { files[n - 1].path = plain_path(s[10..s.len()].clone()) } else if s.starts_with("copy to ") { files[n - 1].path = plain_path(s[8..s.len()].clone()) } else if s.starts_with("Binary files ") || s.starts_with("GIT binary patch") { files[n - 1].binary = true } else if s == "too large" { files[n - 1].large = true } else if s.starts_with("index ") {
+            let rest: str = s[6..s.len()].clone()
+            let ids: Vec<str> = rest.split(" ")
+            let two: Vec<str> = ids[0].split("..")
+            let first: Vec<str> = two[0].split(",")
+            files[n - 1].blob = first[0].clone()
+            // Neither side was chosen yet.
+            if files[n - 1].many && two.len() > 1 && two[1].replace("0", "") == "" { files[n - 1].state = "conflict" }
+        }
+    }
+    (before, files)
+}
+
+/// A change as something to compare: where it is in the old text, what goes and what comes.
+fn PatchFile.block_text(f: PatchFile, block: u64) -> (u64, u64, str) {
+    let (at, long): (u64, u64) = (0, 0)
+    let out: str = ""
+    for l in f.lines { if l.block == block && block != 0 {
+        if at == 0 { at = l.old }
+        if l.sign == '-' { long += 1 }
+        out.push(if l.sign == '-' { "-" } else { "+" })
+        out.push(l.text)
+        out.push(if l.bare { "\n\\" } else { "\n" })
+    } }
+    (at, long, out)
+}
+
+/// Whether a change since the last commit is staged, by the same file as it is staged: "staged",
+/// "free", or "part" when only some of it is.
+pub fn staged_as(f: PatchFile, block: u64, all: Vec<PatchFile>) -> str {
+    for s in all {
+        if s.path != f.path { continue }
+        let mine: (u64, u64, str) = f.block_text(block)
+        for k in 1..s.blocks + 1 {
+            let its: (u64, u64, str) = s.block_text(k)
+            if its == mine { return "staged" }
+            if (its.0 < mine.0 + mine.1 && mine.0 < its.0 + its.1) || its.0 == mine.0 { return "part" }
+        }
+    }
+    "free"
+}
+
+/// A patch with one change of a file. The text it is for has those that are `there` already and none
+/// of the others. Used backwards, it is for one that has this change too. "" when that can't be
+/// written down.
+pub fn PatchFile.only(f: PatchFile, block: u64, there: Vec<u64>) -> str {
+    if f.many || block == 0 || f.path.contains("\"") || f.path.contains("\\") || f.path.contains("\n") || f.path.contains("\t") { return "" }
+    let (from, to): (u64, u64) = (0, f.lines.len())
+    let found: bool = false
+    for i in 0..f.lines.len() {
+        if f.lines[i].block == block { found = true }
+        if f.lines[i].sign == '@' { if found {
+            to = i
+            break
+        } else { from = i } }
+    }
+    if !found { return "" }
+    // What the changes above moved it by.
+    let (more, less): (u64, u64) = (0, 0)
+    for i in 0..from { if f.lines[i].block != 0 && there.contains(f.lines[i].block) { if f.lines[i].sign == '+' { more += 1 } else { less += 1 } } }
+    let start: u64 = (f.lines[from].old + more).saturating_sub(less)
+    let body: str = ""
+    let (old, new): (u64, u64) = (0, 0)
+    for i in from + 1..to {
+        let l: view PatchLine = f.lines[i]
+        let sign: u8 = l.sign
+        if sign != ' ' && l.block != block {
+            // Of the others only what the text has.
+            if (sign == '+') != there.contains(l.block) { continue }
+            sign = ' '
+        }
+        if sign != '+' { old += 1 }
+        if sign != '-' { new += 1 }
+        body.push(if sign == '+' { "+" } else if sign == '-' { "-" } else { " " })
+        body.push(l.text)
+        body.push(if l.bare { "\n\\ No newline at end of file\n" } else { "\n" })
+    }
+    // What isn't UTF-8 was replaced when it was read, and must not get into the file like that.
+    if body.contains("\u{fffd}") { return "" }
+    let (a, b): (u64, u64) = (if old == 0 { start.saturating_sub(1) } else { start }, if new == 0 { start.saturating_sub(1) } else { start })
+    let tab: str = if f.path.contains(" ") { "\t" } else { "" }
+    "diff --git a/${f.path} b/${f.path}\n--- a/${f.path}$tab\n+++ b/${f.path}$tab\n@@ -$a,$old +$b,$new @@\n$body"
+}
+
+/// A line as words, spaces and single signs.
+fn morsels(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let kind: u8 = 0
+    for c in s.chars() {
+        let k: u8 = if named(c) { 1 } else if c == 32 || c == 9 { 2 } else { 3 }
+        let n: u64 = out.len()
+        let one: str = std.text.from_scalar(c)
+        if n > 0 && k == kind && k != 3 { out[n - 1].push(one) } else { out.push(one) }
+        kind = k
+    }
+    out
+}
+
+/// Longer lines are only compared as a whole.
+const WORDY_LINE: u64 = 1000
+
+/// The bytes of two lines that differ. None where the lines have too little in common for that to
+/// say anything.
+pub fn words_changed(a: str, b: str) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
+    if a == b || a.len() > WORDY_LINE || b.len() > WORDY_LINE { return ([], []) }
+    let (x, y) = (morsels(a), morsels(b))
+    let left: Vec<u64> = [0]
+    for s in x { left.push(left[left.len() - 1] + s.len()) }
+    let right: Vec<u64> = [0]
+    for s in y { right.push(right[right.len() - 1] + s.len()) }
+    let (was, now): (Vec<(u64, u64)>, Vec<(u64, u64)>) = ([], [])
+    for h in hunks_of(x, y) {
+        if h.was_n > 0 { was.push((left[h.was], left[h.was + h.was_n])) }
+        if h.now_n > 0 { now.push((right[h.now], right[h.now + h.now_n])) }
+    }
+    was = joined_up(a, was)
+    now = joined_up(b, now)
+    // Indents aren't much to have in common.
+    let same: u64 = 0
+    let at: u64 = 0
+    for h in was {
+        same += a[at..h.0].trim().len()
+        at = h.1
+    }
+    same += a[at..a.len()].trim().len()
+    if same * 3 < std.num.min(a.trim().len(), b.trim().len()) || same == 0 { return ([], []) }
+    (was, now)
+}
+
+/// Whether one line can be what became of another.
+fn alike(a: str, b: str) -> bool {
+    if a.trim() == b.trim() { return true }
+    let (was, now) = words_changed(a, b)
+    !was.is_empty() || !now.is_empty()
+}
+
+/// Pieces with only spaces between them are one.
+fn joined_up(s: str, all: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for x in all {
+        let n: u64 = out.len()
+        if n > 0 && s[out[n - 1].1..x.0].trim() == "" { out[n - 1].1 = x.1 } else { out.push(x) }
+    }
+    out
+}

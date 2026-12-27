@@ -1,0 +1,313 @@
+/// What is done from a diff: staging, unstaging and discarding one change or a whole file, going from
+/// change to change, and showing lines that are the same.
+namespace ttb.client
+
+/// Diffs as they are read here, whatever git is set to: its settings could color them, leave out the
+/// `a/` and `b/`, or hand them to another program.
+const DIFF_WAYS: str = "--no-color --no-ext-diff --no-textconv --submodule=short --src-prefix=a/ --dst-prefix=b/ -U3"
+/// So many lines are shown at once of those that are the same.
+const MOST_OPENED: u64 = 1000
+/// For so many files it is asked how long they are.
+const MOST_COUNTED: u64 = 60
+
+/// The arguments for a diff.
+pub fn diff_line(verb: str, more: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["git", "-c", "core.quotePath=false", verb.clone()]
+    for x in DIFF_WAYS.split(" ") { out.push(x.clone()) }
+    for x in more { out.push(x.clone()) }
+    out
+}
+
+/// "free" when a change can be staged, "staged" when it is, "part" when only some of it is, "" where
+/// nothing can be done with it. Change 0 is the whole file.
+fn Diff.status(d: Diff, file: u64, block: u64) -> str {
+    if file >= d.files.len() || d.sort == "" { return "" }
+    let f: view PatchFile = d.files[file]
+    if f.many || f.state == "conflict" || d.staged.any({ s => s.state == "conflict" && s.path == f.path }) { return "" }
+    if d.sort == "staged" { return "staged" }
+    if d.sort != "all" { return "free" }
+    if block != 0 { return staged_as(f, block, d.staged) }
+    if !d.is_staged(f.path) { return "free" }
+    for k in 1..f.blocks + 1 { if staged_as(f, k, d.staged) != "staged" { return "free" } }
+    "staged"
+}
+
+fn Diff.is_staged(d: Diff, path: str) -> bool { d.staged.any({ s => s.path == path }) }
+
+/// The buttons of a change, or of a file: what they say and do.
+fn Ui.knobs_of(u: Ui, file: u64, block: u64) -> Vec<(str, str)> {
+    match u.doc.diff.status(file, block) {
+        "free" => if block == 0 { [("Stage File", "stage")] } else { [("Stage", "stage"), ("Discard", "drop")] },
+        "staged" => [(if block == 0 { "Unstage File" } else { "Unstage" }, "unstage")],
+        "part" => [("Partly staged", "")],
+        _ => [],
+    }
+}
+
+/// Asks for what the diff itself doesn't say: what is staged of it, and how long the files are.
+fn Ui.learn_diff(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.doc.diff.learned = true
+    if u.doc.root == "" { u.doc.root = u.panel.repo.clone() }
+    if u.doc.root == "" { return }
+    if u.doc.diff.sort == "all" {
+        u.doc.diff.staged_text = u.run(mut l, diff_line("diff", ["--cached"]), u.doc.root).out
+        u.doc.diff.staged = patch_of(u.doc.diff.staged_text).1
+    }
+    let argv: Vec<str> = ["sh", "-c", "for x; do echo \"$$x $$(git cat-file blob \"$$x\" 2>/dev/null | grep -c '')\"; done", "sh"]
+    for f in u.doc.diff.files { if f.blob != "" && !f.lines.is_empty() && f.state != "new" && f.state != "deleted" && !f.many && !u.doc.diff.longs.contains(f.blob) && argv.len() < MOST_COUNTED + 4 { argv.push(f.blob.clone()) } }
+    if argv.len() == 4 { return }
+    for x in u.run(mut l, argv, u.doc.root).out.lines() {
+        let two: Vec<str> = x.split(" ")
+        if two.len() == 2 { u.doc.diff.longs.insert(two[0].clone(), std.num.parse_u64(two[1]) ?? 0) }
+    }
+    let (row, top) = (u.doc.row, u.doc.top)
+    let here: Option<DiffRow> = u.doc.diff.rows.get_cloned(row)
+    u.lay_patch()
+    // Only the ends of files can have come in above.
+    if here is .Some(was) { for i in row..u.doc.diff.rows.len() { if u.doc.diff.rows[i].kind == was.kind && u.doc.diff.rows[i].file == was.file && u.doc.diff.rows[i].old == was.old && u.doc.diff.rows[i].new == was.new {
+        u.doc.row = i
+        u.doc.top = top + i - row
+        break
+    } } }
+}
+
+/// Shows the lines that a row stands for.
+fn Ui.open_same(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    let r: DiffRow = u.doc.diff.rows[u.doc.row].clone()
+    let blob: str = u.doc.diff.files[r.file].blob.clone()
+    if !u.doc.diff.texts.contains(blob) {
+        let got: ttb.sys.Done = u.run(mut l, ["git", "cat-file", "blob", blob.clone()], if u.doc.root == "" { u.panel.repo.clone() } else { u.doc.root.clone() })
+        if got.code != 0 {
+            u.note = "these lines aren't on this computer: fetch the branch first"
+            return
+        }
+        u.doc.diff.texts.insert(blob.clone(), got.out.split("\n"))
+    }
+    u.doc.diff.opened.push((blob, r.old, r.old + std.num.min(r.many, MOST_OPENED)))
+    let (row, top) = (u.doc.row, u.doc.top)
+    u.lay_patch()
+    u.doc.row = std.num.min(row, u.doc.lines.len() - 1)
+    u.doc.top = std.num.min(top, u.doc.row)
+}
+
+/// Goes to the next or previous change, and around the end.
+fn Doc.step_change(mut d: Doc, on: bool) -> bool {
+    let all: Vec<u64> = []
+    for i in 0..d.diff.rows.len() { if d.diff.rows[i].first { all.push(i) } }
+    if all.is_empty() { return false }
+    let to: u64 = if on { all[0] } else { all[all.len() - 1] }
+    // Back from inside a change is the one before it.
+    let from: u64 = d.row
+    while !on && from > 0 && d.diff.rows[from].block != 0 && !d.diff.rows[from].first { from -= 1 }
+    if on { for i in all { if i > d.row {
+        to = i
+        break
+    } } } else { for i in all { if i < from { to = i } } }
+    d.row = to
+    d.col = 0
+    d.mark = .None
+    true
+}
+
+/// Keys that a diff has for itself; false for the others.
+fn Ui.diff_key(mut u: Ui, mut l: Link, s: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    match s {
+        " " | "z" => u.fold_file(s == "z"),
+        "n" | "p" => if !u.doc.step_change(s == "n") { u.note = "there are no changes to go to" },
+        "s" => u.diff_deed(mut l, "")?,
+        "x" => u.diff_deed(mut l, "drop")?,
+        _ => return false,
+    }
+    true
+}
+
+/// Goes to the other side of a diff in two columns.
+fn Ui.swap_sides(mut u: Ui) {
+    if !u.doc.diff.two { return }
+    u.doc.diff.old_side = !u.doc.diff.old_side
+    u.say_diff()
+    u.doc.mark = .None
+    u.doc.col = u.doc.lines[u.doc.row].floor_char_boundary(std.num.min(u.doc.col, u.doc.lines[u.doc.row].len()))
+}
+
+/// Stages, unstages or discards the change at the cursor, or the whole file from its header; "" is
+/// whichever of the first two can be done.
+fn Ui.diff_deed(mut u: Ui, mut l: Link, deed: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.doc.is_diff() || u.doc.row >= u.doc.diff.rows.len() { return }
+    let r: DiffRow = u.doc.diff.rows[u.doc.row].clone()
+    if r.file >= u.doc.diff.files.len() || (r.is_code() && r.block == 0) || r.kind == DIFF_FOLD || r.kind == DIFF_GAP {
+        u.note = "go to a change first: n and p do that"
+        return
+    }
+    let f: PatchFile = u.doc.diff.files[r.file].clone()
+    let status: str = u.doc.diff.status(r.file, r.block)
+    let what: str = if deed != "" { deed.clone() } else if status == "staged" { "unstage" } else { "stage" }
+    if status == "" {
+        u.note = if u.doc.diff.sort == "" { "this diff can only be read" } else { "in conflict: choose a side first" }
+        return
+    }
+    if status == "part" {
+        u.note = "some of this change is staged: stage or unstage the file"
+        return
+    }
+    if (what == "unstage") != (status == "staged") {
+        u.note = if status == "staged" { "this is staged: unstage it first" } else { "this isn't staged" }
+        return
+    }
+    // A file that came or went is one change.
+    let whole: bool = r.block == 0 || f.state == "new" || f.state == "deleted"
+    let known: bool = u.doc.diff.sort == "changed" || u.doc.diff.is_staged(f.path)
+    if what == "drop" {
+        let (how, arg): (str, str) = if whole { (if f.state == "new" && !known { "new" } else { "file" }, f.path.clone()) } else { ("patch", u.patch_here(r, false)) }
+        if arg == "" {
+            u.note = "this file can only be staged or discarded whole"
+            return
+        }
+        u.ask(if how == "new" { "Delete ${f.path}? Type yes" } else if how == "file" { "Discard the changes to ${f.path}? Type yes" } else { "Discard this change to ${f.path}? Type yes" }, "ScmHunkGone")
+        u.finder.extra = "\t$how\t${u.doc.root}\t$arg"
+        return
+    }
+    if whole {
+        let argv: Vec<str> = if what == "stage" { ["git", "--literal-pathspecs", "add", "-A", "--", f.path.clone()] } else { ["git", "--literal-pathspecs", "reset", "-q", "--", f.path.clone()] }
+        if what == "unstage" && f.state == "renamed" { argv.push(f.was.clone()) }
+        let done: ttb.sys.Done = u.run(mut l, argv, u.doc.root)
+        u.did_to_diff(mut l, done, if what == "stage" { "staged" } else { "unstaged" })?
+        return
+    }
+    let patch: str = u.patch_here(r, true)
+    if patch == "" {
+        u.note = "this file can only be staged or discarded whole"
+        return
+    }
+    let done: ttb.sys.Done = u.apply(mut l, u.doc.root, patch, if what == "stage" { "--cached" } else { "--cached -R" })
+    u.did_to_diff(mut l, done, if what == "stage" { "staged" } else { "unstaged" })?
+}
+
+/// The patch for the change of a row, for the index or for the file itself.
+fn Ui.patch_here(u: Ui, r: DiffRow, index: bool) -> str {
+    let d: view Diff = u.doc.diff
+    let there: Vec<u64> = []
+    for k in 1..d.files[r.file].blocks + 1 { if !index || d.sort == "staged" || (d.sort == "all" && staged_as(d.files[r.file], k, d.staged) == "staged") { there.push(k) } }
+    d.files[r.file].only(r.block, there)
+}
+
+/// Hands a patch to git, in pieces since one argument can only be so long.
+fn Ui.apply(u: Ui, mut l: Link, root: str, patch: str, how: str) -> ttb.sys.Done needs { ttb.sys.Sys, std.sys.Host } {
+    if patch.len() > 1000000 { return ttb.sys.Done { code: 1, out: "", err: "this change is too long: stage or discard the file" } }
+    let argv: Vec<str> = ["sh", "-c", "for x; do printf %s \"$$x\"; done | git apply --whitespace=nowarn $how -", "sh"]
+    let at: u64 = 0
+    while at < patch.len() {
+        let end: u64 = patch.floor_char_boundary(std.num.min(at + 60000, patch.len()))
+        argv.push(patch[at..end].clone())
+        at = end
+    }
+    u.run(mut l, argv, root)
+}
+
+/// Says what came of it, reads the diff again and goes to the change that comes next.
+fn Ui.did_to_diff(mut u: Ui, mut l: Link, r: ttb.sys.Done, done: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    u.note = if r.code == 0 { done.clone() } else { "git: ${(if r.err.trim() == "" { r.out.trim() } else { r.err.trim() }).replace("\n", " ")}" }
+    u.side_stale = true
+    if u.panel.open && u.panel.tab == 3 { u.fill_panel(mut l)? }
+    if !u.doc.open || !u.doc.is_diff() || u.doc.asked.is_empty() { return }
+    let (row, many): (u64, u64) = (u.doc.row, u.doc.diff.rows.len())
+    let nth: u64 = 0
+    for i in 0..std.num.min(row, many) { if u.doc.diff.rows[i].first { nth += 1 } }
+    if row < many && u.doc.diff.rows[row].block != 0 && !u.doc.diff.rows[row].first { nth = nth.saturating_sub(1) }
+    let was: str = u.doc.patch.clone()
+    u.doc.asked_at = 0
+    u.doc.mark = .None
+    u.watch_diff(mut l)
+    if u.doc.patch == was { return }
+    // What was done is gone from this diff, and the one after it has its place.
+    let last: Option<u64> = .None
+    for i in 0..u.doc.diff.rows.len() { if u.doc.diff.rows[i].first {
+        last = .Some(i)
+        if nth == 0 { break }
+        nth -= 1
+    } }
+    u.doc.row = last ?? 0
+    u.doc.col = 0
+}
+
+/// The actions about one change; false for others.
+fn Ui.hunk_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    match name {
+        "ScmHunk" | "ScmHunkDrop" => if u.doc.open && u.doc.is_diff() { u.diff_deed(mut l, if name == "ScmHunk" { "" } else { "drop" })? } else { u.note = "no diff is open" },
+        // The answer, what is meant, the repository, and the path or the patch, which can have tabs.
+        "ScmHunkGone" => {
+            let f: Vec<str> = arg.split("\t")
+            if f.len() < 4 || std.text.ascii_lower_str(f[0]) != "yes" {
+                u.note = "nothing was discarded"
+                return true
+            }
+            let what: str = std.text.join(f.slice(3, f.len()), "\t")
+            let r: ttb.sys.Done = match f[1] {
+                "new" => u.run(mut l, ["git", "--literal-pathspecs", "clean", "-f", "-q", "--", what], f[2]),
+                "file" => u.run(mut l, ["git", "--literal-pathspecs", "restore", "--", what], f[2]),
+                _ => u.apply(mut l, f[2], what, "-R"),
+            }
+            u.did_to_diff(mut l, r, "discarded the change")?
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// A press in a diff: a button, a header, lines that are folded, or the other column. True when that
+/// was all of it.
+fn Ui.press_diff(mut u: Ui, mut l: Link, row: u64, col: u64, count: u32) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.doc.is_diff() || row == 0 { return false }
+    let (y, c) = u.doc_spot(row, col)
+    let i: u64 = u.doc.top + y.saturating_sub(1)
+    if y == 0 || i >= u.doc.diff.rows.len() { return false }
+    for k in u.doc.diff.knobs.clone() { if k.0 == y && c >= k.1 && c < k.2 {
+        u.doc.row = i
+        u.doc.col = 0
+        u.doc.mark = .None
+        if count == 1 { u.diff_deed(mut l, k.3)? }
+        return true
+    } }
+    let r: DiffRow = u.doc.diff.rows[i].clone()
+    if r.kind == DIFF_HEAD || r.kind == DIFF_FOLD || (r.kind == DIFF_NOTE && r.many > 0) {
+        u.doc.row = i
+        u.doc.col = 0
+        u.doc.mark = .None
+        if count == 1 { if r.kind == DIFF_FOLD { u.open_same(mut l) } else { u.fold_file(false) } }
+        return true
+    }
+    let (x, w) = u.half()
+    if u.doc.diff.two && r.is_code() && (c < x + (w - 1) / 2) != u.doc.diff.old_side { u.swap_sides() }
+    false
+}
+
+/// Notes which change the pointer is on, whose buttons show then.
+fn Ui.rest_on_diff(mut u: Ui, row: u64, col: u64) {
+    if !u.doc.open || !u.doc.is_diff() { return }
+    let on: Option<(u64, u64)> = .None
+    if row > 0 && row + 1 < u.rows && u.over_text(row, col) && !u.finder.open {
+        let i: u64 = u.doc.top + u.doc_spot(row, col).0.saturating_sub(1)
+        if i < u.doc.diff.rows.len() && u.doc.diff.rows[i].block != 0 { on = .Some((u.doc.diff.rows[i].file, u.doc.diff.rows[i].block)) }
+    }
+    if on == u.doc.diff.over { return }
+    u.doc.diff.over = on
+    u.stale = true
+}
+
+/// What a right click in a diff offers.
+fn Ui.diff_menu(mut u: Ui) {
+    let all: Vec<(str, str, str)> = []
+    if u.doc.ends().is_some() { all.push(("Copy", "DocumentCopy", "")) }
+    let r: DiffRow = u.doc.diff.rows[std.num.min(u.doc.row, u.doc.diff.rows.len() - 1)].clone()
+    if r.kind == DIFF_HEAD || r.block != 0 {
+        let status: str = u.doc.diff.status(r.file, r.block)
+        let file: bool = r.block == 0
+        if status == "free" {
+            all.push((if file { "Stage File" } else { "Stage This Change" }, "ScmHunk", ""))
+            all.push((if file { "Discard Changes…" } else { "Discard This Change…" }, "ScmHunkDrop", ""))
+        }
+        if status == "staged" { all.push((if file { "Unstage File" } else { "Unstage This Change" }, "ScmHunk", "")) }
+    }
+    for x in [("Next Change", "NextChange"), ("Previous Change", "PrevChange"), ("Toggle Unified and Split Diff", "ToggleDiffViewMode"), ("Close File", "CloseDocument")] { all.push((x.0.clone(), x.1.clone(), "")) }
+    u.menu(u.doc.title.clone(), all)
+}

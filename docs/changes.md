@@ -30,11 +30,25 @@ aborted.
 *Open All Changes*, on a group's menu and in Search Everywhere, shows everything in one diff, new files too. Files with
 over 400 changed lines are folded, and at most 300 files are shown.
 
-Enter on a line of a diff opens the file there, or unfolds it. Space folds and unfolds the file at the cursor, `z` all
-of them. An open diff keeps up with the files.
+Each file has a header with its name, its folder and how many lines came and went. Below it are the line numbers of both
+sides, `+` or `-`, and the code. The words that changed in a line stand out. Lines that didn't change are folded to three
+around each change: a click or Enter on *5 unchanged lines* opens them. What you copy is the code, without numbers and
+signs.
 
-*Toggle Unified and Split Diff* switches between two columns and one. A click on the `+5 −1` of a tab in the sidebar
-opens the same diff.
+| Key | |
+|---|---|
+| `n`, `p` | next and previous change, as F7 and Shift-F7 |
+| `s` | stages the change at the cursor, or takes that back; on a header, the whole file |
+| `x` | discards it, after you type yes |
+| Enter | opens the file at that line, or what is folded |
+| Space, `z` | folds or unfolds the file at the cursor, or all files |
+| Tab | goes to the other column |
+
+The change at the cursor or under the pointer has buttons for the same. The diff of a commit or a pull request can only
+be read. An open diff keeps up with the files.
+
+*Toggle Unified and Split Diff* switches between two columns and one. Two need room for 100 characters; with less, there
+is one until there is room again. A click on the `+5 −1` of a tab in the sidebar opens the same diff.
 
 ## Many files
 

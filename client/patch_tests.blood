@@ -1,0 +1,54 @@
+namespace ttb.client
+
+const TWO_CHANGES: str = "diff --git a/src/a b.ts b/src/a b.ts\nindex 1111111..2222222 100644\n--- a/src/a b.ts\t\n+++ b/src/a b.ts\t\n@@ -3,5 +3,6 @@ fn x\n three\n-four\n+FOUR\n+more\n five\n--- six\n+six\n seven\n@@ -20,2 +21,2 @@\n twenty\n-last\n\\ No newline at end of file\n+last\n"
+
+test "a diff is read file by file" {
+    let (before, files) = patch_of("commit abc\n\n    why\n\n$TWO_CHANGES")
+    assert before == ["commit abc", "", "    why", ""] && files.len() == 1
+    let f: PatchFile = files[0].clone()
+    assert f.path == "src/a b.ts" && f.was == "" && f.state == "" && f.blob == "1111111" && f.add == 4 && f.gone == 3 && f.blocks == 3
+    // A line that looks like a header is one that went.
+    assert f.lines[6].sign == '-' && f.lines[6].text == "-- six" && f.lines[6].old == 6 && f.lines[7].new == 7 && f.lines[7].block == 2
+    assert f.lines[9].sign == '@' && f.lines[9].old == 20 && f.lines[9].new == 21 && f.lines[11].bare && !f.lines[12].bare
+}
+
+test "what happened to a file" {
+    let text: str = "diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\ndiff --git a/run b/run\nold mode 100644\nnew mode 100755\ndiff --git a/p.png b/p.png\nnew file mode 100644\nindex 0000000..1234567\nBinary files /dev/null and b/p.png differ\ndiff --git a/e b/e\ndeleted file mode 100644\nindex e69de29..0000000\ndiff --git \"a/t\\tb\" \"b/t\\tb\"\nindex 1..2 100644\n--- \"a/t\\tb\"\n+++ \"b/t\\tb\"\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/big b/big\nnew file mode 100644\ntoo large\n* Unmerged path both\ndiff --cc c.txt\nindex 1234567,2345678..0000000\n--- a/c.txt\n+++ b/c.txt\n@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +ours\n++=======\n+ theirs\n++>>>>>>> x\n"
+    let files: Vec<PatchFile> = patch_of(text).1
+    let said: Vec<str> = []
+    for f in files { said.push("${f.path}: ${std.text.join(f.fate(), ", ")}. ${f.said()}") }
+    assert said == ["new: Renamed from old. The text is the same", "run: Can be run now. Only the mode is different", "p.png: New file. A binary file: there is no text to compare", "e: Deleted. It was empty", "t\tb: . ", "big: New file. Too large to be shown here", "both: In conflict. In conflict: Enter opens it", "c.txt: In conflict. "]
+    let c: PatchFile = files[7].clone()
+    assert c.many && c.lines.len() == 6 && c.lines[2].text == "ours" && c.lines[2].sign == '+' && c.blob == "1234567"
+    assert patch_of("").1.is_empty()
+}
+
+test "one change alone" {
+    let f: PatchFile = patch_of(TWO_CHANGES).1[0].clone()
+    let head: str = "diff --git a/src/a b.ts b/src/a b.ts\n--- a/src/a b.ts\t\n+++ b/src/a b.ts\t\n"
+    // For a text without the others, and for one that has them all.
+    assert f.only(1, []) == "$head@@ -3,5 +3,6 @@\n three\n-four\n+FOUR\n+more\n five\n --- six\n seven\n".replace(" --- six", " -- six")
+    assert f.only(2, []) == "$head@@ -3,5 +3,5 @@\n three\n four\n five\n--- six\n+six\n seven\n"
+    assert f.only(2, [1, 2, 3]) == "$head@@ -3,6 +3,6 @@\n three\n FOUR\n more\n five\n--- six\n+six\n seven\n"
+    // Those above have moved it, and a last line without an end stays one.
+    assert f.only(3, []) == "$head@@ -20,2 +20,2 @@\n twenty\n-last\n\\ No newline at end of file\n+last\n"
+    assert f.only(3, [1]).contains("@@ -21,2 +21,2 @@") && f.only(9, []) == "" && f.only(0, []) == ""
+    // Nothing that was lost in reading it gets written.
+    f.lines[2].text = "\u{fffd}"
+    assert f.only(1, []) == "" && f.only(3, []) != ""
+}
+
+test "what is staged of all changes" {
+    let all: PatchFile = patch_of(TWO_CHANGES).1[0].clone()
+    let staged: Vec<PatchFile> = patch_of("diff --git a/src/a b.ts b/src/a b.ts\nindex 1111111..3333333 100644\n--- a/src/a b.ts\t\n+++ b/src/a b.ts\t\n@@ -3,5 +3,5 @@ fn x\n three\n-four\n+FOUR\n five\n--- six\n+six\n seven\n").1
+    assert staged_as(all, 1, staged) == "part" && staged_as(all, 2, staged) == "staged" && staged_as(all, 3, staged) == "free" && staged_as(all, 2, []) == "free"
+}
+
+test "words that changed in a line" {
+    let (was, now) = words_changed("  let sum = 0", "  let sum = cart.shipping ?? 0")
+    assert was.is_empty() && now == [(12, 29)]
+    let (a, b) = words_changed("return max(sum, 0)", "return min(sum, 1)")
+    assert a == [(7, 10), (16, 17)] && b == [(7, 10), (16, 17)]
+    // Two lines with nothing in common are different as a whole.
+    assert words_changed("    alpha beta", "    gamma").0.is_empty() && words_changed("same", "same").1.is_empty()
+}

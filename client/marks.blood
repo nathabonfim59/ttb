@@ -17,6 +17,7 @@ fn Doc.ends(d: Doc) -> Option<(u64, u64, u64, u64)> {
 pub fn Doc.marked_text(d: Doc) -> str {
     let .Some(e) = d.ends() else { return "" }
     if e.0 == e.2 { return d.lines[e.0][e.1..e.3].clone() }
+    if d.is_diff() { return d.marked_code(e) }
     let out: str = d.lines[e.0][e.1..d.lines[e.0].len()].clone()
     for i in e.0 + 1..e.2 {
         out.push("\n")
@@ -25,6 +26,17 @@ pub fn Doc.marked_text(d: Doc) -> str {
     out.push("\n")
     out.push(d.lines[e.2][0..e.3])
     out
+}
+
+/// The same of a diff: its code, without the headers and folds between.
+fn Doc.marked_code(d: Doc, e: (u64, u64, u64, u64)) -> str {
+    let out: Vec<str> = []
+    for i in e.0..std.num.min(e.2 + 1, d.diff.rows.len()) {
+        let r: DiffRow = d.diff.rows[i].clone()
+        if r.kind != DIFF_TEXT && (if d.diff.two { d.diff.code(r, d.diff.old_side).is_none() } else { !r.is_code() }) { continue }
+        out.push(d.lines[i][(if i == e.0 { e.1 } else { 0 })..(if i == e.2 { e.3 } else { d.lines[i].len() })].clone())
+    }
+    std.text.join(out, "\n")
 }
 
 /// Deletes what is selected; false when nothing was.
@@ -147,7 +159,7 @@ fn Ui.press_doc(mut u: Ui, row: u64, col: u64, count: u32, more: bool) {
     u.reach(col)
     u.doc.more.clear()
     let was: (u64, u64) = (u.doc.row, u.doc.col)
-    u.doc.click(row - 1, col.saturating_sub(u.half().0 + u.doc.gutter))
+    u.doc.click(row - 1, col.saturating_sub(u.half().0 + u.doc.gutter_at(u.doc.top + row - 1)))
     u.doc_held = true
     if more {
         if u.doc.mark.is_none() { u.doc.mark = .Some(was) }
@@ -175,7 +187,7 @@ fn Ui.drag_doc(mut u: Ui, row: u64, col: u64) {
         return
     }
     let (row, col) = u.doc_spot(row, col)
-    u.doc.click(row - 1, col.saturating_sub(u.half().0 + u.doc.gutter))
+    u.doc.click(row - 1, col.saturating_sub(u.half().0 + u.doc.gutter_at(u.doc.top + row - 1)))
 }
 
 /// What the file of a path is like now, "" when it is gone or was never there.
@@ -185,7 +197,7 @@ fn stamp_of(mut l: Link, path: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
 /// without losing what was typed.
 fn Ui.watch_doc(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let now: u64 = std.sys.Clock.now()
-    if u.doc.open && (u.doc.kind == "diff" || u.doc.kind == "split") { u.watch_diff(mut l) }
+    if u.doc.open && u.doc.is_diff() { u.watch_diff(mut l) }
     if !u.doc.open || u.doc.path == "" || !u.doc.far.is_empty() || now < u.doc_seen + 1000 * MS { return }
     u.doc_seen = now
     if u.nv_has() && u.nvim.on {
