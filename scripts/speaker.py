@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """A language server for the checks: it knows `def` and calls the word `wrong` an error. Columns are
-UTF-16 units, as with most of them. Waits for input and ends with it."""
-import json, re, sys
+UTF-16 units, as with most of them. Waits for input and ends with it. How it was started and the settings
+it got are written into `told` beside it."""
+import json, os, re, sys
 docs = {}
+def told(what, x): open(os.path.join(os.path.dirname(sys.argv[0]), "told"), "a").write("%s %s\n" % (what, json.dumps(x, separators=(",", ":"))))
+told("args", sys.argv[1:]); print("the speaker is awake", file=sys.stderr, flush=True)
 def send(m):
     b = json.dumps({"jsonrpc": "2.0", **m}).encode()
     sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(b) + b); sys.stdout.buffer.flush()
@@ -28,6 +31,9 @@ while True:
     m = json.loads(sys.stdin.buffer.read(size)); k = m.get("method"); p = m.get("params") or {}
     uri = (p.get("textDocument") or {}).get("uri", ""); r = None
     if k == "exit" : sys.exit()
+    if k == "initialize": told("options", p.get("initializationOptions"))
+    if k == "initialized": send({"id": 900, "method": "workspace/configuration", "params": {"items": [{"section": "python.analysis"}, {"section": "other"}]}})
+    if k is None and m.get("id") == 900: told("asked", m.get("result"))
     if k == "initialize": r = {"capabilities": {"textDocumentSync": 1}}
     if k == "textDocument/didOpen": docs[uri] = p["textDocument"]["text"]; look(uri)
     if k == "textDocument/didChange": docs[uri] = p["contentChanges"][-1]["text"]; look(uri)

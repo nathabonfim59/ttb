@@ -41,7 +41,6 @@ files_show_hidden|Show hidden files|switch|false|
 scm_graph_expanded|History open on the Changes page|switch|false|
 document_layout|Open files|choice|dock|dock,fill
 editor_neovim|Edit files with your Neovim|switch|false|
-editor_lsp|Language servers in the editor|switch|true|
 editor_zoom|Size of the editor's text, 50 to 300 percent|number|100|
 editor_git_gutter|Mark changed lines in the editor|switch|true|
 editor_soft_wrap|Wrap long lines in the editor|switch|false|
@@ -85,10 +84,11 @@ update_channel|Update channel|choice|stable|stable,nightly
 http_proxy|Proxy for updates|text||
 module_github|GitHub|switch|true|
 module_tailscale|Tailscale|switch|false|
+module_lsp|Language servers|switch|false|
 """
 
-/// The settings in a window, a page for each. The last one is there while its module is on.
-const PAGES: [str; 11] = ["Appearance", "Terminal", "Tabs and panes", "Agents", "Editor", "Notifications", "Remote machines", "Shortcuts", "Updates", "Modules", "Tailscale"]
+/// The settings in a window, a page for each. The last ones are there while their modules are on.
+const PAGES: [str; 12] = ["Appearance", "Terminal", "Tabs and panes", "Agents", "Editor", "Notifications", "Remote machines", "Shortcuts", "Updates", "Modules", "Tailscale", "Language servers"]
 
 const EVERY_PAGE: u64 = 99
 
@@ -109,13 +109,13 @@ Tabs and panes|Panes|dim_inactive_panes focus_follows_mouse
 Tabs and panes|Sidebar and panel|sidebar_collapsed sidebar_columns right_panel_width files_show_hidden
 Agents||sidebar_agents_switch open_in_inbox restore_agent_sessions
 Editor|Files|document_layout editor_zoom editor_soft_wrap editor_markdown_preview
-Editor|Code|editor_lsp editor_git_gutter editor_neovim
+Editor|Code|editor_git_gutter editor_neovim
 Editor|Changes|diff_view scm_graph_expanded
 Notifications||bell notify_on_command_finish notify_threshold_secs show_tray_icon
 Remote machines||verify_host_keys ssh_warn_on_close ssh_loopback_forward
 Shortcuts||keybinding_preset prefix tab_group_shortcuts
 Updates||check_for_updates auto_download_updates update_channel http_proxy
-Modules||module_github module_tailscale
+Modules||module_github module_tailscale module_lsp
 """
 
 /// The most choices that stand beside each other; more of them are a list.
@@ -161,7 +161,6 @@ files_show_hidden|Names that begin with a dot
 scm_graph_expanded|Lists commits below the changes
 document_layout|Beside the terminals, or over all of them
 editor_neovim|Its modes, your settings and plugins
-editor_lsp|Errors, names and hints for your language
 editor_zoom|Only for open files
 editor_git_gutter|Shows beside each line what git knows
 editor_soft_wrap|No scrolling sideways
@@ -205,6 +204,7 @@ update_channel|Nightly has the newest and less tested
 http_proxy|Such as http://127.0.0.1:8080
 module_github|Issues and pull requests, in the panel
 module_tailscale|Your phone and your other machines, over your own network
+module_lsp|Errors, completion, definitions. Some need a lot of memory
 """
 
 fn about(key: str) -> str {
@@ -217,8 +217,23 @@ fn page_named(name: str) -> u64 {
     0
 }
 
-/// How many pages there are now.
-fn Ui.pages(u: Ui) -> u64 { if u.conf.tailscale { PAGES.len() } else { PAGES.len() - 1 } }
+/// The pages there are now, by their places in `PAGES`.
+fn Ui.pages(u: Ui) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..PAGES.len() { if (PAGES[i] != TAIL_PAGE || u.conf.tailscale) && (PAGES[i] != TONGUE_PAGE || u.conf.tongues) { out.push(i) } }
+    out
+}
+
+/// The page before or after the one that shows.
+fn Ui.next_page(u: Ui, back: bool) -> u64 {
+    let all: Vec<u64> = u.pages()
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i] == u.finder.page { at = i } }
+    all[(at + (if back { all.len() - 1 } else { 1 })) % all.len()]
+}
+
+/// Whether a page is about a module alone, without the rows that every page has.
+fn own_page(page: u64) -> bool { page == page_named(TAIL_PAGE) || page == page_named(TONGUE_PAGE) }
 
 fn page_of(key: str) -> u64 { place_of_setting(key).0 }
 
@@ -314,6 +329,8 @@ test "every setting is on a page" {
 fn json_of(s: str) -> std.json.Value { std.json.Value.parse(std.json.encode(s)) ?? .Null }
 
 fn shown_value(v: std.json.Value, key: str, or: str) -> str {
+    // What the module of language servers was called before it was one.
+    if key == "module_lsp" && v.get_view(key).is_none() { return if boolean(v, "editor_lsp", false) { "true" } else { or.clone() } }
     let .Some(x) = v.get_view(key) else { return or.clone() }
     if x.as_str() is .Some(s) { s } else { x.encode() }
 }
@@ -340,6 +357,13 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { ttb.sys.Sys, std.sys.Host } {
             row.page = page_named(TAIL_PAGE)
             all.push(row)
         } } else { all.push(Hit { label: "Tailscale…", act: "TailscalePage" }) }
+    }
+    if u.conf.tongues && !u.only_changed {
+        if paged { for h in u.tongue_rows() {
+            let row: Hit = h.clone()
+            row.page = page_named(TONGUE_PAGE)
+            all.push(row)
+        } } else { all.push(Hit { label: "Language Servers…", act: "TonguePage" }) }
     }
     // Found by what they do or are called, after the settings.
     let bound: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
@@ -488,13 +512,24 @@ fn Ui.watch_config(mut u: Ui) needs { std.sys.Host } {
     u.conf_age = age
     // Half a file or a mistake in it changes nothing, but is said.
     if read_config().is_some() {
-        if first { return }
-        if u.note == mistaken() { u.note = "" }
+        if first {
+            u.say_wrong()
+            return
+        }
+        if u.note == mistaken() || u.note.starts_with("config.json: ") { u.note = "" }
         u.reload()
+        u.say_wrong()
     } else {
         u.note = mistaken()
         u.stale = true
     }
+}
+
+/// Says the first thing that can't be used of what the settings say about language servers.
+fn Ui.say_wrong(mut u: Ui) {
+    if !u.conf.tongues || u.conf.wrong.is_empty() { return }
+    u.note = u.conf.wrong[0].clone()
+    u.stale = true
 }
 
 /// Changes when notifications come, from the tray's menu.

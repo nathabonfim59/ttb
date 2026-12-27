@@ -2,32 +2,46 @@
 /// columns in UTF-16 units unless they agree to bytes.
 namespace ttb.client
 
-/// Extensions, what the protocol calls the language, the programs that know it, and the files that
-/// mark the folder of a project.
+/// Extensions, what the protocol calls the language, its name in `LANGUAGES`, and the files that mark
+/// the folder of a project.
 const TONGUES: str = """
-rs|rust|rust-analyzer|Cargo.toml
-ts,mts,cts|typescript|typescript-language-server --stdio,tsc --lsp --stdio|tsconfig.json,jsconfig.json,package.json
-tsx|typescriptreact|typescript-language-server --stdio,tsc --lsp --stdio|tsconfig.json,jsconfig.json,package.json
-js,mjs,cjs|javascript|typescript-language-server --stdio,tsc --lsp --stdio|tsconfig.json,jsconfig.json,package.json
-jsx|javascriptreact|typescript-language-server --stdio,tsc --lsp --stdio|tsconfig.json,jsconfig.json,package.json
-py,pyi|python|pyright-langserver --stdio,pylsp|pyproject.toml,setup.py,requirements.txt
-go|go|gopls|go.mod,go.work
-c,h|c|clangd|compile_commands.json,.clangd,compile_flags.txt
-cc,cpp,cxx,hpp,hh,hxx|cpp|clangd|compile_commands.json,.clangd,compile_flags.txt
-blood|blood|blood lsp|package.blood
+rs|rust|rust|Cargo.toml
+ts,mts,cts|typescript|typescript|tsconfig.json,jsconfig.json,package.json
+tsx|typescriptreact|typescript|tsconfig.json,jsconfig.json,package.json
+js,mjs,cjs|javascript|typescript|tsconfig.json,jsconfig.json,package.json
+jsx|javascriptreact|typescript|tsconfig.json,jsconfig.json,package.json
+py,pyi|python|python|pyproject.toml,setup.py,requirements.txt
+go|go|go|go.mod,go.work
+c,h|c|cpp|compile_commands.json,.clangd,compile_flags.txt
+cc,cpp,cxx,hpp,hh,hxx|cpp|cpp|compile_commands.json,.clangd,compile_flags.txt
+blood|blood|blood|package.blood
 """
 
-/// The row of that table for a file: its language, programs and marks, or nothing.
-pub fn tongue_row(path: str) -> Option<(str, Vec<str>, Vec<str>)> {
-    let name: str = ttb.server.leaf(path)
-    let f: Vec<str> = name.split(".")
-    if f.len() < 2 { return .None }
-    let ext: str = std.text.ascii_lower_str(f[f.len() - 1])
+/// What a file's name ends with behind its last dot, "" without one.
+fn ending_of(path: str) -> str {
+    let f: Vec<str> = ttb.server.leaf(path).split(".")
+    if f.len() < 2 { "" } else { std.text.ascii_lower_str(f[f.len() - 1]) }
+}
+
+/// The row of that table for a file: what the protocol calls it, the language and the marks, or nothing.
+pub fn tongue_row(path: str) -> Option<(str, str, Vec<str>)> {
+    let end: str = ending_of(path)
+    if end == "" { return .None }
     for l in TONGUES.lines() {
         let c: Vec<str> = l.split("|")
-        if c.len() == 4 && c[0].split(",").contains(ext) { return .Some((c[1].clone(), c[2].split(","), c[3].split(","))) }
+        if c.len() == 4 && c[0].split(",").contains(end) { return .Some((c[1].clone(), c[2].clone(), c[3].split(","))) }
     }
     .None
+}
+
+/// All endings of a language.
+fn file_endings(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in TONGUES.trim().lines() {
+        let c: Vec<str> = l.split("|")
+        if c[2] == name { for x in c[0].split(",") { out.push(x.clone()) } }
+    }
+    out
 }
 
 /// A path as an address.
@@ -301,8 +315,8 @@ test "edits speak of the text as it was" {
 }
 
 test "which server a file needs" {
-    let r: (str, Vec<str>, Vec<str>) = tongue_row("/x/y/Main.RS") ?? ("", [], [])
-    assert r.0 == "rust" && r.1 == ["rust-analyzer"] && r.2 == ["Cargo.toml"]
+    let r: (str, str, Vec<str>) = tongue_row("/x/y/Main.RS") ?? ("", "", [])
+    assert r.0 == "rust" && r.1 == "rust" && r.2 == ["Cargo.toml"]
     assert tongue_row("/x.rs/Makefile").is_none() && tongue_row("/a/b.txt").is_none()
     assert uri_of("/a b/\u{e9}.rs") == "file:///a%20b/%C3%A9.rs" && ttb.vt.file_url_path(uri_of("/a b/\u{e9}.rs")) == "/a b/\u{e9}.rs"
 }

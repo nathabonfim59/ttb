@@ -99,7 +99,6 @@ What starts in a new pane is only in the file:
 | `editor_zoom` | `100` | size of the editor's text in percent of the terminal's, 50 to 300, in the window |
 | `editor_soft_wrap` | `false` | wrap long lines in the editor; Alt-Z switches it |
 | `editor_markdown_preview` | `false` | open Markdown rendered |
-| `editor_lsp` | `true` | start installed language servers for files in the editor |
 | `editor_git_gutter` | `true` | mark lines that differ from git |
 | `editor_neovim` | `false` | edit files with the Neovim installed here, 0.10 or newer, with its modes and your configuration; see [Neovim](neovim.md) |
 | `diff_view` | `"split"` | or `unified` |
@@ -147,6 +146,34 @@ What starts in a new pane is only in the file:
 |---|---|---|
 | `module_github` | `true` | the [GitHub](github.md) tab in the panel |
 | `module_tailscale` | `false` | [phones](phone.md#with-tailscale) and [machines](remote.md#machines-in-your-tailscale-network) in your Tailscale network |
+| `module_lsp` | `false` | [language servers](editor.md#language-servers) for files in the editor. Its old name, `editor_lsp`, counts while this one isn't there |
+
+## Language servers
+
+`language_servers` has an entry for each language that isn't as usual, under `rust`, `typescript`, `python`, `go`, `cpp`, `blood`:
+
+```json
+{
+  "module_lsp": true,
+  "language_servers": {
+    "rust": { "settings": { "cargo": { "features": "all" } } },
+    "python": { "server": "pylsp" },
+    "go": { "on": false },
+    "zig": { "command": "zls", "files": ["zig", "zon"] }
+  }
+}
+```
+
+| Key | Default | |
+|---|---|---|
+| `server` | `""` | which one, where there are several; without it the first that is installed |
+| `version` | `"installed"` | the one in your `PATH`, or an exact version like `2026-12-21`, which [the page](editor.md#language-servers) installs |
+| `command` | `""` | a command with its arguments instead of the usual one; no shell reads it |
+| `settings` | `{}` | sent to the server when it starts and when it asks for them |
+| `on` | `true` | `false` leaves this language without a server |
+
+Any other name is a server of your own. It needs `command` and `files`, the endings of its files, and is asked before
+those that ttb knows.
 
 ## Variables
 

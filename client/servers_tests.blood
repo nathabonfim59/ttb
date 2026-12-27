@@ -1,0 +1,174 @@
+namespace ttb.client
+
+fn read_as(s: str) -> std.json.Value { std.json.Value.parse(s) catch { std.json.Bad { .. } => .Null } }
+
+test "servers are a module that is off, except for who had asked for them" {
+    assert !settings_of(read_as("{}")).tongues && settings_of(read_as(r#"{"editor_lsp":true}"#)).tongues && !settings_of(read_as(r#"{"editor_lsp":false}"#)).tongues
+    // The switch of the module wins, both ways.
+    assert !settings_of(read_as(r#"{"editor_lsp":true,"module_lsp":false}"#)).tongues && settings_of(read_as(r#"{"module_lsp":true,"editor_lsp":false}"#)).tongues
+    assert shown_value(read_as(r#"{"editor_lsp":true}"#), "module_lsp", "false") == "true" && shown_value(read_as(r#"{"editor_lsp":true,"module_lsp":false}"#), "module_lsp", "false") == "false" && shown_value(read_as("{}"), "module_lsp", "false") == "false"
+}
+
+test "what the settings say about a language" {
+    let (all, bad) = chosen_in(read_as(r#"{"language_servers":{"rust":{"server":"rust-analyzer","version":"2026-12-22","command":"","settings":{"cargo":{"features":"all"}},"on":false},"zig":{"command":"zls --x","files":[".zig","ZON"]}}}"#))
+    assert bad.is_empty() && all.len() == 2
+    assert all[0].known() && !all[0].on && all[0].version == "2026-12-22" && all[0].settings.encode() == r#"{"cargo":{"features":"all"}}"#
+    assert !all[1].known() && all[1].on && all[1].files == ["zig", "zon"] && all[1].command == "zls --x"
+}
+
+test "mistakes about servers are told and change nothing" {
+    let said: Vec<(str, str)> = [
+        (r#"[]"#, "language_servers has to be an object"),
+        (r#""x""#, "language_servers has to be an object"),
+        (r#"{"rust":3}"#, "language_servers.rust has to be an object"),
+        (r#"{"rust":null}"#, "language_servers.rust has to be an object"),
+        (r#"{"rust":{"server":"gopls"}}"#, "language_servers.rust.server can only be rust-analyzer"),
+        (r#"{"rust":{"server":7}}"#, "language_servers.rust.server has to be text"),
+        (r#"{"rust":{"version":"../../x"}}"#, "language_servers.rust.version can't be used"),
+        (r#"{"rust":{"settings":"x"}}"#, "language_servers.rust.settings has to be an object"),
+        (r#"{"rust":{"on":"yes"}}"#, "language_servers.rust.on has to be true or false"),
+        (r#"{"rust":{"files":["rs"]}}"#, "language_servers.rust.files means nothing"),
+        (r#"{"zig":{"command":"zls"}}"#, "language_servers.zig needs a command and files"),
+        (r#"{"zig":{"command":"zls","files":"zig"}}"#, "language_servers.zig.files has to be a list of file endings"),
+        (r#"{"a|b":{}}"#, "a name in language_servers can't be used"),
+    ]
+    for x in said {
+        let (all, bad) = chosen_in(read_as("{\"language_servers\":${x.0}}"))
+        assert !bad.is_empty() && bad[0] == "config.json: ${x.1}"
+        // What is left of it is as if it weren't there.
+        for c in all { assert c.known() && c.server == "" && c.version == HERE && c.settings.is_null() && c.on }
+    }
+    assert chosen_in(read_as("{}")).1.is_empty() && chosen_in(.Null).0.is_empty()
+}
+
+test "whose file it is" {
+    let s: Settings = settings_of(read_as(r#"{"module_lsp":true,"language_servers":{"Zig":{"command":"zls","files":["zig","py"]}}}"#))
+    assert s.language_for("/a/b.tsx") is .Some(r) && r.0.name == "typescript" && r.1 == "typescriptreact" && r.2.contains("package.json")
+    // What the person added comes first.
+    assert s.language_for("/a/b.py") is .Some(p) && p.0.name == "Zig" && p.1 == "zig" && p.2.is_empty()
+    assert s.language_for("/a/Makefile").is_none() && s.language_for("/a/b.txt").is_none()
+    assert s.languages().len() == language_names().len() + 1
+    for n in language_names() { assert !servers_of(n).is_empty() && !file_endings(n).is_empty() }
+    for l in LANGUAGES.trim().lines() { for x in l.split("|")[2].split(",") { assert start_line(x) != "" } }
+}
+
+test "how a server is started" {
+    assert Chosen { name: "python" }.ways("/h", "/d").len() == 2 && Chosen { name: "python", server: "pylsp" }.ways("/h", "/d") == [("pylsp", ["pylsp"])]
+    assert Chosen { name: "rust", command: "~/bin/ra --log \"a b\"" }.ways("/h", "/d") == [("ra", ["/h/bin/ra", "--log", "a b"])]
+    assert Chosen { name: "x", command: "  " }.ways("/h", "/d").is_empty()
+}
+
+test "an exact version is started from its folder" {
+    let c: Chosen = Chosen { name: "python", version: "1.1.400" }
+    let w: Vec<(str, Vec<str>)> = c.ways("/h", "/d")
+    assert w.len() == 1 && w[0].0 == "pyright" && w[0].1[0].starts_with("/d/pyright/1.1.400/node_modules/.bin/pyright-langserver") && w[0].1[1] == "--stdio"
+    assert kept_program("clangd", "23.1.0", false) == "clangd_23.1.0/bin/clangd" && kept_program("gopls", "v0.20.0", true) == "gopls.exe" && kept_program("pylsp", "1", false) == ""
+    // Only of servers that ttb can fetch.
+    let (all, bad) = chosen_in(read_as(r#"{"language_servers":{"python":{"server":"pylsp","version":"1.0"},"blood":{"version":"1.0"},"go":{"version":"v0.20.0"}}}"#))
+    assert bad.len() == 2 && all[0].version == HERE && all[1].version == HERE && all[2].version == "v0.20.0"
+}
+
+test "versions become part of a path only when they are plain" {
+    for x in ["2026-12-21", "23.1.0", "v0.20.0", "1.0.0-rc.1+b"] { assert plain_version(x) }
+    for x in ["", ".", "..", "a/b", "../x", "-rf", ".hidden", "1..2", "a b", "1;ls", "a\\b"] { assert !plain_version(x) }
+}
+
+test "the files of the makers" {
+    assert server_file("rust-analyzer", "x", "Linux x86_64") == "rust-analyzer-x86_64-unknown-linux-gnu.gz" && server_file("rust-analyzer", "x", "Darwin arm64") == "rust-analyzer-aarch64-apple-darwin.gz" && server_file("rust-analyzer", "x", "Windows AMD64") == "rust-analyzer-x86_64-pc-windows-msvc.zip"
+    assert server_file("clangd", "23.1.0", "Linux x86_64") == "clangd-linux-23.1.0.zip" && server_file("clangd", "23.1.0", "Linux aarch64") == "" && server_file("rust-analyzer", "x", "FreeBSD amd64") == "" && server_file("gopls", "x", "Linux x86_64") == ""
+    let raw: str = r#"{"tag_name":"23.1.0","assets":[{"name":"a.zip","browser_download_url":"https://x/a.zip","digest":"sha256:ab"},{"name":"b.zip","browser_download_url":"https://x/b.zip","digest":null}]}"#
+    assert server_release(raw, "a.zip") == ("23.1.0", "https://x/a.zip", "ab") && server_release(raw, "b.zip") == ("23.1.0", "https://x/b.zip", "") && server_release(raw, "c.zip") == ("23.1.0", "", "") && server_release("no", "a") == ("", "", "")
+}
+
+fn has(all: Vec<Hit>, act: str, arg: str) -> bool { all.any({ h => h.act == act && h.arg == arg }) }
+
+test "what can be done about versions" {
+    let u: Ui = with_servers()
+    let c: Chosen = Chosen { name: "rust", version: "2026-12-14" }
+    u.tongue_facts = Facts { known: true, kept: ["rust-analyzer 2026-12-07", "clangd 23.1.0"] }
+    // The settings name one that isn't here: it is offered, not fetched.
+    assert u.tongue_state(c) == "missing" && has(u.version_hits(c), "TongueInstall", "2026-12-14\trust") && has(u.version_hits(c), "TongueNewest", "rust") && has(u.version_hits(c), "TongueDiscard", "2026-12-07\trust") && !has(u.version_hits(c), "TongueDiscard", "23.1.0\trust")
+    u.tongue_facts.kept.push("rust-analyzer 2026-12-14")
+    u.newest.insert("rust-analyzer", "2026-12-21")
+    let rows: Vec<Hit> = u.version_hits(c)
+    assert u.tongue_state(c) == "ready" && !has(rows, "TongueInstall", "2026-12-14\trust") && has(rows, "TongueInstall", "2026-12-21\trust") && !has(rows, "TongueDiscard", "2026-12-14\trust")
+}
+
+test "the words of a command" {
+    assert quoted_words("  a 'b c' \"d 'e\" f\\ g '' ") == ["a", "b c", "d 'e", "f g", ""] && quoted_words(" ").is_empty()
+    assert quoted_words(r#"x "a\"b" 'c\d'"#) == ["x", "a\"b", "c\\d"] && quoted_words("$$HOME;ls") == ["$$HOME;ls"]
+}
+
+test "a server gets the part of its settings it asks for" {
+    let v: std.json.Value = read_as(r#"{"python":{"analysis":{"mode":"strict"}},"a.b":1}"#)
+    assert settings_part(v, "python.analysis", "pyright").encode() == r#"{"mode":"strict"}"# && settings_part(v, "a.b", "x").encode() == "1"
+    assert settings_part(v, "other", "pyright").is_null() && settings_part(v, "", "pyright").encode() == v.encode() && settings_part(v, "pyright", "pyright").encode() == v.encode()
+    assert settings_part(.Null, "python", "pyright").encode() == "null" && settings_part(.Null, "pyright", "pyright").encode() == "null"
+}
+
+test "one thing about a language changes, the rest stays" {
+    let v: std.json.Value = read_as(r#"{"go":{"on":true},"rust":{"x":1,"on":false}}"#)
+    assert with_server(v, "rust", "on", read_as("true")).encode() == r#"{"go":{"on":true},"rust":{"x":1,"on":true}}"#
+    assert with_server(v, "rust", "x", .Null).encode() == r#"{"go":{"on":true},"rust":{"on":false}}"# && with_server(.Null, "go", "on", read_as("false")).encode() == r#"{"go":{"on":false}}"#
+}
+
+test "a filled in form of a server" {
+    let good: Result<Chosen, str> = server_from(["Zig", ".zig zon", "zls", r#"{"a":1}"#], ["rust"])
+    assert good is .Ok(c) && c.files == ["zig", "zon"] && c.settings.encode() == r#"{"a":1}"#
+    let wrong: Vec<Vec<str>> = [["", "zig", "zls", ""], ["rust", "rs", "x", ""], ["Zig", " ", "zls", ""], ["Zig", "zig", "  ", ""], ["Zig", "zig", "zls", "{"], ["Zig", "zig", "zls", "[]"], ["Zig"]]
+    for x in wrong { assert server_from(x, ["rust"]) is .Err(_) }
+}
+
+test "memory of a process and those below it" {
+    let p: Vec<ttb.sys.Proc> = [ttb.sys.Proc { pid: 5, parent: 1, name: "a" }, ttb.sys.Proc { pid: 6, parent: 5, name: "b" }, ttb.sys.Proc { pid: 9, parent: 6, name: "c" }, ttb.sys.Proc { pid: 7, parent: 1, name: "d" }]
+    assert family(5, p) == [5, 6, 9] && family(8, p) == [8]
+    assert memory_text(1400000) == "1.4 GB" && memory_text(320000) == "320 MB" && memory_text(12) == "1 MB" && memory_text(999999) == "999 MB"
+    let f: Facts = Facts { known: true, found: ["gopls"], own: ["Zig"], kept: ["gopls v0.20.0"], memory: [(5, 1400000)] }
+    assert facts_told(f.json()) == f && !facts_told("no").known
+}
+
+fn with_servers() -> Ui {
+    let u: Ui = painted()
+    u.conf.tongues = true
+    u
+}
+
+test "the page of the servers is there while the module is on" {
+    let u: Ui = painted()
+    assert u.pages().len() == PAGES.len() - 2
+    u.conf.tongues = true
+    let all: Vec<u64> = u.pages()
+    assert all.len() == PAGES.len() - 1 && all[all.len() - 1] == page_named(TONGUE_PAGE) && !all.contains(page_named(TAIL_PAGE))
+    // Its row is the next one below, whatever its number.
+    u.finder = Finder { open: true, mode: "pick", title: "Settings", all: [Hit { label: "Theme", act: "Setting", arg: "theme_preset" }], paged: true }
+    u.filter_hits()
+    let (y, x, _, _) = u.box_place()
+    assert u.box_row(y + 2 + all.len() - 1, x + 4) == .Some((true, page_named(TONGUE_PAGE))) && u.box_row(y + 2 + all.len(), x + 4).is_none()
+    assert u.next_page(true) == page_named(TONGUE_PAGE)
+    u.finder.page = page_named(TONGUE_PAGE)
+    assert u.next_page(false) == 0 && u.next_page(true) == page_named("Modules")
+}
+
+test "how the servers are doing" {
+    let u: Ui = with_servers()
+    let c: Chosen = Chosen { name: "python" }
+    assert u.tongue_state(c) == ""
+    u.tongue_facts = Facts { known: true, found: ["pylsp"], own: ["Zig"] }
+    assert u.tongue_state(c) == "ready" && u.server_name(c) == "pylsp" && u.tongue_state(Chosen { name: "go" }) == "missing" && u.tongue_state(Chosen { name: "python", server: "pyright" }) == "missing"
+    assert u.tongue_state(Chosen { name: "Zig", command: "zls", files: ["zig"] }) == "ready" && u.tongue_state(Chosen { name: "go", on: false }) == "off"
+    u.stumbles.insert("python\tpylsp\t/x", TRIES + 1)
+    assert u.tongue_state(c) == "failed"
+    u.halted.push("python")
+    assert u.tongue_state(c) == "stopped"
+    // Every language has a row, and the one picked its choices.
+    u.tongue_pick = "python"
+    let rows: Vec<Hit> = u.tongue_rows()
+    assert rows.len() > language_names().len() && rows.any({ h => h.act == "TongueServer" && h.part == "Python" }) && rows.any({ h => h.act == "TongueRestart" }) && !rows.any({ h => h.act == "TongueStop" })
+}
+
+test "what a server says is kept, but not without end" {
+    let u: Ui = with_servers()
+    for i in 0..LOG_LINES + 20 { u.tongue_said("go", "line $i\n\n") }
+    let all: Vec<str> = u.tongue_logs.lookup("go") ?? []
+    assert all.len() == LOG_LINES && all[0] == "line 20"
+}

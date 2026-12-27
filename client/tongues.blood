@@ -1,16 +1,22 @@
 /// Language servers for files of this computer: one for each project and language, started when a
-/// file is opened and ended a while after the last one was closed.
+/// file is opened and ended a while after the last one was closed. A module, off until someone wants it.
 namespace ttb.client
 
 /// How long a server stays without files, in milliseconds.
 const IDLE_MS: u64 = 60000
 /// So many times one that ended by itself is started again.
 const TRIES: u64 = 3
+/// So many lines are kept of what the servers of a language say.
+const LOG_LINES: u64 = 500
 
 struct Tongue {
-    /// The program and the folder, which tell servers apart.
+    /// The language, the server and the folder, which tell servers apart.
+    lang: str
     name: str
     root: str
+    /// What the protocol calls the files, for a server the person added.
+    own: str = ""
+    settings: std.json.Value = .Null
     child: ttb.sys.Child
     got: std.bytes.Bytes = std.bytes.Bytes.new()
     noise: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -87,47 +93,120 @@ fn project_of(path: str, marks: Vec<str>) -> str needs { std.sys.Host } {
     if best == "" { own } else { best }
 }
 
+/// Which server is for a file, as its language, its name and the folder; "" when there is none.
+fn Ui.find_tongue(mut u: Ui, path: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let .Some(r) = u.conf.language_for(path) else { return "" }
+    let c: Chosen = r.0.clone()
+    if !c.on { return "" }
+    let ways: Vec<(str, Vec<str>)> = c.ways(u.home, if c.version == HERE { "" } else { servers_dir() })
+    if ways.is_empty() { return "" }
+    let root: str = project_of(path, r.2)
+    let known: bool = false
+    for w in ways {
+        if !ttb.sys.has_program(w.1[0]) { continue }
+        known = true
+        let one: str = "${c.name}\t${w.0}\t$root"
+        // One that doesn't work here leaves it to the next.
+        if (u.stumbles.lookup(one) ?? 0) <= TRIES { return one }
+    }
+    if !known && !u.unspoken.contains(c.name) {
+        u.unspoken.push(c.name.clone())
+        u.note = if c.version != HERE && c.command == "" { "${ways[0].0} ${c.version} isn't installed. The page of language servers in the settings has it" } else { "No language server for ${r.1}: ${ways[0].1[0]} isn't installed" }
+    }
+    ""
+}
+
 /// Which server a file has, started when there is none yet; `len` when it has none.
 fn Ui.tongue_for(mut u: Ui, path: str) -> u64 needs { ttb.sys.Sys, std.sys.Host } {
     let none: u64 = std.u64.MAX
     if !u.spoken.contains(path) {
-        let key: str = ""
-        if tongue_row(path) is .Some(r) {
-            let known: bool = false
-            for p in r.1 {
-                let words: Vec<str> = p.split(" ")
-                if key != "" || ttb.sys.which(words[0]) == "" { continue }
-                let one: str = "$p\t${project_of(path, r.2)}"
-                known = true
-                // One that doesn't work here leaves it to the next.
-                if (u.stumbles.lookup(one) ?? 0) <= TRIES { key = one }
-            }
-            if !known && !u.unspoken.contains(r.0) {
-                let first: str = r.1[0].split(" ")[0].clone()
-                u.unspoken.push(r.0.clone())
-                u.note = "No language server for ${r.0}: ${first} isn't installed"
-            }
-        }
-        u.spoken.insert(path.clone(), key)
+        let found: str = u.find_tongue(path)
+        u.spoken.insert(path.clone(), found)
     }
     let key: str = u.spoken.lookup(path) ?? ""
     if key == "" { return none }
     let f: Vec<str> = key.split("\t")
-    for i in 0..u.tongues.len() { if u.tongues[i].name == f[0] && u.tongues[i].root == f[1] { return i } }
+    if u.halted.contains(f[0]) { return none }
+    for i in 0..u.tongues.len() { if u.tongues[i].lang == f[0] && u.tongues[i].name == f[1] && u.tongues[i].root == f[2] { return i } }
     if (u.stumbles.lookup(key) ?? 0) > TRIES { return none }
-    let argv: Vec<str> = f[0].split(" ")
+    let .Some(c) = u.conf.chosen_for(f[0]) else { return none }
+    let argv: Vec<str> = []
+    for w in c.ways(u.home, if c.version == HERE { "" } else { servers_dir() }) { if w.0 == f[1] && argv.is_empty() { argv = w.1.clone() } }
+    if argv.is_empty() { return none }
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
-    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: f[1].clone(), stdin: true }) catch { ttb.sys.SysError { .. } => {
+    u.tongue_said(f[0], "${std.text.join(argv, " ")}  (${f[2]})")
+    let child: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: f[2].clone(), stdin: true }) catch { e => {
+        u.tongue_said(f[0], e.text())
         u.stumbles.insert(key, TRIES + 1)
         return none
     } }
     ttb.sys.ignore_sigpipe()
-    let t: Tongue = Tongue { name: f[0].clone(), root: f[1].clone(), child: c }
-    let uri: str = std.json.encode(uri_of(f[1]))
-    t.request("initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"ttb\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":${std.json.encode(ttb.server.leaf(f[1]))}}],\"capabilities\":$ABLE}", Wait { id: 0, what: "initialize", path: "", row: 0, col: 0, at: std.sys.Clock.now() })
+    let t: Tongue = Tongue { lang: f[0].clone(), name: f[1].clone(), root: f[2].clone(), own: if c.known() { "" } else { std.text.ascii_lower_str(c.name) }, settings: c.settings.clone(), child }
+    let uri: str = std.json.encode(uri_of(f[2]))
+    let more: str = if c.settings.is_null() { "" } else { "\"initializationOptions\":${c.settings.encode()}," }
+    t.request("initialize", "{\"processId\":null,\"clientInfo\":{\"name\":\"ttb\"},\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":${std.json.encode(ttb.server.leaf(f[2]))}}],$more\"capabilities\":$ABLE}", Wait { id: 0, what: "initialize", path: "", row: 0, col: 0, at: std.sys.Clock.now() })
     u.tongues.push(move t)
     u.tongues.len() - 1
+}
+
+/// Keeps what a server said, for its log.
+fn Ui.tongue_said(mut u: Ui, lang: str, text: str) {
+    let all: Vec<str> = u.tongue_logs.lookup(lang) ?? []
+    for l in text.replace("\r", "").lines() { if l.trim() != "" { all.push(l[0..l.floor_char_boundary(std.num.min(l.len(), 2000))].clone()) } }
+    if all.len() > LOG_LINES { all = all.slice(all.len() - LOG_LINES, all.len()) }
+    u.tongue_logs.insert(lang.clone(), all)
+}
+
+/// The whole lines a server wrote beside its answers.
+fn Tongue.complaints(mut t: Tongue) -> str {
+    let v: [u8] = t.noise.view_of()
+    let end: u64 = v.len()
+    while end > 0 && v[end - 1] != 10 { end -= 1 }
+    // One without an end isn't waited for.
+    if end == 0 && v.len() > 65536 { end = v.len() }
+    if end == 0 { return "" }
+    let out: str = std.text.from_utf8_lossy(v[0..end])
+    t.noise.consume(end)
+    out
+}
+
+/// Ends the servers whose settings are others now, and forgets what was found out about them.
+fn Ui.renew_tongues(mut u: Ui) needs { ttb.sys.Sys } {
+    if u.tongues_seen == .Some(u.conf_seen) { return }
+    u.tongues_seen = .Some(u.conf_seen)
+    let marks: Map<str, str> = Map.new()
+    for c in u.conf.languages() { marks.insert(c.name.clone(), c.mark()) }
+    let changed: Vec<str> = []
+    for n in marks.keys_view() { if u.tongue_marks.lookup(n) != marks.lookup(n) { changed.push(n.clone()) } }
+    for n in u.tongue_marks.keys_view() { if !marks.contains(n) { changed.push(n.clone()) } }
+    u.tongue_marks = marks
+    if changed.is_empty() { return }
+    for n in changed { u.end_language(n) }
+    // Whose a file is may have changed with that.
+    u.spoken.clear()
+}
+
+/// Ends the servers of a language, and lets it start anew.
+fn Ui.end_language(mut u: Ui, lang: str) needs { ttb.sys.Sys } {
+    let k: u64 = u.tongues.len()
+    while k > 0 {
+        k -= 1
+        if u.tongues[k].lang == lang { u.end_tongue(k) }
+    }
+    let old: Vec<str> = []
+    for s in u.stumbles.keys_view() { if s.starts_with("$lang\t") { old.push(s.clone()) } }
+    for s in old { let _ = u.stumbles.remove(s) }
+    u.unspoken.retain { x => x != lang }
+    u.halted.retain { x => x != lang }
+    u.spoken.clear()
+}
+
+fn Ui.end_tongue(mut u: Ui, k: u64) needs { ttb.sys.Sys } {
+    for h in u.tongues[k].heard { let _ = u.faults.remove(h.path) }
+    u.tongues[k].stop()
+    let _ = try u.tongues.remove(k)
+    u.stale = true
 }
 
 /// What we can do, as servers want to know it.
@@ -174,10 +253,10 @@ fn Tongue.show_file(mut t: Tongue, d: Doc, now: u64) {
         t.heard[i].dirty = d.dirty
         return
     }
-    let lang: str = ""
-    if tongue_row(d.path) is .Some(r) { lang = r.0.clone() }
+    let lang: str = t.own.clone()
+    if lang == "" && tongue_row(d.path) is .Some(r) { lang = r.0.clone() }
     t.heard.push(Heard { path: d.path.clone(), version: 1, lines: d.lines.clone(), dirty: d.dirty, at: now })
-    t.tell("textDocument/didOpen", "{\"textDocument\":{\"uri\":$uri,\"languageId\":\"$lang\",\"version\":1,\"text\":${std.json.encode(plain_text(d))}}}")
+    t.tell("textDocument/didOpen", "{\"textDocument\":{\"uri\":$uri,\"languageId\":${std.json.encode(lang)},\"version\":1,\"text\":${std.json.encode(plain_text(d))}}}")
     t.look_over(d.path, now)
 }
 
@@ -209,6 +288,7 @@ fn Ui.watch_tongues(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } 
         u.hush()
         return
     }
+    u.renew_tongues()
     if u.tongues.is_empty() && !u.doc.speaks() { return }
     let now: u64 = std.sys.Clock.now()
     let all: Vec<(u64, std.json.Value)> = []
@@ -222,7 +302,8 @@ fn Ui.watch_tongues(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } 
             },
         } }
         let _ = ttb.sys.read_some(u.tongues[i].child.stderr, mut u.tongues[i].noise, 65536)
-        u.tongues[i].noise.clear()
+        let said: str = u.tongues[i].complaints()
+        if said != "" { u.tongue_said(u.tongues[i].lang.clone(), said) }
         for m in messages_in(mut u.tongues[i].got) { if (std.json.Value.parse(m) ?? .Null).is_object() { all.push((i, std.json.Value.parse(m) ?? .Null)) } }
     }
     for m in all { u.hear(mut l, m.0, m.1)? }
@@ -252,19 +333,18 @@ fn Ui.watch_tongues(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } 
         let idle: bool = u.tongues[k].empty_since != 0 && now > u.tongues[k].empty_since + IDLE_MS * MS
         if !u.tongues[k].ended && !idle { continue }
         if u.tongues[k].ended {
-            let key: str = "${u.tongues[k].name}\t${u.tongues[k].root}"
+            let key: str = "${u.tongues[k].lang}\t${u.tongues[k].name}\t${u.tongues[k].root}"
             // One that never got ready won't the next time.
             let n: u64 = if u.tongues[k].ready { (u.stumbles.lookup(key) ?? 0) + 1 } else { TRIES + 1 }
             u.stumbles.insert(key, n)
-            let name: str = u.tongues[k].name.split(" ")[0].clone()
+            let name: str = u.tongues[k].name.clone()
+            u.tongue_said(u.tongues[k].lang.clone(), if u.tongues[k].why != "" { u.tongues[k].why.clone() } else { "$name ended" })
             if n > TRIES {
                 u.note = if u.tongues[k].why != "" { "$name: ${u.tongues[k].why}" } else if u.tongues[k].ready { "$name keeps ending, so it isn't started again" } else { "$name doesn't start" }
                 u.spoken.clear()
             }
         }
-        for h in u.tongues[k].heard { let _ = u.faults.remove(h.path) }
-        u.tongues[k].stop()
-        let _ = try u.tongues.remove(k)
+        u.end_tongue(k)
     }
 }
 
@@ -308,6 +388,14 @@ pub fn Ui.hush(mut u: Ui) needs { ttb.sys.Sys } {
     for t in mut u.tongues { t.stop() }
     u.tongues.clear()
     u.faults.clear()
+    if u.tongues_seen.is_none() { return }
+    u.tongues_seen = .None
+    u.tongue_marks = Map.new()
+    u.tongue_logs = Map.new()
+    u.stumbles = Map.new()
+    u.spoken.clear()
+    u.unspoken.clear()
+    u.halted.clear()
 }
 
 /// Whether an answer may come any moment.
@@ -320,13 +408,13 @@ fn Ui.hear(mut u: Ui, mut l: Link, i: u64, m: std.json.Value) needs { ttb.sys.Sy
         let params: std.json.Value = part_of(m, "params")
         if method == "textDocument/publishDiagnostics" { u.learn_faults(i, params, "diagnostics", false) }
         if method == "workspace/diagnostic/refresh" { for h in mut u.tongues[i].heard { h.look = true } }
+        if method == "window/logMessage" || method == "window/showMessage" { u.tongue_said(u.tongues[i].lang.clone(), ttb.server.text(params, "message")) }
         let .Some(id) = m.get_view("id") else { return }
         let say: str = id.encode()
         let answer: str = "null"
         if method == "workspace/configuration" {
-            let n: u64 = if params.get_view("items") is .Some(x) { x.len() } else { 0 }
             let parts: Vec<str> = []
-            for _ in 0..n { parts.push("null") }
+            for x in list_in(params, "items") { parts.push(settings_part(u.tongues[i].settings, ttb.server.text(x, "section"), u.tongues[i].name).encode()) }
             answer = "[${std.text.join(parts, ",")}]"
         } else if method == "workspace/applyEdit" {
             let ok: bool = false
@@ -347,7 +435,7 @@ fn Ui.hear(mut u: Ui, mut l: Link, i: u64, m: std.json.Value) needs { ttb.sys.Sy
             u.tongues[i].ended = true
             u.tongues[i].why = ttb.server.text(e, "message").replace("\n", " ")
         }
-        if w.what != "offers" && w.what != "call" && !w.what.starts_with("faults ") { u.note = "${u.tongues[i].name.split(" ")[0]}: ${ttb.server.text(e, "message").replace("\n", " ")}" }
+        if w.what != "offers" && w.what != "call" && !w.what.starts_with("faults ") { u.note = "${u.tongues[i].name}: ${ttb.server.text(e, "message").replace("\n", " ")}" }
         return
     }
     if w.what == "initialize" {

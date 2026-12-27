@@ -1,0 +1,420 @@
+/// The page of the settings for language servers, there while their module is on: what is here, what
+/// runs and how much memory it takes, and for the language picked everything that can be chosen.
+/// Looking for programs and adding up memory is done by a helper, so that nothing here waits for it.
+namespace ttb.client
+
+const TONGUE_PAGE: str = "Language servers"
+/// How long what the helper said holds while the page shows, in milliseconds.
+const FACTS_MS: u64 = 3000
+/// Marks a box for the settings of a language, before its name.
+const SETTINGS_OF: str = "language settings "
+
+/// What is known of the servers on this computer.
+@derive(Eq)
+pub struct Facts {
+    pub known: bool = false
+    /// Servers in `PATH`, and languages whose own command is there.
+    pub found: Vec<str> = []
+    pub own: Vec<str> = []
+    /// Exact versions in ttb's folder, as `server version`.
+    pub kept: Vec<str> = []
+    /// The process of a server, and the kilobytes that it and all it started take.
+    pub memory: Vec<(u64, u64)> = []
+}
+
+/// The memory of a process with everything below it, 0 when the system doesn't say.
+pub fn memory_below(pid: i32, all: Vec<ttb.sys.Proc>) -> u64 needs { ttb.sys.Sys, std.sys.Fs } {
+    let kb: u64 = 0
+    for p in family(pid, all) { if ttb.sys.usage(p) is .Some(x) { kb += x.1 } }
+    kb
+}
+
+/// A process and all below it, each once.
+pub fn family(pid: i32, all: Vec<ttb.sys.Proc>) -> Vec<i32> {
+    let out: Vec<i32> = [pid]
+    let i: u64 = 0
+    while i < out.len() {
+        for p in all { if p.parent == out[i] && !out.contains(p.pid) { out.push(p.pid) } }
+        i += 1
+    }
+    out
+}
+
+/// Looks for the servers, and at the processes given. Takes a moment.
+pub fn facts_now(pids: Vec<i32>) -> Facts needs { ttb.sys.Sys, std.sys.Host } {
+    let f: Facts = Facts { known: true, kept: servers_kept() }
+    let conf: Settings = load_settings()
+    let home: str = std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
+    for l in SERVERS.trim().lines() {
+        let at: Vec<str> = l.split("|")
+        if ttb.sys.has_program(at[1].split(" ")[0]) { f.found.push(at[0].clone()) }
+    }
+    for c in conf.servers {
+        let w: Vec<str> = command_words(c.command, home)
+        if !w.is_empty() && ttb.sys.has_program(w[0]) { f.own.push(c.name.clone()) }
+    }
+    if pids.is_empty() { return f }
+    let all: Vec<ttb.sys.Proc> = ttb.sys.processes()
+    for p in pids { f.memory.push((p.to_u64(), memory_below(p, all))) }
+    f
+}
+
+pub fn Facts.json(f: Facts) -> str {
+    let rows: Vec<str> = []
+    for m in f.memory { rows.push("[${m.0},${m.1}]") }
+    "{\"found\":${std.json.encode(f.found)},\"own\":${std.json.encode(f.own)},\"kept\":${std.json.encode(f.kept)},\"memory\":[${std.text.join(rows, ",")}]}"
+}
+
+pub fn facts_told(raw: str) -> Facts {
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return Facts {} }
+    let f: Facts = Facts { known: true, found: ttb.server.texts(v, "found"), own: ttb.server.texts(v, "own"), kept: ttb.server.texts(v, "kept") }
+    for x in list_in(v, "memory") {
+        let two: Vec<std.json.Value> = values_in(x)
+        if two.len() == 2 { f.memory.push((two[0].as_u64() ?? 0, two[1].as_u64() ?? 0)) }
+    }
+    f
+}
+
+/// Whether the page is on the screen: a page of the settings or, in a terminal, a list and one for a language.
+fn Ui.tongues_show(u: Ui) -> bool { u.finder.open && (u.finder.paged && u.finder.query == "" && u.finder.page == page_named(TONGUE_PAGE) || !u.finder.paged && (u.finder.title == TONGUE_PAGE || u.finder.about == TONGUE_PAGE)) }
+
+/// Hears what the helper said, and asks again while the page shows.
+fn Ui.watch_fluent(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.conf.tongues {
+        if u.tongues_asked.is_empty() && u.fetching.is_empty() && !u.tongue_facts.known { return }
+        u.end_facts()
+        u.end_fetching()
+        u.tongue_facts = Facts {}
+        u.tongues_at = 0
+        return
+    }
+    u.watch_fetching()
+    let now: u64 = std.sys.Clock.now()
+    if u.tongues_asked.is_empty() {
+        if u.tongues_show() && (u.tongues_at == 0 || now > u.tongues_at + FACTS_MS * MS) { u.ask_facts() }
+        return
+    }
+    let ended: bool = ttb.sys.read_some(u.tongues_asked[0].child.stdout, mut u.tongues_asked[0].out, 65536) is .Closed
+    if !ended && now < u.tongues_asked[0].until { return }
+    let f: Facts = facts_told(std.text.from_utf8_lossy(u.tongues_asked[0].out.view_of()))
+    u.end_facts()
+    u.tongues_at = now
+    if !f.known || f == u.tongue_facts { return }
+    // One that was installed meanwhile is for the files that are open too.
+    if f.found != u.tongue_facts.found || f.own != u.tongue_facts.own || f.kept != u.tongue_facts.kept {
+        u.spoken.clear()
+        u.unspoken.clear()
+    }
+    u.tongue_facts = f
+    u.fresh_tongues()
+}
+
+fn Ui.ask_facts(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    u.tongues_at = std.sys.Clock.now()
+    let argv: Vec<str> = [own_program(), "tongues"]
+    for t in u.tongues { argv.push("${t.child.pid}") }
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env: own_env(), cwd: "/" }) catch { ttb.sys.SysError { .. } => return }
+    u.tongues_asked.push(Updating { child: c, out: std.bytes.Bytes.new(), until: u.tongues_at + 20000 * MS, asked: false })
+}
+
+fn Ui.end_facts(mut u: Ui) needs { ttb.sys.Sys } {
+    for j in mut u.tongues_asked {
+        let _ = j.child.kill_group()
+        j.child.close_pipes()
+        ttb.sys.end_child(j.child.pid)
+    }
+    u.tongues_asked.clear()
+}
+
+/// Shows the page anew when it is there and says something else now.
+fn Ui.fresh_tongues(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.tongues_show() { return }
+    let was: str = ""
+    for h in u.finder.all { if h.act.starts_with("Tongue") { was.push("${h.act}\t${h.arg}\t${h.detail}\t${h.more}\t${h.kind}\n") } }
+    let now: str = ""
+    for h in (if u.finder.paged { u.tongue_rows() } else if u.finder.about == TONGUE_PAGE { u.tongue_card() } else { u.tongue_list() }) { now.push("${h.act}\t${h.arg}\t${h.detail}\t${h.more}\t${h.kind}\n") }
+    if was != now { u.tongue_page(u.finder.about == TONGUE_PAGE) }
+    u.stale = true
+}
+
+/// How the servers of a language are doing: "off", "running", "starting", "stopped", "failed", "ready",
+/// "missing", or "" while that isn't known.
+fn Ui.tongue_state(u: Ui, c: Chosen) -> str {
+    if !c.on { return "off" }
+    if u.halted.contains(c.name) { return "stopped" }
+    if u.tongues.any({ t => t.lang == c.name && t.ready }) { return "running" }
+    if u.tongues.any({ t => t.lang == c.name }) { return "starting" }
+    if u.stumbles.keys_view().any({ k => k.starts_with("${c.name}\t") && (u.stumbles.lookup(k) ?? 0) > TRIES }) { return "failed" }
+    if !u.tongue_facts.known { return "" }
+    if c.command != "" { return if u.tongue_facts.own.contains(c.name) { "ready" } else { "missing" } }
+    if c.version != HERE { return if u.tongue_facts.kept.contains("${c.exact()} ${c.version}") { "ready" } else { "missing" } }
+    let some: Vec<str> = if c.server != "" { [c.server.clone()] } else { servers_of(c.name) }
+    if some.any({ s => u.tongue_facts.found.contains(s) }) { "ready" } else { "missing" }
+}
+
+/// That in words, with the memory of those that run.
+fn Ui.state_words(u: Ui, state: str, lang: str) -> str {
+    let s: str = u.say(match state { "off" => "Off", "running" => "Running", "starting" => "Starting…", "stopped" => "Stopped", "failed" => "Doesn't start", "ready" => "Ready", "missing" => "Not installed", _ => "…" }).clone()
+    let kb: u64 = 0
+    for t in u.tongues { if t.lang == lang { for m in u.tongue_facts.memory { if m.0 == t.child.pid.to_u64() { kb += m.1 } } } }
+    if kb == 0 || state != "running" { s } else { "$s  ${memory_text(kb)}" }
+}
+
+/// The server that is used for a language, or would be.
+fn Ui.server_name(u: Ui, c: Chosen) -> str {
+    if c.command == "" && c.version != HERE { return "${c.exact()} ${c.version}" }
+    for t in u.tongues { if t.lang == c.name { return t.name.clone() } }
+    if c.command != "" { return if c.server != "" { c.server.clone() } else { c.command.clone() } }
+    if c.server != "" { return c.server.clone() }
+    let all: Vec<str> = servers_of(c.name)
+    for s in all { if u.tongue_facts.found.contains(s) { return s.clone() } }
+    all[0].clone()
+}
+
+/// The language whose choices show.
+fn Ui.tongue_now(u: Ui) -> Chosen {
+    if u.conf.chosen_for(u.tongue_pick) is .Some(c) { return c.clone() }
+    u.conf.languages()[0].clone()
+}
+
+fn Ui.tongue_list(u: Ui) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for c in u.conf.languages() { out.push(Hit { label: c.label(), more: u.server_name(c), detail: u.state_words(u.tongue_state(c), c.name), act: "TonguePick", arg: c.name.clone(), kind: if c.on { "on" } else { "off" }, part: "Languages" }) }
+    out.push(Hit { label: "Add a Server…", more: "For a language that isn't here, with a command of yours", act: "TongueAdd", part: "Languages" })
+    out
+}
+
+/// What can be chosen for the language picked, and done with what runs for it.
+fn Ui.tongue_card(u: Ui) -> Vec<Hit> {
+    let c: Chosen = u.tongue_now()
+    let part: str = c.label()
+    let state: str = u.tongue_state(c)
+    let dotted: Vec<str> = []
+    for e in c.endings() { dotted.push(".$e") }
+    let out: Vec<Hit> = [Hit { label: "Use It", more: std.text.join(dotted, " "), act: "TongueSwitch", arg: c.name.clone(), kind: if c.on { "on" } else { "off" } }]
+    if servers_of(c.name).len() > 1 { out.push(Hit { label: "Server", more: "The program that knows this language", detail: if c.server == "" { u.say("automatic").clone() } else { c.server.clone() }, act: "TongueServer", arg: c.name.clone(), kind: "value" }) }
+    if c.exact() != "" && c.command == "" { out.push(Hit { label: "Version", more: if u.fetch_said != "" { u.fetch_said.clone() } else { "From your PATH, or an exact one" }, detail: u.version_words(c), act: "TongueVersion", arg: c.name.clone(), kind: "value" }) }
+    if !c.known() { out.push(Hit { label: "File Endings", more: "Files that end so are given to it", detail: std.text.join(c.files, ", "), act: "TongueFiles", arg: c.name.clone(), kind: "value" }) }
+    out.push(Hit { label: "Command and Arguments", more: "To start it in your own way", detail: if c.command == "" { u.say("automatic").clone() } else { c.command.clone() }, act: "TongueCommand", arg: c.name.clone(), kind: "value" })
+    out.push(Hit { label: "Settings of the Server", more: "Sent to it as they are, in JSON", detail: if c.settings.is_null() { u.say("none").clone() } else { c.settings.encode() }, act: "TongueSettings", arg: c.name.clone(), kind: "value" })
+    let where_to: Vec<str> = []
+    for t in u.tongues { if t.lang == c.name { where_to.push(ttb.server.leaf(t.root)) } }
+    if state == "running" || state == "starting" {
+        out.push(Hit { label: "Restart", more: u.say("For the project ${std.text.join(where_to, ", ")}").clone(), act: "TongueRestart", arg: c.name.clone() })
+        out.push(Hit { label: "Stop", more: "Until you start it again or open another window", act: "TongueStop", arg: c.name.clone() })
+    }
+    if state == "stopped" || state == "failed" { out.push(Hit { label: "Start", more: "With the next file of this language, or the ones that are open", act: "TongueRestart", arg: c.name.clone() }) }
+    if u.tongue_logs.contains(c.name) { out.push(Hit { label: "Log", more: "What it said in this window", act: "TongueLog", arg: c.name.clone() }) }
+    if !c.known() { out.push(Hit { label: "Remove This Server…", more: "Only from the settings of ttb", act: "TongueRemove", arg: c.name.clone() }) }
+    for h in mut out { h.part = part.clone() }
+    out
+}
+
+fn Ui.tongue_rows(u: Ui) -> Vec<Hit> {
+    let out: Vec<Hit> = u.tongue_list()
+    for h in u.tongue_card() { out.push(h.clone()) }
+    out
+}
+
+/// Shows the page, or shows it anew with the same row picked. A terminal has a list, and with `card`
+/// the one for the language picked.
+fn Ui.tongue_page(mut u: Ui, card: bool) needs { ttb.sys.Sys, std.sys.Host } {
+    let same: bool = u.tongues_show()
+    let act: (str, str) = if same && u.finder.at < u.finder.hits.len() { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
+    if u.paints() {
+        u.only_changed = false
+        u.settings_page("")
+        u.turn_page(page_named(TONGUE_PAGE))
+    } else {
+        let title: str = if card { u.tongue_now().label() } else { TONGUE_PAGE }
+        let query: str = if same && u.finder.title == title { u.finder.query.clone() } else { "" }
+        let all: Vec<Hit> = if card { u.tongue_card() } else { u.tongue_list() }
+        // There is one line for each.
+        for h in mut all { h.detail = if card { if h.detail != "" { h.detail.clone() } else if h.kind == "on" || h.kind == "off" { "${u.say(h.kind)}  ${h.more}" } else { u.say(h.more).clone() } } else if h.detail == "" { u.say(h.more).clone() } else { "${h.more}  ${h.detail}" } }
+        u.finder = Finder { open: true, mode: "pick", title, all, query, about: if card { TONGUE_PAGE } else { "" }, back: if card { TONGUE_PAGE } else { "" } }
+        u.filter_hits()
+    }
+    u.find_row(act.0, act.1)
+}
+
+fn Ui.find_row(mut u: Ui, act: str, arg: str) { for i in 0..u.finder.hits.len() { if act != "" && u.finder.hits[i].act == act && u.finder.hits[i].arg == arg { u.finder.at = i } } }
+
+/// Back to the row that something was chosen for.
+fn Ui.tongue_back(mut u: Ui, lang: str, act: str) needs { ttb.sys.Sys, std.sys.Host } {
+    u.tongue_pick = lang.clone()
+    u.tongue_page(true)
+    u.find_row(act, lang)
+}
+
+/// Esc: from a question back to its row, and from the list of a language to that of all.
+fn Ui.leave_tongue(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    let lang: str = u.tongue_now().name
+    if u.finder.about == TONGUE_PAGE {
+        u.tongue_page(false)
+        u.find_row("TonguePick", lang)
+        return
+    }
+    u.tongue_back(lang, if u.finder.mode == "ask" { u.finder.act.clone() } else if u.finder.all.is_empty() { "" } else { u.finder.all[0].act.clone() })
+}
+
+/// Writes one thing about a language, takes it in and shows it.
+fn Ui.set_tongue(mut u: Ui, lang: str, key: str, value: std.json.Value, act: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if !save_server(lang, key, value) { u.note = "couldn't write ${config_dir()}/config.json" }
+    u.reload()
+    u.renew_tongues()
+    u.tongues_at = 0
+    u.tongue_back(lang, act)
+}
+
+/// A question about a language; Esc goes back to its page.
+fn Ui.ask_about(mut u: Ui, title: str, act: str, lang: str, now: str) {
+    u.ask(title, act)
+    u.finder.extra = "\t$lang"
+    u.finder.query = now.clone()
+    u.finder.back = TONGUE_PAGE
+}
+
+fn Ui.settings_box(mut u: Ui, c: Chosen) {
+    let text: str = std.json.format_pretty(if c.settings.is_null() { "{}" } else { c.settings.encode() }) catch { std.json.Bad { .. } => "{}" }
+    let d: Doc = text_doc("file", "", "", if text == "{}" { "{\n  \n}" } else { text })
+    if text == "{}" {
+        d.row = 1
+        d.col = 2
+    }
+    u.finder = Finder { open: true, mode: "write", title: u.say("Settings for ${c.label()}, in JSON").clone(), about: "$SETTINGS_OF${c.name}", draft: [d] }
+}
+
+/// Takes what was written in that box; with a mistake in it the box stays.
+fn Ui.keep_server_settings(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    let lang: str = u.finder.about[SETTINGS_OF.len()..u.finder.about.len()].clone()
+    let text: str = std.text.join(u.finder.draft[0].lines, "\n").trim()
+    let v: std.json.Value = if text == "" { .Null } else { std.json.Value.parse(text) catch { std.json.Bad { .. } => {
+        u.note = "This isn't valid JSON, so nothing was changed"
+        return
+    } } }
+    if !v.is_null() && !v.is_object() {
+        u.note = "Settings are an object: { … }"
+        return
+    }
+    u.finder.open = false
+    u.set_tongue(lang, "settings", if v.encode() == "{}" { .Null } else { v }, "TongueSettings")
+}
+
+fn Ui.server_form(mut u: Ui, given: Vec<str>, why: str) {
+    let v: Vec<str> = given.clone()
+    while v.len() < 4 { v.push("") }
+    u.form("Add a Language Server", "TongueAdded", "", [Field { label: "Name", value: v[0].clone() }, Field { label: "File Endings", value: v[1].clone() }, Field { label: "Command", value: v[2].clone() }, Field { label: "Settings, in JSON", value: v[3].clone() }])
+    if why != "" { u.note = why.clone() }
+}
+
+/// What a filled in form stands for, or what is wrong with it.
+pub fn server_from(v: Vec<str>, taken: Vec<str>) -> Result<Chosen, str> {
+    if v.len() < 4 { return .Err("something is missing") }
+    if !plain_name_of(v[0]) { return .Err("A server needs a name") }
+    if taken.contains(v[0]) { return .Err("There is already a server ${v[0]}") }
+    let files: Vec<str> = endings_in([v[1].clone()])
+    if files.is_empty() { return .Err("Say which files it is for, like: zig, zon") }
+    if command_words(v[2], "").is_empty() { return .Err("A server needs a command") }
+    let settings: std.json.Value = if v[3].trim() == "" { .Null } else { std.json.Value.parse(v[3]) catch { std.json.Bad { .. } => return .Err("The settings aren't valid JSON") } }
+    if !settings.is_null() && !settings.is_object() { return .Err("Settings are an object: { … }") }
+    .Ok(Chosen { name: v[0].clone(), command: v[2].trim(), files, settings })
+}
+
+/// The actions of the page; false when `name` isn't one.
+fn Ui.fluent_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !name.starts_with("Tongue") { return false }
+    if !u.conf.tongues {
+        u.settings_page("module_lsp")
+        return true
+    }
+    let f: Vec<str> = arg.split("\t")
+    let lang: str = f[f.len() - 1].clone()
+    let given: bool = f.len() > 1
+    let c: Chosen = u.conf.chosen_for(lang) ?? Chosen { name: "" }
+    match name {
+        "TonguePage" => u.tongue_page(false),
+        "TonguePick" => {
+            u.fetch_said = ""
+            u.tongue_pick = lang.clone()
+            u.tongue_page(true)
+            // In a window what can be chosen stands below the list.
+            u.find_row("TongueSwitch", lang)
+        },
+        "TongueSwitch" => {
+            // From the list the row stays the one of the list.
+            let from: str = if given { f[0].clone() } else { name.clone() }
+            u.set_tongue(lang, "on", std.json.Value.parse(if c.on { "false" } else { "true" }) ?? .Null, from)
+        },
+        "TongueServer" => if given {
+            // A version is one of a server.
+            if c.version != HERE && f[0] != c.exact() { let _ = save_server(lang, "version", .Null) }
+            u.set_tongue(lang, "server", if f[0] == "" { .Null } else { json_of(f[0]) }, name) } else {
+            let hits: Vec<Hit> = [Hit { label: "Automatic", detail: if c.server == "" { u.say("in use").clone() } else { u.say("the first that is installed").clone() }, act: name.clone(), arg: "\t$lang" }]
+            for s in servers_of(lang) { hits.push(Hit { label: s.clone(), detail: u.say(if s == c.server { "in use" } else if u.tongue_facts.known && !u.tongue_facts.found.contains(s) { "Not installed" } else { "" }).clone(), act: name.clone(), arg: "$s\t$lang" }) }
+            u.finder = Finder { open: true, mode: "pick", title: "Server for ${c.label()}", all: hits, back: TONGUE_PAGE }
+            u.filter_hits()
+        },
+        "TongueCommand" => if given {
+            if f[0] == "" && !c.known() { u.note = "A server needs a command" }
+            u.set_tongue(lang, "command", if f[0] != "" { json_of(f[0]) } else if c.known() { .Null } else { json_of(c.command) }, name)
+        } else { u.ask_about("Command for ${c.label()}, empty for the usual one", name, lang, c.command) },
+        "TongueFiles" => if given {
+            let ends: Vec<str> = endings_in([f[0].clone()])
+            if ends.is_empty() {
+                u.note = "Say which files it is for, like: zig, zon"
+                u.tongue_back(lang, name)
+            } else { u.set_tongue(lang, "files", std.json.Value.parse(std.json.encode(ends)) ?? .Null, name) }
+        } else { u.ask_about("File endings for ${c.label()}", name, lang, std.text.join(c.files, ", ")) },
+        "TongueSettings" => u.settings_box(c),
+        "TongueRestart" => {
+            u.end_language(lang)
+            u.tongue_back(lang, name)
+        },
+        "TongueStop" => {
+            u.end_language(lang)
+            u.halted.push(lang.clone())
+            u.tongue_back(lang, "TongueRestart")
+        },
+        "TongueLog" => {
+            u.finder.open = false
+            u.put_by_doc()
+            if u.doc.dirty {
+                u.note = "${u.doc.title} has unsaved changes"
+                return true
+            }
+            u.doc = text_doc("text", u.say("Log of the server for ${c.label()}"), "", std.text.join(u.tongue_logs.lookup(lang) ?? [], "\n"))
+            u.doc.row = u.doc.lines.len() - 1
+            u.panel.focus = false
+        },
+        "TongueAdd" => u.server_form([], ""),
+        "TongueAdded" => {
+            let taken: Vec<str> = language_names()
+            for x in u.conf.servers { taken.push(x.name.clone()) }
+            match server_from(f, taken) {
+                .Ok(x) => {
+                    let one: std.json.Value = std.json.Value.parse("{\"files\":${std.json.encode(x.files)},\"command\":${std.json.encode(x.command)}}") ?? .Null
+                    if !x.settings.is_null() { one = with_key(one, "settings", x.settings) }
+                    let now: std.json.Value = part_of(read_config() ?? .Null, "language_servers")
+                    if !save_setting("language_servers", with_key(now, x.name, one)) { u.note = "couldn't write ${config_dir()}/config.json" }
+                    u.reload()
+                    u.tongues_at = 0
+                    u.tongue_back(x.name, "TongueSwitch")
+                },
+                .Err(why) => u.server_form(f, why),
+            }
+        },
+        "TongueRemove" => if !given {
+            u.menu("Remove ${c.label()} from the settings?", [("Keep it", "TongueKeep", lang.clone()), ("Remove It", name.clone(), "yes\t$lang")])
+        } else {
+            let now: std.json.Value = part_of(read_config() ?? .Null, "language_servers")
+            if !save_setting("language_servers", without_key(now, lang)) { u.note = "couldn't write ${config_dir()}/config.json" }
+            u.reload()
+            u.renew_tongues()
+            u.tongue_pick = ""
+            u.tongue_page(false)
+        },
+        "TongueKeep" => u.tongue_back(lang, "TongueRemove"),
+        _ => return u.version_act(name, lang, if given { .Some(f[0].clone()) } else { .None }),
+    }
+    true
+}

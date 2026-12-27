@@ -104,7 +104,6 @@
 | `editor_zoom` | `100` | エディターの文字の大きさ。端末の文字に対する割合で 50～300 %。ウィンドウで有効 |
 | `editor_soft_wrap` | `false` | エディターで長い行を折り返す。Alt-Z で切り替え |
 | `editor_markdown_preview` | `false` | Markdown を整形して開く |
-| `editor_lsp` | `true` | エディターのファイル用に、インストール済みの言語サーバーを起動 |
 | `editor_git_gutter` | `true` | git と違う行に印を付ける |
 | `editor_neovim` | `false` | ここにインストールされた Neovim（0.10 以降）で、そのモードと自分の設定のままファイルを編集する。[Neovim](neovim.md) を参照 |
 | `diff_view` | `"split"` | または `unified` |
@@ -157,6 +156,34 @@
 |---|---|---|
 | `module_github` | `true` | パネルの [GitHub](github.md) タブ |
 | `module_tailscale` | `false` | Tailscale ネットワークの[スマートフォン](phone.md#with-tailscale)と[マシン](remote.md#machines-in-your-tailscale-network) |
+| `module_lsp` | `false` | エディターのファイル用の[言語サーバー](editor.md#language-servers)。これがない間は、古い名前の `editor_lsp` が有効 |
+
+## 言語サーバー
+{: #language-servers}
+
+`language_servers` には、既定と違う言語ごとに項目を書きます。名前は `rust`, `typescript`, `python`, `go`, `cpp`, `blood` です。
+
+```json
+{
+  "module_lsp": true,
+  "language_servers": {
+    "rust": { "settings": { "cargo": { "features": "all" } } },
+    "python": { "server": "pylsp" },
+    "go": { "on": false },
+    "zig": { "command": "zls", "files": ["zig", "zon"] }
+  }
+}
+```
+
+| キー | 既定 | |
+|---|---|---|
+| `server` | `""` | 複数ある場合にどれを使うか。なければ最初に見つかったもの |
+| `version` | `"installed"` | `PATH` にあるもの、または `2026-12-21` のような特定のバージョン。[設定のページ](editor.md#language-servers)でインストールする |
+| `command` | `""` | 標準の代わりに使うコマンドと引数。シェルは通さない |
+| `settings` | `{}` | サーバーの起動時と、サーバーが求めたときに送る |
+| `on` | `true` | `false` ならこの言語ではサーバーを使わない |
+
+ほかの名前は自分のサーバーになります。`command` と、対象の拡張子 `files` が必要で、ttb が知っているものより優先されます。
 
 ## 環境変数
 {: #variables}

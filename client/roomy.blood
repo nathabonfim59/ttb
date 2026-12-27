@@ -516,6 +516,13 @@ fn Ui.box_room(u: Ui) -> u64 {
     std.num.min(u.px(if u.finder.paged { SHEET_HIGH } else { LIST_HIGH }), u.high_from(1).saturating_sub(used))
 }
 
+/// Where the choices of a language begin, when the keys are on one of them.
+fn Ui.picked_card(u: Ui, all: Vec<(u8, u64)>) -> u64 {
+    if u.finder.at >= u.finder.hits.len() || u.finder.hits[u.finder.at].part == "Languages" { return all.len() }
+    for i in 0..all.len() { if all[i].0 == LINE_HEAD && u.finder.hits[all[i].1].part != "Languages" { return i } }
+    all.len()
+}
+
 /// The part of the list that shows, always with the row picked.
 fn Ui.box_shown(u: Ui) -> Vec<(u8, u64)> {
     if u.finder.mode == "ask" || u.finder.mode == "record" { return [] }
@@ -530,6 +537,12 @@ fn Ui.box_shown(u: Ui) -> Vec<(u8, u64)> {
     let most: u64 = u.rows.saturating_sub(u.box_heads().len() + 3)
     let from: u64 = 0
     let n: u64 = std.num.min(u.fitting(kinds, 0, room), most)
+    // Of the language picked everything shows, not only the row the keys are on.
+    let whole: u64 = if u.finder.paged && u.finder.query == "" && u.finder.page == page_named(TONGUE_PAGE) { u.picked_card(all) } else { all.len() }
+    while whole < all.len() && from < whole && from + n < all.len() {
+        from += 1
+        n = std.num.min(u.fitting(kinds, from, room), most)
+    }
     while from + n <= last && from < last {
         from += 1
         n = std.num.min(u.fitting(kinds, from, room), most)
@@ -547,7 +560,7 @@ fn Ui.box_shown(u: Ui) -> Vec<(u8, u64)> {
 fn Ui.box_place(u: Ui) -> (u64, u64, u64, u64) {
     let f: view Finder = u.finder
     let rows: u64 = u.box_heads().len() + std.num.max(u.box_shown().len(), if f.mode == "ask" || f.mode == "record" { 0 } else { 1 }) + 1
-    if f.paged { rows = std.num.max(rows, u.pages() + 3) }
+    if f.paged { rows = std.num.max(rows, u.pages().len() + 3) }
     let wide: u64 = std.num.min(u.cols.saturating_sub(2), if f.paged { PAGED_COLS } else { BOX_COLS })
     let high: u64 = u.px(line_high(LINE_EDGE))
     for k in u.box_heads() { high += u.px(line_high(k)) }
@@ -572,7 +585,7 @@ fn Ui.box_row(u: Ui, row: u64, col: u64) -> Option<(bool, u64)> {
     let (y, x, h, w) = u.box_place()
     if col <= x || col + 1 >= x + w || row <= y || row >= y + h { return .None }
     if u.finder.paged && col < x + PAGE_COLS {
-        return if row >= y + 2 && row - y - 2 < u.pages() { .Some((true, row - y - 2)) } else { .None }
+        return if row >= y + 2 && row - y - 2 < u.pages().len() { .Some((true, u.pages()[row - y - 2])) } else { .None }
     }
     let at: u64 = y + u.box_heads().len()
     let all: Vec<(u8, u64)> = u.box_shown()
@@ -614,13 +627,14 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     if f.paged {
         while kinds.len() < h { kinds.push(LINE_EDGE) }
         let pages: Vec<u8> = [LINE_FIELD, LINE_EDGE]
-        for i in 0..u.pages() {
+        let some: Vec<u64> = u.pages()
+        for i in 0..some.len() {
             pages.push(LINE_PAGE)
-            let on: bool = f.query == "" && !u.only_changed && i == f.page
+            let on: bool = f.query == "" && !u.only_changed && some[i] == f.page
             if on { for c in x..x + PAGE_COLS { rows[y + 2 + i].cells[c].attr = ttb.vt.INVERSE } }
             let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
-            put(mut rows, y + 2 + i, x + 2, 1, std.text.from_scalar(SIGN_PAGES + i.to_u32()), if on { ACCENT } else { 0 }, attr)
-            put(mut rows, y + 2 + i, x + 5, PAGE_COLS - 7, u.say(PAGES[i]), 0, attr)
+            put(mut rows, y + 2 + i, x + 2, 1, std.text.from_scalar(SIGN_PAGES + some[i].to_u32()), if on { ACCENT } else { 0 }, attr)
+            put(mut rows, y + 2 + i, x + 5, PAGE_COLS - 7, u.say(PAGES[some[i]]), 0, attr)
         }
         while pages.len() < h { pages.push(LINE_EDGE) }
         u.lay_lane(y, x, PAGE_COLS, pages, true)
@@ -694,6 +708,13 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
                 }
             }
             if it.kind == "switch" { stop = end - 4 }
+        } else if f.paged && it.kind == "value" {
+            stop = put_end(mut rows, at, end, " ${clipped(detail, 28)} ", 0, attr)
+            tag(mut rows, at, stop, end, TAG_BUTTON)
+        } else if f.paged && (it.kind == "on" || it.kind == "off") {
+            tag(mut rows, at, end - 4, end, if it.kind == "on" { TAG_ON } else { TAG_OFF })
+            stop = end - 4
+            if detail != "" { stop = put_end(mut rows, at, end - 6, detail.replace("  ", " · "), 0, attr | ttb.vt.DIM) }
         } else if it.act == "Shortcut" {
             if detail == "—" || detail == "" { stop = put_end(mut rows, at, end, "—", 0, attr | ttb.vt.DIM) } else {
                 let all: Vec<str> = detail.split("  ")

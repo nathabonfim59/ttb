@@ -7,6 +7,7 @@ trap 'outer server stop >/dev/null 2>&1; inner server stop >/dev/null 2>&1; rm -
 soon() { for _ in $(seq 20); do s=$(screen); [[ "$s" == *"$2"* ]] && break; sleep 0.15; done; check "$1" "$s" "$2"; }
 gone() { for _ in $(seq 20); do s=$(screen); [[ "$s" == *"$2"* ]] || break; sleep 0.15; done; if [[ "$s" == *"$2"* ]]; then echo "FAIL $1: still there"; echo "$s"; bad=1; else echo "ok   $1"; fi; }
 act() { pre ' '; key "$1"; key --key enter; }
+echo '{"module_lsp": true}' > "$dir/conf/config.json"; sleep 2.6
 git init -q; printf 'def greet(who):\n    return who\n\nx = "é😀" + wrong\ny = greet(x)   \n' > app.py; printf 'from app import greet\nz = greet(1)\n' > lib.py; printf 'plain\n' > notes.rs
 pre e; key --key enter; soon "a file opens" "def greet"; soon "what is wrong is counted" "✗ 1"
 key --key down --key down --key down; soon "and said on its line" "this is wrong"
@@ -33,6 +34,6 @@ key $'\e[17~'; key $'\x07'; key '1' --enter; key 'ZZ'; sleep 0.3; check "f6 take
 key --key escape; gone "escape closes that half" "def hello"; check "the other stays" "$(screen)" "from app import"; check "and its file is open still" "$(screen | head -1)" "app.py"
 printf '\xc4\xe3\xba\xc3\xa3\xac\xca\xc0\xbd\xe7\n' > zh.txt; act 'go to file'; key 'zh.txt'; sleep 0.5; key --key enter; soon "a file in gb18030 is read" "你好，世界"; check "and named so" "$(screen | tail -1)" "gb18030"
 key --key end; key '好'; key --key C-s; sleep 0.4; check "and written the same way" "$(od -An -tx1 zh.txt | tr -d ' \n')" "c4e3bac3a3accac0bde7bac30a"
-echo '{"editor_lsp": false}' > "$dir/conf/config.json"; sleep 2.6; check "a setting turns them off" "$(pgrep -fc "$fake/pyright-langserver")" 0
-echo '{}' > "$dir/conf/config.json"; sleep 2.6; outer send $p --key C-b; key d; sleep 0.8; check "none stays when the window goes" "$(pgrep -fc "$fake/pyright-langserver")" 0
+echo '{"module_lsp": false, "editor_lsp": true}' > "$dir/conf/config.json"; sleep 2.6; check "the module turned off ends them" "$(pgrep -fc "$fake/pyright-langserver")" 0
+echo '{"editor_lsp": true}' > "$dir/conf/config.json"; sleep 3.5; check "its old name in the settings still turns it on" "$(pgrep -fc "$fake/pyright-langserver")" 1; outer send $p --key C-b; key d; sleep 0.8; check "none stays when the window goes" "$(pgrep -fc "$fake/pyright-langserver")" 0
 exit $bad

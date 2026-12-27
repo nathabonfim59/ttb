@@ -57,14 +57,17 @@ dela aberto.
 ## Servidores de linguagem
 {: #language-servers}
 
-Quando o servidor de uma linguagem está instalado, ele inicia com o primeiro arquivo dela e termina um minuto depois que
+São um [módulo](settings.md#modules) que vem desligado: alguns usam muita memória. Ligue *Servidores de linguagem* nas
+configurações, em *Módulos*. Cores, busca, Ctrl-T e as marcas de mudanças não precisam deles.
+
+Quando o servidor de uma linguagem está instalado, ele então inicia com o primeiro arquivo dela e termina um minuto depois que
 o último é fechado. O que está errado é sublinhado, contado no título e dito na última linha da tela quando o cursor
 está ali; *Problemas* (F8 no editor) lista tudo isso para todos os arquivos abertos. Nomes são oferecidos enquanto você
 digita e com Ctrl-Space: as setas para cima e para baixo escolhem, Tab ou Enter aceita, Escape dispensa. Uma chamada
 mostra seus argumentos. F12 ou Ctrl-clique vai para onde algo é definido, Shift-F12 lista onde é usado, F1 diz o que é,
 F2 renomeia no projeto inteiro, Ctrl-. (ou Alt-.) oferece correções, Shift-Alt-F formata o arquivo. Alt-Left volta para
 onde você estava e Alt-Right avança de novo. *Ir para o nome no projeto…* está em *Buscar em tudo*. Isso vale para
-arquivos deste computador; `editor_lsp` o desliga. O ttb não instala servidores. Ele procura estes:
+arquivos deste computador. O ttb procura estes servidores:
 
 | Arquivos | Servidor |
 |---|---|
@@ -74,6 +77,18 @@ arquivos deste computador; `editor_lsp` o desliga. O ttb não instala servidores
 | Go | `gopls` |
 | C, C++ | `clangd` |
 | Blood | `blood` |
+
+Enquanto o módulo está ligado, as configurações têm uma página *Servidores de linguagem*. Ela diz, para cada linguagem,
+qual é o servidor, se ele roda e quanta memória usa com tudo o que iniciou, e tem um interruptor. Escolha uma linguagem
+para usar outro servidor, um comando seu ou configurações, que são enviadas ao servidor como estão, e para reiniciá-lo,
+pará-lo ou ler o registro dele. *Adicionar servidor…* é para uma linguagem que não está na lista: um nome, as extensões
+dos arquivos e o comando. Tudo isso está também no [arquivo de configurações](all-settings.md#language-servers). Um comando
+só vem dali, nunca dos arquivos de um projeto.
+
+*Versão* é a do servidor no seu `PATH`, ou uma exata que fica até você mudar. O ttb só baixa uma quando você aperta
+*Instalar*, e só procura versões novas quando você aperta *Procurar a mais nova*. `rust-analyzer` e `clangd` vêm das versões
+publicadas pelos autores no GitHub, `pyright` e `typescript-language-server` com o `npm`, e `gopls` com o `go`, que precisam
+estar instalados para isso. Elas ficam em `~/.local/state/ttb/language-servers`; *Remover* apaga uma que não é usada.
 
 Se nada acontece, olhe o título e a linha de status: *No language server for …* quer dizer que o programa não está no
 `PATH` com que o ttb foi iniciado. Instale-o e abra o arquivo de novo. *Problemas* conta só o que está errado em

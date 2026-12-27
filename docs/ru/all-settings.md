@@ -105,7 +105,6 @@
 | `editor_zoom` | `100` | размер текста редактора в процентах от текста терминала, от 50 до 300, в окне |
 | `editor_soft_wrap` | `false` | переносить длинные строки в редакторе; Alt-Z переключает |
 | `editor_markdown_preview` | `false` | открывать Markdown оформленным |
-| `editor_lsp` | `true` | запускать установленные языковые серверы для файлов в редакторе |
 | `editor_git_gutter` | `true` | отмечать строки, которые отличаются от git |
 | `editor_neovim` | `false` | править файлы в установленном здесь Neovim, 0.10 или новее, с его режимами и вашей конфигурацией; см. [Neovim](neovim.md) |
 | `diff_view` | `"split"` | или `unified` |
@@ -158,6 +157,35 @@
 |---|---|---|
 | `module_github` | `true` | вкладка [GitHub](github.md) в правой панели |
 | `module_tailscale` | `false` | [телефоны](phone.md#with-tailscale) и [машины](remote.md#machines-in-your-tailscale-network) в вашей сети Tailscale |
+| `module_lsp` | `false` | [языковые серверы](editor.md#language-servers) для файлов в редакторе. Пока этого ключа нет, действует старое имя, `editor_lsp` |
+
+## Языковые серверы
+{: #language-servers}
+
+В `language_servers` есть запись для каждого языка, у которого что-то не как обычно, под именем `rust`, `typescript`, `python`, `go`, `cpp`, `blood`:
+
+```json
+{
+  "module_lsp": true,
+  "language_servers": {
+    "rust": { "settings": { "cargo": { "features": "all" } } },
+    "python": { "server": "pylsp" },
+    "go": { "on": false },
+    "zig": { "command": "zls", "files": ["zig", "zon"] }
+  }
+}
+```
+
+| Ключ | По умолчанию | |
+|---|---|---|
+| `server` | `""` | какой из нескольких; без этого — первый из установленных |
+| `version` | `"installed"` | та, что в `PATH`, или точная, например `2026-12-21`; её ставит [страница настроек](editor.md#language-servers) |
+| `command` | `""` | команда с аргументами вместо обычной; оболочка её не читает |
+| `settings` | `{}` | отправляются серверу при запуске и когда он их просит |
+| `on` | `true` | `false` оставляет этот язык без сервера |
+
+Любое другое имя — ваш собственный сервер. Ему нужны `command` и `files`, расширения его файлов, и он важнее тех, что знает
+ttb.
 
 ## Переменные
 {: #variables}
