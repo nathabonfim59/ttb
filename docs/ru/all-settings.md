@@ -83,6 +83,8 @@
 | `sidebar_collapsed`, `sidebar_columns` | `false`, `26` | |
 | `right_panel_width`, `right_panel_visible`, `right_panel_tab` | `44`, `false`, `"info"` | правая панель, какой её оставили; страница — `info`, `files`, `search`, `changes` или `github` |
 | `files_show_hidden` | `false` | файлы, имена которых начинаются с точки, на страницах «Файлы» и «Поиск» |
+| `files_follow_open` | `true` | «Файлы» раскрывают папки над файлом, который впереди, и показывают его |
+| `files_join_folders` | `true` | папки, где только одна папка, стоят в одной строке, например `src/checkout` |
 
 ## Агенты
 {: #agents}

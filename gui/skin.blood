@@ -414,7 +414,8 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         let soft: bool = r.cells[c].attr & ttb.vt.DIM != 0
         if soft { for k in c..end { picked[k - from] = true } }
         let hovered: bool = r.cells[c].bg == ttb.client.TAG_OVER
-        let color: u32 = if soft { mixed(back, held, 55) } else if hovered { over } else { held }
+        let rests: bool = r.cells[c].bg == ttb.client.TAG_REST
+        let color: u32 = if rests { ttb.client.rest_fill(t, back) } else if soft { mixed(back, held, 55) } else if hovered { over } else { held }
         for k in c..end { lies[(k - from)] = color }
         if end - c > 12 || c == from {
             // A whole row, or one of the halves of one.
@@ -427,7 +428,11 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             p.clip_end = std.num.min(p.clip_end, if boxed && a.kind == ttb.client.LINE_UPPER { y + ch * 2 } else { y + ch })
             let x0: u64 = PAD + c * cw + (if c == 0 && from == 0 { 0 } else { inset })
             let x1: u64 = PAD + end * cw - (if boxed { inset } else { std.num.min(inset, cw) })
-            if !(boxed && a.kind == ttb.client.LINE_LOWER) { p.round(x0.to_i64(), top, x1.saturating_sub(x0), high, corner, color, 255) }
+            if r.cells[c].bg == ttb.client.TAG_KEYED {
+                // Inside of the row, so that it doesn't reach into those beside it.
+                let ring: u64 = a.px(ttb.client.RING)
+                p.edged(x0.to_i64(), top, x1.saturating_sub(x0), high, corner, ring, color, look.focus)
+            } else if !(boxed && a.kind == ttb.client.LINE_LOWER) { p.round(x0.to_i64(), top, x1.saturating_sub(x0), high, corner, color, 255) }
             p.clip_top = was
             p.clip_end = till
         } else {
@@ -443,6 +448,11 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         }
         c = end
     }
+    // Lines down from open folders, below the middle of their arrows.
+    for k in from..to { if r.cells[k].bg == ttb.client.TAG_GUIDE || r.cells[k].bg == ttb.client.TAG_GUIDE_NEAR {
+        let x: u64 = PAD + k * cw + a.px(ttb.client.ICON_SIZE / 2.0) - line / 2
+        p.block(x, y.to_i64(), line, ch, if r.cells[k].bg == ttb.client.TAG_GUIDE { look.edge } else { mixed(t.back, look.tone, ttb.client.TINT_FOCUS) })
+    } }
     // What has no box of its own gets one from the pointer.
     c = from
     while c < to {
@@ -756,6 +766,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             if x.attr & ttb.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.muted } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb.client.LINE_HEAD && x.fg == 0 { color = look.muted }
             if headed && x.fg == 0 { color = ttb.client.read_on(color, lies[k - from], t) }
             if clear[k - from] && x.base() != 0x25cf && x.base() != 0x2022 { color = ttb.client.read_on(if x.fg == 0 || x.fg == ttb.client.ACCENT { t.front } else { color }, lies[k - from], t) }
+            if x.bg == ttb.client.TAG_NAMED && x.fg != 0 { color = ttb.client.read_on(rgb_of(t, x.fg, t.front), lies[k - from], t) }
             let w: f64 = ui[face].wide(x.base(), style)
             if x.bg == ttb.client.TAG_PICKED {
                 let high: u64 = (ui[main].size * 1.4).to_u64()
@@ -869,7 +880,20 @@ fn Picture.around(mut p: Picture, mut ui: Vec<Face>, mut g: Face, mut u: ttb.cli
     let cw: u64 = g.cell_w
     let n: u64 = rows[r].cells.len()
     let line: u64 = std.num.max(u.px(1.0), 1)
-    if r + 1 == rows.len() {
+    if r >= u.rows {
+        // Below the grid there is only the rest of a list with low rows.
+        let span: (u64, u64) = (p.h, 0)
+        for x in u.lanes { if !x.over && r >= x.row && r < x.row + x.kinds.len() {
+            let (kind, y, high, long) = u.place_in(r, x.col, false)
+            let a: Place = Place { kind, y: PAD + y, high, unit: u.unit }
+            let end: u64 = if x.col + x.cols >= n { p.w } else { PAD + (x.col + x.cols) * cw }
+            p.fill(PAD + x.col * cw, a.y, end - (PAD + x.col * cw), long, look.side)
+            p.strip(mut ui, rows[r], x.col, x.col + x.cols, cw, a, look.side, t, cursor, false)
+            span = (std.num.min(span.0, a.y), std.num.max(span.1, a.y + long))
+        } }
+        return span
+    }
+    if r + 1 == u.rows {
         // Its cells are all turned around; here it is a surface of its own.
         let a: Place = place(u, r, 0)
         let own: ttb.vt.Row = rows[r].clone()
@@ -1132,7 +1156,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     let deep: Vec<ttb.vt.Row> = if glass.is_empty() { [] } else { std.mem.replace(mut u.glass_rows, []) }
     let (doc_x, doc_w) = u.doc_place()
     let deep_cursor: Option<(u64, u64)> = .None
-    if !deep.is_empty() && cursor is .Some(c) && c.0 > 0 && c.0 + 1 < rows.len() && c.1 >= doc_x && c.1 < doc_x + doc_w && !cards.any({ k => c.0 >= k.row && c.0 < k.row + k.rows && c.1 >= k.col && c.1 < k.col + k.cols }) {
+    if !deep.is_empty() && cursor is .Some(c) && c.0 > 0 && c.0 + 1 < u.rows && c.1 >= doc_x && c.1 < doc_x + doc_w && !cards.any({ k => c.0 >= k.row && c.0 < k.row + k.rows && c.1 >= k.col && c.1 < k.col + k.cols }) {
         deep_cursor = u.glass_cursor
         cursor = .None
     }
@@ -1211,7 +1235,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     for k in cards { for r in k.row..k.row + k.rows { for c in k.col..k.col + k.cols {
         let inside: bool = some && r >= room.row && r < room.row + room.rows && c >= room.col && c < room.col + room.cols
         // The lines beside the lists go on below it.
-        bare[r].cells[c] = if inside { ttb.vt.Cell { ch: ttb.client.SEE } } else if !own.any({ x => r >= x.row && r < x.row + x.rows && c >= x.col && c < x.col + x.cols }) { beneath[r].cells[c].clone() } else if r + 1 < rows.len() && (c + 1 == o.side || (o.panel > 0 && c + o.panel == rows[r].cells.len())) { ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } } else { ttb.vt.Cell {} }
+        bare[r].cells[c] = if inside { ttb.vt.Cell { ch: ttb.client.SEE } } else if !own.any({ x => r >= x.row && r < x.row + x.rows && c >= x.col && c < x.col + x.cols }) { beneath[r].cells[c].clone() } else if r + 1 < u.rows && (c + 1 == o.side || (o.panel > 0 && c + o.panel == rows[r].cells.len())) { ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } } else { ttb.vt.Cell {} }
     } } }
     for r in 0..rows.len() { if moved || turned[r] {
         let here: Option<u64> = if cursor is .Some(c) && c.0 == r && !cards.any({ k => r >= k.row && r < k.row + k.rows }) { .Some(c.1) } else { .None }
@@ -1219,10 +1243,10 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
         done = (std.num.min(done.0, span.0), std.num.max(done.1, span.1))
     } }
     if !deep.is_empty() {
-        if !moved && !anew { for r in 1..rows.len() - 1 { if turned[r] { anew = true } } }
+        if !moved && !anew { for r in 1..u.rows - 1 { if turned[r] { anew = true } } }
         if moved || anew {
             let (x, top) = (PAD + doc_x * cw, PAD + ch)
-            let end: u64 = PAD + (rows.len() - 1) * ch + u.slack
+            let end: u64 = PAD + (u.rows - 1) * ch + u.slack
             let wide: u64 = if doc_x + doc_w >= rows[0].cells.len() { cv.p.w - x } else { doc_w * cw }
             cv.p.fill(x, top, wide, end - top, u.theme.back)
             cv.p.clip_top = top
@@ -1257,7 +1281,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
         let x: u64 = PAD + o.side * cw
         let end: u64 = if o.panel > 0 { PAD + rows[0].cells.len().saturating_sub(o.panel) * cw } else { cv.p.w.saturating_sub(PAD) }
         let top: u64 = PAD + (if o.strip { ch } else { 0 })
-        let foot: u64 = place(u, rows.len() - 1, 0).y
+        let foot: u64 = place(u, u.rows - 1, 0).y
         let line: u64 = std.num.max(u.px(1.0), 1)
         if u.conf.framed { cv.p.sheet(x, top, end.saturating_sub(x), foot.saturating_sub(top), ttb.client.CORNER_BOX * u.unit, line, u.theme, o.panel == 0) } else {
             // Without it the terminals reach to what is beside them, and a line is all there is between.

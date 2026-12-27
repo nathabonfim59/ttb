@@ -41,65 +41,8 @@ pub fn found_in(out: str) -> Vec<Found> {
     all
 }
 
-/// Color and mark of a file by its line in `git status`.
-fn mark_color(mark: str) -> u32 { ttb.vt.PALETTE + match mark { "?" | "A" => 2, "!" | "D" => 1, "R" | "C" => 6, _ => 3 } }
-
-fn Ui.file_rows(u: Ui, mut l: Link, dir: str, depth: u64, marks: Map<str, str>, mut rows: Vec<PanelRow>) needs { ttb.sys.Sys, std.sys.Host } {
-    if depth > 24 || rows.len() > 5000 { return }
-    let r: std.json.Value = l.call("file.list", "{\"path\":${std.json.encode(dir)}}") catch {
-        Fail { msg, .. } => {
-            rows.push(PanelRow { label: msg.clone(), color: ttb.vt.PALETTE + 1, depth })
-            return
-        }
-    }
-    let unseen: u64 = 0
-    let seen: u64 = 0
-    for kind in ["dirs", "files"] {
-        let .Some(xs) = r.get_view(kind) else { continue }
-        for i in 0..xs.len() {
-            let name: str = if xs.at_view(i) is .Some(x) { x.as_str() ?? "" } else { "" }
-            if name == "" { continue }
-            if name.starts_with(".") && !u.conf.hidden {
-                unseen += 1
-                continue
-            }
-            seen += 1
-            let path: str = if dir == "/" { "/$name" } else { "$dir/$name" }
-            let mark: str = marks.lookup(path) ?? ""
-            let color: u32 = if mark == "" { 0 } else { mark_color(mark) }
-            if kind == "files" {
-                rows.push(PanelRow { label: name, detail: mark, color, depth, act: "file", arg: path })
-                continue
-            }
-            let open: bool = u.panel.unfolded.contains(path)
-            rows.push(PanelRow { label: "${if open { "▾" } else { "▸" }} $name", color, depth, act: "folder", arg: path.clone() })
-            if open { u.file_rows(mut l, path, depth + 1, marks, mut rows) }
-        }
-    }
-    if seen == 0 && unseen > 0 { rows.push(if u.paints() { PanelRow { label: "Only hidden files", depth, color: ttb.vt.PALETTE + 8, hint: ". show them" } } else { PanelRow { label: "Only hidden files: . shows them", depth, color: ttb.vt.PALETTE + 8 } }) }
-}
-
-/// What git thinks of the files, by full path, and a folder with changes inside as changed.
-fn Ui.file_marks(mut u: Ui, mut l: Link) -> Map<str, str> needs { ttb.sys.Sys, std.sys.Host } {
-    let out: Map<str, str> = Map.new()
-    if u.panel.repo == "" { return out }
-    let all: Vec<Change> = changes(u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo).out)
-    u.panel.many = all.len()
-    for c in all {
-        let path: str = "${u.panel.repo}/${c.path}"
-        out.insert(path.clone(), c.mark.clone())
-        let up: str = std.path.parent(path) ?? ""
-        while up.len() > u.panel.repo.len() {
-            if out.contains(up) { break }
-            out.insert(up.clone(), "M")
-            up = std.path.parent(up) ?? ""
-        }
-    }
-    out
-}
-
 fn Ui.file_menu(mut u: Ui, act: str, arg: str) {
-    let dir: str = if act == "folder" { arg.clone() } else if act == "file" { std.path.parent(arg) ?? "/" } else { u.root() }
+    let dir: str = if act == "folder" { arg.clone() } else if act == "file" { std.path.parent(arg) ?? "/" } else if arg != "" { arg.clone() } else { u.root() }
     let all: Vec<(str, str, str)> = []
     if act == "file" { for x in [("Open", "OpenPath"), ("Open with the System", "OpenOutside"), ("Show Bytes", "OpenBytes")] { all.push((x.0.clone(), x.1.clone(), arg.clone())) } }
     if act == "folder" { all.push(("New Tab Here", "NewTabAt", arg.clone())); all.push(("Pin as Group", "GroupFolder", arg.clone())) }
@@ -137,6 +80,8 @@ fn Ui.picked_dir(u: Ui) -> str {
         let x: view PanelRow = u.panel.rows[u.panel.at]
         if x.act == "folder" { return x.arg.clone() }
         if x.act == "file" { return std.path.parent(x.arg) ?? "/" }
+        // What says that a folder is empty.
+        if x.act == "" && x.arg != "" && u.panel.far.args.is_empty() { return x.arg.clone() }
     }
     u.root()
 }
@@ -155,6 +100,7 @@ fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
     if name == "FoldFiles" {
         u.panel.unfolded.clear()
         u.panel.at = 0
+        u.panel.tree.shown = NOWHERE
         u.fill_panel(mut l)?
         return true
     }
@@ -163,6 +109,8 @@ fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
     let f: Vec<str> = arg.split("\t")
     let path: str = f[f.len() - 1].clone()
     let asks: str = match name { "FileNew" => "Name of the new file", "FolderNew" => "Name of the new folder", "FileRename" => "New name", "FileDelete" => "Delete $path? Type yes", _ => "" }
+    if asks != "" && f.len() == 1 && name != "FileDelete" && u.name_here(mut l, name, arg)? { return true }
+    // Where there is no room for the tree a question does it.
     if asks != "" && f.len() == 1 {
         u.ask(asks, name)
         u.finder.extra = "\t$arg"
@@ -185,13 +133,7 @@ fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
             u.note = "copied $arg"
         },
         "NewTabAt" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":${u.active},\"cwd\":${std.json.encode(arg)}}")? },
-        // Neither replaces what is already there.
-        "FileNew" => if u.on_file(mut l, ["sh", "-c", "set -C; : > \"$$1\"", "sh", "$path/${f[0]}"], "made ${f[0]}")? { u.open_file(mut l, "$path/${f[0]}", 1)? },
-        "FolderNew" => { let _ = u.on_file(mut l, ["mkdir", "--", "$path/${f[0]}"], "made ${f[0]}")? },
-        "FileRename" => {
-            let to: str = if ttb.sys.rooted(f[0]) { f[0].clone() } else { "${std.path.parent(path) ?? "/"}/${f[0]}" }
-            let _ = u.on_file(mut l, ["sh", "-c", "[ -e \"$$2\" ] && { echo \"$$2 is already there\" >&2; exit 1; }; exec mv -- \"$$1\" \"$$2\"", "sh", path, to], "now ${f[0]}")?
-        },
+        "FileNew" | "FolderNew" | "FileRename" => { let _ = u.make_file(mut l, name, f[0], path)? },
         "FileDelete" => if std.text.ascii_lower_str(f[0]) == "yes" { let _ = u.on_file(mut l, ["rm", "-r", "--", path.clone()], "deleted $path")? } else { u.note = "nothing was deleted" },
         "ToggleHiddenFiles" => {
             if !save_setting("files_show_hidden", .Bool(!u.conf.hidden)) { u.note = "couldn't write ${config_dir()}/config.json" }

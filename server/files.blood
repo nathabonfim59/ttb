@@ -79,7 +79,8 @@ fn files(method: str, v: std.json.Value) -> str needs { ttb.sys.Sys, std.sys.Hos
             for e in found { if is_dir("$path/${e.name}") { dirs.push(e.name.clone()) } else { rest.push(e.name.clone()) } }
             dirs.sort()
             rest.sort()
-            "{\"dirs\":${std.json.encode(dirs)},\"files\":${std.json.encode(rest)}}"
+            let only: str = if flag(v, "only") { ",\"only\":${ways_down(path, dirs)}" } else { "" }
+            "{\"dirs\":${std.json.encode(dirs)},\"files\":${std.json.encode(rest)}$only}"
         },
         "file.stat" => "{\"kind\":\"${if is_dir(path) { "dir" } else if std.sys.Fs.exists(path) ?? false { "file" } else { "none" }}\",\"stamp\":\"${stamp(path)}\"}",
         "file.near" => {
@@ -118,6 +119,33 @@ fn files(method: str, v: std.json.Value) -> str needs { ttb.sys.Sys, std.sys.Hos
             "{\"code\":${r.code},\"out\":${std.json.encode(r.out)},\"err\":${std.json.encode(r.err)}}"
         },
     }
+}
+
+/// How many entries are looked at in all for the ways below.
+const WAYS_MOST: u64 = 20000
+
+/// For each folder that holds one folder and nothing else, the way down to the first that isn't so.
+fn ways_down(path: str, dirs: Vec<str>) -> str needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let left: u64 = WAYS_MOST
+    for d in dirs {
+        let way: str = d.clone()
+        for _ in 0..24 {
+            // A link could lead in a circle.
+            if left == 0 || !own_dir("$path/$way") { break }
+            let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list("$path/$way") catch { std.sys.IoError { .. } => break }
+            left = left.saturating_sub(inside.len() + 1)
+            if inside.len() != 1 || !own_dir("$path/$way/${inside[0].name}") { break }
+            way = "$way/${inside[0].name}"
+        }
+        if way != d { out.push("${std.json.encode(d)}:${std.json.encode(way)}") }
+    }
+    "{${std.text.join(out, ",")}}"
+}
+
+fn own_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st: std.sys.Stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return false }
+    st.kind == .Dir
 }
 
 /// Follows links, so a linked folder opens like one.

@@ -82,6 +82,8 @@
 | `sidebar_collapsed`、`sidebar_columns` | `false`、`26` | |
 | `right_panel_width`、`right_panel_visible`、`right_panel_tab` | `44`、`false`、`"info"` | 最後の状態のパネル。ページは `info`、`files`、`search`、`changes`、`github` のどれか |
 | `files_show_hidden` | `false` | 「ファイル」と「検索」での、名前がドットで始まるファイル |
+| `files_follow_open` | `true` | 「ファイル」が、前にあるファイルの上のフォルダーを開いて表示する |
+| `files_join_folders` | `true` | フォルダーが一つだけのフォルダーを、`src/checkout` のように一行にまとめる |
 
 ## エージェント
 {: #agents}

@@ -48,6 +48,7 @@ struct Panel {
     /// A pane, and the repository the Changes page shows instead of its own.
     other_for: u64 = 0
     other: str = ""
+    tree: Tree = Tree {}
 }
 
 fn Ui.panel_width(u: Ui) -> u64 { 
@@ -119,6 +120,7 @@ fn Ui.show_panel(mut u: Ui, mut l: Link, tab: u64) needs { ttb.sys.Sys, std.sys.
         u.seek.field = true
         if u.panel_width() == 0 { u.note = "the window is too narrow for the panel" }
         u.fill_panel(mut l)?
+        if tab == 1 { u.tree_opened(mut l) }
     }
 }
 
@@ -143,8 +145,8 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
     match u.panel.tab {
         0 => u.info_rows(mut l, branch, mut rows)?,
         1 => if u.find_far(mut l)? { u.far_rows(mut l, mut rows) } else {
-            let marks: Map<str, str> = u.file_marks(mut l)
-            u.file_rows(mut l, u.root(), 0, marks, mut rows)
+            u.tree_again(mut l, true)
+            return
         },
         2 => rows = std.mem.replace(mut u.panel.rows, []),
         _ => u.change_rows(mut l, branch, mut rows),
@@ -222,10 +224,7 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
     let act: str = u.panel.rows[u.panel.at].act.clone()
     let arg: str = u.panel.rows[u.panel.at].arg.clone()
     match act {
-        "folder" => {
-            if u.panel.unfolded.contains(arg) { u.panel.unfolded.retain { p => p != arg } } else { u.panel.unfolded.push(arg) }
-            u.fill_panel(mut l)?
-        },
+        "folder" => u.fold_dir(mut l, arg),
         "file" => u.open_file(mut l, arg, 1)?,
         "info-silent" => u.note = "its start files replaced the shell or its prompt, so prompts, busy tabs and suggestions are guesses here",
         "info-folder" => u.menu(arg, [("Copy Path", "CopyThis", arg.clone()), ("New Tab Here", "NewTabAt", arg.clone()), ("Open with the System", "OpenOutside", arg.clone())]),
@@ -285,6 +284,12 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
             i += 2
             continue
         }
+        if u.panel.tab == 1 && u.panel.tree.naming.on {
+            u.name_types(mut l, b, mut i)?
+            continue
+        }
+        // A key brings the row picked back into view.
+        if u.panel.tab == 1 { u.panel.tree.shown = NOWHERE }
         if u.panel.tab == 2 && u.seek_types(b, mut i) { continue }
         if u.panel.tab == 4 && u.hub.field && u.hub_types(b, mut i) { continue }
         let k: Key = next_key(b, mut i)
@@ -305,6 +310,7 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
                 u.panel.at = 0
                 u.panel.rows.clear()
                 u.fill_panel(mut l)?
+                u.tree_opened(mut l)
             },
             .Enter => u.panel_open(mut l)?,
             .Text(s) => u.panel_letter(mut l, s)?,
@@ -379,6 +385,7 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
                 u.panel.at = 0
                 u.panel.rows.clear()
                 u.fill_panel(mut l)?
+                u.tree_opened(mut l)
                 return
             }
         }
@@ -396,6 +403,16 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
     }
     u.seek.field = false
     let typed: bool = std.mem.replace(mut u.hub.field, false)
+    if u.panel.tab == 1 && u.panel.tree.naming.on {
+        // In the field a press moves the cursor; anywhere else it only leaves the name as it was.
+        if u.panel_row(row) == Option.Some(u.panel.at) {
+            let text: str = u.panel.tree.naming.text.clone()
+            let to: u64 = u.field_col(u.panel.tree.naming.pen.place, col + u.cols - u.panel_width())
+            u.panel.tree.naming.pen.press(text, false, to, 1)
+            u.panel.tree.naming.pen.held = false
+        } else { u.leave_name(mut l) }
+        return
+    }
     if u.panel_row(row) is .Some(at) {
         u.panel.at = at
         if u.beside_button(row, col + u.cols - u.panel_width()) { return }
@@ -424,7 +441,7 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
             return
         }
         // A file may be about to be dragged out; letting go opens it.
-        if u.windowed && u.panel.tab == 1 && u.panel.rows[u.panel.at].arg != "" && u.panel.rows[u.panel.at].label != "▸ .." { u.carry.pressed = .Some((row, col)) } else { u.panel_open(mut l)? }
+        if u.windowed && u.panel.tab == 1 && u.panel.rows[u.panel.at].act != "" && u.panel.rows[u.panel.at].arg != "" && u.panel.rows[u.panel.at].label != "▸ .." { u.carry.pressed = .Some((row, col)) } else { u.panel_open(mut l)? }
     }
 }
 
@@ -434,6 +451,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
     let x: u64 = u.cols - w + 1
     let h: u64 = u.rows - 1
     u.hub.caret = .None
+    u.panel.tree.caret = .None
     for r in 0..h {
         rows[r].cells[x - 1] = ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM }
         for c in x..u.cols { rows[r].cells[c] = ttb.vt.Cell {} }
@@ -489,19 +507,26 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
         u.draw_panel_roomy(mut rows, x, w)
         if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.panel_end() - 1))) }
-        return if u.panel.tab == 4 { u.hub.caret } else { .None }
+        return if u.panel.tab == 4 { u.hub.caret } else if u.panel.tab == 1 { u.panel.tree.caret } else { .None }
     }
     if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
     let room: u64 = h.saturating_sub(2)
-    if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
-    if room > 0 && u.panel.at >= u.panel.top + room { u.panel.top = u.panel.at - room + 1 }
+    if u.panel.tab == 1 { u.settle_top() } else if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
+    if u.panel.tab != 1 && room > 0 && u.panel.at >= u.panel.top + room { u.panel.top = u.panel.at - room + 1 }
     for r in 0..room {
         let i: u64 = u.panel.top + r
         if i >= u.panel.rows.len() { break }
         let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field)
         if i == u.carry.over { on = true }
-        let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
-        if on { for k in x..u.panel_end() { rows[r + 2].cells[k].attr = attr } }
+        // In the tree the row picked stays marked, though fainter, when the keys are elsewhere.
+        let rests: bool = !on && u.panel.tab == 1 && i == u.panel.at && u.panel.rows[i].act != ""
+        let attr: u16 = if on { ttb.vt.INVERSE } else if rests { ttb.vt.INVERSE | ttb.vt.DIM } else { 0 }
+        if u.panel.rows[i].act == "naming" {
+            u.draw_naming(mut rows, r + 2, if r + 1 < room { r + 3 } else { rows.len() }, x, u.panel.rows[i].depth, u.panel.rows[i].label.clone())
+            continue
+        }
+        if i > 0 && u.panel.rows[i - 1].act == "naming" && u.panel.tree.naming.why != "" { continue }
+        if on || rests { for k in x..u.panel_end() { rows[r + 2].cells[k].attr = attr } }
         if u.panel.rows[i].act == "hub-find" {
             u.draw_hub_field(mut rows, r + 2, x, on)
             continue
@@ -518,5 +543,5 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         if u.panel.rows[i].detail != "" && pad + used + 4 < w { put(mut rows, r + 2, x + pad + used + 1, w - pad - used - 3, u.panel.rows[i].detail, 0, if on { attr } else { ttb.vt.DIM }) }
     }
     if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.panel_end() - 1))) }
-    if u.panel.tab == 4 { u.hub.caret } else { .None }
+    if u.panel.tab == 4 { u.hub.caret } else if u.panel.tab == 1 { u.panel.tree.caret } else { .None }
 }

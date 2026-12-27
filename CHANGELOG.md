@@ -17,6 +17,12 @@
 - Keys are drawn as caps everywhere in the window: in menus, lines of hints, empty pages and the settings, as they were in Search Everywhere. Menus say which keys do the same, and keys pressed one after the other have *then* between them.
 - Resting the pointer on a sign without a word says what it does and which keys do the same.
 - In the window the pages of the panel are signs down its right edge instead of a row of words: a click on the lit one hides the panel, and *Changes* shows how many files changed. The header has the name, the project or branch, and signs for what can be done there: in *Files* a new file or folder, folding all, and hidden files. A sign at the end of the status bar shows and hides the panel. In a terminal the words stay, and when they don't fit, buttons at the ends move them.
+- *Files* is a tree to work in: lower rows, lines that show how deep a file is, names in the color of what git says, a dot on folders with changes in them, and *Empty* in a folder with nothing in it. The row picked stays marked while the keys are elsewhere, and only the keyboard draws a ring around it. The wheel moves the list and leaves that row.
+- The tree goes along with the file in front: it opens the folders above it and scrolls to it, without taking the keys. *Files show where the open file is* turns that off.
+- Folders that hold only one folder share a row, such as `src/checkout`. *Folders with only one folder in them share its row* turns that off.
+- A new name is typed in the row of the file, with the name selected and not its ending, and a name that is taken or can't be used is told below it at once. Escape leaves everything as it was.
+- Fixed: renaming a file could replace a link that leads nowhere, or a file that came there a moment before.
+- Folding a folder reads only what is new, so a folder of 10,000 files folds about ten times as fast.
 
 ## 0.2.7 (2026-12-26)
 

@@ -41,6 +41,8 @@ pub const TABS_HIGH: f64 = 44.0
 pub const EDGE_HIGH: f64 = 8.0
 /// Buttons, marked words and fields inside a row.
 pub const BUTTON_HIGH: f64 = 26.0
+/// A file or folder in the tree.
+pub const TREE_HIGH: f64 = 26.0
 /// The header of the right panel; the strip beside it, the boxes of its signs, what is between them and above
 /// the first, and the pill with a number.
 pub const PANEL_HEAD_HIGH: f64 = 38.0
@@ -184,6 +186,8 @@ pub const LINE_CODE: u8 = 15
 /// The header of the right panel, and a sign in the strip beside it.
 pub const LINE_PANEL: u8 = 16
 pub const LINE_RAIL: u8 = 17
+/// A file or folder in the tree.
+pub const LINE_TREE: u8 = 30
 
 /// How high a kind of row is.
 pub fn line_high(kind: u8) -> f64 {
@@ -191,6 +195,7 @@ pub fn line_high(kind: u8) -> f64 {
         LINE_GAP => GAP_HIGH,
         LINE_PANEL => PANEL_HEAD_HIGH,
         LINE_RAIL => RAIL_BOX + RAIL_GAP,
+        LINE_TREE => TREE_HIGH,
         LINE_HEAD => HEAD_HIGH,
         LINE_UPPER | LINE_LOWER => HALF_HIGH,
         LINE_MIDDLE => MIDDLE_HIGH,
@@ -250,6 +255,15 @@ pub const TAG_HEAD: u32 = 0x0300_0017
 pub const TAG_HEAD_BAR: u32 = 0x0300_0018
 pub const TAG_HEAD_FILL: u32 = 0x0300_0019
 pub const TAG_HEAD_LINE: u32 = 0x0300_001a
+
+/// On the first cell of a marked row: the keys are elsewhere, or they are here and were used last.
+pub const TAG_REST: u32 = 0x0300_0030
+pub const TAG_KEYED: u32 = 0x0300_0031
+/// The line down from an open folder, and that of the folder one is in.
+pub const TAG_GUIDE: u32 = 0x0300_0032
+pub const TAG_GUIDE_NEAR: u32 = 0x0300_0033
+/// Text in a color that says something, made clear enough to be read where it stands.
+pub const TAG_NAMED: u32 = 0x0300_0034
 
 /// Added to one of these: the pointer is on it, it is being pressed, the keys are on it, it can't be used now.
 pub const STATE_OVER: u32 = 0x100
@@ -376,6 +390,26 @@ fn Ui.lay_lane(mut u: Ui, row: u64, col: u64, cols: u64, kinds: Vec<u8>, over: b
     if !over && foot && n > 1 { tops[n - 1] = most }
     u.lanes.push(Lane { row, col, cols, over, kinds: kinds.clone(), tops })
 }
+
+/// Of the list that was laid last, takes the rows from the status row on to below the grid. Lower rows than
+/// those of the grid are more than it has, and what is there belongs to nothing else.
+fn Ui.split_lane(mut u: Ui) {
+    let n: u64 = u.lanes.len()
+    let h: u64 = u.rows - 1
+    if n == 0 || u.lanes[n - 1].row != 0 || u.lanes[n - 1].kinds.len() <= h { return }
+    let x: Lane = u.lanes[n - 1].clone()
+    u.lanes[n - 1].kinds = x.kinds.slice(0, h)
+    u.lanes[n - 1].tops = x.tops.slice(0, h + 1)
+    u.lanes.push(Lane { row: u.rows, col: x.col, cols: x.cols, over: false, kinds: x.kinds.slice(h, x.kinds.len()), tops: x.tops.slice(h, x.tops.len()) })
+}
+
+/// The row of the screen for a line of the panel's list, and for a row its line.
+fn Ui.row_of_line(u: Ui, line: u64) -> u64 { if line + 3 < u.rows { line + 2 } else { line + 3 } }
+
+fn Ui.line_of_row(u: Ui, row: u64) -> Option<u64> { if row < 2 || row + 1 == u.rows { .None } else if row >= u.rows { .Some(row - 3) } else { .Some(row - 2) } }
+
+/// Whether a row is above the status row, or one of those below the grid.
+fn Ui.above_status(u: Ui, row: u64) -> bool { row + 1 < u.rows || (row >= u.rows && row < FAR) }
 
 /// Moves the box that was laid last down, until it ends so far above the status row.
 fn Ui.sink_lane(mut u: Ui, off: f64) {

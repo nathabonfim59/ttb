@@ -82,6 +82,8 @@
 | `sidebar_collapsed`、`sidebar_columns` | `false`、`26` | |
 | `right_panel_width`、`right_panel_visible`、`right_panel_tab` | `44`、`false`、`"info"` | 面板上次离开时的状态；页面是 `info`、`files`、`search`、`changes` 或 `github` |
 | `files_show_hidden` | `false` | 在“文件”和“搜索”中包含名称以点开头的文件 |
+| `files_follow_open` | `true` | “文件”页展开最前面的文件的上层文件夹并显示它 |
+| `files_join_folders` | `true` | 只含一个文件夹的文件夹合并为一行，例如 `src/checkout` |
 
 ## 智能体
 {: #agents}

@@ -75,6 +75,12 @@ press $((WIDE - 21)) 134; check "a sign at the edge shows its view" "$(kept visi
 press $((WIDE - 21)) 134; check "the one that is lit hides the panel" "$(kept visible)" false
 press $((WIDE - 21)) $((HEIGHT - 14)); check "the sign in the status bar brings it back" "$(kept visible) $(kept tab)" "true changes"
 press $((WIDE - 21)) $((HEIGHT - 14)); check "and hides it" "$(kept visible)" false; xdotool mousemove --window "$id" 600 300
+# The rows of the tree are lower than those of the window: the last one that fits is the one that is pressed there. A name is typed in it.
+mkdir "$dir/low"; for i in $(seq 100 180); do echo "$i" > "$dir/low/f$i"; done; "$t" send $p --key C-u; "$t" send $p "cd $dir/low" --enter; sleep 0.8; xdotool key ctrl+shift+e; sleep 0.8
+xdotool mousemove --window "$id" $((WIDE - 200)) $((HEIGHT - 71)); sleep 0.2; xdotool click 3; sleep 0.5; xdotool type rename; sleep 0.4; xdotool key Return; sleep 0.5; xdotool key ctrl+a; xdotool type f100; sleep 0.3; xdotool key Return; sleep 0.4
+check "a name that is taken isn't given" "$(ls "$dir/low" | wc -l) $(cat "$dir/low/f100")" "81 100"; xdotool key ctrl+a; xdotool type 'named here'; xdotool key Return; sleep 0.6
+low=$(cat "$dir/low/named here" 2>&1); check "the lowest row of the tree is the one that is pressed" "$([ "$low" -gt 115 ] && [ "$low" -lt 130 ] && [ ! -e "$dir/low/f$low" ] && echo so || echo "$low")" so
+xdotool key ctrl+shift+e; sleep 0.5; [ "$(kept visible)" = false ] || press $((WIDE - 21)) $((HEIGHT - 14)); xdotool mousemove --window "$id" 600 300; xdotool click 1; "$t" send $p "cd $dir; clear" --enter; sleep 0.5
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
 xdotool type 'clear; cat > got'; xdotool key Return; sleep 0.2

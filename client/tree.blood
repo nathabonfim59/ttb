@@ -1,0 +1,529 @@
+/// The files of a project as a tree: what is in each folder, what git thinks of it, how the tree follows
+/// the file in front, and names that are typed in a row of it.
+namespace ttb.client
+
+/// The most rows of all open folders together.
+const TREE_MOST: u64 = 100000
+const TREE_DEEP: u64 = 24
+
+/// What is in a folder.
+struct Listed {
+    dirs: Vec<str> = []
+    files: Vec<str> = []
+    /// A folder that holds one folder and nothing else, and the way down to the first that isn't so.
+    only: Map<str, str> = Map.new()
+    /// Why it can't be read.
+    why: str = ""
+}
+
+/// A name that is being typed in a row.
+struct Naming {
+    on: bool = false
+    /// What becomes of it: "FileNew", "FolderNew" or "FileRename".
+    act: str = ""
+    /// The folder it is in, and what gets another name.
+    dir: str = ""
+    path: str = ""
+    text: str = ""
+    pen: Pen = Pen {}
+    folder: bool = false
+    /// The path of the row that was picked before.
+    back: str = ""
+    /// The computer it is on has the rules of Windows.
+    strict: bool = false
+    /// Why it can't be that.
+    why: str = ""
+}
+
+struct Tree {
+    lists: Map<str, Listed> = Map.new()
+    marks: Map<str, str> = Map.new()
+    root: str = ""
+    /// How it was made: with hidden files, and with folders that share a row.
+    hidden: bool = false
+    joined: bool = false
+    /// The row that was last brought into view. The wheel goes away from it without picking another.
+    shown: u64 = NOWHERE
+    /// The file in front when that was last looked at.
+    front: str = ""
+    naming: Naming = Naming {}
+    caret: Option<(u64, u64)> = .None
+}
+
+/// The way to something in a folder.
+fn within(dir: str, name: str) -> str { if dir == "/" { "/$name" } else { "$dir/$name" } }
+
+/// Whether a path is somewhere below a folder.
+fn is_below(path: str, dir: str) -> bool { path.starts_with(if dir == "/" { "/" } else { "$dir/" }) && path != dir }
+
+/// Reads a folder, unless that was done already.
+fn Ui.list_dir(mut u: Ui, mut l: Link, dir: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.panel.tree.lists.contains(dir) { return }
+    let r: std.json.Value = l.call("file.list", "{\"path\":${std.json.encode(dir)},\"only\":true}") catch {
+        Fail { msg, .. } => {
+            u.panel.tree.lists.insert(dir.clone(), Listed { why: msg.clone() })
+            return
+        }
+    }
+    let x: Listed = Listed { dirs: ttb.server.texts(r, "dirs"), files: ttb.server.texts(r, "files") }
+    if r.get_view("only") is .Some(o) && o is .Object { keys, values } { for i in 0..keys.len() { x.only.insert(keys.get(i).clone(), values.get(i).as_str() ?? "") } }
+    u.panel.tree.lists.insert(dir.clone(), x)
+}
+
+/// As much of `way` as goes through folders that show.
+fn way_shown(way: str, hidden: bool) -> str {
+    let at: u64 = way.find("/.") catch { NotFound { .. } => return way.clone() }
+    if hidden { way.clone() } else { way[0..at].clone() }
+}
+
+/// The rows of a folder, and of the open ones in it.
+fn Ui.file_rows(mut u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<PanelRow>) needs { ttb.sys.Sys, std.sys.Host } {
+    let quiet: u32 = ttb.vt.PALETTE + 8
+    if depth > TREE_DEEP { return }
+    if rows.len() > TREE_MOST {
+        rows.push(PanelRow { label: "Too many files to show", depth, color: quiet })
+        return
+    }
+    u.list_dir(mut l, dir)
+    let x: Listed = u.panel.tree.lists.lookup(dir) ?? Listed {}
+    if x.why != "" {
+        rows.push(PanelRow { label: x.why.clone(), color: ttb.vt.PALETTE + 1, depth })
+        return
+    }
+    let n: Naming = u.panel.tree.naming.clone()
+    let seen: u64 = 0
+    // What is new stands first in its folder, near to where it was asked for.
+    if n.on && n.act != "FileRename" && n.dir == dir {
+        rows.push(PanelRow { label: if n.folder { "▸ " } else { "" }, depth, act: "naming", arg: dir.clone() })
+        seen += 1
+    }
+    let unseen: u64 = 0
+    for name in x.dirs {
+        if name == "" { continue }
+        if name.starts_with(".") && !u.conf.hidden {
+            unseen += 1
+            continue
+        }
+        seen += 1
+        let way: str = if u.conf.tree_joined { way_shown(x.only.lookup(name) ?? name.clone(), u.conf.hidden) } else { name.clone() }
+        let path: str = within(dir, way)
+        // The first folder of the way has everything that changed further down.
+        let mark: str = u.panel.tree.marks.lookup(within(dir, name)) ?? ""
+        let open: bool = u.panel.unfolded.contains(path)
+        let act: str = if n.on && n.path == path { "naming" } else { "folder" }
+        rows.push(PanelRow { label: "${if open { "▾" } else { "▸" }} $way", detail: if mark == "" { "" } else { "•" }, color: if mark == "" { 0 } else { mark_color(mark) }, depth, act, arg: path.clone() })
+        if open { u.file_rows(mut l, path, depth + 1, mut rows) }
+    }
+    for name in x.files {
+        if name == "" { continue }
+        if name.starts_with(".") && !u.conf.hidden {
+            unseen += 1
+            continue
+        }
+        seen += 1
+        let path: str = within(dir, name)
+        let mark: str = u.panel.tree.marks.lookup(path) ?? ""
+        let act: str = if n.on && n.path == path { "naming" } else { "file" }
+        rows.push(PanelRow { label: name.clone(), color: if mark == "" { 0 } else { mark_color(mark) }, detail: mark, depth, act, arg: path })
+    }
+    if seen > 0 { return }
+    if unseen == 0 { rows.push(PanelRow { label: "Empty", depth, color: quiet, arg: dir.clone() }) } else { rows.push(if u.paints() { PanelRow { label: "Only hidden files", depth, color: quiet, hint: ". show them", arg: dir.clone() } } else { PanelRow { label: "Only hidden files: . shows them", depth, color: quiet, arg: dir.clone() } }) }
+}
+
+/// Color and mark of a file by its line in `git status`.
+fn mark_color(mark: str) -> u32 { ttb.vt.PALETTE + match mark { "?" | "A" => 2, "!" | "D" => 1, "R" | "C" => 6, _ => 3 } }
+
+/// What git thinks of the files, by full path, and for each folder the most that happened in it: a
+/// conflict, a change, or only new files.
+pub fn marks_of(all: Vec<Change>, repo: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let grades: Vec<str> = ["", "A", "M", "!"]
+    for c in all {
+        let path: str = within(repo, c.path)
+        out.insert(path.clone(), c.mark.clone())
+        let grade: u64 = match c.mark { "!" => 3, "?" | "A" => 1, _ => 2 }
+        let up: str = std.path.parent(path) ?? ""
+        while up.len() > repo.len() {
+            let was: str = out.lookup(up) ?? ""
+            let had: u64 = 0
+            for i in 1..4u64 { if grades[i] == was { had = i } }
+            // Those above have it too then.
+            if had >= grade { break }
+            out.insert(up.clone(), grades[grade].clone())
+            up = std.path.parent(up) ?? ""
+        }
+    }
+    out
+}
+
+/// Makes the rows of the tree, `anew` with everything read again. The row picked stays picked and what is
+/// at the top stays there, whatever came or went above them.
+fn Ui.tree_again(mut u: Ui, mut l: Link, anew: bool) needs { ttb.sys.Sys, std.sys.Host } {
+    let root: str = u.root()
+    if anew || root != u.panel.tree.root {
+        u.panel.tree.lists = Map.new()
+        u.panel.tree.root = root.clone()
+        u.panel.tree.marks = Map.new()
+        if u.panel.repo != "" {
+            let all: Vec<Change> = changes(u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo).out)
+            u.panel.many = all.len()
+            u.panel.tree.marks = marks_of(all, u.panel.repo)
+        }
+    }
+    u.panel.tree.hidden = u.conf.hidden
+    u.panel.tree.joined = u.conf.tree_joined
+    let (at, top) = (u.panel.at, u.panel.top)
+    let picked: str = if at < u.panel.rows.len() { u.panel.rows[at].arg.clone() } else { "" }
+    let first: str = if top < u.panel.rows.len() { u.panel.rows[top].arg.clone() } else { "" }
+    let rows: Vec<PanelRow> = []
+    u.file_rows(mut l, root, 0, mut rows)
+    let there: bool = u.panel.tree.shown == at
+    let (new_at, new_top): (Option<u64>, Option<u64>) = (.None, .None)
+    let named: Option<u64> = .None
+    for i in 0..rows.len() {
+        let r: view PanelRow = rows[i]
+        if r.act == "naming" { named = .Some(i) }
+        if r.act == "" { continue }
+        if new_at.is_none() && picked != "" && r.arg == picked { new_at = .Some(i) }
+        if new_top.is_none() && first != "" && r.arg == first { new_top = .Some(i) }
+    }
+    u.panel.at = std.num.min(new_at ?? at, rows.len().saturating_sub(1))
+    u.panel.top = new_top ?? top
+    if there { u.panel.tree.shown = u.panel.at }
+    u.panel.rows = rows
+    if !u.panel.tree.naming.on { return }
+    if named is .Some(i) { u.panel.at = i } else { u.panel.tree.naming = Naming {} }
+}
+
+/// How many pixels there are for its rows, below the header of the panel and a gap.
+fn Ui.tree_room(u: Ui) -> u64 { u.grid_top(u.rows).saturating_sub(u.px(line_high(LINE_PANEL)) + u.px(line_high(LINE_GAP))) }
+
+/// How many rows of the list there is room for.
+fn Ui.tree_fit(u: Ui) -> u64 {
+    if !u.paints() { return std.num.max(u.rows.saturating_sub(3), 1) }
+    // The first line of another machine's files says which it is, and is higher.
+    let more: u64 = if u.panel.far.args.is_empty() { 0 } else { u.px(HEAD_HIGH) - u.px(TREE_HIGH) }
+    std.num.max(u.tree_room().saturating_sub(more) / std.num.max(u.px(TREE_HIGH), 1), 1)
+}
+
+/// Brings the row picked into view when it is another one, and never leaves room below the last row.
+fn Ui.settle_top(mut u: Ui) {
+    let fit: u64 = u.tree_fit()
+    let at: u64 = u.panel.at
+    if at != u.panel.tree.shown {
+        // Below a name there is room for what is wrong with it.
+        let last: u64 = at + (if u.panel.tree.naming.on && fit > 1 { 1 } else { 0 })
+        let far: bool = at + fit < u.panel.top || at > u.panel.top + fit * 2
+        if far { u.panel.top = at.saturating_sub(fit / 2) } else if at < u.panel.top { u.panel.top = at } else if last >= u.panel.top + fit { u.panel.top = last + 1 - fit }
+        u.panel.tree.shown = at
+    }
+    let spare: u64 = if u.panel.tree.naming.on { 1 } else { 0 }
+    u.panel.top = std.num.min(u.panel.top, (u.panel.rows.len() + spare).saturating_sub(fit))
+}
+
+/// The wheel moves the list and leaves the row that is picked.
+fn Ui.wheel_tree(mut u: Ui, up: bool, rows: u64) {
+    u.settle_top()
+    u.panel.top = if up { u.panel.top.saturating_sub(rows) } else { u.panel.top + rows }
+    u.settle_top()
+}
+
+/// Picks the row of a path; that of a folder which shares its row with others is the row they are in.
+fn Ui.pick_path(mut u: Ui, path: str) -> bool {
+    if path == "" { return false }
+    let found: Option<u64> = .None
+    for i in 0..u.panel.rows.len() {
+        let r: view PanelRow = u.panel.rows[i]
+        if r.act != "file" && r.act != "folder" { continue }
+        if r.arg == path {
+            found = .Some(i)
+            break
+        }
+        if found.is_none() && r.act == "folder" && r.arg.starts_with("$path/") { found = .Some(i) }
+    }
+    let .Some(at) = found else { return false }
+    u.panel.at = at
+    u.panel.tree.shown = NOWHERE
+    true
+}
+
+/// Opens the folders above a path.
+fn Ui.unfold_above(mut u: Ui, path: str) {
+    let root: str = u.root()
+    let up: str = std.path.parent(path) ?? "/"
+    while is_below(up, root) {
+        if !u.panel.unfolded.contains(up) { u.panel.unfolded.push(up.clone()) }
+        up = std.path.parent(up) ?? "/"
+    }
+}
+
+/// Opens a folder of the tree, or folds it.
+fn Ui.fold_dir(mut u: Ui, mut l: Link, dir: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.panel.unfolded.contains(dir) { u.panel.unfolded.retain { p => p != dir } } else {
+        // Those that share its row are open too, should they get rows of their own.
+        u.unfold_above(dir)
+        u.panel.unfolded.push(dir.clone())
+        // What is in it now, not what was when it was open before.
+        let _ = u.panel.tree.lists.remove(dir)
+    }
+    u.tree_again(mut l, false)
+}
+
+/// The file in front that the tree could show, or "".
+fn Ui.front_path(u: Ui) -> str {
+    if !u.doc.open || !u.doc.far.is_empty() || u.doc.hub != "" || !ttb.sys.rooted(u.doc.path) { "" } else { u.doc.path.clone() }
+}
+
+/// Shows a file in the tree; the keys stay where they are.
+fn Ui.show_path(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let root: str = u.root()
+    if root == "" || !is_below(path, root) { return }
+    // One that is hidden stays so.
+    if !u.conf.hidden && path[root.len()..path.len()].contains("/.") { return }
+    u.unfold_above(path)
+    u.tree_again(mut l, false)
+    if u.pick_path(path) { return }
+    // It may be newer than what was read.
+    u.tree_again(mut l, true)
+    let _ = u.pick_path(path)
+}
+
+/// Whether the panel shows the tree of this pane's own files.
+fn Ui.tree_there(u: Ui) -> bool { u.panel.open && u.panel.tab == 1 && u.panel.far.args.is_empty() && u.panel_width() > 0 }
+
+/// The tree was opened: it begins at the file in front.
+fn Ui.tree_opened(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.tree_there() { return }
+    u.panel.tree.shown = NOWHERE
+    u.panel.tree.front = u.front_path()
+    if u.conf.tree_follows && u.panel.tree.front != "" { u.show_path(mut l, u.panel.tree.front.clone()) }
+}
+
+/// Goes along with the file in front, unless somebody works in the tree.
+fn Ui.follow_front(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.panel.tree.naming.on && (!u.panel.focus || !u.tree_there()) { u.leave_name(mut l) }
+    if !u.tree_there() { return }
+    if u.panel.tree.hidden != u.conf.hidden || u.panel.tree.joined != u.conf.tree_joined { u.tree_again(mut l, false) }
+    let path: str = u.front_path()
+    if path == u.panel.tree.front { return }
+    u.panel.tree.front = path.clone()
+    if u.conf.tree_follows && path != "" && !u.panel.focus { u.show_path(mut l, path) }
+}
+
+/// The line down from an open folder that is brighter than the others: that of the folder picked, or of the
+/// one that the file picked is in. Its level, and the rows it goes along.
+fn Panel.near_line(p: Panel, until: u64) -> (u64, u64, u64) {
+    let none: (u64, u64, u64) = (NOWHERE, 0, 0)
+    if p.at >= p.rows.len() { return none }
+    let r: view PanelRow = p.rows[p.at]
+    let own: bool = r.act == "folder" && r.label.starts_with("▾")
+    if !own && r.depth == 0 { return none }
+    let level: u64 = if own { r.depth } else { r.depth - 1 }
+    let (from, to) = (if own { p.at + 1 } else { p.at }, p.at + 1)
+    while !own && from > p.top && p.rows[from - 1].depth > level { from -= 1 }
+    while to < std.num.min(p.rows.len(), until) && p.rows[to].depth > level { to += 1 }
+    (level, from, to)
+}
+
+// Names.
+
+/// Where the ending of a name begins; one that begins with a dot has none for that.
+pub fn stem_of(name: str) -> u64 {
+    let at: u64 = name.len()
+    for i in 1..std.num.max(name.len(), 1) { if name.byte(i) == '.' { at = i } }
+    at
+}
+
+/// Why something can't have this name, or "". `was` is the one it has.
+pub fn name_fault(name: str, was: str, taken: Vec<str>, strict: bool) -> str {
+    if name == "" || name == was { return "" }
+    if name.trim() == "" || name == "." || name == ".." { return "This name can't be used" }
+    for c in name.chars() {
+        if c == '/' || (strict && (c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == 0x7c)) { return "A name can't have ${std.text.from_scalar(c)} in it" }
+    }
+    if name.len() > 255 { return "This name is too long" }
+    if strict {
+        let bare: str = std.text.ascii_lower_str(name.split(".")[0])
+        let kept: Vec<str> = ["con", "prn", "aux", "nul"]
+        let numbered: bool = bare.len() == 4 && (bare.starts_with("com") || bare.starts_with("lpt")) && bare.byte(3) >= '1' && bare.byte(3) <= '9'
+        if kept.contains(bare) || numbered || name.ends_with(".") || name.ends_with(" ") { return "This name can't be used" }
+    }
+    if taken.contains(name) { "$name is already there" } else { "" }
+}
+
+/// Has a name typed in its row: that of something new in the folder `arg`, or another one for `arg`. False when
+/// the tree can't be shown.
+fn Ui.name_here(mut u: Ui, mut l: Link, act: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !(u.panel.open && u.panel.tab == 1) { u.show_panel(mut l, 1)? }
+    if !u.tree_there() { return false }
+    let root: str = u.root()
+    let new: bool = act != "FileRename"
+    if arg != root && !is_below(arg, root) { return false }
+    let dir: str = if new { arg.clone() } else { std.path.parent(arg) ?? "/" }
+    let n: Naming = Naming { on: true, act: act.clone(), dir: dir.clone(), folder: act == "FolderNew", back: if u.panel.at < u.panel.rows.len() { u.panel.rows[u.panel.at].arg.clone() } else { "" }, strict: std.os.windows() && !l.far }
+    if new { u.unfold_above(within(dir, "x")) } else {
+        n.path = arg.clone()
+        n.text = ttb.server.leaf(arg)
+        n.folder = u.panel.rows.any({ x => x.arg == arg && x.act == "folder" })
+        let stem: u64 = if n.folder { n.text.len() } else { stem_of(n.text) }
+        n.pen.after = n.text.len() - stem
+        n.pen.mark = .Some(n.text.len())
+    }
+    // Names that are taken are those of now.
+    let _ = u.panel.tree.lists.remove(dir)
+    u.list_dir(mut l, dir)
+    u.panel.tree.naming = n
+    u.panel.focus = true
+    u.panel.tree.shown = NOWHERE
+    u.tree_again(mut l, false)
+    u.panel.tree.naming.on
+}
+
+/// Everything stays as it was.
+fn Ui.leave_name(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    let was: Naming = std.mem.replace(mut u.panel.tree.naming, Naming {})
+    if !was.on { return }
+    u.panel.tree.caret = .None
+    if u.panel.tab != 1 { return }
+    u.tree_again(mut l, false)
+    let _ = u.pick_path(was.back)
+}
+
+fn Ui.judge_name(mut u: Ui) {
+    let n: Naming = u.panel.tree.naming.clone()
+    let x: Listed = u.panel.tree.lists.lookup(n.dir) ?? Listed {}
+    let taken: Vec<str> = x.dirs.clone()
+    for f in x.files { taken.push(f.clone()) }
+    u.panel.tree.naming.why = name_fault(n.text, if n.path == "" { "" } else { ttb.server.leaf(n.path) }, taken, n.strict)
+}
+
+/// Gives a key to the name that is being typed.
+fn Ui.name_types(mut u: Ui, mut l: Link, b: [u8], mut i: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let j: u64 = i
+    let k: Key = next_key(b, mut j)
+    match k {
+        .Enter => {
+            i = j
+            u.take_name(mut l)?
+            return
+        },
+        .Up | .Down | .Tab | .BackTab => {
+            i = j
+            return
+        },
+        _ => {},
+    }
+    let text: str = u.panel.tree.naming.text.clone()
+    let copied: str = ""
+    let did: u8 = u.panel.tree.naming.pen.take(mut text, mut copied, b, mut i)
+    if copied != "" { u.to_copy = copied }
+    if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+    if did == PEN_CHANGED {
+        u.panel.tree.naming.text = text
+        u.judge_name()
+    }
+    if did != PEN_NOT { return }
+    i = j
+    if k is .Escape { u.leave_name(mut l) }
+}
+
+/// Enter: does what the name was for. One that can't be used stays in its row.
+fn Ui.take_name(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    u.judge_name()
+    let n: Naming = u.panel.tree.naming.clone()
+    if n.why != "" { return }
+    u.panel.tree.naming.on = false
+    if n.text == "" || (n.path != "" && n.text == ttb.server.leaf(n.path)) {
+        u.panel.tree.naming.on = true
+        u.leave_name(mut l)
+        return
+    }
+    if u.make_file(mut l, n.act, n.text, if n.path == "" { n.dir } else { n.path })? {
+        u.panel.tree.naming = Naming {}
+        return
+    }
+    // What the system said against it, and the name to be changed.
+    n.why = u.note.clone()
+    u.panel.tree.naming = n
+    u.tree_again(mut l, false)
+}
+
+/// Makes a file or folder in `path`, or gives `path` another name. Nothing that is there is replaced.
+fn Ui.make_file(mut u: Ui, mut l: Link, act: str, name: str, path: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    match act {
+        "FileNew" => {
+            let to: str = within(path, name)
+            if !u.on_file(mut l, ["sh", "-c", "set -C; : > \"$$1\"", "sh", to.clone()], "made $name")? { return false }
+            u.open_file(mut l, to, 1)?
+            let _ = u.pick_path(to)
+        },
+        "FolderNew" => {
+            let to: str = within(path, name)
+            if !u.on_file(mut l, ["mkdir", "--", to.clone()], "made $name")? { return false }
+            let _ = u.pick_path(to)
+        },
+        _ => {
+            let to: str = if ttb.sys.rooted(name) { name.clone() } else { within(std.path.parent(path) ?? "/", name) }
+            if !u.on_file(mut l, ["sh", "-c", MOVE, "sh", path.clone(), to.clone()], "now $name")? { return false }
+            // What was open in it is open under its new name.
+            for p in mut u.panel.unfolded { if p == path { p = to.clone() } else if p.starts_with("$path/") { p = "$to${p[path.len()..p.len()]}" } }
+            u.tree_again(mut l, false)
+            let _ = u.pick_path(to)
+        },
+    }
+    true
+}
+
+/// Moves a file without replacing one, not even a link that leads nowhere or what came there a moment ago. Where
+/// large and small letters are the same, a name can change from one to the other.
+const MOVE: str = """
+low() { printf %s "$$1" | tr '[:upper:]' '[:lower:]'; }
+if [ -e "$$2" ] || [ -L "$$2" ]; then
+    if [ "$$1" -ef "$$2" ] && [ "$$1" != "$$2" ] && [ "$$(low "$$1")" = "$$(low "$$2")" ]; then exec mv -- "$$1" "$$2"; fi
+    echo "$$2 is already there" >&2; exit 1
+fi
+mv -n -- "$$1" "$$2" || exit 1
+if [ -e "$$1" ] || [ -L "$$1" ]; then echo "$$2 is already there" >&2; exit 1; fi
+"""
+
+/// Draws the row with the name, and below it what is wrong; `next` is the row of the screen for that.
+fn Ui.draw_naming(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, next: u64, x: u64, depth: u64, label: str) {
+    let painted: bool = u.paints()
+    let n: Naming = u.panel.tree.naming.clone()
+    let end: u64 = u.panel_end() - (if painted { 2 } else { 1 })
+    let c: u64 = x + (if painted { 2 } else { 1 }) + std.num.min(depth, 12) * 2
+    // The folders that share the row stand before it.
+    let before: str = ""
+    if n.path != "" && n.folder {
+        let way: str = label[label.find(" ") catch { NotFound { .. } => 0 }..label.len()].trim()
+        before = way[0..way.len() - std.num.min(ttb.server.leaf(way).len(), way.len())].clone()
+    }
+    let open: bool = label.starts_with("▾")
+    if painted {
+        let sign: u32 = if !n.folder { PAGE } else if open { FOLDER_OPEN } else { FOLDER }
+        put(mut rows, y, c, 4, "${if !n.folder { std.text.from_scalar(SIGN_NONE) } else if open { "▾" } else { "▸" }} ${std.text.from_scalar(sign)}", 0, 0)
+        c += 7
+    } else if n.folder { c += put(mut rows, y, c, 2, if open { "▾ " } else { "▸ " }, 0, 0) }
+    if before != "" {
+        let long: u64 = std.num.min(breadth(before), end.saturating_sub(c + 8))
+        // Letters of the window are narrower than cells, so it ends at the field instead of beginning at the sign.
+        if painted { let _ = put_end(mut rows, y, c + long, clipped(before, long), 0, ttb.vt.DIM) } else { put(mut rows, y, c, long, clipped(before, long), 0, ttb.vt.DIM) }
+        c += long + (if painted { 1 } else { 0 })
+    }
+    if c + 3 > end { return }
+    let shown: Written = u.panel.tree.naming.pen.show(n.text, false, y, c, end - c)
+    for k in c..end { rows[y].cells[k].attr = ttb.vt.UNDERLINE }
+    put(mut rows, y, c, end - c, shown.text, 0, ttb.vt.UNDERLINE)
+    u.show_picked_text(mut rows, y, c, shown)
+    if painted {
+        // Its last cell has nothing in it, since the edge says which field it is.
+        if shown.from == shown.to || shown.to + c < end { tag(mut rows, y, end - 1, end, TAG_FIELD) }
+    }
+    if u.panel.focus { u.panel.tree.caret = .Some((y, std.num.min(c + shown.caret, end - 1))) }
+    if n.why == "" || next >= rows.len() { return }
+    for k in x..u.panel_end() { rows[next].cells[k] = ttb.vt.Cell {} }
+    let from: u64 = std.num.min(c, end.saturating_sub(breadth(u.say(n.why)) + 1))
+    from = std.num.max(from, x + 1)
+    let used: u64 = put(mut rows, next, from, end - from, clipped(u.say(n.why), end - from), ttb.vt.PALETTE + 1, 0)
+    if painted { tag(mut rows, next, from, from + used, TAG_NAMED) }
+}
