@@ -1,0 +1,84 @@
+namespace ttb.client
+
+/// Every color a group can have here: those of the menu, some of one's own, and none.
+fn group_paints(t: Theme) -> Vec<Option<u32>> {
+    let out: Vec<Option<u32>> = [.None, .Some(t.accent)]
+    for n in ttb.server.GROUP_COLORS { out.push(.Some(meant_color(tile_color(n), t))) }
+    for c in [0u32, 0xffffff, 0x808080, 0x12ab90, 0xffff00, 0x0000ff, 0x7fb4ca] { out.push(.Some(c)) }
+    out
+}
+
+test "every mark of a group can be seen in every theme and color, and the name stays readable" {
+    for t in built_in() {
+        let back: u32 = grounds(t)[0]
+        let (over, held) = row_fills(t, back)
+        for color in group_paints(t) { for what in [TAG_HEAD, TAG_HEAD_BAR, TAG_HEAD_FILL, TAG_HEAD_LINE] {
+            let last: Option<u32> = .None
+            for state in [0u32, STATE_OVER, STATE_DOWN] {
+                let x: GroupLook = group_look(t, back, what, color, state)
+                let named: str = "${t.id} what $what color ${color ?? 1} state $state: ${x.fill} ${x.mark} ${x.text}"
+                let good: bool = contrast(x.text, x.fill) >= 4.5 && (what == TAG_HEAD_FILL || contrast(x.mark, x.fill) >= 3.0)
+                if last is .Some(was) { good = good && contrast(was, x.fill) >= 1.1 }
+                if what == TAG_HEAD_FILL && state == 0 { good = good && contrast(x.fill, back) >= 1.1 && contrast(x.fill, over) >= 1.1 }
+                if !good {
+                    dbg(named)
+                    assert false
+                }
+                last = .Some(x.fill)
+            }
+        } }
+    }
+}
+
+test "the marks of groups in a terminal" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.conf.sidebar = true
+    u.side = [SideRow { tab: 0, label: "shop", key: "a", group: 3, color: "#12ab90" }, SideRow { tab: 1, label: "One" }]
+    let own: u32 = tile_color("#12ab90")
+    for many in [false, true] { for colored in [true, false] { for mark in GROUP_MARKS {
+        u.many_colors = many
+        u.conf.group_colors = colored
+        u.conf.group_mark = mark.clone()
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 100)
+        u.draw_side(mut rows)
+        let r: view ttb.vt.Row = rows[0]
+        let square: bool = mark == "square" || (mark == "fill" && !many)
+        // Only the square moves the name.
+        let name: u64 = if square { 3 } else { 1 }
+        assert r.cells[name].ch == 's'
+        assert (r.cells[1].ch == 0x25c6) == square && (r.cells[0].ch == 0x258c) == (mark == "bar")
+        if square { assert r.cells[1].fg == (if colored { own } else { 0 }) }
+        if mark == "bar" { assert r.cells[0].fg == (if colored { own } else { 0 }) }
+        assert (r.cells[2].attr & ttb.vt.UNDERLINE != 0) == (mark == "underline") && r.cells[2].under == (if mark == "underline" && colored { own } else { 0 })
+        assert (r.cells[2].bg != 0) == (mark == "fill" && many)
+        // The tab below has nothing of it, and no terminal gets a tag.
+        for c in rows[1].cells { assert c.under == 0 && c.bg == 0 }
+        for c in r.cells { assert c.bg >> 24 != 3 }
+    } } }
+}
+
+test "a heading in the window says how it is marked, and shows the pointer and a press" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.conf.sidebar = true
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    u.side = [SideRow { tab: 0, label: "shop", key: "a", group: 3, color: "red" }, SideRow { tab: 1, label: "One" }, SideRow { tab: 0, label: "notes", key: "b" }]
+    for mark in GROUP_MARKS {
+        u.conf.group_mark = mark.clone()
+        for at in [(0u64, 5u64), (0, 38), (1, 5)] {
+            u.point(at.0, at.1)
+            let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 100)
+            u.hots.clear()
+            u.lanes.clear()
+            u.draw_side(mut rows)
+            u.show_touch(mut rows)
+            assert rows[0].cells[0].bg == heading_tag(mark) | (if at == (0u64, 5u64) { STATE_OVER } else { 0 })
+            let name: u64 = if mark == "square" { 3 } else { 1 }
+            assert rows[0].cells[0].fg == tile_color("red") && rows[0].cells[name].ch == 's'
+            // One that isn't pinned has no mark, whatever is chosen.
+            assert rows[3].cells[0].bg == TAG_HEAD && rows[3].cells[1].ch == 'n'
+        }
+    }
+}

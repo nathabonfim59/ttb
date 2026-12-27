@@ -53,7 +53,7 @@ same ones.
 - A tab only leaves a group when you take it out: drag it onto a tab or header below the pinned groups.
 - **Color…** in the menu of its header changes the color of the `◆`: one of the theme's, or any other, like `#7fb4ca`.
   *Colors of groups* in the settings turns the colors off and on.
-  *Mark of groups* makes it a square or an upright rectangle.
+  *Mark of groups* shows it as a square, a bar at the left edge, a fill of the row or a line under the name.
 - Drag headers to change the order of pinned groups. *Delete Group* in its menu keeps its tabs open.
 
 *Move to Group…* in the menu of a tab has *No group* to take it out again. *Set Folder…* in the menu of a group changes

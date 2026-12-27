@@ -374,6 +374,35 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         lies.push(back)
         clear.push(false)
     }
+    // The heading of a group: its fill is as wide as that of the rows below it.
+    let headed: bool = from < to && ttb.client.is_heading(r.cells[from].bg)
+    let below: Option<(u64, u64, u32)> = .None
+    if headed {
+        let own: u32 = r.cells[from].fg
+        let now: u32 = state[0]
+        let g: ttb.client.GroupLook = ttb.client.group_look(t, back, r.cells[from].bg, if own == 0 { Option.None } else { Option.Some(rgb_of(t, own, t.front)) }, now)
+        let end: u64 = from
+        while end < to && r.cells[end].ch != 0x2502 { end += 1 }
+        let x0: u64 = PAD + from * cw
+        let x1: u64 = PAD + end * cw - std.num.min(inset, cw)
+        let wide: u64 = x1.saturating_sub(x0)
+        let off: u64 = a.px(ttb.client.HEAD_OFF)
+        let (top, tall) = ((y + off).to_i64(), ch.saturating_sub(off * 2))
+        if g.fill != back { p.round(x0.to_i64(), top, wide, tall, corner, g.fill, 255) }
+        if r.cells[from].bg == ttb.client.TAG_HEAD_BAR {
+            let thick: u64 = a.px(ttb.client.BAR_WIDE)
+            p.round(x0.to_i64(), top, thick, tall, thick.to_f64() / 2.0, g.mark, 255)
+        } else if r.cells[from].bg == ttb.client.TAG_HEAD_LINE {
+            below = .Some((x0 + cw, wide.saturating_sub(cw), g.mark))
+        }
+        for k in from..end {
+            lies[k - from] = g.fill
+            if now != 0 && state[k - from] == now {
+                clear[k - from] = true
+                state[k - from] = 0
+            }
+        }
+    }
     let c: u64 = from
     while c < to {
         if r.cells[c].attr & ttb.vt.INVERSE == 0 || r.cells[c].bg == ttb.client.TAG_TAB || r.cells[c].bg == ttb.client.TAG_FEW {
@@ -456,6 +485,11 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             clear[k - from] = true
         }
         c = end
+    }
+    // The line under the name of a group goes on below the box around the plus.
+    if below is .Some(x) {
+        let thick: u64 = a.px(ttb.client.LINE_THICK)
+        p.round(x.0.to_i64(), (y + ch - thick - a.px(ttb.client.LINE_OFF)).to_i64(), x.1, thick, thick.to_f64() / 2.0, x.2, 255)
     }
     // Keys, buttons, letters and switches. On a card they stand in the middle of both lines of a row.
     let at: i64 = if a.gap > 0 && a.kind == ttb.client.LINE_UPPER { (y + ch).to_i64() } else { mid }
@@ -716,10 +750,11 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             let color: u32 = rgb_of(t, x.fg, t.front)
             // Headings are told apart by their place and weight; color is for what something is.
             if x.fg == ttb.client.ACCENT { color = ttb.client.clear_on(color, lies[k - from], t.front, 3.0) }
-            if x.fg == ttb.client.ACCENT && !ttb.client.is_sign(x.base()) && x.base() != 0x2022 && x.base() != 0x25cf && x.base() != 0x25a3 && x.base() != 0x25c6 && x.base() != 0x258c && !(x.base() >= '0' && x.base() <= '9' && x.attr & ttb.vt.INVERSE != 0) { color = t.front }
+            if x.fg == ttb.client.ACCENT && !ttb.client.is_sign(x.base()) && x.base() != 0x2022 && x.base() != 0x25cf && x.base() != 0x25a3 && x.base() != 0x25c6 && !(x.base() >= '0' && x.base() <= '9' && x.attr & ttb.vt.INVERSE != 0) { color = t.front }
             if x.bg == ttb.client.TAG_QUIET { color = look.muted }
             if x.bg == ttb.client.TAG_LOSS { color = ttb.client.read_on(t.ansi[1], lies[k - from], t) }
             if x.attr & ttb.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.muted } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb.client.LINE_HEAD && x.fg == 0 { color = look.muted }
+            if headed && x.fg == 0 { color = ttb.client.read_on(color, lies[k - from], t) }
             if clear[k - from] && x.base() != 0x25cf && x.base() != 0x2022 { color = ttb.client.read_on(if x.fg == 0 || x.fg == ttb.client.ACCENT { t.front } else { color }, lies[k - from], t) }
             let w: f64 = ui[face].wide(x.base(), style)
             if x.bg == ttb.client.TAG_PICKED {
@@ -764,16 +799,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             if x.base() == 0x25c6 {
                 // A pinned group: a small tile.
                 let side: u64 = a.px(ttb.client.DOT_SIZE)
-                p.round(pen.to_i64(), mid - (side / 2).to_i64(), side, side, side.to_f64() * 0.3, ttb.client.clear_on(color, back, t.front, 3.0), 255)
-                pen += cw.to_f64() * 1.3
-                continue
-            }
-            if x.base() == 0x258c {
-                // The same as an upright rectangle, in the middle of where the tile would be, so names don't move.
-                let wide: u64 = a.px(ttb.client.BAR_WIDE)
-                let high: u64 = a.px(ttb.client.BAR_HIGH)
-                let left: i64 = ((a.px(ttb.client.DOT_SIZE) - wide) / 2).to_i64()
-                p.round(pen.to_i64() + left, mid - (high / 2).to_i64(), wide, high, wide.to_f64() * 0.3, ttb.client.clear_on(color, back, t.front, 3.0), 255)
+                p.round(pen.to_i64(), mid - (side / 2).to_i64(), side, side, side.to_f64() * 0.3, ttb.client.clear_on(if clear[k - from] { rgb_of(t, x.fg, look.muted) } else { color }, lies[k - from], t.front, 3.0), 255)
                 pen += cw.to_f64() * 1.3
                 continue
             }
