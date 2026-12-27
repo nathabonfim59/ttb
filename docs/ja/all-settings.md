@@ -90,7 +90,7 @@
 |---|---|---|
 | `sidebar_agents_switch` | `true` | サイドバーの下の「端末」と「エージェント」の切り替え |
 | `sidebar_group_colors` | `true` | 固定したグループの `◆` の色。オフの間も色は保存されています |
-| `sidebar_group_mark` | `"square"` | または `rectangle`。固定したグループの名前の前の印を `◆` か縦長の `▌` にする |
+| `sidebar_group_mark` | `"square"` | または `bar`、`fill`、`underline`。固定したグループの色を名前の行に示す方法。24 ビットカラーのない端末では `fill` は四角になる |
 | `open_in_inbox` | `false` | エージェントの受信箱から始める |
 | `restore_agent_sessions` | `true` | 再起動後にエージェントを再開 |
 | `agent_launch` | | エージェントを起動するコマンド。例：`{"claude": "claude --model opus"}`。ペインのメニューの **現在の起動引数を既定にする** は、そこで動いているエージェントから取り込む |

@@ -52,10 +52,10 @@ tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 148 1; tap 120 115 1
 check "a group is made with the pointer alone" "$("$t" tab ls --json)" '"name":"Pointed"'
 tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 468 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
 check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
-# A row gets a tint under the pointer and loses it again; the one picked has its own.
+# A row gets a tint under the pointer and loses it again, the heading of a group too; the one picked has its own.
 spots() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.3; import -window "$id" "$dir/h.png"; for y in 17 52 125; do convert "$dir/h.png" -crop "1x1+9+$y" -depth 8 txt:- | grep -oE '#[0-9A-F]{6}' | head -1; done; }
-away=$(spots 600 300); tinted=0; for y in 17 52 125; do [ "$(spots 60 $y)" = "$away" ] || tinted=$((tinted + 1)); done
-check "a row shows that the pointer is over it" "$tinted" 1; check "and nothing stays of it" "$(spots 600 300)" "$away"
+away=$(spots 600 300); tinted=; for y in 17 52 125; do [ "$(spots 60 $y)" = "$away" ] || tinted="$tinted$y "; done
+check "rows and headings show that the pointer is over them, but not the one picked" "$(wc -w <<<"$tinted") $tinted" "2 17 "; check "and nothing stays of it" "$(spots 600 300)" "$away"
 # The half of the switch under the sidebar that is in use: at rest, under the pointer, pressed, and pressed with the pointer gone.
 eval "$(xdotool getwindowgeometry --shell "$id" | grep HEIGHT)"
 half() { sleep 0.3; import -window "$id" "$dir/h.png"; convert "$dir/h.png" -crop "4x4+16+$((HEIGHT - 59))" -depth 8 txt:- | md5sum | cut -c1-8; }

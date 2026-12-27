@@ -1,0 +1,74 @@
+/// How the color of a pinned group shows on the row with its name: a square before it, a bar at the left
+/// edge, a tint of the whole row, or a line below it.
+namespace ttb.client
+
+pub const GROUP_MARKS: [str; 4] = ["square", "bar", "fill", "underline"]
+
+/// The colors of the heading of a group: what it lies on, its mark, and its name with what else stands there.
+@derive(Copy, Eq)
+pub struct GroupLook {
+    pub fill: u32
+    pub mark: u32
+    pub text: u32
+}
+
+/// Whether a cell begins the heading of a group.
+pub fn is_heading(bg: u32) -> bool { bg >= TAG_HEAD && bg <= TAG_HEAD_LINE }
+
+fn heading_tag(mark: str) -> u32 { match mark { "bar" => TAG_HEAD_BAR, "fill" => TAG_HEAD_FILL, "underline" => TAG_HEAD_LINE, _ => TAG_HEAD } }
+
+/// A light tint of a color on `back` that can be told from it, from a row under the pointer, and where that is
+/// possible from the marked one.
+pub fn group_tint(t: Theme, back: u32, color: u32) -> u32 {
+    let (over, held) = row_fills(t, back)
+    for strict in [true, false] {
+        for i in TINT_GROUP..=TINT_GROUP_MOST {
+            let c: u32 = mixed(back, color, i.to_f64() / 100.0)
+            if contrast(c, back) >= STEP && contrast(c, over) >= STEP_LEAST && (!strict || contrast(c, held) >= STEP_LEAST) { return c }
+        }
+    }
+    stepped(back, color, STEP * STEP)
+}
+
+/// How the heading of a group with that color looks on `back`; `what` is one of `TAG_HEAD…`.
+pub fn group_look(t: Theme, back: u32, what: u32, color: Option<u32>, state: u32) -> GroupLook {
+    let muted: u32 = mixed(t.back, t.front, TINT_MUTED.to_f64() / 100.0)
+    let own: u32 = clear_on(color ?? muted, back, t.front, 3.0)
+    let steps: u64 = if state & STATE_DOWN != 0 { 2 } else if state & STATE_OVER != 0 { 1 } else { 0 }
+    let fill: u32 = back
+    if what == TAG_HEAD_FILL {
+        fill = group_tint(t, back, own)
+        for _ in 0..steps { fill = stepped(fill, own, STEP) }
+    } else if steps > 0 {
+        fill = row_fills(t, back).0
+        if steps > 1 { fill = stepped(fill, t.front, STEP) }
+    }
+    GroupLook { fill, mark: clear_on(own, fill, t.front, 3.0), text: read_on(if steps > 0 { t.front } else { muted }, fill, t) }
+}
+
+/// The mark on a heading in a terminal: `▌` at the edge, a line below, or a tint where it has the colors for it.
+/// Answers what stands before the name.
+fn Ui.group_before(u: Ui) -> str { if u.conf.group_mark == "square" || (u.conf.group_mark == "fill" && !u.tints()) { "◆ " } else { "" } }
+
+fn Ui.mark_heading(u: Ui, mut rows: Vec<ttb.vt.Row>, i: u64, w: u64, color: str) {
+    let own: u32 = if u.conf.group_colors { tile_color(color) } else { 0 }
+    if u.group_before() != "" {
+        rows[i].cells[1].fg = own
+        return
+    }
+    if u.conf.group_mark == "bar" { let _ = put(mut rows, i, 0, 1, "▌", own, if own == 0 { ttb.vt.DIM } else { 0 }) } else if u.conf.group_mark == "underline" {
+        for c in 1..w - 2 {
+            rows[i].cells[c].attr |= ttb.vt.UNDERLINE
+            rows[i].cells[c].under = own
+        }
+    } else {
+        let look: GroupLook = group_look(u.theme, u.theme.back, TAG_HEAD_FILL, if own == 0 { Option.None } else { Option.Some(meant_color(own, u.theme)) }, 0)
+        for c in 0..w - 1 {
+            rows[i].cells[c].bg = ttb.vt.RGB | look.fill
+            if rows[i].cells[c].fg == 0 && rows[i].cells[c].attr & ttb.vt.INVERSE == 0 {
+                rows[i].cells[c].fg = ttb.vt.RGB | look.text
+                rows[i].cells[c].attr &= 0xffff ^ ttb.vt.DIM
+            }
+        }
+    }
+}
