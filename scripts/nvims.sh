@@ -14,7 +14,7 @@ soon() { for _ in $(seq 25); do s=$(screen); [[ "$s" == *"$2"* ]] && break; slee
 gone() { for _ in $(seq 25); do s=$(screen); [[ "$s" == *"$2"* ]] || break; sleep 0.15; done; if [[ "$s" == *"$2"* ]]; then echo "FAIL $1: still there"; echo "$s"; bad=1; else echo "ok   $1"; fi; }
 act() { pre ' '; key "$1"; key --key enter; }
 open() { act 'go to file'; key "$1"; sleep 0.4; key --key enter; }
-conf() { echo "{\"editor_lsp\":false$1}" > "$dir/conf/config.json"; sleep 1.3; }
+conf() { echo "{\"module_lsp\":false$1}" > "$dir/conf/config.json"; sleep 1.3; }
 top() { screen | head -1; }
 mkdir -p "$dir/home/.config/nvim" "$dir/bin"
 printf 'vim.o.number = true\nvim.o.swapfile = true\nvim.o.updatetime = 300\nvim.keymap.set("n", "gz", "<Cmd>call setline(1, \\"mapped by the user\\")<CR>")\n' > "$dir/home/.config/nvim/init.lua"

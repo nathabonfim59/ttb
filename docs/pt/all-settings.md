@@ -105,7 +105,6 @@ O que começa em um painel novo só está no arquivo:
 | `editor_zoom` | `100` | tamanho do texto do editor em porcentagem do texto do terminal, de 50 a 300, na janela |
 | `editor_soft_wrap` | `false` | quebra linhas longas no editor; Alt-Z alterna |
 | `editor_markdown_preview` | `false` | abre Markdown formatado |
-| `editor_lsp` | `true` | inicia os servidores de linguagem instalados para arquivos no editor |
 | `editor_git_gutter` | `true` | marca linhas que diferem do git |
 | `editor_neovim` | `false` | edita arquivos com o Neovim instalado aqui, 0.10 ou mais novo, com os modos dele e a sua configuração; veja [Neovim](neovim.md) |
 | `diff_view` | `"split"` | ou `unified` |
@@ -158,6 +157,34 @@ O que começa em um painel novo só está no arquivo:
 |---|---|---|
 | `module_github` | `true` | a aba [GitHub](github.md) no painel lateral |
 | `module_tailscale` | `false` | [celulares](phone.md#with-tailscale) e [máquinas](remote.md#machines-in-your-tailscale-network) na sua rede Tailscale |
+| `module_lsp` | `false` | [servidores de linguagem](editor.md#language-servers) para arquivos no editor. O nome antigo, `editor_lsp`, vale enquanto este não está lá |
+
+## Servidores de linguagem
+{: #language-servers}
+
+`language_servers` tem uma entrada para cada linguagem que não é como de costume, com o nome `rust`, `typescript`, `python`, `go`, `cpp`, `blood`:
+
+```json
+{
+  "module_lsp": true,
+  "language_servers": {
+    "rust": { "settings": { "cargo": { "features": "all" } } },
+    "python": { "server": "pylsp" },
+    "go": { "on": false },
+    "zig": { "command": "zls", "files": ["zig", "zon"] }
+  }
+}
+```
+
+| Chave | Padrão | |
+|---|---|---|
+| `server` | `""` | qual deles, onde há vários; sem isso, o primeiro instalado |
+| `command` | `""` | um comando com argumentos em vez do usual; nenhum shell o lê |
+| `settings` | `{}` | enviadas ao servidor quando ele inicia e quando as pede |
+| `on` | `true` | `false` deixa esta linguagem sem servidor |
+
+Qualquer outro nome é um servidor seu. Ele precisa de `command` e de `files`, as extensões dos seus arquivos, e vem antes
+dos que o ttb conhece.
 
 ## Variáveis
 {: #variables}

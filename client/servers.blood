@@ -1,0 +1,265 @@
+/// The languages and language servers ttb knows, what the settings say about them, and how each one
+/// is started. What starts one comes only from here and from the person's own settings.
+namespace ttb.client
+
+/// name in the settings | name | its servers, the usual one first
+const LANGUAGES: str = """
+rust|Rust|rust-analyzer
+typescript|TypeScript, JavaScript|typescript-language-server,tsc
+python|Python|pyright,pylsp
+go|Go|gopls
+cpp|C, C++|clangd
+blood|Blood|blood
+"""
+
+/// server | how it is started
+const SERVERS: str = """
+rust-analyzer|rust-analyzer
+typescript-language-server|typescript-language-server --stdio
+tsc|tsc --lsp --stdio
+pyright|pyright-langserver --stdio
+pylsp|pylsp
+gopls|gopls
+clangd|clangd
+blood|blood lsp
+"""
+
+/// The version that is whichever one `PATH` has.
+const HERE: str = "installed"
+
+/// What the settings say about one language. One that ttb doesn't know has files and a command.
+pub struct Chosen {
+    pub name: str
+    /// "" takes the first one that is there.
+    pub server: str = ""
+    pub version: str = HERE
+    /// The person's own way to start it.
+    pub command: str = ""
+    pub settings: std.json.Value = .Null
+    pub on: bool = true
+    pub files: Vec<str> = []
+}
+
+/// The line of a language in the table, empty for one of the person's own.
+fn language_row(name: str) -> Vec<str> {
+    for l in LANGUAGES.trim().lines() {
+        let f: Vec<str> = l.split("|")
+        if f[0] == name { return f }
+    }
+    []
+}
+
+fn language_names() -> Vec<str> {
+    let out: Vec<str> = []
+    for l in LANGUAGES.trim().lines() { out.push(l.split("|")[0].clone()) }
+    out
+}
+
+fn servers_of(name: str) -> Vec<str> {
+    let f: Vec<str> = language_row(name)
+    if f.len() == 3 { f[2].split(",") } else { [] }
+}
+
+/// How a server is started, "" for one ttb doesn't know.
+fn start_line(server: str) -> str {
+    for l in SERVERS.trim().lines() { if l.starts_with("$server|") { return l[server.len() + 1..l.len()].clone() } }
+    ""
+}
+
+fn Chosen.known(c: Chosen) -> bool { !language_row(c.name).is_empty() }
+
+fn Chosen.label(c: Chosen) -> str {
+    let f: Vec<str> = language_row(c.name)
+    if f.is_empty() { c.name.clone() } else { f[1].clone() }
+}
+
+/// The endings of its files.
+fn Chosen.endings(c: Chosen) -> Vec<str> { if c.known() { file_endings(c.name) } else { c.files.clone() } }
+
+/// Everything that a running server was started with. Another text means it has to start anew.
+fn Chosen.mark(c: Chosen) -> str { if c.on { "${c.server}\n${c.version}\n${c.command}\n${c.settings.encode()}\n${std.text.join(c.files, ",")}" } else { "off" } }
+
+/// Whether a version can be part of a path.
+pub fn plain_version(s: str) -> bool {
+    if s == "" || s.len() > 64 || s.starts_with(".") || s.starts_with("-") || s.contains("..") { return false }
+    for c in s.chars() { if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '.' && c != '-' && c != '_' && c != '+' { return false } }
+    true
+}
+
+/// `.Zig, *.zon` as `zig` and `zon`.
+pub fn endings_in(all: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in all { for w in a.replace(",", " ").split(" ") {
+        let x: str = std.text.ascii_lower_str(w.trim())
+        if x.starts_with("*") { x = x[1..x.len()].clone() }
+        if x.starts_with(".") { x = x[1..x.len()].clone() }
+        if x != "" && !x.contains("/") && !x.contains(".") && !x.contains("*") && !out.contains(x) { out.push(x) }
+    } }
+    out
+}
+
+/// Whether a server of one's own can have this name.
+pub fn plain_name_of(s: str) -> bool {
+    if s.trim() == "" || s != s.trim() || s.len() > 60 { return false }
+    for c in s.chars() { if c < 32 || c == 127 || c == '|' { return false } }
+    true
+}
+
+/// `language_servers` in the settings, and what is wrong in it. A wrong value counts as absent.
+pub fn chosen_in(v: std.json.Value) -> (Vec<Chosen>, Vec<str>) {
+    let out: Vec<Chosen> = []
+    let bad: Vec<str> = []
+    let all: std.json.Value = part_of(v, "language_servers")
+    if all.is_null() { return (out, bad) }
+    if !all.is_object() { return (out, ["config.json: language_servers has to be an object"]) }
+    if all is .Object { keys, values } { for i in 0..keys.len() {
+        let name: str = keys.get(i).clone()
+        if out.any({ x => x.name == name }) { continue }
+        if !plain_name_of(name) { bad.push("config.json: a name in language_servers can't be used") } else if one_chosen(name, values.get(i).clone(), mut bad) is .Some(c) { out.push(c.clone()) }
+    } }
+    (out, bad)
+}
+
+fn one_chosen(name: str, v: std.json.Value, mut bad: Vec<str>) -> Option<Chosen> {
+    let there: str = "config.json: language_servers.$name"
+    let c: Chosen = Chosen { name: name.clone() }
+    let known: bool = c.known()
+    if v is .Object { keys, values } { for i in 0..keys.len() {
+        let key: str = keys.get(i).clone()
+        let x: std.json.Value = values.get(i).clone()
+        let text: Option<str> = x.as_str()
+        let wants: str = ""
+        match key {
+            "server" if known => if text is .Some(s) { if s == "" || servers_of(name).contains(s) { c.server = s.clone() } else { bad.push("$there.server can only be ${std.text.join(servers_of(name), ", ")}") } } else { wants = "text" },
+            "version" if known => if text is .Some(s) { if plain_version(s) { c.version = s.clone() } else if s != "" { bad.push("$there.version can't be used") } } else { wants = "text" },
+            "command" => if text is .Some(s) { c.command = s.trim() } else { wants = "text" },
+            "settings" => if x.is_object() { if x.encode() != "{}" { c.settings = x.clone() } } else if !x.is_null() { wants = "an object" },
+            "on" => if x.as_bool() is .Some(b) { c.on = b } else { wants = "true or false" },
+            "files" if !known => if x.is_array() { c.files = endings_in(ttb.server.texts(v, "files")) } else { wants = "a list of file endings" },
+            _ => bad.push("$there.$key means nothing"),
+        }
+        if wants != "" { bad.push("$there.$key has to be $wants") }
+    } } else {
+        bad.push("$there has to be an object")
+        return .None
+    }
+    if !known && (c.command == "" || c.files.is_empty()) {
+        bad.push("$there needs a command and files")
+        return .None
+    }
+    .Some(c)
+}
+
+/// What holds for a language, whether the settings say something about it or not.
+fn Settings.chosen_for(s: Settings, name: str) -> Option<Chosen> {
+    for c in s.servers { if c.name == name { return .Some(c.clone()) } }
+    if language_row(name).is_empty() { .None } else { .Some(Chosen { name: name.clone() }) }
+}
+
+/// All of them: those ttb knows, then the person's own.
+fn Settings.languages(s: Settings) -> Vec<Chosen> {
+    let out: Vec<Chosen> = []
+    for n in language_names() { if s.chosen_for(n) is .Some(c) { out.push(c.clone()) } }
+    for c in s.servers { if !c.known() { out.push(c.clone()) } }
+    out
+}
+
+/// Whose file it is: that language, what the protocol calls it, and the marks of a project. What
+/// the person added comes before what ttb knows.
+fn Settings.language_for(s: Settings, path: str) -> Option<(Chosen, str, Vec<str>)> {
+    let end: str = ending_of(path)
+    if end == "" { return .None }
+    for c in s.servers { if !c.known() && c.files.contains(end) { return .Some((c.clone(), std.text.ascii_lower_str(c.name), [])) } }
+    let .Some(r) = tongue_row(path) else { return .None }
+    let .Some(c) = s.chosen_for(r.1) else { return .None }
+    .Some((c.clone(), r.0.clone(), r.2.clone()))
+}
+
+/// The words of a command as a shell reads them: quotes of both kinds and backslashes, and nothing else
+/// that a shell does.
+pub fn quoted_words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now: str = ""
+    let any: bool = false
+    let inside: u32 = 0
+    let kept: bool = false
+    for c in s.chars() {
+        let u: u32 = c
+        if kept {
+            if inside != 0 && u != inside && u != '\\' { now.push("\\") }
+            now.push(std.text.from_scalar(u))
+            kept = false
+        } else if u == '\\' && inside != '\'' {
+            kept = true
+            any = true
+        } else if inside != 0 {
+            if u == inside { inside = 0 } else { now.push(std.text.from_scalar(u)) }
+        } else if u == '\'' || u == '"' {
+            inside = u
+            any = true
+        } else if u == ' ' || u == '\t' {
+            if any { out.push(std.mem.replace(mut now, "")) }
+            any = false
+        } else {
+            now.push(std.text.from_scalar(u))
+            any = true
+        }
+    }
+    if any { out.push(now) }
+    out
+}
+
+/// A command line as its words, with `~` as one's own folder.
+pub fn command_words(line: str, home: str) -> Vec<str> {
+    let out: Vec<str> = if std.os.windows() { ttb.sys.split_line(line) } else { quoted_words(line) }
+    if !out.is_empty() && home != "" && out[0].starts_with("~/") { out[0] = "$home${out[0][1..out[0].len()]}" }
+    out
+}
+
+/// The ways to start the server of a language, the first that works is taken: a name to show and the words.
+fn Chosen.ways(c: Chosen, home: str) -> Vec<(str, Vec<str>)> {
+    if c.command != "" {
+        let w: Vec<str> = command_words(c.command, home)
+        if w.is_empty() || w[0] == "" { return [] }
+        return [(if c.server != "" { c.server.clone() } else { ttb.server.leaf(w[0]) }, w)]
+    }
+    let out: Vec<(str, Vec<str>)> = []
+    let some: Vec<str> = if c.server != "" { [c.server.clone()] } else { servers_of(c.name) }
+    for s in some { out.push((s.clone(), start_line(s).split(" "))) }
+    out
+}
+
+/// What a server gets that asks for a part of its settings: `python.analysis` of all of them. One that
+/// asks by its own name means all, as they are written without it.
+pub fn settings_part(all: std.json.Value, section: str, server: str) -> std.json.Value {
+    if section == "" { return all.clone() }
+    if all.get_view(section) is .Some(x) { return x.to_owned() }
+    let now: std.json.Value = all.clone()
+    let found: bool = true
+    for k in section.split(".") {
+        let next: std.json.Value = part_of(now, k)
+        if next.is_null() { found = false }
+        now = next
+    }
+    if found { return now }
+    if section == server { all.clone() } else { .Null }
+}
+
+/// Writes one thing about a language into `config.json`, or takes it out with `.Null`; the rest of what
+/// stands there stays.
+fn save_server(name: str, key: str, value: std.json.Value) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let .Some(now) = read_config() else { return false }
+    save_setting("language_servers", with_server(part_of(now, "language_servers"), name, key, value))
+}
+
+pub fn with_server(all: std.json.Value, name: str, key: str, value: std.json.Value) -> std.json.Value {
+    let one: std.json.Value = part_of(all, name)
+    with_key(all, name, if value.is_null() { without_key(one, key) } else { with_key(one, key, value) })
+}
+
+/// Memory as people say it.
+pub fn memory_text(kb: u64) -> str {
+    if kb < 1000000 { return "${std.num.max(kb / 1000, 1)} MB" }
+    let tenths: u64 = (kb + 50000) / 100000
+    "${tenths / 10}.${tenths % 10} GB"
+}

@@ -7,7 +7,7 @@ for n in "${TTB_TEST_NVIM:-}" "$(command -v nvim)" "$HOME/nvim/nvim-linux-x86_64
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; pics=${2:-$dir}; mkdir -p "$dir/conf" "$dir/bin" "$dir/home/.config/nvim" "$dir/repo" "$pics"
 unset WAYLAND_DISPLAY TTB_PANE TTB_WS
 export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" HOME="$dir/home" DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none" PATH="$dir/bin:$PATH"
-ln -s "$real" "$dir/bin/nvim"; echo '{"editor_neovim":true,"editor_lsp":false}' > "$dir/conf/config.json"
+ln -s "$real" "$dir/bin/nvim"; echo '{"editor_neovim":true,"module_lsp":false}' > "$dir/conf/config.json"
 printf 'vim.o.number = true\nvim.keymap.set("n", "<C-S-x>", "<Cmd>call setline(1, \\"both keys\\")<CR>")\nvim.keymap.set("n", "<C-i>", "<Cmd>call setline(1, \\"not a tab\\")<CR>")\n' > "$dir/home/.config/nvim/init.lua"
 x= wm= win=
 ours() { for q in $(pgrep -x nvim); do q=/proc/$q; tr '\0' '\n' 2>/dev/null < "$q/environ" | grep -qx "HOME=$dir/home" && [ "$(readlink "$q/exe" 2>/dev/null)" = "$real" ] && echo "${q#/proc/}"; done; }

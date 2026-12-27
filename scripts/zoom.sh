@@ -6,7 +6,7 @@ t=$(realpath "$1"); here=$(dirname "$(realpath "$0")"); dir=$(mktemp -d); chmod 
 export XDG_RUNTIME_DIR="$dir" TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$dir/none"
 win= sway=; trap '"$t" server stop >/dev/null 2>&1; kill $win $sway 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
 mkdir "$dir/conf" "$dir/demo"; printf 'output HEADLESS-1 resolution 1300x640\ndefault_border none\n' > "$dir/cfg"
-set_to() { echo "{\"document_ratio\":0.7,\"editor_lsp\":false$1}" > "$dir/conf/config.json"; }; set_to ""
+set_to() { echo "{\"document_ratio\":0.7,\"module_lsp\":false$1}" > "$dir/conf/config.json"; }; set_to ""
 sway -c "$dir/cfg" >"$dir/sway.log" 2>&1 & sway=$!
 for _ in $(seq 50); do s=$(ls "$dir" | grep -m1 -E '^wayland-[0-9]+$') && break; sleep 0.1; done
 [ -n "$s" ] || { echo "FAIL no compositor"; tail -5 "$dir/sway.log"; exit 1; }

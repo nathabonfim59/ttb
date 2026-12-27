@@ -29,8 +29,9 @@ máquina que servem para um terminal; *Outro nome…* aceita qualquer outra.
 | Máquinas remotas | verificações e encaminhamentos de [SSH](remote.md) |
 | Atalhos | [teclas](keys.md) |
 | Atualizações | [quando e como](update.md) |
-| Módulos | o que nem todos usam: [GitHub](github.md) e [Tailscale](phone.md#with-tailscale) |
+| Módulos | o que nem todos usam: [GitHub](github.md), [Tailscale](phone.md#with-tailscale) e [servidores de linguagem](editor.md#language-servers) |
 | Tailscale | existe enquanto o módulo está ligado: celulares e [suas outras máquinas](remote.md#machines-in-your-tailscale-network) |
+| Servidores de linguagem | existe enquanto o módulo está ligado: um [servidor](editor.md#language-servers) para cada linguagem |
 
 ## Módulos
 {: #modules}
@@ -40,6 +41,8 @@ Partes de que nem todos precisam podem ser ligadas e desligadas por inteiro:
 - **GitHub** vem ligado. Desligado, a aba dele sai do painel lateral, e issues e pull requests não são mais carregados.
 - **Tailscale** vem desligado. Ligado, ganha uma página própria nas configurações, para [um celular](phone.md#with-tailscale) e
   para [suas outras máquinas](remote.md#machines-in-your-tailscale-network). Antes disso, o ttb não verifica se o Tailscale existe.
+- **Servidores de linguagem** vêm desligados. Ligados, o editor mostra erros, sugere nomes e vai para definições, com
+  [programas](editor.md#language-servers) que você instalou, e eles ganham uma página própria nas configurações.
 
 ## O arquivo
 {: #the-file}

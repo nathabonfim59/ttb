@@ -25,8 +25,9 @@
 | リモートマシン | [SSH](remote.md) の確認と転送 |
 | ショートカット | [キー](keys.md) |
 | 更新 | [時期と方法](update.md) |
-| モジュール | 全員が使うわけではないもの：[GitHub](github.md) と [Tailscale](phone.md#with-tailscale) |
+| モジュール | 全員が使うわけではないもの：[GitHub](github.md)、[Tailscale](phone.md#with-tailscale)、[言語サーバー](editor.md#language-servers) |
 | Tailscale | モジュールがオンの間だけある。スマートフォンと[ほかのマシン](remote.md#machines-in-your-tailscale-network) |
+| 言語サーバー | モジュールがオンの間だけある。言語ごとの[サーバー](editor.md#language-servers) |
 
 ## モジュール
 {: #modules}
@@ -35,6 +36,7 @@
 
 - **GitHub** は最初からオンです。オフにすると、パネルからタブが消え、issue とプルリクエストは読み込まれなくなります。
 - **Tailscale** は最初はオフです。オンにすると、設定に専用のページができ、[スマートフォン](phone.md#with-tailscale)と[ほかのマシン](remote.md#machines-in-your-tailscale-network)に使えます。それまで ttb は Tailscale の有無を調べません。
+- **言語サーバー**は最初はオフです。オンにすると、インストール済みの[プログラム](editor.md#language-servers)を使って、エディターがエラーを示し、名前を提案し、定義へ移動します。設定に専用のページができます。
 
 ## ファイル
 {: #the-file}

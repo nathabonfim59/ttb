@@ -46,14 +46,17 @@ other half, the wheel scrolls the one below the pointer, Escape closes the half 
 
 ## Language servers
 
-When the one for a language is installed, it starts with the first file of that language and ends a minute after the
+They are a [module](settings.md#modules) that is off: some need a lot of memory. Turn on *Language servers* in the
+settings, under *Modules*. Colours, search, Ctrl-T and the marks of changes don't need them.
+
+When the one for a language is installed, it then starts with the first file of that language and ends a minute after the
 last is closed. What is wrong is underlined, counted in the title and said in the last row on its line; *Problems* (F8
 in the editor) lists it for all open files. Names are offered while you type and with Ctrl-Space: Up and Down choose,
 Tab or Enter takes one, Escape puts them away. A call shows its arguments. F12 or a Ctrl-click goes to where something
 is defined, Shift-F12 lists where it is used, F1 says what it is, F2 renames it in the whole project, Ctrl-. (or Alt-.)
 offers remedies, Shift-Alt-F lays out the file. Alt-Left goes back to where you were and Alt-Right forward again. *Go to
-Name in the Project…* is in Search Everywhere. This is for files of this computer; `editor_lsp` turns it off. ttb
-installs no servers. It looks for these:
+Name in the Project…* is in Search Everywhere. This is for files of this computer. ttb looks for
+these servers:
 
 | Files | Server |
 |---|---|
@@ -63,6 +66,13 @@ installs no servers. It looks for these:
 | Go | `gopls` |
 | C, C++ | `clangd` |
 | Blood | `blood` |
+
+While the module is on, the settings have a page *Language servers*. It says for each language which server it has, whether
+that runs and how much memory it takes with all it started, and has a switch. Pick a language to choose another server,
+a command of your own or settings, which are sent to the server as they are, and to restart it, stop it or read its
+log. *Add a Server…* is for a language that isn't in the list: a name, the file endings and the command. All of it is in
+the [file of the settings](all-settings.md#language-servers) too. A command is only taken from there, never from the files
+of a project.
 
 If nothing happens, look at the title and the status line: *No language server for …* means the program isn't in the
 `PATH` that ttb was started with. Install it, then open the file again. *Problems* counts only what is wrong in open

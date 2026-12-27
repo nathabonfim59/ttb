@@ -104,7 +104,6 @@
 | `editor_zoom` | `100` | 用于窗口：编辑器文字的大小，以终端字号的百分比表示，50 到 300 |
 | `editor_soft_wrap` | `false` | 编辑器中长行换行；Alt-Z 切换 |
 | `editor_markdown_preview` | `false` | 以渲染方式打开 Markdown |
-| `editor_lsp` | `true` | 为编辑器中的文件启动已安装的语言服务器 |
 | `editor_git_gutter` | `true` | 标记与 git 中不同的行 |
 | `editor_neovim` | `false` | 用本机安装的 Neovim（0.10 或更高版本）编辑文件，带有它的模式和你的配置；见 [Neovim](neovim.md) |
 | `diff_view` | `"split"` | 或 `unified` |
@@ -157,6 +156,33 @@
 |---|---|---|
 | `module_github` | `true` | 面板中的 [GitHub](github.md) 标签 |
 | `module_tailscale` | `false` | Tailscale 网络中的[手机](phone.md#with-tailscale)和[机器](remote.md#machines-in-your-tailscale-network) |
+| `module_lsp` | `false` | 用于编辑器中文件的[语言服务器](editor.md#language-servers)。没有这个键时，旧名称 `editor_lsp` 有效 |
+
+## 语言服务器
+{: #language-servers}
+
+`language_servers` 为每种与默认不同的语言写一项，名称为 `rust`, `typescript`, `python`, `go`, `cpp`, `blood`：
+
+```json
+{
+  "module_lsp": true,
+  "language_servers": {
+    "rust": { "settings": { "cargo": { "features": "all" } } },
+    "python": { "server": "pylsp" },
+    "go": { "on": false },
+    "zig": { "command": "zls", "files": ["zig", "zon"] }
+  }
+}
+```
+
+| 键 | 默认值 | |
+|---|---|---|
+| `server` | `""` | 有多个时用哪一个；不写则用第一个已安装的 |
+| `command` | `""` | 代替默认命令的命令和参数；不经过 Shell |
+| `settings` | `{}` | 在服务器启动时和它请求时发送给它 |
+| `on` | `true` | `false` 表示这种语言不用服务器 |
+
+其他名称是你自己的服务器。它需要 `command` 和 `files`（文件扩展名），并优先于 ttb 已知的服务器。
 
 ## 环境变量
 {: #variables}

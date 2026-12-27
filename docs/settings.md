@@ -27,8 +27,9 @@ suit a terminal; *Another Name…* takes any other.
 | Remote machines | checks and forwards of [SSH](remote.md) |
 | Shortcuts | [keys](keys.md) |
 | Updates | [when and how](update.md) |
-| Modules | what not everyone uses: [GitHub](github.md) and [Tailscale](phone.md#with-tailscale) |
+| Modules | what not everyone uses: [GitHub](github.md), [Tailscale](phone.md#with-tailscale) and [language servers](editor.md#language-servers) |
 | Tailscale | there while its module is on: phones and [your other machines](remote.md#machines-in-your-tailscale-network) |
+| Language servers | there while its module is on: a [server](editor.md#language-servers) for each language |
 
 ## Modules
 
@@ -37,6 +38,8 @@ Parts that not everyone needs can be switched on and off as a whole:
 - **GitHub** is on. Turned off, its tab leaves the panel and issues and pull requests are no longer loaded.
 - **Tailscale** is off. Turned on, it gets a page of its own in the settings, for [a phone](phone.md#with-tailscale) and for
   [your other machines](remote.md#machines-in-your-tailscale-network). Before that, ttb doesn't look whether Tailscale is there.
+- **Language servers** are off. Turned on, the editor shows errors, offers names and goes to definitions, with
+  [programs](editor.md#language-servers) that you have installed, and they get a page of their own in the settings.
 
 ## The file
 
