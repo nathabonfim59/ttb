@@ -5,7 +5,7 @@
 
 ![GitHub 页，列出打开的议题及其标签。](../assets/manual/github-light.webp "仓库的议题，最近有活动的在前。")
 
-不用 GitHub？在设置的[模块](settings.md#modules)中关闭它，这个标签就会消失。
+不用 GitHub？在设置的[模块](settings.md#modules)中关闭它，这个页面就会消失。
 
 ## 找到想看的
 {: #find-your-way}

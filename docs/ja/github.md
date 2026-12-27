@@ -5,7 +5,7 @@
 
 ![「GitHub」ページ。オープンの issue とラベルの一覧。](../assets/manual/github-light.webp "リポジトリの issue。動きの新しい順に並びます。")
 
-GitHub を使わないなら、設定の[モジュール](settings.md#modules)でオフにすると、タブが消えます。
+GitHub を使わないなら、設定の[モジュール](settings.md#modules)でオフにすると、ページが消えます。
 
 ## 目当てのものを探す
 {: #find-your-way}

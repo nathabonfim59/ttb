@@ -14,6 +14,13 @@ The same key again closes it. Ctrl-Shift-J only shows or hides the panel, on the
 
 ## Move around
 
+In the window a strip of signs at the right edge has one for each page. The one shown is lit: a click on it hides the panel, a
+click on another changes the page. *Changes* says how many files changed. Resting on a sign says its name and keys. Hidden,
+the panel takes the strip with it, and the small sign at the end of the status bar brings both back.
+
+Beside the name of the page stand the project or branch and what can be done there: for *Files* a new file, a new folder,
+folding all folders and showing hidden files. In a terminal the pages are a row of words.
+
 Tab moves between its pages, Enter opens a row, Escape goes back to the shell.
 
 Up and Down choose a row, `r` reads most pages again, and a right click or `m` has what can be done with a row. Letters

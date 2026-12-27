@@ -755,8 +755,8 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             }
             if ttb.client.is_sign(mark) {
                 let side: f64 = ttb.client.ICON_SIZE * a.unit
-                // Alone at the end it stands in the middle of its cell.
-                if end == c + 1 && end + 2 >= to && c > from { pen = (PAD + end * cw).to_f64() - side }
+                // Alone at the end it stands in the middle of its cell; the plus behind the tabs has room there.
+                if mark != ttb.client.SIGN_PLUS && end == c + 1 && end + 2 >= to && c > from { pen = (PAD + end * cw).to_f64() - side }
                 p.sign(mark, if mark == ttb.client.SIGN_PLUS && k + 2 < r.cells.len() && r.cells[k + 2].ch == 0x2502 { mark_at(r, k + 1, cw, a) } else { pen + side / 2.0 }, mid.to_f64(), side, ttb.client.ICON_LINE * a.unit, if color == t.front && !clear[k - from] { look.muted } else { color })
                 pen += side + a.unit * 4.0
                 continue
@@ -878,7 +878,7 @@ fn Picture.around(mut p: Picture, mut ui: Vec<Face>, mut g: Face, mut u: ttb.cli
         // Beside each other there can be two lists.
         for x in u.lanes { if !x.over { stop = std.num.min(stop, if c < x.col { x.col } else if c < x.col + x.cols { x.col + x.cols } else { stop }) } }
         let (sort, y, high, long) = u.place_in(r, c, false)
-        let a: Place = Place { kind: sort, y: PAD + y, high, unit: u.unit, quiet: kind == 3 || (r == 1 && n - o.panel <= c), gap: if r == 0 && o.strip { u.px(ttb.client.CARD_PAD) } else { 0 } }
+        let a: Place = Place { kind: sort, y: PAD + y, high, unit: u.unit, quiet: kind == 3 || (r <= 1 && n - o.panel <= c), gap: if r == 0 && o.strip { u.px(ttb.client.CARD_PAD) } else { 0 } }
         let top: u64 = if r == 0 { 0 } else { a.y }
         let end: u64 = a.y + long
         done = (std.num.min(done.0, top), std.num.max(done.1, end))
@@ -904,6 +904,11 @@ fn Picture.around(mut p: Picture, mut ui: Vec<Face>, mut g: Face, mut u: ttb.cli
             if bar {
                 p.fill(from, a.y + a.high - line, to - from, line, look.line)
                 p.file_tabs(rows[r], c, stop, cw, a, line, t)
+            }
+            if kind_of(rows[r].cells[c].bg) == ttb.client.TAG_RAIL {
+                p.rail_sign(mut ui, rows[r], c, stop, a, t)
+                c = stop
+                continue
             }
             p.strip(mut ui, rows[r], c, stop, cw, a, back, t, cursor, false)
             // The name of a file stands above a line.
@@ -1237,6 +1242,8 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
             if o.side > 0 { cv.p.fill(x, 0, line, foot, color) }
             if o.panel > 0 { cv.p.fill(end.saturating_sub(line), 0, line, foot, color) }
         }
+        // Between the panel and the signs of its views.
+        if u.rail() > 0 { cv.p.fill(cv.p.w.saturating_sub(u.px(ttb.client.RAIL_WIDE)), 0, line, foot, tint(u.theme).line) }
     }
     if o.strip && u.files_bar && !rows.is_empty() {
         // Below the tabs on top the sheet has a line; the file in front is open to its page there too.
@@ -1329,6 +1336,29 @@ fn Picture.knob(mut p: Picture, mut ui: Vec<Face>, cells: Vec<ttb.vt.Cell>, x: u
     p.edged(x.to_i64(), mid - (high / 2).to_i64(), w, high, ttb.client.CORNER_ROW * unit, line, look.fill, look.edge)
     let long: f64 = ui[1].long(text, 0)
     let _ = p.word(mut ui[1], text, x.to_f64() + (w.to_f64() - long) / 2.0, mid + (ui[1].size * 0.36).round().to_i64(), look.text, 0)
+}
+
+/// The sign of a view of the panel in its box, and how much there is to see.
+fn Picture.rail_sign(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to: u64, a: Place, t: ttb.client.Theme) {
+    let cell: ttb.vt.Cell = r.cells[from]
+    let on: bool = cell.attr & ttb.vt.INVERSE != 0
+    let side: u32 = tint(t).side
+    let look: ttb.client.Look = ttb.client.look_of(t, side, ttb.client.TAG_WORD, state_of(cell.bg), on)
+    let box: u64 = a.px(ttb.client.RAIL_BOX)
+    let x: i64 = p.w.to_i64() - ((a.px(ttb.client.RAIL_WIDE) + box) / 2).to_i64()
+    let y: i64 = (a.y + a.px(ttb.client.RAIL_TOP)).to_i64() - PAD.to_i64()
+    p.round(x, y, box, box, ttb.client.CORNER_ROW * a.unit, look.fill, 255)
+    p.sign(cell.base(), x.to_f64() + box.to_f64() / 2.0, y.to_f64() + box.to_f64() / 2.0, 16.0 * a.unit, 1.3 * a.unit, look.text)
+    let many: Vec<u32> = []
+    for c in from + 1..to { if r.cells[c].base() > 32 { many.push(r.cells[c].base()) } }
+    if many.is_empty() { return }
+    let long: f64 = ui[1].long(many, 1)
+    let high: u64 = a.px(ttb.client.COUNT_HIGH)
+    let wide: u64 = std.num.max((long + 6.0 * a.unit).ceil().to_u64(), high)
+    let (fill, text) = ttb.client.main_of(t)
+    let at: i64 = x + box.to_i64() + a.px(1.0).to_i64() - wide.to_i64()
+    p.round(at, y, wide, high, high.to_f64() / 2.0, fill, 255)
+    let _ = p.word(mut ui[1], many, at.to_f64() + (wide.to_f64() - long) / 2.0, y + (high / 2).to_i64() + (ui[1].size * 0.36).round().to_i64(), text, 1)
 }
 
 /// Takes the surface of a row on to both sides of the page, past its first and last cell.

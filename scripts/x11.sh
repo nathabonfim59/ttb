@@ -67,6 +67,14 @@ check "and lets go when the pointer leaves" "$slid $after" "$rest $rest"
 under() { import -window "$id" "$dir/h.png"; convert "$dir/h.png" -crop "60x12+170+42" -depth 8 txt:- | md5sum | cut -c1-8; }
 xdotool mousemove --window "$id" 600 300; sleep 0.3; none=$(under); xdotool mousemove --window "$id" 197 17; sleep 0.15; soon=$(under); sleep 0.8; tip=$(under); xdotool key shift; xdotool key Escape; sleep 0.3
 check "a sign says its name when the pointer rests on it" "$([ "$soon" = "$none" ] && [ "$tip" != "$none" ] && echo so)" so; check "until a key" "$(under)" "$none"
+# The signs down the right edge: another view, away with the one that is lit, and back from the status bar.
+WIDE=$(xdotool getwindowgeometry --shell "$id" | sed -n 's/^WIDTH=//p'); press() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.15; xdotool click 1; sleep 0.7; }
+kept() { grep -o "\"right_panel_$1\": *[^,}]*" "$TTB_CONFIG_DIR/config.json" | sed 's/.*: *//' | tr -d '"\n '; }
+xdotool key ctrl+shift+e; sleep 0.7; check "a key opens the panel" "$(kept visible) $(kept tab)" "true files"
+press $((WIDE - 21)) 134; check "a sign at the edge shows its view" "$(kept visible) $(kept tab)" "true changes"
+press $((WIDE - 21)) 134; check "the one that is lit hides the panel" "$(kept visible)" false
+press $((WIDE - 21)) $((HEIGHT - 14)); check "the sign in the status bar brings it back" "$(kept visible) $(kept tab)" "true changes"
+press $((WIDE - 21)) $((HEIGHT - 14)); check "and hides it" "$(kept visible)" false; xdotool mousemove --window "$id" 600 300
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
 xdotool type 'clear; cat > got'; xdotool key Return; sleep 0.2

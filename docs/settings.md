@@ -35,7 +35,7 @@ suit a terminal; *Another Name…* takes any other.
 
 Parts that not everyone needs can be switched on and off as a whole:
 
-- **GitHub** is on. Turned off, its tab leaves the panel and issues and pull requests are no longer loaded.
+- **GitHub** is on. Turned off, its page leaves the panel and issues and pull requests are no longer loaded.
 - **Tailscale** is off. Turned on, it gets a page of its own in the settings, for [a phone](phone.md#with-tailscale) and for
   [your other machines](remote.md#machines-in-your-tailscale-network). Before that, ttb doesn't look whether Tailscale is there.
 - **Language servers** are off. Turned on, the editor shows errors, offers names and goes to definitions, with

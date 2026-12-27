@@ -43,6 +43,8 @@ struct Panel {
     far: Far = Far {}
     cwd: str = ""
     repo: str = ""
+    /// How many files changed there.
+    many: u64 = 0
     /// A pane, and the repository the Changes page shows instead of its own.
     other_for: u64 = 0
     other: str = ""
@@ -104,6 +106,8 @@ fn Ui.show_panel(mut u: Ui, mut l: Link, tab: u64) needs { ttb.sys.Sys, std.sys.
         let _ = u.panel.far.browsed.remove(u.active)
         if u.panel.far.left.remove(u.active) is .Some(d) { u.panel.far.browsed.insert(u.active, d) }
     }
+    // What another view listed isn't what was found.
+    if tab == 2 && u.panel.tab != 2 { u.panel.rows.clear() }
     u.panel.open = !away
     u.panel.focus = !away
     u.panel.tab = tab
@@ -129,6 +133,8 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
     let top: ttb.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel"], u.panel.cwd)
     if top.code == 0 { u.panel.repo = top.out.trim() }
     if u.panel.tab >= 3 || u.lent { u.other_repo() }
+    // Files and Changes ask git themselves.
+    if u.panel.repo == "" { u.panel.many = 0 } else if u.paints() && u.panel.tab != 1 && u.panel.tab != 3 { u.panel.many = changes(u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo).out).len() }
     if u.panel.tab == 4 {
         u.fill_github(mut l, false)
         return
@@ -356,6 +362,11 @@ fn Ui.seek_switches(u: Ui) -> Vec<(str, u64, u64, str)> {
 
 /// A click in the panel, in cells from its own corner.
 fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    // The signs of the header and the strip are buttons.
+    if u.rail() > 0 && (row == 0 || col + u.rail() >= u.panel_width()) {
+        u.panel.focus = true
+        return
+    }
     u.panel.focus = true
     if row == 0 {
         for t in u.panel_tabs() {
@@ -374,7 +385,7 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
         return
     }
     if row == 1 && u.panel.tab == 2 {
-        let from_end: u64 = u.panel_width().saturating_sub(col)
+        let from_end: u64 = u.panel_width().saturating_sub(col + u.rail())
         for t in u.seek_switches() { if from_end <= t.1 && from_end > t.1 - t.2 { u.seek_switch(t.3) } }
         u.seek.field = true
         if from_end > u.seek_switches()[0].1 {
@@ -427,25 +438,30 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         rows[r].cells[x - 1] = ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM }
         for c in x..u.cols { rows[r].cells[c] = ttb.vt.Cell {} }
     }
-    u.reveal_panel()
-    for t in u.panel_tabs() {
-        let on: bool = t.0 == u.panel.tab
-        let c: u64 = x - 1 + t.1
-        if t.0 == BACK_TAB || t.0 == NEXT_TAB {
-            u.draw_arrow(mut rows, c, t.0 == BACK_TAB)
-            u.hot_sign(0, c, x - 1 + t.2, if t.0 == BACK_TAB { "Show those before" } else { "Show those after" }, "")
-            continue
+    if u.paints() {
+        u.draw_rail(mut rows)
+        w -= u.rail()
+        u.draw_panel_head(mut rows, x)
+    } else {
+        u.reveal_panel()
+        for t in u.panel_tabs() {
+            let on: bool = t.0 == u.panel.tab
+            let c: u64 = x - 1 + t.1
+            if t.0 == BACK_TAB || t.0 == NEXT_TAB {
+                u.draw_arrow(mut rows, c, t.0 == BACK_TAB)
+                u.hot_sign(0, c, x - 1 + t.2, if t.0 == BACK_TAB { "Show those before" } else { "Show those after" }, "")
+                continue
+            }
+            put(mut rows, 0, c, t.2 - t.1, " ${u.panel_name(t.0)} ", if on { ACCENT } else { 0 }, if on { ttb.vt.INVERSE } else { ttb.vt.DIM })
+            u.hot(0, c, x - 1 + t.2)
         }
-        let cut: bool = t.2 - t.1 < breadth(u.panel_name(t.0)) + 2
-        put(mut rows, 0, c, t.2 - t.1, " ${u.panel_name(t.0)} ", if on { ACCENT } else { 0 }, if on { ttb.vt.INVERSE } else if u.paints() && !cut { 0 } else { ttb.vt.DIM })
-        if u.paints() { tag(mut rows, 0, c, x - 1 + t.2, TAG_TAB) }
-        u.hot(0, c, x - 1 + t.2)
     }
     let sought: Written = if u.panel.tab == 2 { u.seek.pen.show(u.panel.query, false, 1, x + 3, w.saturating_sub(if u.paints() { 20 } else { 14 })) } else { Written { text: "", caret: 0, from: 0, to: 0 } }
     let hint: str = match u.panel.tab {
+        1 if u.paints() && u.panel.far.args.is_empty() => "",
         1 => if u.panel.far.args.is_empty() { "Enter open  / find  m more  . hidden files" } else { "d get  u put  m name  x delete  , more" },
         2 => "› ${sought.text}",
-        3 if u.paints() => "/ find  m more",
+        3 if u.paints() => "",
         4 if u.paints() => "",
         3 => "s stage  x discard  c commit  p push  / find  m more",
         4 => "${if u.hub.closed { "Closed" } else { "Open" }} ${if u.hub.pulls { "pulls" } else { "issues" }}: i p o l u  / find  m more",
@@ -457,22 +473,22 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
     } else if h > 1 && !(u.panel.tab == 2 && u.paints()) { put(mut rows, 1, x + 1, if u.panel.tab == 2 { w - 12 } else { w - 3 }, u.words.exact(hint), 0, if u.panel.tab == 2 { 0 } else { ttb.vt.DIM }) }
     if u.panel.tab == 2 && h > 1 { for t in u.seek_switches() {
         let on: bool = if t.3 == "c" { u.seek.cased } else if t.3 == "w" { u.seek.word } else { u.seek.regex }
-        let _ = put(mut rows, 1, u.cols - t.1, t.2, t.0, 0, if on { ttb.vt.INVERSE } else { ttb.vt.DIM })
+        let _ = put(mut rows, 1, u.panel_end() - t.1, t.2, t.0, 0, if on { ttb.vt.INVERSE } else { ttb.vt.DIM })
         if u.paints() {
-            for c in u.cols - t.1..u.cols - t.1 + t.2 { rows[1].cells[c].attr = if on { ttb.vt.INVERSE } else { 0 } }
-            tag(mut rows, 1, u.cols - t.1, u.cols - t.1 + t.2, TAG_TAB)
+            for c in u.panel_end() - t.1..u.panel_end() - t.1 + t.2 { rows[1].cells[c].attr = if on { ttb.vt.INVERSE } else { 0 } }
+            tag(mut rows, 1, u.panel_end() - t.1, u.panel_end() - t.1 + t.2, TAG_TAB)
         }
-        u.hot_sign(1, u.cols - t.1, u.cols - t.1 + t.2, if t.3 == "c" { "Match case" } else if t.3 == "w" { "Whole words" } else { "Regular expression" }, "alt-${t.3}")
+        u.hot_sign(1, u.panel_end() - t.1, u.panel_end() - t.1 + t.2, if t.3 == "c" { "Match case" } else if t.3 == "w" { "Whole words" } else { "Regular expression" }, "alt-${t.3}")
     } }
     if u.paints() {
         if u.panel.tab == 4 && h > 1 && u.hub.slug() != "" { u.hub_head(mut rows, x + 1, w - 3) }
         if u.panel.tab == 2 && h > 1 {
-            for c in x + 2..u.cols - 16 { rows[1].cells[c].attr = ttb.vt.UNDERLINE }
+            for c in x + 2..u.panel_end() - 16 { rows[1].cells[c].attr = ttb.vt.UNDERLINE }
             if u.panel.query == "" { put(mut rows, 1, x + 3, w - 20, u.say("Search in files"), 0, ttb.vt.DIM | ttb.vt.UNDERLINE) } else { put(mut rows, 1, x + 3, w - 20, sought.text, 0, ttb.vt.UNDERLINE) }
         }
         if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
         u.draw_panel_roomy(mut rows, x, w)
-        if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.cols - 1))) }
+        if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.panel_end() - 1))) }
         return if u.panel.tab == 4 { u.hub.caret } else { .None }
     }
     if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
@@ -485,7 +501,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field)
         if i == u.carry.over { on = true }
         let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
-        if on { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
+        if on { for k in x..u.panel_end() { rows[r + 2].cells[k].attr = attr } }
         if u.panel.rows[i].act == "hub-find" {
             u.draw_hub_field(mut rows, r + 2, x, on)
             continue
@@ -501,6 +517,6 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         } }
         if u.panel.rows[i].detail != "" && pad + used + 4 < w { put(mut rows, r + 2, x + pad + used + 1, w - pad - used - 3, u.panel.rows[i].detail, 0, if on { attr } else { ttb.vt.DIM }) }
     }
-    if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.cols - 1))) }
+    if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.panel_end() - 1))) }
     if u.panel.tab == 4 { u.hub.caret } else { .None }
 }

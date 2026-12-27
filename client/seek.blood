@@ -80,10 +80,12 @@ fn Ui.file_rows(u: Ui, mut l: Link, dir: str, depth: u64, marks: Map<str, str>, 
 }
 
 /// What git thinks of the files, by full path, and a folder with changes inside as changed.
-fn Ui.file_marks(u: Ui, mut l: Link) -> Map<str, str> needs { ttb.sys.Sys, std.sys.Host } {
+fn Ui.file_marks(mut u: Ui, mut l: Link) -> Map<str, str> needs { ttb.sys.Sys, std.sys.Host } {
     let out: Map<str, str> = Map.new()
     if u.panel.repo == "" { return out }
-    for c in changes(u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo).out) {
+    let all: Vec<Change> = changes(u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo).out)
+    u.panel.many = all.len()
+    for c in all {
         let path: str = "${u.panel.repo}/${c.path}"
         out.insert(path.clone(), c.mark.clone())
         let up: str = std.path.parent(path) ?? ""
@@ -129,6 +131,16 @@ fn Ui.on_file(mut u: Ui, mut l: Link, argv: Vec<str>, done: str) -> bool needs {
     r.code == 0
 }
 
+/// The folder of the row that is picked in Files.
+fn Ui.picked_dir(u: Ui) -> str {
+    if u.panel.tab == 1 && u.panel.at < u.panel.rows.len() {
+        let x: view PanelRow = u.panel.rows[u.panel.at]
+        if x.act == "folder" { return x.arg.clone() }
+        if x.act == "file" { return std.path.parent(x.arg) ?? "/" }
+    }
+    u.root()
+}
+
 /// The actions of files; false when `name` isn't one. After an answer, `arg` has it, a tab and
 /// the path.
 fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
@@ -140,6 +152,14 @@ fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
         u.carry_in(mut l, arg)?
         return true
     }
+    if name == "FoldFiles" {
+        u.panel.unfolded.clear()
+        u.panel.at = 0
+        u.fill_panel(mut l)?
+        return true
+    }
+    // Without a place it is where the row picked is.
+    if arg == "" && (name == "FileNew" || name == "FolderNew") { return u.file_act(mut l, name, u.picked_dir())? }
     let f: Vec<str> = arg.split("\t")
     let path: str = f[f.len() - 1].clone()
     let asks: str = match name { "FileNew" => "Name of the new file", "FolderNew" => "Name of the new folder", "FileRename" => "New name", "FileDelete" => "Delete $path? Type yes", _ => "" }

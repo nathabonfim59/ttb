@@ -34,7 +34,7 @@
 
 并非人人都需要的部分可以整体打开或关闭：
 
-- **GitHub** 默认打开。关闭后，它的标签从面板中消失，也不再加载议题和拉取请求。
+- **GitHub** 默认打开。关闭后，它的页面从面板中消失，也不再加载议题和拉取请求。
 - **Tailscale** 默认关闭。打开后，它在设置中有自己的一页，用于[手机](phone.md#with-tailscale)和[你的其他机器](remote.md#machines-in-your-tailscale-network)。在此之前，ttb 不会检查是否有 Tailscale。
 - **语言服务器**默认关闭。打开后，编辑器借助你已安装的[程序](editor.md#language-servers)显示错误、提供名称并转到定义，设置中也会有它们自己的一页。
 

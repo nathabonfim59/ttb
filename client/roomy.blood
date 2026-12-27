@@ -253,7 +253,7 @@ fn Ui.hub_head(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
 
 /// The two parts of the switch between open and closed: from, up to, what it says.
 fn Ui.hub_states(u: Ui) -> [(u64, u64, str); 2] {
-    let end: u64 = u.cols - 2
+    let end: u64 = u.panel_end() - 2
     let (one, two) = (" ${u.hub_state(false)} ", " ${u.hub_state(true)} ")
     let mid: u64 = end - breadth(two)
     [(mid - breadth(one), mid, one), (mid, end, two)]
@@ -316,7 +316,7 @@ fn title_from(x: PanelRow, left: u64) -> u64 { left + 4 + breadth(x.label[0..x.l
 fn Ui.title_lines(u: Ui, x: PanelRow) -> (str, str) {
     let at: u64 = x.label.find(" #") catch { NotFound { .. } => return (x.label.clone(), "") }
     let (_, title) = branch_parts(x.label[at + 1..x.label.len()].clone())
-    two_lines(title, (u.panel_width() - std.num.min(u.panel_width(), 1)).saturating_sub(title_from(x, 0) + 2))
+    two_lines(title, (u.panel_width() - std.num.min(u.panel_width(), 1 + u.rail())).saturating_sub(title_from(x, 0) + 2))
 }
 
 /// Text on two lines, parted between words where that leaves the first one at least half full.
@@ -362,8 +362,8 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     u.show_picked()
     let all: Vec<(u8, u64)> = u.panel_lines()
     let foot: str = u.panel_foot()
-    // Nothing stands above the Info page.
-    let kinds: Vec<u8> = [LINE_ROW, if u.panel.tab == 0 { LINE_GAP } else { LINE_ROW }]
+    // Only some views have more than their header above the list.
+    let kinds: Vec<u8> = [LINE_PANEL, if u.panel_has_second() { LINE_ROW } else { LINE_GAP }]
     let names: u64 = 8
     for x in u.panel.rows { names = std.num.max(names, breadth(x.about)) }
     for l in all { kinds.push(l.0) }
@@ -380,7 +380,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         } } }
     }
     u.lay_lane(0, x - 1, w, kinds, false)
-    let end: u64 = u.cols - 2
+    let end: u64 = u.panel_end() - 2
     let over: Option<u64> = if u.panel_on is .Some(line) && !u.finder.open { u.panel_row(line) } else { .None }
     for r in 0..all.len() {
         let (kind, i) = all[r]
@@ -396,7 +396,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         }
         // The field shows by its edge that it is the one in use.
         if row.act == "hub-find" { attr = 0 }
-        if attr != 0 { for k in x..u.cols { rows[r + 2].cells[k].attr = attr } }
+        if attr != 0 { for k in x..u.panel_end() { rows[r + 2].cells[k].attr = attr } }
         if kind == LINE_HEAD {
             put(mut rows, r + 2, x + 2, w - 9, u.words.exact(row.label), 0, attr | ttb.vt.BOLD)
             if row.detail != "" { put_end(mut rows, r + 2, end, row.detail, 0, attr | ttb.vt.DIM) }
@@ -445,7 +445,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
                 let marks: str = row.label[0..row.label.find(" #") catch { NotFound { .. } => 0 }].clone().replace("○", std.text.from_scalar(SIGN_OPEN)).replace("✓", std.text.from_scalar(SIGN_CLOSED))
                 put(mut rows, r + 2, x + 2, w - 4, marks, row.color, attr)
             }
-            put(mut rows, r + 2, c, u.cols - 2 - c, if kind == LINE_UPPER { one } else { clipped(two, u.cols - 2 - c) }, 0, attr)
+            put(mut rows, r + 2, c, end - c, if kind == LINE_UPPER { one } else { clipped(two, end - c) }, 0, attr)
             continue
         }
         if row.act == "patch" {
@@ -498,7 +498,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             u.hot(r + 2, x + 1, x + 1 + n)
             // The keys are on the button, not on the row around it.
             if on {
-                for k in x..u.cols { rows[r + 2].cells[k].attr = 0 }
+                for k in x..u.panel_end() { rows[r + 2].cells[k].attr = 0 }
                 if u.touch.keyed && i != u.carry.over { mark_state(mut rows, r + 2, x + 1, x + 1 + n, STATE_RING) }
             }
             continue
