@@ -64,11 +64,15 @@ check "a tab goes into a group from the command line" "$(inner tab new --group "
 key --key C-b; key ' '; key 'tabs or agents'; key --key enter; for _ in $(seq 30); do inner tab new --cwd "$dir/plain" >/dev/null; done
 inner tab rename "$(inner tab ls | grep -o '^@[0-9]*' | tail -1)" the-last >/dev/null; sleep 1.2
 bar() { screen | sed 's/│.*//'; }
-top=$(bar); check "the last of many tabs is below the end" "$(grep -c the-last <<<"$top")" 0
+check "the last of many tabs is in view, being in front" "$(bar)" the-last
+key "$(for _ in $(seq 60); do printf '\e[<64;5;5M'; done)"; sleep 0.5; top=$(bar); check "from the top it is below the end" "$(grep -c the-last <<<"$top")" 0
 key "$(for _ in $(seq 60); do printf '\e[<65;5;5M'; done)"; sleep 0.5; low=$(bar)
 check "the wheel goes to it" "$low" the-last
 check "and leaves the list full" "$(head -n "$(grep -n the-last <<<"$low" | cut -d: -f1)" <<<"$low" | grep -c '[^ ]')" "$(grep -c '[^ ]' <<<"$(head -n -2 <<<"$top")")"
 key "$(for _ in $(seq 60); do printf '\e[<64;5;5M'; done)"; sleep 0.5; check "and back to the first" "$(bar)" "$top"
+key --key C-b; key c; sleep 0.6; key --key C-b; key ','; key 'fresh-one' --enter; sleep 1.2; check "a new tab comes into view" "$(bar)" fresh-one
+key "$(for _ in $(seq 60); do printf '\e[<64;5;5M'; done)"; sleep 1.2; check "and lets the list be turned away from it" "$(bar)" "$top"
+key --key C-b; key p; sleep 0.6; key --key C-b; key n; sleep 0.6; check "until it is in front again" "$(bar)" fresh-one
 inner server stop >/dev/null; sleep 0.5
 check "groups are kept on disk" "$(grep -rhs '"groups"' "$dir" --include=layout.json)" '"name":"Renamed"'
 check "with their color" "$(grep -rhs '"groups"' "$dir" --include=layout.json)" '"color":"#12ab90"'

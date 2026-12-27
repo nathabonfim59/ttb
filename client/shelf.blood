@@ -1,0 +1,181 @@
+/// Tabs beside each other where there may be no room for all: the row moves by whole tabs, has a
+/// button at each end that hides some, and the tab that is cut off there fades.
+namespace ttb.client
+
+/// Stand among the tabs for the buttons before and after them.
+const BACK_TAB: u64 = 0xffff_fff0
+const NEXT_TAB: u64 = 0xffff_fff1
+const ARROW_COLS: u64 = 3
+
+struct Shelf {
+    /// The first tab that shows.
+    from: u64
+    back: bool
+    next: bool
+    /// Tabs by their place among all, with the columns they take; the last can be cut off.
+    spots: Vec<(u64, u64, u64)>
+}
+
+/// The first tab when the last one is at the end; 0 when all of them fit.
+fn shelf_most(wide: Vec<u64>, gap: u64, room: u64) -> u64 {
+    let all: u64 = wide.len().saturating_sub(1) * gap
+    for w in wide { all += w }
+    if all <= room { return 0 }
+    let at: u64 = wide.len()
+    let used: u64 = ARROW_COLS
+    while at > 0 && used + gap + wide[at - 1] <= room {
+        used += gap + wide[at - 1]
+        at -= 1
+    }
+    std.num.min(at, wide.len() - 1)
+}
+
+fn shelf(wide: Vec<u64>, gap: u64, room: u64, from: u64) -> Shelf {
+    let at: u64 = std.num.min(from, shelf_most(wide, gap, room))
+    let c: u64 = if at > 0 { ARROW_COLS + gap } else { 0 }
+    let end: u64 = c + wide.len().saturating_sub(at + 1) * gap
+    for i in at..wide.len() { end += wide[i] }
+    let next: bool = end > room
+    // A column is free before the button.
+    let last: u64 = if next { room.saturating_sub(ARROW_COLS + 1) } else { room }
+    let spots: Vec<(u64, u64, u64)> = []
+    for i in at..wide.len() {
+        // Less than two letters of a tab say nothing.
+        if c >= last || (i > at && c + wide[i] > last && c + 3 > last) { break }
+        spots.push((i, c, std.num.min(c + wide[i], last)))
+        c += wide[i] + gap
+    }
+    Shelf { from: at, back: at > 0, next, spots }
+}
+
+/// Whether all of a tab shows.
+fn Shelf.whole(s: Shelf, wide: Vec<u64>, i: u64) -> bool { s.spots.any({ x => x.0 == i && x.2 - x.1 == wide[i] }) }
+
+/// The first tab after moving no further than it takes to show all of tab `i`.
+fn shelf_show(wide: Vec<u64>, gap: u64, room: u64, from: u64, i: u64) -> u64 {
+    let at: u64 = std.num.min(from, shelf_most(wide, gap, room))
+    if i >= wide.len() { return at }
+    while at < i && !shelf(wide, gap, room, at).whole(wide, i) { at += 1 }
+    std.num.min(at, i)
+}
+
+/// The first tab after a press on a button: the one that was cut off is whole then.
+fn shelf_turn(wide: Vec<u64>, gap: u64, room: u64, from: u64, back: bool) -> u64 {
+    let s: Shelf = shelf(wide, gap, room, from)
+    if back { return if s.from == 0 { 0 } else { shelf_show(wide, gap, room, 0, s.from - 1) } }
+    let to: u64 = s.from + 1
+    while to < wide.len() && s.whole(wide, to) { to += 1 }
+    std.num.min(to, shelf_most(wide, gap, room))
+}
+
+/// The same with the buttons among them, from column `at` on.
+fn Shelf.row(s: Shelf, at: u64, room: u64) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    if s.back { out.push((BACK_TAB, at, at + ARROW_COLS)) }
+    for x in s.spots { out.push((x.0, at + x.1, at + x.2)) }
+    if s.next && room >= ARROW_COLS { out.push((NEXT_TAB, at + room - ARROW_COLS, at + room)) }
+    out
+}
+
+fn Ui.draw_arrow(u: Ui, mut rows: Vec<ttb.vt.Row>, col: u64, back: bool) {
+    let sign: str = if u.paints() { std.text.from_scalar(if back { SIGN_LEFT } else { SIGN_RIGHT }) } else if back { "‹" } else { "›" }
+    put(mut rows, 0, col, ARROW_COLS, " $sign ", if u.paints() { 0 } else { ACCENT }, if u.paints() { 0 } else { ttb.vt.BOLD })
+    if u.paints() { tag(mut rows, 0, col, col + ARROW_COLS, TAG_BUTTON) }
+}
+
+/// How wide the tabs of the panel are, what is between them, where they begin and what room they have.
+fn Ui.panel_shelf(u: Ui) -> (Vec<u64>, u64, u64, u64) {
+    let room: u64 = u.panel_width()
+    let wide: Vec<u64> = []
+    let all: u64 = 1
+    for i in 0..u.panels() {
+        wide.push(breadth(u.panel_name(i)) + 2)
+        all += wide[i]
+    }
+    // Apart, where there is room for it or not enough anyway.
+    if u.paints() && all + wide.len() <= room { return (wide, 1, 2, room - 2) }
+    if u.paints() && all > room { return (wide, 1, 1, room.saturating_sub(2)) }
+    (wide, 0, 1, room.saturating_sub(1))
+}
+
+/// The tabs of the panel with the columns they take, from its edge, and the buttons for more of them.
+fn Ui.panel_tabs(u: Ui) -> Vec<(u64, u64, u64)> {
+    let (wide, gap, at, room) = u.panel_shelf()
+    shelf(wide, gap, room, u.panel.from).row(at, room)
+}
+
+fn Ui.panel_name(u: Ui, tab: u64) -> str { u.say(PANELS[tab]).clone() }
+
+/// Shows the tab in use, unless its tabs were turned away from it.
+fn Ui.reveal_panel(mut u: Ui) {
+    if u.panel.left == Option.Some(u.panel.tab) { return }
+    u.panel.left = .None
+    let (wide, gap, _, room) = u.panel_shelf()
+    u.panel.from = shelf_show(wide, gap, room, u.panel.from, u.panel.tab)
+}
+
+fn Ui.turn_panel(mut u: Ui, back: bool) {
+    let (wide, gap, _, room) = u.panel_shelf()
+    u.panel.from = shelf_turn(wide, gap, room, u.panel.from, back)
+    u.panel.left = .Some(u.panel.tab)
+}
+
+/// A turn of the wheel over the tabs of the panel; false when all of them show.
+fn Ui.wheel_panel(mut u: Ui, up: bool) -> bool {
+    let (wide, gap, _, room) = u.panel_shelf()
+    let most: u64 = shelf_most(wide, gap, room)
+    if most == 0 { return false }
+    let at: u64 = std.num.min(u.panel.from, most)
+    u.panel.from = if up { at.saturating_sub(1) } else { std.num.min(at + 1, most) }
+    u.panel.left = .Some(u.panel.tab)
+    true
+}
+
+/// How wide a tab of the strip is when nothing cuts it off.
+fn Ui.chip_wide(u: Ui, tab: u64) -> u64 {
+    let t: SideRow = u.tab_row(tab)
+    let n: u64 = (if t.agent == "" { 0 } else if u.paints() { 3 } else { 2 }) + (if u.paints() { 1 } else { 0 })
+    for c in t.label.chars() { n += ttb.vt.char_width(c).to_u64() }
+    std.num.min(n + 4, CHIP)
+}
+
+/// How wide those of the strip are, and what room they have: the button for a new one is behind them.
+fn Ui.strip_shelf(u: Ui) -> (Vec<u64>, u64) {
+    let room: u64 = u.pane_room().cols.saturating_sub(4)
+    let wide: Vec<u64> = []
+    for t in u.tab_ids() { wide.push(std.num.min(u.chip_wide(t), std.num.max(room.saturating_sub(ARROW_COLS * 2 + 1), 1))) }
+    (wide, room)
+}
+
+/// The tabs that show with their columns, and the buttons for more of them.
+fn Ui.chips(u: Ui) -> Vec<(u64, u64, u64)> {
+    let (wide, room) = u.strip_shelf()
+    let ids: Vec<u64> = u.tab_ids()
+    let out: Vec<(u64, u64, u64)> = []
+    for x in shelf(wide, 0, room, u.strip_from).row(u.pane_room().col, room) { out.push((if x.0 == BACK_TAB || x.0 == NEXT_TAB { x.0 } else { ids[x.0] }, x.1, x.2)) }
+    out
+}
+
+/// Shows the tab in front, unless the strip was turned away from it. Its name, and with it how wide
+/// it is, can come later than the tab.
+fn Ui.reveal_chip(mut u: Ui) {
+    if u.strip_left == Option.Some(u.current()) { return }
+    u.strip_left = .None
+    let (wide, room) = u.strip_shelf()
+    let ids: Vec<u64> = u.tab_ids()
+    for i in 0..ids.len() { if ids[i] == u.current() { u.strip_from = shelf_show(wide, 0, room, u.strip_from, i) } }
+}
+
+fn Ui.turn_strip(mut u: Ui, back: bool) {
+    let (wide, room) = u.strip_shelf()
+    u.strip_from = shelf_turn(wide, 0, room, u.strip_from, back)
+    u.strip_left = .Some(u.current())
+}
+
+fn Ui.wheel_strip(mut u: Ui, up: bool) {
+    let (wide, room) = u.strip_shelf()
+    let most: u64 = shelf_most(wide, 0, room)
+    let at: u64 = std.num.min(u.strip_from, most)
+    u.strip_from = if up { at.saturating_sub(1) } else { std.num.min(at + 1, most) }
+    if most > 0 { u.strip_left = .Some(u.current()) }
+}

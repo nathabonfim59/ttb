@@ -39,21 +39,51 @@ fn Ui.side_lines(u: Ui) -> Vec<(u8, u64)> {
     out
 }
 
-/// The line that is at the top when the last one is at the bottom; 0 when all of them fit.
-fn Ui.side_most(u: Ui) -> u64 {
-    let all: Vec<(u8, u64)> = u.side_lines()
-    let at: u64 = all.len()
+/// The line that is at the top when the one before `end` is at the bottom; 0 when all up to it fit.
+fn Ui.side_least(u: Ui, all: Vec<(u8, u64)>, end: u64) -> u64 {
+    let at: u64 = end
     let high: u64 = 0
-    while at > 0 && all.len() - at < u.side_slots() {
+    while at > 0 && end - at < u.side_slots() {
         if u.paints() { high += u.px(line_high(all[at - 1].0)) }
         if u.paints() && high > u.side_room() { break }
         at -= 1
     }
-    std.num.min(at, all.len().saturating_sub(1))
+    std.num.min(at, end.saturating_sub(1))
 }
 
+/// The same for the last line: the list goes no further.
+fn Ui.side_most(u: Ui) -> u64 {
+    let all: Vec<(u8, u64)> = u.side_lines()
+    u.side_least(all, all.len())
+}
+
+/// The tab in front, and the pane while agents are listed.
+fn Ui.side_front(u: Ui) -> (u64, u64) { (u.current(), if u.side_agents { u.active } else { 0 }) }
+
 /// Moves the list of the sidebar by lines, as far as there is more of it.
-fn Ui.turn_side(mut u: Ui, up: bool, by: u64) { u.side_top = if up { u.side_top.saturating_sub(by) } else { std.num.min(u.side_top + by, u.side_most()) } }
+fn Ui.turn_side(mut u: Ui, up: bool, by: u64) {
+    u.side_top = if up { u.side_top.saturating_sub(by) } else { std.num.min(u.side_top + by, u.side_most()) }
+    // Who turns it wants to see something else than the tab in front.
+    u.side_left = .Some(u.side_front())
+}
+
+/// Moves the list no further than it takes to show the tab in front, unless it was turned away from
+/// that one. A new tab is in front before the list has it, and rows above it can come later.
+fn Ui.reveal_side(mut u: Ui) {
+    let front: (u64, u64) = u.side_front()
+    if front.0 == 0 || u.side_left == Option.Some(front) { return }
+    u.side_left = .None
+    let all: Vec<(u8, u64)> = u.side_lines()
+    for k in 0..all.len() {
+        let x: SideRow = u.side[all[k].1].clone()
+        if all[k].0 != LINE_ROW || x.tab != front.0 || x.pane != front.1 { continue }
+        // The first of a group shows with the group's name.
+        let top: u64 = k
+        while top > 0 && all[top - 1].0 != LINE_GAP && u.side[all[top - 1].1].tab == 0 { top -= 1 }
+        u.side_top = std.num.max(std.num.min(u.side_top, top), u.side_least(all, k + 1))
+        return
+    }
+}
 
 /// What the sidebar has at a line of the screen.
 fn Ui.side_kind(u: Ui, row: u64) -> u8 {
