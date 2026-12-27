@@ -63,6 +63,10 @@ xdotool mousemove --window "$id" 600 300; rest=$(half); xdotool mousemove --wind
 xdotool mousemove --window "$id" 600 300; slid=$(half); xdotool mouseup 1; after=$(half)
 check "a control shows the pointer on it and being pressed" "$(printf '%s\n' "$rest" "$over" "$down" | sort -u | wc -l)" 3
 check "and lets go when the pointer leaves" "$slid $after" "$rest $rest"
+# Below the plus of a group: nothing, after half a second its name, and nothing again after a key.
+under() { import -window "$id" "$dir/h.png"; convert "$dir/h.png" -crop "60x12+170+42" -depth 8 txt:- | md5sum | cut -c1-8; }
+xdotool mousemove --window "$id" 600 300; sleep 0.3; none=$(under); xdotool mousemove --window "$id" 197 17; sleep 0.15; soon=$(under); sleep 0.8; tip=$(under); xdotool key shift; xdotool key Escape; sleep 0.3
+check "a sign says its name when the pointer rests on it" "$([ "$soon" = "$none" ] && [ "$tip" != "$none" ] && echo so)" so; check "until a key" "$(under)" "$none"
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
 xdotool type 'clear; cat > got'; xdotool key Return; sleep 0.2

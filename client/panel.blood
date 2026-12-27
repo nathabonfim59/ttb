@@ -349,6 +349,11 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.
     }
 }
 
+/// What says how to search: its sign, how far from the end it begins, how wide it is, and its key with Alt.
+fn Ui.seek_switches(u: Ui) -> Vec<(str, u64, u64, str)> {
+    if u.paints() { [("Aa", 14, 3, "c"), ("ab", 10, 3, "w"), (".*", 6, 3, "r")] } else { [("Aa", 9, 2, "c"), ("ab", 6, 2, "w"), (".*", 3, 2, "r")] }
+}
+
 /// A click in the panel, in cells from its own corner.
 fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.panel.focus = true
@@ -370,9 +375,9 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
     }
     if row == 1 && u.panel.tab == 2 {
         let from_end: u64 = u.panel_width().saturating_sub(col)
-        if from_end <= 9 { u.seek_switch(if from_end > 7 { "c" } else if from_end > 4 { "w" } else { "r" }) }
+        for t in u.seek_switches() { if from_end <= t.1 && from_end > t.1 - t.2 { u.seek_switch(t.3) } }
         u.seek.field = true
-        if from_end > 9 {
+        if from_end > u.seek_switches()[0].1 {
             let to: u64 = u.field_col(u.seek.pen.place, col + u.cols - u.panel_width())
             u.seek.pen.press(u.panel.query, false, to, 1)
         }
@@ -428,7 +433,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         let c: u64 = x - 1 + t.1
         if t.0 == BACK_TAB || t.0 == NEXT_TAB {
             u.draw_arrow(mut rows, c, t.0 == BACK_TAB)
-            u.hot(0, c, x - 1 + t.2)
+            u.hot_sign(0, c, x - 1 + t.2, if t.0 == BACK_TAB { "Show those before" } else { "Show those after" }, "")
             continue
         }
         let cut: bool = t.2 - t.1 < breadth(u.panel_name(t.0)) + 2
@@ -436,7 +441,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         if u.paints() { tag(mut rows, 0, c, x - 1 + t.2, TAG_TAB) }
         u.hot(0, c, x - 1 + t.2)
     }
-    let sought: Written = if u.panel.tab == 2 { u.seek.pen.show(u.panel.query, false, 1, x + 3, w.saturating_sub(if u.paints() { 15 } else { 14 })) } else { Written { text: "", caret: 0, from: 0, to: 0 } }
+    let sought: Written = if u.panel.tab == 2 { u.seek.pen.show(u.panel.query, false, 1, x + 3, w.saturating_sub(if u.paints() { 20 } else { 14 })) } else { Written { text: "", caret: 0, from: 0, to: 0 } }
     let hint: str = match u.panel.tab {
         1 => if u.panel.far.args.is_empty() { "Enter open  / find  m more  . hidden files" } else { "d get  u put  m name  x delete  , more" },
         2 => "› ${sought.text}",
@@ -450,15 +455,20 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         let said: str = u.words.exact(hint)
         if !u.paints() || !u.cap_hints(mut rows, 1, x + 1, w - 3, said, false) { u.hints(mut rows, 1, x + 1, w - 3, said, 0, ttb.vt.DIM, false) }
     } else if h > 1 && !(u.panel.tab == 2 && u.paints()) { put(mut rows, 1, x + 1, if u.panel.tab == 2 { w - 12 } else { w - 3 }, u.words.exact(hint), 0, if u.panel.tab == 2 { 0 } else { ttb.vt.DIM }) }
-    if u.panel.tab == 2 && h > 1 { for t in [("Aa", 9u64, u.seek.cased), ("ab", 6, u.seek.word), (".*", 3, u.seek.regex)] {
-        let _ = put(mut rows, 1, u.cols - t.1, 2, t.0, 0, if t.2 { ttb.vt.INVERSE } else { ttb.vt.DIM })
-        u.hot(1, u.cols - t.1, u.cols - t.1 + 2)
+    if u.panel.tab == 2 && h > 1 { for t in u.seek_switches() {
+        let on: bool = if t.3 == "c" { u.seek.cased } else if t.3 == "w" { u.seek.word } else { u.seek.regex }
+        let _ = put(mut rows, 1, u.cols - t.1, t.2, t.0, 0, if on { ttb.vt.INVERSE } else { ttb.vt.DIM })
+        if u.paints() {
+            for c in u.cols - t.1..u.cols - t.1 + t.2 { rows[1].cells[c].attr = if on { ttb.vt.INVERSE } else { 0 } }
+            tag(mut rows, 1, u.cols - t.1, u.cols - t.1 + t.2, TAG_TAB)
+        }
+        u.hot_sign(1, u.cols - t.1, u.cols - t.1 + t.2, if t.3 == "c" { "Match case" } else if t.3 == "w" { "Whole words" } else { "Regular expression" }, "alt-${t.3}")
     } }
     if u.paints() {
         if u.panel.tab == 4 && h > 1 && u.hub.slug() != "" { u.hub_head(mut rows, x + 1, w - 3) }
         if u.panel.tab == 2 && h > 1 {
-            for c in x + 2..u.cols - 11 { rows[1].cells[c].attr = ttb.vt.UNDERLINE }
-            if u.panel.query == "" { put(mut rows, 1, x + 3, w - 15, u.say("Search in files"), 0, ttb.vt.DIM | ttb.vt.UNDERLINE) } else { put(mut rows, 1, x + 3, w - 15, sought.text, 0, ttb.vt.UNDERLINE) }
+            for c in x + 2..u.cols - 16 { rows[1].cells[c].attr = ttb.vt.UNDERLINE }
+            if u.panel.query == "" { put(mut rows, 1, x + 3, w - 20, u.say("Search in files"), 0, ttb.vt.DIM | ttb.vt.UNDERLINE) } else { put(mut rows, 1, x + 3, w - 20, sought.text, 0, ttb.vt.UNDERLINE) }
         }
         if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
         u.draw_panel_roomy(mut rows, x, w)

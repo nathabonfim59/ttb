@@ -11,6 +11,9 @@ struct Hot {
     to: u64
     /// In a box over everything else.
     over: bool = false
+    /// The name of a sign, and what a press on it types, or the action after a zero byte.
+    tip: str = ""
+    does: str = ""
 }
 
 /// Where the pointer is, and what it holds down.
@@ -20,6 +23,8 @@ struct Touch {
     /// The left button is down, and what it went down on.
     held: bool = false
     on: Option<Hot> = .None
+    /// Where it went down in a document with cells of its own.
+    down: Option<(u64, u64)> = .None
     /// The last thing that was done was done with a key.
     keyed: bool = false
 }
@@ -30,7 +35,7 @@ fn Ui.hot(mut u: Ui, row: u64, from: u64, to: u64) { if to > from { u.hots.push(
 /// What can be clicked at a place.
 fn Ui.hot_at(u: Ui, row: u64, col: u64) -> Option<Hot> {
     for h in u.hots { if h.row == row && col >= h.from && col < h.to && h.over == u.finder.open { return .Some(h.clone()) } }
-    for b in u.buttons { if b.row == row && col >= b.from && col < b.to && b.over == u.finder.open && !b.off { return .Some(Hot { row, from: b.from, to: b.to, over: b.over }) } }
+    for b in u.buttons { if b.row == row && col >= b.from && col < b.to && b.over == u.finder.open && !b.off { return .Some(Hot { row, from: b.from, to: b.to, over: b.over, tip: if b.sign { b.name.clone() } else { "" }, does: b.keys.clone() }) } }
     .None
 }
 
@@ -44,14 +49,27 @@ fn Ui.point(mut u: Ui, row: u64, col: u64) { u.touch.at = .Some((row, col)) }
 fn Ui.hold(mut u: Ui, row: u64, col: u64, left: bool) {
     u.point(row, col)
     u.touch.keyed = false
+    u.hush_tip()
     if !left { return }
     u.touch.held = true
     u.touch.on = u.hot_at(row, col)
+    u.touch.down = if u.doc.open { .Some(u.doc_spot(row, col)) } else { .None }
 }
 
 fn Ui.let_go(mut u: Ui) {
     u.touch.held = false
     u.touch.on = .None
+    u.touch.down = .None
+}
+
+/// The state of a button in a document with cells of its own.
+fn Ui.doc_state(u: Ui, row: u64, from: u64, to: u64) -> u32 {
+    if !u.paints() || u.finder.open { return 0 }
+    let .Some(p) = u.touch.at else { return 0 }
+    let at: (u64, u64) = u.doc_spot(p.0, p.1)
+    if at.0 != row || at.1 < from || at.1 >= to { return 0 }
+    if !u.touch.held { return STATE_OVER }
+    if u.touch.down is .Some(d) && d.0 == row && d.1 >= from && d.1 < to { STATE_DOWN } else { 0 }
 }
 
 /// The pointer left the window.

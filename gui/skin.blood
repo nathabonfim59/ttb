@@ -19,6 +19,10 @@ struct Skin {
     deep_cursor: Option<(u64, u64)> = .None
     /// The shape of the cursor there.
     shape: str = ""
+    /// The card at a sign, where it is painted with its shadow (x, y, wide, high) and what is under that.
+    tip: Option<ttb.client.TipCard> = .None
+    tip_at: Option<(u64, u64, u64, u64)> = .None
+    tip_under: Vec<u8> = []
 }
 
 /// A box over everything else, in cells.
@@ -985,6 +989,103 @@ fn Picture.card(mut p: Picture, mut ui: Vec<Face>, g: Face, u: ttb.client.Ui, ro
     }
 }
 
+/// The same with the name of the sign under the pointer over all of it. What is under that is put back
+/// first, so nothing else is painted again for it.
+fn Canvas.dressed(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face, mut g: Face, mut glass: Vec<Face>, move under: ttb.client.Under, move rows: Vec<ttb.vt.Row>, given: Option<(u64, u64)>) -> (u64, u64) {
+    let was: (u64, u64, u64, u64) = s.tip_at ?? (0, 0, 0, 0)
+    if !s.tip_under.is_empty() { cv.p.swap_patch(was, mut s.tip_under, false) }
+    let cw: u64 = g.cell_w
+    let done: (u64, u64) = cv.skinned(mut s, mut u, mut f, mut g, mut glass, move under, move rows, given)
+    let now: Option<ttb.client.TipCard> = u.tip_card()
+    let same: bool = now == s.tip
+    s.tip_under = []
+    let here: (u64, u64, u64, u64) = (0, 0, 0, 0)
+    if now is .Some(k) {
+        let (at, under) = cv.p.tip_card(mut s.text, u, k, cw)
+        here = at
+        s.tip_under = under
+    }
+    s.tip = now
+    s.tip_at = .Some(here)
+    if same && here == was { return done }
+    let (top, end) = if done == (0, 0) { (cv.p.h, 0u64) } else { done }
+    for x in [was, here] { if x.3 > 0 {
+        top = std.num.min(top, x.1)
+        end = std.num.max(end, std.num.min(x.1 + x.3, cv.p.h))
+    } }
+    if end <= top { done } else { (top, end) }
+}
+
+/// Keeps the pixels of a part of the picture, or puts them back.
+fn Picture.swap_patch(mut p: Picture, at: (u64, u64, u64, u64), mut kept: Vec<u8>, keep: bool) {
+    let (x, y, w, h) = at
+    if keep { kept.clear() } else if kept.len() != w * h * 4 || x + w > p.w || y + h > p.h {
+        kept.clear()
+        return
+    }
+    for j in 0..h {
+        let from: u64 = ((y + j) * p.w + x) * 4
+        for i in 0..w * 4 { if keep { kept.push(p.px[from + i]) } else { p.px[from + i] = kept[j * w * 4 + i] } }
+    }
+    if !keep { kept.clear() }
+}
+
+fn letters_of(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let one: u32 = c
+        out.push(one)
+    }
+    out
+}
+
+/// Paints the name of a sign and its keys; answers the part that it covers, shadow included, and what was there.
+fn Picture.tip_card(mut p: Picture, mut ui: Vec<Face>, u: ttb.client.Ui, k: ttb.client.TipCard, cw: u64) -> ((u64, u64, u64, u64), Vec<u8>) {
+    let t: ttb.client.Theme = u.theme.clone()
+    let look: Tint = tint(t)
+    let a: Place = place(u, k.row, k.from)
+    let pad: f64 = ttb.client.TIP_PAD * u.unit
+    let text: Vec<u32> = letters_of(k.text)
+    let long: f64 = ui[1].long(text, 0)
+    let words: Vec<Vec<u32>> = []
+    let wide: f64 = pad * 2.0 + long
+    let gap: f64 = ttb.client.KEY_GAP * u.unit
+    for i in 0..k.caps.len() {
+        let one: Vec<u32> = letters_of(if k.caps[i] == "" { u.say("then").clone() } else { k.caps[i].clone() })
+        wide += if k.caps[i] == "" { ui[1].long(one, 0) } else { cap_wide(mut ui[1], one, a) }
+        wide += if i == 0 { ttb.client.TIP_EDGE * u.unit } else { gap }
+        words.push(one)
+    }
+    let size: (u64, u64) = (wide.ceil().to_u64(), a.px(ttb.client.TIP_HIGH))
+    let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), a.high)
+    let sign: (u64, u64, u64, u64) = (PAD + k.from * cw, a.y + (a.high - high) / 2, (k.to - k.from) * cw, high)
+    let (x, y) = ttb.client.tip_place(sign, size, (p.w, p.h), a.px(ttb.client.TIP_GAP), a.px(ttb.client.TIP_EDGE))
+    let reach: u64 = a.px(ttb.client.TIP_EDGE)
+    let (l, top) = (x.saturating_sub(reach), y.saturating_sub(reach))
+    let all: (u64, u64, u64, u64) = (l, top, std.num.min(x + size.0 + reach, p.w) - l, std.num.min(y + size.1 + reach * 2, p.h) - top)
+    let kept: Vec<u8> = []
+    p.swap_patch(all, mut kept, true)
+    let was: (u64, u64) = (p.clip_top, p.clip_end)
+    p.clip_top = all.1
+    p.clip_end = all.1 + all.3
+    let corner: f64 = ttb.client.CORNER_TIP * u.unit
+    p.shadow(x.to_i64(), y.to_i64(), size.0, size.1, corner, reach, if ttb.client.is_light(t) { ttb.client.SHADOW_LIGHT } else { ttb.client.SHADOW_DARK })
+    p.edged(x.to_i64(), y.to_i64(), size.0, size.1, corner, a.px(1.0), look.card, look.edge)
+    let mid: i64 = (y + size.1 / 2).to_i64()
+    let base: i64 = mid + (ui[1].size * 0.36).round().to_i64()
+    let pen: f64 = x.to_f64() + pad
+    pen += p.word(mut ui[1], text, pen, base, t.front, 0) + ttb.client.TIP_EDGE * u.unit
+    for i in 0..words.len() {
+        if k.caps[i] == "" { pen += p.word(mut ui[1], words[i], pen, base, look.muted, 0) + gap } else {
+            p.cap(mut ui[1], words[i], pen, mid, a, false, t)
+            pen += cap_wide(mut ui[1], words[i], a) + gap
+        }
+    }
+    p.clip_top = was.0
+    p.clip_end = was.1
+    (all, kept)
+}
+
 /// Paints the terminals and what is around them; answers from where to where something changed.
 fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face, mut g: Face, mut glass: Vec<Face>, move under: ttb.client.Under, move rows: Vec<ttb.vt.Row>, given: Option<(u64, u64)>) -> (u64, u64) {
     let cursor: Option<(u64, u64)> = given
@@ -1198,13 +1299,14 @@ fn take_knobs(mut line: ttb.vt.Row) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let c: u64 = 0
     while c < line.cells.len() {
-        if line.cells[c].bg != ttb.client.TAG_BUTTON {
+        let what: u32 = line.cells[c].bg
+        if kind_of(what) != ttb.client.TAG_BUTTON && kind_of(what) != ttb.client.TAG_BAD {
             c += 1
             continue
         }
         let from: u64 = c
         let under: u32 = if from > 0 { line.cells[from - 1].bg } else { 0 }
-        while c < line.cells.len() && line.cells[c].bg == ttb.client.TAG_BUTTON {
+        while c < line.cells.len() && line.cells[c].bg == what {
             line.cells[c] = ttb.vt.Cell { bg: under }
             c += 1
         }
@@ -1215,7 +1317,8 @@ fn take_knobs(mut line: ttb.vt.Row) -> Vec<(u64, u64)> {
 
 /// A button like those of the lists, as high as a line of the document allows.
 fn Picture.knob(mut p: Picture, mut ui: Vec<Face>, cells: Vec<ttb.vt.Cell>, x: u64, y: i64, w: u64, h: u64, unit: f64, t: ttb.client.Theme) {
-    let look: Tint = tint(t)
+    let what: u32 = if cells.is_empty() { ttb.client.TAG_BUTTON } else { cells[0].bg }
+    let look: ttb.client.Look = ttb.client.look_of(t, t.back, kind_of(what), state_of(what), false)
     let text: Vec<u32> = []
     for c in cells { if c.width != 0 { text.push(c.base()) } }
     while !text.is_empty() && text[0] == 32 { let _ = try text.remove(0) }
@@ -1223,9 +1326,9 @@ fn Picture.knob(mut p: Picture, mut ui: Vec<Face>, cells: Vec<ttb.vt.Cell>, x: u
     let line: u64 = std.num.max(unit.round().to_u64(), 1)
     let high: u64 = std.num.min((ttb.client.BUTTON_HIGH * unit).round().to_u64(), h.saturating_sub(line * 2))
     let mid: i64 = y + (h / 2).to_i64()
-    p.edged(x.to_i64(), mid - (high / 2).to_i64(), w, high, ttb.client.CORNER_ROW * unit, line, look.faint, look.edge)
+    p.edged(x.to_i64(), mid - (high / 2).to_i64(), w, high, ttb.client.CORNER_ROW * unit, line, look.fill, look.edge)
     let long: f64 = ui[1].long(text, 0)
-    let _ = p.word(mut ui[1], text, x.to_f64() + (w.to_f64() - long) / 2.0, mid + (ui[1].size * 0.36).round().to_i64(), t.front, 0)
+    let _ = p.word(mut ui[1], text, x.to_f64() + (w.to_f64() - long) / 2.0, mid + (ui[1].size * 0.36).round().to_i64(), look.text, 0)
 }
 
 /// Takes the surface of a row on to both sides of the page, past its first and last cell.

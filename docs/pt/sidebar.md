@@ -44,7 +44,8 @@ juntas.
   um agente mostra só o painel dele; ampliar (Ctrl-B z) traz os outros de volta.
 
 Os menus abrem no ponteiro. As linhas de todo menu podem ser clicadas; um clique fora do menu o fecha. Dicas como
-`^S salvar` também podem ser clicadas; a janela as mostra como botões.
+`^S salvar` também podem ser clicadas; a janela desenha cada tecla.
+Os menus dela mostram que teclas fazem o mesmo.
 
 ## Grupos fixados
 {: #pinned-groups}
