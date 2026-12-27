@@ -1,0 +1,186 @@
+/// Tabs of open files beyond a click: a file that is only looked at gives its place to the next one,
+/// the buttons that close them stay under the pointer, and a tab is dragged into another order.
+namespace ttb.client
+
+/// Milliseconds between two turns of the row while a tab is held over the button at its end.
+const TURN_REST: u64 = 400
+
+/// The tab in front while the button is down on it: since which column, and which column it is over now,
+/// nothing when that is outside of the row.
+struct TabHeld {
+    from: u64
+    at: Option<u64>
+    /// It has left the column where it was pressed.
+    moves: bool = false
+    turned: u64 = 0
+}
+
+/// Where the button was that closed a tab: the tab that is there now ends at the same column.
+struct ShutHold {
+    at: u64
+    end: u64
+    /// How many files are open, and the first tab that shows. When these change otherwise it is over.
+    count: u64
+    from: u64
+}
+
+/// Opens what was clicked or picked in a list, to look at it: the next one takes its place, unless it is
+/// kept, changed or was open already. Keys in the tree open for good, and so does a double click.
+fn Ui.peek(mut u: Ui, mut l: Link, act: str, path: str, line: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let there: bool = act.starts_with("far")
+    let far: Vec<str> = if there { u.panel.far.args.clone() } else { [] }
+    let looks: bool = u.conf.previews && (if u.touch.keyed { act == "hit" } else { u.touch.clicks < 2 })
+    let kept: bool = (u.doc.open && u.doc.path == path && u.doc.far == far && !u.doc.preview) || u.files.any({ d => d.path == path && d.far == far && !d.preview })
+    u.peeking = looks && !kept
+    let failed: Vec<Fail> = []
+    try { if there { u.far_open(mut l, act, path, line)? } else { u.open_file(mut l, path, line)? } } catch { Fail { msg, code, lost } => failed.push(Fail { msg, code, lost }) }
+    u.peeking = false
+    for f in failed { fail Fail { msg: f.msg.clone(), code: f.code, lost: f.lost } }
+    if u.doc.open && u.doc.path == path && u.doc.far == far { u.doc.preview = looks && !kept && !u.doc.dirty }
+}
+
+/// A file that was changed is there to stay.
+fn Ui.keep_changed(mut u: Ui) {
+    if u.doc.dirty { u.doc.preview = false }
+    for d in mut u.files { if d.dirty { d.preview = false } }
+}
+
+/// Closes the file that was only looked at.
+fn Ui.drop_preview(mut u: Ui) {
+    u.keep_changed()
+    if u.doc.preview { u.doc = Doc {} }
+    let k: u64 = u.files.len()
+    while k > 0 {
+        k -= 1
+        if !u.files[k].preview { continue }
+        let _ = try u.files.remove(k)
+        if k < u.file_at { u.file_at -= 1 }
+    }
+}
+
+/// Whether a file, by its place among the others or the one in front, is only looked at.
+fn Ui.only_looked_at(u: Ui, k: u64) -> bool { if k < u.files.len() { u.files[k].preview } else { u.doc.preview } }
+
+fn Ui.files_open(u: Ui) -> u64 { u.files.len() + (if u.doc.open { 1 } else { 0 }) }
+
+/// Which one of all tabs it is, from the place among the others or the one in front.
+fn Ui.tab_nr(u: Ui, k: u64) -> u64 {
+    let own: u64 = std.num.min(u.file_at, u.files.len())
+    if k >= u.files.len() { own } else if k < own { k } else { k + 1 }
+}
+
+/// Before the button of a tab closes it: notes where that is.
+fn Ui.hold_shut(mut u: Ui, k: u64) {
+    u.shut_hold = .None
+    if !u.windowed || u.doc_chips.is_empty() || !u.doc_shuts.any({ x => x.2 == k }) { return }
+    for x in u.doc_chips { if x.2 == k { u.shut_hold = .Some(ShutHold { at: u.tab_nr(k), end: x.1 - u.files_x, count: u.files_open(), from: u.files_from }) } }
+}
+
+/// After that: nothing is held when it was not closed.
+fn Ui.held_shut(mut u: Ui) {
+    let .Some(h) = u.shut_hold else { return }
+    let now: u64 = u.files_open()
+    u.shut_hold = if now + 1 == h.count && now > 0 { .Some(ShutHold { at: std.num.min(h.at, now - 1), end: h.end, count: now, from: h.from }) } else { .None }
+}
+
+/// The widths of the tabs with the one under the pointer made to end where its button is wanted.
+fn Ui.steady(u: Ui, mut wide: Vec<u64>) {
+    let .Some(h) = u.shut_hold else { return }
+    if h.at >= wide.len() || h.at < h.from { return }
+    let c: u64 = if h.from > 0 { ARROW_COLS + 1 } else { 0 }
+    for i in h.from..h.at { c += wide[i] + 1 }
+    if h.end >= c + u.beside_name() + 1 { wide[h.at] = h.end - c }
+}
+
+/// The pointer is somewhere, or nowhere: away from the tabs they take their own widths again.
+fn Ui.let_tabs_go(mut u: Ui, at: Option<(u64, u64)>) {
+    if u.shut_hold.is_none() { return }
+    let n: u64 = u.doc_chips.len()
+    if at is .Some(p) && p.0 == 0 && n > 0 && p.1 >= u.doc_chips[0].0 && p.1 < u.doc_chips[n - 1].1 { return }
+    u.shut_hold = .None
+    u.stale = true
+}
+
+/// A press on a tab or on a button beside them; false when nothing is there. Two clicks keep the file.
+fn Ui.press_tab(mut u: Ui, col: u64, count: u32) -> bool {
+    for x in u.doc_chips.clone() { if col >= x.0 && col < x.1 {
+        if x.2 == BACK_TAB || x.2 == NEXT_TAB {
+            u.turn_files(x.2 == BACK_TAB)
+            return true
+        }
+        u.show_doc(x.2)
+        if count >= 2 { u.doc.preview = false }
+        if !u.files.is_empty() { u.tab_held = .Some(TabHeld { from: col, at: .Some(col) }) }
+        return true
+    } }
+    false
+}
+
+/// Before which of all tabs the one in front would land at a column; nothing where it is already.
+fn Ui.tab_slot(u: Ui, col: u64) -> Option<u64> {
+    let to: Option<u64> = .None
+    for x in u.doc_chips {
+        if x.2 == BACK_TAB || x.2 == NEXT_TAB { continue }
+        let i: u64 = u.tab_nr(x.2)
+        if col < (x.0 + x.1) / 2 {
+            if to.is_none() { to = .Some(i) }
+            break
+        }
+        to = .Some(i + 1)
+    }
+    let own: u64 = u.tab_nr(FRONT_FILE)
+    if to == Option.Some(own) || to == Option.Some(own + 1) { .None } else { to }
+}
+
+/// The pointer moved with a tab held.
+fn Ui.drag_tab(mut u: Ui, row: u64, col: u64, now: u64) {
+    let .Some(h) = u.tab_held else { return }
+    h.moves = h.moves || row != 0 || col != h.from
+    h.at = if row == 0 { .Some(col) } else { .None }
+    if row == 0 && now >= h.turned + TURN_REST * MS { for x in u.doc_chips.clone() { if (x.2 == BACK_TAB || x.2 == NEXT_TAB) && col >= x.0 && col < x.1 {
+        u.turn_files(x.2 == BACK_TAB)
+        h.turned = now
+    } } }
+    u.tab_held = .Some(h)
+    u.stale = true
+}
+
+/// It was let go: it lands where the line is, or stays.
+fn Ui.drop_tab(mut u: Ui) {
+    let held: Option<TabHeld> = std.mem.replace(mut u.tab_held, .None)
+    let .Some(h) = held else { return }
+    if !h.moves { return }
+    u.stale = true
+    let .Some(col) = h.at else { return }
+    let .Some(to) = u.tab_slot(col) else { return }
+    u.file_at = if to > u.tab_nr(FRONT_FILE) { to - 1 } else { to }
+    u.files_left = .None
+}
+
+/// Whether a tab is being dragged.
+fn Ui.drags_tab(u: Ui) -> bool { if u.tab_held is .Some(h) { h.moves } else { false } }
+
+/// Whether a tab has a shape of its own: the one in front, the one under the pointer, and the buttons at the ends.
+fn Ui.stands_out(u: Ui, x: (u64, u64, u64)) -> bool { x.2 == BACK_TAB || x.2 == NEXT_TAB || x.2 == FRONT_FILE || (if u.file_on is .Some(o) { o.0 == x.0 } else { false }) }
+
+/// Draws what is between the tabs: a thin line where neither of them stands out, and a thicker one where the
+/// tab that is dragged would land.
+fn Ui.draw_between(u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    let n: u64 = u.doc_chips.len()
+    let painted: bool = u.paints()
+    if painted { for i in 1..n { if !u.stands_out(u.doc_chips[i - 1]) && !u.stands_out(u.doc_chips[i]) { tag(mut rows, 0, u.doc_chips[i].0 - 1, u.doc_chips[i].0, TAG_SEAM) } } }
+    let .Some(h) = u.tab_held else { return }
+    let .Some(col) = h.at else { return }
+    if !h.moves { return }
+    let .Some(to) = u.tab_slot(col) else { return }
+    let at: Option<u64> = .None
+    for x in u.doc_chips {
+        if x.2 == BACK_TAB || x.2 == NEXT_TAB { continue }
+        let i: u64 = u.tab_nr(x.2)
+        // Before the first one there is only its own space.
+        if i == to && at.is_none() { at = .Some(if x.0 > u.files_x { x.0 - 1 } else { x.0 }) }
+        if i + 1 == to { at = .Some(std.num.min(x.1, u.files_x + u.files_room - 1)) }
+    }
+    let .Some(c) = at else { return }
+    if painted { rows[0].cells[c] = ttb.vt.Cell { bg: TAG_DROP } } else { let _ = put(mut rows, 0, c, 1, "│", ACCENT, ttb.vt.BOLD) }
+}

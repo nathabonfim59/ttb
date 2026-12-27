@@ -26,6 +26,11 @@ Uma aba guarda os arquivos que você abre; os nomes ficam no topo, e `●` marca
 Alt-PageUp e Alt-PageDown. Escape fecha o que está na frente; o `×` de uma aba ou o botão do meio fecha
 qualquer um. Com alterações não salvas, pergunta antes.
 
+Um clique na árvore ou em um resultado da busca só mostra o arquivo: o nome fica inclinado, e o próximo toma o lugar dele.
+Dois cliques, uma mudança ou *Manter aberto* no botão direito o mantêm, e Enter na árvore também. `editor_previews`
+desliga isso. Arraste um nome para mudá-lo de lugar; Escape cancela. A seta no fim da linha (`▾` em um terminal) lista
+todos os arquivos abertos.
+
 **Baixar** põe o arquivo em `~/Downloads` deste computador, também a partir de outra máquina. O botão direito em um nome
 tem *Mostrar em Arquivos*, que abre a árvore com o arquivo escolhido, seja qual for o projeto dele, *Copiar caminho* e
 mais.

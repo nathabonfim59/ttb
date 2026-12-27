@@ -33,7 +33,7 @@ m() { outer send $p $'\e[<'"$1;$2;$3$4"; sleep 0.08; }
 drag() { m 0 "$1" "$2" M; m 32 "$3" "$4" M; m 0 "$3" "$4" m; sleep 0.3; }
 pick() { outer send $p --key C-b; key ' '; key "$1"; key --key enter; }
 key "cd $dir/w; env -u TTB_PANE -u TTB_WS TTB_SOCKET=$dir/in/s.sock $t" --enter; sleep 1.2
-pre e; key --key enter; pre e; pre e; soon "a file beside the terminal, with line and column" "a.txt  1:1"
+pre e; key --key enter; pre e; pre e; soon "a file beside the terminal, with line and column" " 1:1 "
 # The document's text starts in column 82, its line is column 77.
 key $'\e[1;2C\e[1;2C\e[1;2C'; key --key C-x; check "shift and arrows select, ctrl-x cuts" "$(screen)" "1  ▎ two"
 key 'ONE'; drag 86 2 89 2; key 'TWO'; key --key C-s; check "typing replaces what the mouse selected" "$(head -1 a.txt)" "ONE TWO"
@@ -44,7 +44,7 @@ key --key escape; key --key escape; pre e; key --key enter; pre e; pre e; soon "
 printf 'once more\n' > a.txt; soon "a file that changed on disk is read again" "1  ▎once more"
 key 'x'; printf 'and more\n' > a.txt; soon "unless something was typed" "changed on disk too"
 pre x; check "closing its tab asks about what isn't saved" "$(screen)" "a.txt has unsaved changes"; key --key escape
-pre c; soon "another tab has no document" "[2]"; check "none at all" "[$(screen | grep -c 'a.txt  1:')]" "[0]"
+pre c; soon "another tab has no document" "[2]"; check "none at all" "[$(screen | grep -c ' 1:1 ')]" "[0]"
 pre p; soon "going back brings it" "a.txt ●"; key --key C-s; key --key C-s; check "saved when asked twice" "$(cat a.txt)" "xonce more"
 drag 77 10 60 10; check "the document's edge is dragged" "$(cat "$dir/conf/config.json")" '"document_ratio": 0.67'
 drag 26 10 36 10; check "the sidebar's too" "$(cat "$dir/conf/config.json")" '"sidebar_columns": 36'
@@ -58,7 +58,7 @@ key --key escape; printf 'brand new\n' > new.txt; pick 'open all changes'; soon 
 check "with what was changed" "$(screen)" "+ xonce more"; check "and files git doesn't know" "$(screen)" "+ brand new"
 key ' '; soon "space folds a file" "▸ "; key ' '; soon "and unfolds it" "+ xonce more"; printf 'changed since\n' > a.txt; soon "an open diff keeps up" "+ changed since"
 key z; check "z folds all" "$(screen | grep -c '▾ ') $(screen | grep -c '+ brand new')" "0 0"; key z; soon "and shows all" "+ brand new"
-key --key down --key down; key --key enter; soon "enter goes to the file" "a.txt  1:"; key --key escape
+key --key down --key down; key --key enter; soon "enter goes to the file" " 1:1 "; key --key escape
 pre i; soon "info names the shell" "Shell sh"; check "and what changed" "$(screen)" "Changes +"
 pre i; key 'sleep 30' --enter; pre x; check "closing names what runs" "$(screen)" "sleep is still running there"; key --key escape; key --key C-c
 pick 'about ttb'; check "about" "$(screen)" "Copy Version"

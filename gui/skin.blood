@@ -441,7 +441,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             let long: u64 = (end - c) * cw
             if plain(r.cells[c]) && end - c > 2 && !plain(r.cells[c + 1]) && plain(r.cells[end - 1]) && !plain(r.cells[end - 2]) {
                 let text: f64 = 0.0
-                for k in c + 1..end - 1 { if r.cells[k].width != 0 { text += ui[main].wide(r.cells[k].base(), style_of(r.cells[k]) & 1) } }
+                for k in c + 1..end - 1 { if r.cells[k].width != 0 { text += ui[main].wide(r.cells[k].base(), style_of(r.cells[k])) } }
                 long = std.num.min(text.ceil().to_u64() + cw * 2, long + cw / 2)
             }
             p.round(left + (c * cw).to_i64(), mid - (high / 2).to_i64(), long, high, corner, color, 255)
@@ -483,7 +483,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             } else {
                 let size: u64 = if a.kind == ttb.client.LINE_HEAD || r.cells[first].attr & ttb.vt.DIM != 0 { 1 } else { 0 }
                 let text: f64 = 0.0
-                for k in first..last { if r.cells[k].width != 0 { text += if ttb.client.is_sign(r.cells[k].base()) { (ttb.client.ICON_SIZE + 4.0) * a.unit } else { ui[size].wide(r.cells[k].base(), style_of(r.cells[k]) & 1) } } }
+                for k in first..last { if r.cells[k].width != 0 { text += if ttb.client.is_sign(r.cells[k].base()) { (ttb.client.ICON_SIZE + 4.0) * a.unit } else { ui[size].wide(r.cells[k].base(), style_of(r.cells[k])) } } }
                 if r.cells[last - 1].bg == ttb.client.TAG_END { if r.cells[first].bg == ttb.client.TAG_END { l = e - text.min(e - l) } } else if text < e - l { e = l + text }
                 l -= ttb.client.WORD_PAD * a.unit
                 e += ttb.client.WORD_PAD * a.unit
@@ -734,7 +734,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         let ends: bool = one.bg == ttb.client.TAG_END
         let wide: f64 = 0.0
         while end < to && !done[end - from] && (r.cells[end].bg == ttb.client.TAG_END) == ends && !(plain(r.cells[end]) && (end + 1 >= to || plain(r.cells[end + 1]))) {
-            if r.cells[end].width != 0 { wide += ui[which[end - from]].wide(r.cells[end].base(), style_of(r.cells[end]) & 1) }
+            if r.cells[end].width != 0 { wide += ui[which[end - from]].wide(r.cells[end].base(), style_of(r.cells[end])) }
             end += 1
         }
         // It may go on up to what comes next; the title of a box has its line to itself.
@@ -745,7 +745,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         if next < to && done[next - from] && r.cells[next].bg == ttb.client.TAG_LETTER { room = room.min(mark_at(r, next + 1, cw, a) - (ttb.client.LETTER_SIZE / 2.0 + ttb.client.ROW_INSET) * a.unit - at) }
         // Much too wide it ends with dots; where something is typed all of it has to be there.
         let typed: bool = one.attr & ttb.vt.UNDERLINE != 0 || (if cursor is .Some(k) { k >= c && k <= end } else { false })
-        let dots: f64 = ui[which[c - from]].wide(0x2026, style_of(one) & 1)
+        let dots: f64 = ui[which[c - from]].wide(0x2026, style_of(one))
         let most: f64 = if wide > room * 1.03 && !ends && !large && !typed && room > dots * 3.0 { at + room - dots } else { 1000000.0 }
         let close: f64 = if wide > room && most == 1000000.0 { room / wide } else { 1.0 }
         pen = at
@@ -756,7 +756,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             if x.width == 0 { continue }
             begins.push((k, pen.to_i64() - PAD.to_i64()))
             let face: u64 = which[k - from]
-            let style: u32 = if a.kind == ttb.client.LINE_HEAD { if x.attr & ttb.vt.BOLD != 0 { 1 } else { 0 } } else { style_of(x) & 1 }
+            let style: u32 = if a.kind == ttb.client.LINE_HEAD { if x.attr & ttb.vt.BOLD != 0 { 1 } else { 0 } } else { style_of(x) }
             let color: u32 = rgb_of(t, x.fg, t.front)
             // Headings are told apart by their place and weight; color is for what something is.
             if x.fg == ttb.client.ACCENT { color = ttb.client.clear_on(color, lies[k - from], t.front, 3.0) }
@@ -841,6 +841,12 @@ fn Picture.file_tabs(mut p: Picture, r: ttb.vt.Row, from: u64, to: u64, cw: u64,
     let k: u64 = from
     while k < to {
         let what: u32 = kind_of(r.cells[k].bg)
+        if what == ttb.client.TAG_SEAM || what == ttb.client.TAG_DROP {
+            let drop: bool = what == ttb.client.TAG_DROP
+            let high: u64 = std.num.min(a.px(if drop { ttb.client.DROP_HIGH } else { ttb.client.SEAM_HIGH }), a.high)
+            let thick: u64 = if drop { a.px(ttb.client.DROP_WIDE) } else { line }
+            p.block(PAD + k * cw + (cw - std.num.min(thick, cw)) / 2, mid - (high / 2).to_i64(), thick, high, if drop { look.focus } else { look.edge })
+        }
         if what != ttb.client.TAG_FILE && what != ttb.client.TAG_PILL {
             k += 1
             continue
@@ -1342,6 +1348,7 @@ fn skin(conf: ttb.client.Settings) -> Vec<Skin> needs { ttb.sys.Sys, std.sys.Hos
         let fonts: Vec<Font> = load(c.font_family)
         if fonts.is_empty() { return [] }
         let ui: Face = face(move fonts, size)
+        ui.leans = true
         ui.complete(c)
         text.push(move ui)
     }

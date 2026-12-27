@@ -18,7 +18,7 @@ in Search Everywhere by name, and the most used of it on a right click.
 
 ## Get around
 
-The title says which function or type you are in. Go to File takes `name:12` and `name:12:5` too. Ctrl-G to a line or
+The status bar says which function or type you are in, and the line and column, where a click asks for another. Go to File takes `name:12` and `name:12:5` too. Ctrl-G to a line or
 `line:column`, Ctrl-T to a function, type or heading by name (found by how lines look, not by a language server; the
 place shows while you choose), Ctrl-] to the matching bracket. F3 and Shift-F3 find the next and the previous.
 
@@ -50,7 +50,7 @@ They are a [module](settings.md#modules) that is off: some need a lot of memory.
 settings, under *Modules*. Colours, search, Ctrl-T and the marks of changes don't need them.
 
 When the one for a language is installed, it then starts with the first file of that language and ends a minute after the
-last is closed. What is wrong is underlined, counted in the title and said in the last row on its line; *Problems* (F8
+last is closed. What is wrong is underlined, counted in the status bar, where a click lists it, and said beside the count on its line; *Problems* (F8
 in the editor) lists it for all open files. Names are offered while you type and with Ctrl-Space: Up and Down choose,
 Tab or Enter takes one, Escape puts them away. A call shows its arguments. F12 or a Ctrl-click goes to where something
 is defined, Shift-F12 lists where it is used, F1 says what it is, F2 renames it in the whole project, Ctrl-. (or Alt-.)
@@ -79,7 +79,7 @@ press *Install*, and asks for newer ones only when you press *Look for the Newes
 from their makers' releases on GitHub, `pyright` and `typescript-language-server` with `npm`, and `gopls` with `go`, which
 have to be installed for that. They are kept in `~/.local/state/ttb/language-servers`; *Remove* deletes one that isn't used.
 
-If nothing happens, look at the title and the status line: *No language server for …* means the program isn't in the
+If nothing happens, look at the status bar: *No language server for …* means the program isn't in the
 `PATH` that ttb was started with. Install it, then open the file again. *Problems* counts only what is wrong in open
 files.
 

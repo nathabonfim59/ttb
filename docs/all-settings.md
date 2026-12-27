@@ -103,6 +103,7 @@ What starts in a new pane is only in the file:
 | `editor_zoom` | `100` | size of the editor's text in percent of the terminal's, 50 to 300, in the window |
 | `editor_soft_wrap` | `false` | wrap long lines in the editor; Alt-Z switches it |
 | `editor_markdown_preview` | `false` | open Markdown rendered |
+| `editor_previews` | `true` | one click in the tree or a search only previews a file: the next one takes its place, until two clicks, a change or *Keep Open* keep it |
 | `editor_git_gutter` | `true` | mark lines that differ from git |
 | `editor_neovim` | `false` | edit files with the Neovim installed here, 0.10 or newer, with its modes and your configuration; see [Neovim](neovim.md) |
 | `diff_view` | `"split"` | or `unified` |

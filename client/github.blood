@@ -22,6 +22,10 @@ pub struct Item {
     pub comments: u64 = 0
 }
 
+/// Milliseconds an answer may take, and after how many it is said that something loads.
+const ASK_MOST: u64 = 45000
+const LOADS_AFTER: u64 = 800
+
 /// One list as far as it was read.
 struct Items {
     key: str
@@ -90,6 +94,9 @@ struct Hub {
     caret: Option<(u64, u64)> = .None
     /// The number of the one that is being opened, or that couldn't be, and why.
     wait: str = ""
+    /// Since when, and whether what is asked for takes so long that it is said.
+    wait_at: u64 = 0
+    slow: bool = false
     broke: str = ""
     broke_why: str = ""
     /// What was asked for from its own page, which needn't have the panel beside it.
@@ -272,7 +279,7 @@ fn Items.rows(l: Items, u: Ui, now: u64) -> Vec<PanelRow> {
         let state: (str, u32) = ("", 0)
         if u.hub.pulls && !u.hub.closed { for d in u.hub.verdicts { if d.n == x.n { state = d.said() } } }
         let talk: str = if x.comments == 0 { "" } else { "  ${u.say(if x.comments == 1 { "1 comment" } else { "${x.comments} comments" })}" }
-        let about: str = if u.hub.wait == "${x.n}" { u.say("Loading…") } else { "${x.who}  ${ago(now.saturating_sub(x.at))}$talk${if x.labels.is_empty() { "" } else { "  ${std.text.join(x.labels, ", ")}" }}" }
+        let about: str = if u.hub.wait == "${x.n}" && u.hub.slow { u.say("Loading…") } else { "${x.who}  ${ago(now.saturating_sub(x.at))}$talk${if x.labels.is_empty() { "" } else { "  ${std.text.join(x.labels, ", ")}" }}" }
         // Trouble takes the place of the rest; how it is doing stands before it.
         let broke: bool = u.hub.broke == "${x.n}" && k >= pinned
         if broke { state = (u.hub.broke_why.clone(), ttb.vt.PALETTE + 1) }
@@ -401,7 +408,7 @@ fn Ui.ask_github(mut u: Ui, paths: Vec<str>, what: str, key: str, page: u64) nee
     }
     ttb.sys.close(c.stdin)
     c.stdin = -1
-    u.hub.asked.push(Asked { child: c, out: std.bytes.Bytes.new(), until: std.sys.Clock.now() + 45000 * MS, what: what.clone(), key: key.clone(), page })
+    u.hub.asked.push(Asked { child: c, out: std.bytes.Bytes.new(), until: std.sys.Clock.now() + ASK_MOST * MS, what: what.clone(), key: key.clone(), page })
 }
 
 fn Asked.end(mut a: Asked) needs { ttb.sys.Sys } {
@@ -496,20 +503,36 @@ fn Ui.github_rows(mut u: Ui) needs { std.sys.Host } {
         } else if u.hub.closed { rows.push(PanelRow { label: "× ${u.say("Closed only")}", act: "hub-open", color: ACCENT }) }
         if u.hub.label != "" { rows.push(PanelRow { label: "× ${u.hub.label}", act: "label", color: ACCENT }) }
         let key: str = u.hub.key()
-        if !u.hub.lists.any({ x => x.key == key }) { rows.push(PanelRow { label: "…" }) }
+        if !u.hub.lists.any({ x => x.key == key }) { rows.push(PanelRow { label: if u.hub.slow { "Loading…" } else { "" } }) }
         for x in u.hub.lists { if x.key == key {
             if x.why != "" {
                 rows.push(PanelRow { label: x.why.clone(), color: red })
                 rows.push(PanelRow { label: "Retry", act: "again" })
             }
             for r in x.rows(u, ttb.server.epoch()) { rows.push(r.clone()) }
-            if x.items.is_empty() && x.why == "" { rows.push(PanelRow { label: if x.at == 0 { "…" } else if u.hub.query != "" { "Nothing found" } else { u.hub.none() } }) }
+            if x.items.is_empty() && x.why == "" { rows.push(PanelRow { label: if x.at == 0 { if u.hub.slow { "Loading…" } else { "" } } else if u.hub.query != "" { "Nothing found" } else { u.hub.none() } }) }
             if x.items.is_empty() && x.why == "" && x.at != 0 && u.hub.query != "" && !(u.hub.in_text && u.hub.in_comments) { rows.push(PanelRow { label: "Look in texts and comments too", act: "hub-all" }) }
             if x.more { rows.push(PanelRow { label: "Load More", act: "more" }) }
         } }
     }
     u.panel.rows = rows
     u.panel.at = std.num.min(u.panel.at, u.panel.rows.len().saturating_sub(1))
+}
+
+/// Only what takes a while says that it is loading; the rest would flicker.
+fn Hub.takes_long(h: Hub, now: u64) -> bool {
+    let key: str = h.key()
+    let since: u64 = if h.wait == "" { now } else { h.wait_at }
+    for a in h.asked { if a.what == "list" && a.key == key { since = std.num.min(since, a.until - ASK_MOST * MS) } }
+    now >= since + LOADS_AFTER * MS
+}
+
+fn Ui.settle_loading(mut u: Ui, now: u64) needs { std.sys.Host } {
+    let slow: bool = u.hub.takes_long(now)
+    if slow == u.hub.slow { return }
+    u.hub.slow = slow
+    if u.panel.open && u.panel.tab == HUB_TAB { u.github_rows() }
+    u.stale = true
 }
 
 /// Hears what GitHub answered, and asks again for a list that stays on screen.

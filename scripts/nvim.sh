@@ -12,8 +12,8 @@ key 'x'; soon "a change again" "●"; key ':q' --enter; soon "colon q keeps unsa
 open 'we ird'; soon "a name full of signs opens" "we ird|q%#.txt"; key 'A!'; key --key escape; key ':wq' --enter; gone "wq closes" "we ird"; check "and saves under that name" "$(cat 'we ird|q%#.txt'; ls | wc -l)" "x!
 3"
 # Several files.
-open a.txt; soon "one file" "hird 你好"; key ':e b.txt' --enter; soon "e opens another beside it" "other file"; check "with a name of its own on top" "$(top)" "a.txt │ b.txt"
-act 'previous open file'; soon "our names go from one to the other" "hird 你好"; key ':b b.txt' --enter; soon "b does too" "other file"; key 'gg'; key 'cwOTHER'; key --key escape; act 'previous open file'; soon "with unsaved text left there" "b.txt ●"; check "the front one has none" "$(top)" "a.txt │"
+open a.txt; soon "one file" "hird 你好"; key ':e b.txt' --enter; soon "e opens another beside it" "other file"; check "with a name of its own on top" "$(top)" "a.txt × │ b.txt"
+act 'previous open file'; soon "our names go from one to the other" "hird 你好"; key ':b b.txt' --enter; soon "b does too" "other file"; key 'gg'; key 'cwOTHER'; key --key escape; act 'previous open file'; soon "with unsaved text left there" "b.txt ●"; check "the front one has none" "$(top)" "a.txt × │"
 key ':qa' --enter; soon "qa says what isn't saved" "E37"; key ':wa' --enter; sleep 0.5; check "wa writes it" "$(cat b.txt)" "OTHER file"; act 'previous open file'; soon "back to the first" "hird 你好"
 key ':bd b.txt' --enter; gone "bd takes a name away" "b.txt │"; key ':sp' --enter; soon "it has halves of its own" "a.txt "; pre $'\x02'; key ':echo "at " . line("w0")' --enter; soon "ctrl-b twice is its own" "at 1"; key ':on' --enter
 act 'go to line'; key '2' --enter; key 'x'; key --key C-s; sleep 0.4; check "our own way to a line goes there" "$(sed -n 2p a.txt)" 'ird 你好'

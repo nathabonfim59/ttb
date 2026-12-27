@@ -1,0 +1,114 @@
+namespace ttb.client
+
+fn footed(cols: u64) -> Ui {
+    let u: Ui = painted()
+    u.cols = cols
+    u.space = std.json.Value.parse("{\"name\":\"shop\"}") ?? .Null
+    u.doc = text_doc("file", "a.ts", "/x/a.ts", "let a = 1\nlet b = 2")
+    u.doc.focus = true
+    u
+}
+
+fn wrong(text: str, row: u64, weight: u64) -> Fault { Fault { row, col: 0, end_row: row, end_col: 3, weight, text: text.clone(), raw: "" } }
+
+/// Where a text begins in the row; nothing when it isn't there.
+fn seen_at(r: ttb.vt.Row, s: str) -> Option<u64> {
+    let t: str = r.text()
+    let at: u64 = t.find(s) catch { NotFound { .. } => return .None }
+    .Some(breadth(t[0..at]))
+}
+
+test "the problems and the place have places of their own, and what is said moves nothing" {
+    let u: Ui = footed(150)
+    let calm: ttb.vt.Row = status_row(mut u)
+    assert calm.text().contains("1:1") && !calm.text().contains("✗") && u.foot.parts.len() == 1 && u.foot.parts[0].does == "DocumentLine"
+    u.faults.insert("/x/a.ts", [wrong("b is not used", 1, 2), wrong("a is wrong", 1, 1)])
+    u.faults.insert("/x/other.ts", [wrong("elsewhere", 0, 1), wrong("only a hint", 0, 4)])
+    let before: ttb.vt.Row = status_row(mut u)
+    assert before.text().contains("✗ 2  ! 1") && u.foot.parts.len() == 2
+    u.doc.row = 1
+    let after: ttb.vt.Row = status_row(mut u)
+    assert after.text().contains("a is wrong")
+    for s in ["shop", "✗ 2", "! 1", "Spaces: 4", "utf-8", "LF"] { assert seen_at(before, s).is_some() && seen_at(before, s) == seen_at(after, s) }
+    // A long one is cut before the place.
+    u.faults.insert("/x/a.ts", [wrong("long ".repeat(60), 1, 1)])
+    let cut: ttb.vt.Row = status_row(mut u)
+    assert cut.text().contains("…") && cut.text().contains("2:1") && cut.text().contains("Spaces: 4")
+}
+
+test "a press on the place and on the problems does what they are for" {
+    let u: Ui = footed(150)
+    u.faults.insert("/x/a.ts", [wrong("a is wrong", 1, 1)])
+    let _ = status_row(mut u)
+    u.touch_status()
+    for p in u.foot.parts { assert u.button_at(u.rows - 1, p.from + 1) == "\0${p.does}" && u.pointer_over(u.rows - 1, p.from + 1, false) == HAND }
+}
+
+test "a notice stands beside the name, or over it when it is long" {
+    for cols in [60u64, 90, 150] {
+        let u: Ui = footed(cols)
+        u.note = "copied"
+        assert status_row(mut u).text().contains("shop") && status_row(mut u).text().contains("copied")
+        u.note = "x".repeat(cols - 12)
+        let r: ttb.vt.Row = status_row(mut u)
+        // All of it is there.
+        assert u.foot.over && r.text().contains(u.note) && !r.text().contains("shop")
+    }
+}
+
+test "a notice goes after a while, but not while it is read or the window is in the back" {
+    let u: Ui = footed(150)
+    let ms: u64 = MS
+    u.note = "copied"
+    let _ = status_row(mut u)
+    u.settle_note(1000 * ms)
+    u.settle_note(8000 * ms)
+    assert u.note == "copied"
+    u.focused = false
+    u.settle_note(60000 * ms)
+    u.focused = true
+    let .Some(n) = u.foot.note else { assert false }
+    u.touch.at = .Some((u.rows - 1, n.0 + 2))
+    u.settle_note(90000 * ms)
+    assert u.note == "copied"
+    // It has a second left.
+    u.touch.at = .Some((3, 3))
+    u.settle_note(90500 * ms)
+    assert u.note == "copied"
+    u.settle_note(91100 * ms)
+    assert u.note == ""
+    // What goes on is said as long as it does.
+    u.note = "Copying…"
+    u.settle_note(92000 * ms)
+    u.settle_note(192000 * ms)
+    assert u.note == "Copying…"
+}
+
+test "only what takes a while says that it is loading" {
+    let u: Ui = footed(150)
+    let ms: u64 = MS
+    u.hub.wait = "7"
+    u.hub.wait_at = 1000 * ms
+    assert !u.hub.takes_long(1799 * ms) && u.hub.takes_long(1800 * ms)
+    u.hub.wait = ""
+    assert !u.hub.takes_long(9000 * ms)
+}
+
+test "the question of a program waits while the pointer is on it and while the window is in the back" {
+    let u: Ui = footed(150)
+    let ms: u64 = MS
+    u.asks_copy = .Some(CopyAsk { pane: 1, tab: 1, host: "box", kind: "text/plain", data: std.bytes.Bytes.new(), until: 20000 * ms })
+    u.ask_spot = .Some(ttb.server.Rect { pane: 0, row: 10, col: 80, rows: 6, cols: 40 })
+    u.touch.at = .Some((12, 90))
+    u.settle_ask(19000 * ms)
+    u.touch.at = .Some((2, 2))
+    u.settle_ask(21000 * ms)
+    assert u.asks_copy.is_some()
+    u.focused = false
+    u.settle_ask(23000 * ms)
+    u.settle_ask(90000 * ms)
+    assert u.asks_copy.is_some()
+    u.focused = true
+    u.settle_ask(95000 * ms)
+    assert u.asks_copy.is_none()
+}

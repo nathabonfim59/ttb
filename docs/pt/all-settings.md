@@ -109,6 +109,7 @@ O que começa em um painel novo só está no arquivo:
 | `editor_zoom` | `100` | tamanho do texto do editor em porcentagem do texto do terminal, de 50 a 300, na janela |
 | `editor_soft_wrap` | `false` | quebra linhas longas no editor; Alt-Z alterna |
 | `editor_markdown_preview` | `false` | abre Markdown formatado |
+| `editor_previews` | `true` | um clique na árvore ou na busca só mostra o arquivo: o próximo toma o lugar dele, até que dois cliques, uma mudança ou *Manter aberto* o mantenham |
 | `editor_git_gutter` | `true` | marca linhas que diferem do git |
 | `editor_neovim` | `false` | edita arquivos com o Neovim instalado aqui, 0.10 ou mais novo, com os modos dele e a sua configuração; veja [Neovim](neovim.md) |
 | `diff_view` | `"split"` | ou `unified` |

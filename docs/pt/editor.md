@@ -22,7 +22,7 @@ está em Buscar em tudo pelo nome, e o mais usado em um clique direito.
 ## Mover-se
 {: #get-around}
 
-O título diz em que função ou tipo você está. *Ir para o arquivo…* também aceita `name:12` e `name:12:5`. Ctrl-G vai
+A barra de status diz em que função ou tipo você está, e a linha e a coluna; um clique ali pede outra. *Ir para o arquivo…* também aceita `name:12` e `name:12:5`. Ctrl-G vai
 para uma linha ou `line:column`, Ctrl-T para uma função, um tipo ou um título pelo nome (encontrado pela aparência das
 linhas, não por um servidor de linguagem; o lugar aparece enquanto você escolhe), Ctrl-] para o parêntese
 correspondente. F3 e Shift-F3 encontram o próximo e o anterior.
@@ -61,8 +61,8 @@ São um [módulo](settings.md#modules) que vem desligado: alguns usam muita mem�
 configurações, em *Módulos*. Cores, busca, Ctrl-T e as marcas de mudanças não precisam deles.
 
 Quando o servidor de uma linguagem está instalado, ele então inicia com o primeiro arquivo dela e termina um minuto depois que
-o último é fechado. O que está errado é sublinhado, contado no título e dito na última linha da tela quando o cursor
-está ali; *Problemas* (F8 no editor) lista tudo isso para todos os arquivos abertos. Nomes são oferecidos enquanto você
+o último é fechado. O que está errado é sublinhado, contado na barra de status, onde um clique mostra a lista, e dito ao lado da
+contagem quando o cursor está ali; *Problemas* (F8 no editor) lista tudo isso para todos os arquivos abertos. Nomes são oferecidos enquanto você
 digita e com Ctrl-Space: as setas para cima e para baixo escolhem, Tab ou Enter aceita, Escape dispensa. Uma chamada
 mostra seus argumentos. F12 ou Ctrl-clique vai para onde algo é definido, Shift-F12 lista onde é usado, F1 diz o que é,
 F2 renomeia no projeto inteiro, Ctrl-. (ou Alt-.) oferece correções, Shift-Alt-F formata o arquivo. Alt-Left volta para
@@ -90,7 +90,7 @@ só vem dali, nunca dos arquivos de um projeto.
 publicadas pelos autores no GitHub, `pyright` e `typescript-language-server` com o `npm`, e `gopls` com o `go`, que precisam
 estar instalados para isso. Elas ficam em `~/.local/state/ttb/language-servers`; *Remover* apaga uma que não é usada.
 
-Se nada acontece, olhe o título e a linha de status: *No language server for …* quer dizer que o programa não está no
+Se nada acontece, olhe a barra de status: *No language server for …* quer dizer que o programa não está no
 `PATH` com que o ttb foi iniciado. Instale-o e abra o arquivo de novo. *Problemas* conta só o que está errado em
 arquivos abertos.
 
