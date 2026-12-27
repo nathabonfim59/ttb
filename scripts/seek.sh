@@ -13,10 +13,24 @@ to "▸ src"; key --key enter; check "a folder opens" "$(screen)" "a.txt"
 key m; check "a row has a menu" "$(screen)" "New File…"; key 'new file' --enter; key 'made.txt' --enter; check "a new file" "$(ls src)" made.txt; check "opens" "$(screen)" "src/made.txt"
 key --key escape; pre e; key r; to "made.txt"; key m; key 'rename' --enter; check "its name is offered" "$(screen)" "made.txt"; key --key C-u; key 'c.txt' --enter; check "renamed" "$(ls src)" "c.txt"
 to "src"; key m; key 'new folder' --enter; key 'box' --enter; check "a new folder" "$(ls -d src/box)" src/box
-to "  c.txt"; key m; key 'rename' --enter; key --key C-u; key 'a.txt' --enter; check "nothing is replaced" "$(screen) $(cat src/a.txt)" "already there"
+to "  c.txt"; key m; key 'rename' --enter; key --key C-u; key 'a.txt' --enter; check "nothing is replaced" "$(screen) $(cat src/a.txt)" "a.txt is already there"
+key x; check "which is said until the name is another one" "$(screen | grep -c 'already there')" 0; key --key C-u; key 'a/b'; check "a name that can't be is told too" "$(screen)" "A name can't have / in it"
+key --enter; check "and isn't taken" "$(ls src | tr '\n' ' ')" "a.txt box c.txt deep "; key --key escape; check "escape leaves everything as it was" "$(ls src | tr '\n' ' ')$(screen | grep -c "can't have")" "a.txt box c.txt deep 0"
+to "  c.txt"; key m; key 'rename' --enter; key 'd'; check "the name is typed over, not its ending" "$(screen)" " d.txt"; key --key escape
+# A link that leads nowhere and a file that came a moment ago are there as well.
+ln -s nowhere src/gone.txt; key r; to "  c.txt"; key m; key 'rename' --enter; echo late > src/late.txt; key --key C-u; key 'late.txt' --enter; check "nor what came since" "$(cat src/late.txt) $(ls src/c.txt)" "late src/c.txt"; check "and it says so" "$(screen)" "already there"
+key --key C-u; key 'gone.txt' --enter; check "nor a link that leads nowhere" "$(readlink src/gone.txt) $(ls src/c.txt)" "nowhere src/c.txt"; key --key escape; rm src/gone.txt src/late.txt; key r
 to "  c.txt"; key m; key 'delete' --enter; key 'no' --enter; check "deleting needs a yes" "$(ls src)" c.txt; to "  c.txt"; key m; key 'delete' --enter; key 'yes' --enter; check "and then does" "$(ls src | grep -c c.txt)" 0
 key /; key 'deepb' --enter; check "going to a file" "$(screen)" "src/deep/b.txt"
-key --key escape; pre f; key 'needle'; sleep 0.6; check "searches as you type" "$(screen)" "2: needles"; check "with a count for each file" "$(screen)" "▾ src/a.txt 2"
+# The tree goes along with the file in front, and the shell keeps its keys. An empty folder says so.
+key --key escape; key --key escape; pre e; key r; to "▾ src"; key --key enter; check "a folder folds" "$(screen | grep -c 'a.txt')" 0; key --key escape
+pre e; key /; key 'deepb' --enter; check "the folders above the file in front open" "$(screen | grep -A9 '▾ src')" "b.txt"; key --key escape
+mkdir -p one/two/three/empty; mkdir one/two/three/other; echo x > one/two/three/other/x.txt; pre e; key r; to "one/two/three"; check "folders with one folder in them share a row" "$(screen)" "▸ one/two/three"
+key --key enter; to "▸ empty"; key --key enter; check "an empty folder says that it is" "$(screen)" "Empty"
+to "▾ one/two/three"; key m; key 'new file' --enter; key 'in three.txt' --enter; check "what is new is made in the last of them" "$(ls one/two/three)" "in three.txt"; key --key escape
+pre e; key r; to "▾ one/two/three"; key m; key 'rename' --enter; key 'four' --enter; check "and another name is for that one" "$(ls one/two)$(ls one)" "fourtwo"; check "which stays open" "$(screen)" "▾ one/two/four"
+echo '{"files_join_folders": false}' > "$dir/conf/config.json"; sleep 2.4; check "a setting gives each a row" "$(screen)" "▾ two"; echo '{}' > "$dir/conf/config.json"; sleep 2.4; key --key escape
+pre f; key 'needle'; sleep 0.6; check "searches as you type" "$(screen)" "2: needles"; check "with a count for each file" "$(screen)" "▾ src/a.txt 2"
 check "hidden and ignored files are left out" "$(screen | grep -c 'env\|skip.log')" 0
 esc() { outer send $p "$(printf '\033')$1"; sleep 0.8; }
 esc w; check "whole words" "$(screen | grep -c needles)" 0; esc w; esc c; check "match case" "$(screen | grep -c 'let Needle')" 0; esc c

@@ -9,8 +9,15 @@ Quando o painel está em `ssh`, a página Arquivos mostra [a outra máquina](rem
 {: #find-and-open}
 
 - Enter abre um arquivo, ou abre e fecha uma pasta.
-- `.` mostra os arquivos ocultos, `/` vai a um arquivo pelo nome, e as letras à direita são o que o git diz.
+- `.` mostra os arquivos ocultos, `/` vai a um arquivo pelo nome. Os nomes têm a cor do que o git diz, com a letra dele à
+  direita; um ponto marca uma pasta com alterações dentro.
 - `m` ou o botão direito oferece novos arquivos e pastas, renomear, excluir e copiar o caminho.
+- Um nome novo é digitado na própria linha. Abaixo dela aparece por que um nome não pode ser usado, Escape deixa tudo como
+  estava, e nada do que já existe é substituído.
+- Pastas com uma única pasta dividem a linha com ela, como `src/checkout`; o que você faz ali vale para a última delas.
+- A árvore mostra onde está o arquivo da frente, a não ser que você esteja trabalhando na árvore.
+
+Os dois últimos podem ser desligados nas configurações, na parte da barra lateral e do painel.
 
 Cada aba tem seus próprios arquivos abertos, que voltam depois de um reinício, e os põe ao lado ou sobre a janela
 inteira por conta própria (*Documento: preencher a janela ou ao lado*).

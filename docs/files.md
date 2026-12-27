@@ -7,8 +7,15 @@ When the pane is in `ssh`, Files shows [the other machine](remote-files.md).
 ## Find and open
 
 - Enter opens a file, or folds a folder open and shut.
-- `.` shows hidden files, `/` goes to a file by name, and letters on the right are what git says.
+- `.` shows hidden files, `/` goes to a file by name. Names have the color of what git says, with its letter on the right;
+  a dot marks a folder with changes in it.
 - `m` or a right click offers new files and folders, renaming, deleting and copying the path.
+- A new name is typed in its row. Below it stands why a name can't be used, Escape leaves everything as it was, and
+  nothing that is there is ever replaced.
+- Folders that hold only one folder share a row, such as `src/checkout`; what you do there is done to the last of them.
+- The tree shows where the file in front is, unless you work in the tree.
+
+The last two can be turned off in the settings, under *Sidebar and panel*.
 
 Each tab has its own open files, which come back after a restart, and fills or docks them by itself (*Document: Fill
 Window or Dock*).

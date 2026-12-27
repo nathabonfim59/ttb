@@ -1,0 +1,162 @@
+namespace ttb.client
+
+fn tree_window() -> Ui {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 130, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    u.panel.open = true
+    u.panel.tab = 1
+    u.panel.repo = "/p"
+    u.panel.rows = [
+        PanelRow { label: "▾ src", detail: "•", color: ttb.vt.PALETTE + 3, act: "folder", arg: "/p/src" },
+        PanelRow { label: "▾ pay/in", depth: 1, act: "folder", arg: "/p/src/pay/in" },
+        PanelRow { label: "a.ts", detail: "M", color: ttb.vt.PALETTE + 3, depth: 2, act: "file", arg: "/p/src/pay/in/a.ts" },
+        PanelRow { label: "b.ts", depth: 1, act: "file", arg: "/p/src/b.ts" },
+        PanelRow { label: "c.ts", act: "file", arg: "/p/c.ts" },
+    ]
+    u
+}
+
+fn tree_drawn(mut u: Ui) -> Vec<ttb.vt.Row> {
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+    u.lanes.clear()
+    u.buttons.clear()
+    let _ = u.draw_panel(mut rows)
+    rows
+}
+
+test "the end of a name stays when it gets another" {
+    assert stem_of("cart.ts") == 4 && stem_of("a.test.ts") == 6 && stem_of("Makefile") == 8 && stem_of(".env") == 4 && stem_of("") == 0 && stem_of("x") == 1
+}
+
+test "a name that is taken or can't be is told" {
+    let taken: Vec<str> = ["a.txt", "deep"]
+    assert name_fault("", "", taken, false) == "" && name_fault("b.txt", "", taken, false) == "" && name_fault("a.txt", "a.txt", taken, false) == ""
+    assert name_fault("deep", "", taken, false) == "deep is already there"
+    assert name_fault("a/b", "", taken, false) == "A name can't have / in it"
+    for x in ["..", ".", "  "] { assert name_fault(x, "", taken, false) == "This name can't be used" }
+    // Only Windows minds these.
+    for x in ["a:b", "con", "Aux.txt", "com1", "end.", "end "] { assert name_fault(x, "", taken, false) == "" && name_fault(x, "", taken, true) != "" }
+    assert name_fault("com", "", taken, true) == "" && name_fault("console", "", taken, true) == ""
+}
+
+test "a folder has the most that happened in it" {
+    let m: Map<str, str> = marks_of([Change { group: "changed", path: "a/new.txt", mark: "?" }, Change { group: "changed", path: "a/b/x.txt", mark: "M" }, Change { group: "changed", path: "c/new.txt", mark: "A" }, Change { group: "changed", path: "a/b/y.txt", mark: "!" }, Change { group: "changed", path: "top", mark: "D" }], "/p")
+    assert m.lookup("/p/a") == .Some("!") && m.lookup("/p/a/b") == .Some("!") && m.lookup("/p/c") == .Some("A") && m.lookup("/p/top") == .Some("D") && m.lookup("/p").is_none()
+    let n: Map<str, str> = marks_of([Change { group: "changed", path: "a/b/x.txt", mark: "M" }, Change { group: "changed", path: "a/new.txt", mark: "?" }], "/p")
+    assert n.lookup("/p/a") == .Some("M")
+}
+
+test "more rows of the tree fit than the window has rows, and each is found where it is painted" {
+    let u: Ui = tree_window()
+    for i in 0..40 { u.panel.rows.push(PanelRow { label: "f$i", act: "file", arg: "/p/f$i" }) }
+    let rows: Vec<ttb.vt.Row> = tree_drawn(mut u)
+    let fit: u64 = u.tree_fit()
+    assert fit > 20 - 3 && rows.len() > 20
+    let left: u64 = u.cols - u.panel_width() + 4
+    let below: u64 = 0
+    let last: u64 = 0
+    for k in 0..fit {
+        let r: u64 = u.row_of_line(k)
+        assert r + 1 != u.rows && u.panel_row(r) == .Some(k)
+        let (kind, y, _, long) = u.place_of(r, left)
+        assert kind == LINE_TREE && long == 26 && (k == 0 || y == last + 26)
+        last = y
+        if r >= u.rows { below += 1 }
+        assert rows[r].text().contains(ttb.server.leaf(u.panel.rows[k].arg)) || k < 2
+    }
+    assert below > 0 && u.panel_row(u.rows - 1).is_none()
+    // The last whole row ends above the status bar.
+    assert last + 26 <= u.grid_top(u.rows) && last + 52 > u.grid_top(u.rows)
+}
+
+test "the wheel leaves the row that is picked, and a key goes back to it" {
+    let u: Ui = tree_window()
+    for i in 0..100 { u.panel.rows.push(PanelRow { label: "f$i", act: "file", arg: "/p/f$i" }) }
+    u.panel.at = 2
+    let _ = tree_drawn(mut u)
+    u.wheel_tree(false, 30)
+    assert u.panel.at == 2 && u.panel.top == 30
+    u.wheel_tree(false, 500)
+    assert u.panel.top + u.tree_fit() == u.panel.rows.len()
+    u.panel.tree.shown = NOWHERE
+    u.settle_top()
+    assert u.panel.top <= 2
+}
+
+test "the pointer, the row picked and the keys have marks of their own" {
+    let u: Ui = tree_window()
+    let x: u64 = u.cols - u.panel_width() + 1
+    u.panel.at = 2
+    let away: Vec<ttb.vt.Row> = tree_drawn(mut u)
+    assert away[4].cells[x].bg == TAG_REST && away[4].cells[x].attr & ttb.vt.INVERSE != 0
+    u.panel.focus = true
+    let there: Vec<ttb.vt.Row> = tree_drawn(mut u)
+    assert there[4].cells[x].bg != TAG_REST && there[4].cells[x].bg != TAG_KEYED && there[4].cells[x].attr & ttb.vt.INVERSE != 0
+    u.touch.keyed = true
+    assert tree_drawn(mut u)[4].cells[x].bg == TAG_KEYED
+    // In a terminal the row stays marked too, only fainter.
+    u.conf.painted = false
+    u.windowed = false
+    u.panel.focus = false
+    let plain: Vec<ttb.vt.Row> = tree_drawn(mut u)
+    let marked: u64 = 0
+    for r in plain { for c in r.cells {
+        if c.attr & (ttb.vt.INVERSE | ttb.vt.DIM) == (ttb.vt.INVERSE | ttb.vt.DIM) { marked += 1 }
+        assert c.bg < TAG_REST || c.bg > TAG_NAMED
+    } }
+    assert marked > 10
+}
+
+test "a row that stays marked can be told from the others in every theme" {
+    for t in built_in() { for back in grounds(t) {
+        let rest: u32 = rest_fill(t, back)
+        let (over, held) = row_fills(t, back)
+        assert contrast(rest, back) > contrast(over, back) && rest != held && rest != over
+        for n in 1..7u32 { assert contrast(read_on(t.ansi[n.to_u64()], rest, t), rest) >= 3.0 }
+    } }
+}
+
+test "lines go down from open folders, and that of the folder one is in is brighter" {
+    let u: Ui = tree_window()
+    let x: u64 = u.cols - u.panel_width() + 3
+    u.panel.at = 2
+    let rows: Vec<ttb.vt.Row> = tree_drawn(mut u)
+    assert rows[2].cells[x].bg != TAG_GUIDE && rows[3].cells[x].bg == TAG_GUIDE && rows[4].cells[x].bg == TAG_GUIDE && rows[4].cells[x + 2].bg == TAG_GUIDE_NEAR
+    assert rows[5].cells[x].bg == TAG_GUIDE && rows[6].cells[x].bg == 0
+    u.panel.at = 0
+    let first: Vec<ttb.vt.Row> = tree_drawn(mut u)
+    for r in 3..6u64 { assert first[r].cells[x].bg == TAG_GUIDE_NEAR }
+    assert first[4].cells[x + 2].bg == TAG_GUIDE
+}
+
+test "a path is found in a row that several folders share" {
+    let u: Ui = tree_window()
+    assert u.pick_path("/p/src/pay") && u.panel.at == 1 && u.pick_path("/p/src/pay/in") && u.panel.at == 1
+    assert u.pick_path("/p/src/b.ts") && u.panel.at == 3 && !u.pick_path("/p/none") && !u.pick_path("") && u.panel.at == 3
+    assert way_shown("a/.b/c", false) == "a" && way_shown("a/.b/c", true) == "a/.b/c" && way_shown(".a/b", true) == ".a/b"
+    assert is_below("/p/a", "/p") && !is_below("/pa", "/p") && !is_below("/p", "/p") && is_below("/a", "/")
+}
+
+test "a name is typed in its row, and below it stands what is wrong with it" {
+    let u: Ui = tree_window()
+    u.panel.focus = true
+    u.panel.at = 3
+    u.panel.rows[3].act = "naming"
+    u.panel.tree.lists.insert("/p/src", Listed { dirs: ["pay"], files: ["b.ts", "z.ts"] })
+    u.panel.tree.naming = Naming { on: true, act: "FileRename", dir: "/p/src", path: "/p/src/b.ts", text: "z.ts" }
+    u.judge_name()
+    assert u.panel.tree.naming.why == "z.ts is already there"
+    let rows: Vec<ttb.vt.Row> = tree_drawn(mut u)
+    assert rows[5].text().contains("z.ts") && rows[6].text().contains("z.ts is already there") && !rows[6].text().contains("c.ts")
+    assert u.panel.tree.caret is .Some(c) && c.0 == 5
+    // The name it has is not a fault, and an empty one isn't yet.
+    for x in ["b.ts", "", "new.ts"] {
+        u.panel.tree.naming.text = x.clone()
+        u.judge_name()
+        assert u.panel.tree.naming.why == ""
+    }
+    assert tree_drawn(mut u)[6].text().contains("c.ts")
+}

@@ -83,6 +83,8 @@ O que começa em um painel novo só está no arquivo:
 | `sidebar_collapsed`, `sidebar_columns` | `false`, `26` | |
 | `right_panel_width`, `right_panel_visible`, `right_panel_tab` | `44`, `false`, `"info"` | o painel lateral como foi deixado; a página é `info`, `files`, `search`, `changes` ou `github` |
 | `files_show_hidden` | `false` | arquivos cujos nomes começam com ponto, em Arquivos e Busca |
+| `files_follow_open` | `true` | Arquivos abre as pastas acima do arquivo da frente e o mostra |
+| `files_join_folders` | `true` | pastas com uma única pasta dividem a linha com ela, como `src/checkout` |
 
 ## Agentes
 {: #agents}

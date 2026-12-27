@@ -79,6 +79,8 @@ What starts in a new pane is only in the file:
 | `sidebar_collapsed`, `sidebar_columns` | `false`, `26` | |
 | `right_panel_width`, `right_panel_visible`, `right_panel_tab` | `44`, `false`, `"info"` | the panel as it was left; the page is `info`, `files`, `search`, `changes` or `github` |
 | `files_show_hidden` | `false` | files whose names start with a dot, in Files and Search |
+| `files_follow_open` | `true` | Files opens the folders above the file in front and shows it |
+| `files_join_folders` | `true` | folders that hold only one folder share a row, such as `src/checkout` |
 
 ## Agents
 

@@ -281,13 +281,15 @@ fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
     }
     let foot: bool = u.panel_foot() != ""
     if foot { count = count.saturating_sub(1) }
-    let room: u64 = u.high_from(2).saturating_sub(if foot { u.px(line_high(LINE_FOOT)) } else { 0 })
+    // Its rows go on below the grid.
+    if u.panel.tab == 1 { count = NOWHERE }
+    let room: u64 = (if u.panel.tab == 1 { u.tree_room() } else { u.high_from(2) }).saturating_sub(if foot { u.px(line_high(LINE_FOOT)) } else { 0 })
     let high: u64 = 0
     for i in u.panel.top..u.panel.rows.len() {
         let x: view PanelRow = u.panel.rows[i]
         let some: Vec<u8> = []
         let hub: bool = u.panel.tab == 4
-        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = if u.title_lines(x).1 == "" { [LINE_UPPER] } else { [LINE_UPPER, LINE_MIDDLE] } } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [LINE_ROW] }
+        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = if u.title_lines(x).1 == "" { [LINE_UPPER] } else { [LINE_UPPER, LINE_MIDDLE] } } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [if u.panel.tab == 1 { LINE_TREE } else { LINE_ROW }] }
         for k in some { high += u.px(line_high(k)) }
         if high > room || out.len() + some.len() > count { break }
         for k in some { out.push((k, i)) }
@@ -297,13 +299,17 @@ fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
 
 /// The entry of the panel at a line of the screen.
 fn Ui.panel_row(u: Ui, row: u64) -> Option<u64> {
-    if row < 2 { return .None }
+    let .Some(line) = u.line_of_row(row) else { return .None }
     let all: Vec<(u8, u64)> = u.panel_lines()
-    if row - 2 < all.len() && all[row - 2].0 != LINE_GAP { .Some(all[row - 2].1) } else { .None }
+    if line < all.len() && all[line].0 != LINE_GAP { .Some(all[line].1) } else { .None }
 }
 
 /// Moves the list so that the entry picked shows.
 fn Ui.show_picked(mut u: Ui) {
+    if u.panel.tab == 1 {
+        u.settle_top()
+        return
+    }
     if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
     while u.panel.top < u.panel.at {
         let all: Vec<(u8, u64)> = u.panel_lines()
@@ -370,7 +376,11 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     let names: u64 = 8
     for x in u.panel.rows { names = std.num.max(names, breadth(x.about)) }
     for l in all { kinds.push(l.0) }
+    // As many as there can be, so that a list which grows doesn't have everything painted again, and one more:
+    // what is below the last row isn't on it.
+    if u.panel.tab == 1 { while kinds.len() < u.tree_fit() + 3 { kinds.push(LINE_TREE) } }
     while kinds.len() < h { kinds.push(LINE_ROW) }
+    while rows.len() < u.rows + kinds.len().saturating_sub(h) { rows.push(ttb.vt.blank_rows(1, u.cols)[0].clone()) }
     if foot != "" && h > 3 {
         kinds[h - 1] = LINE_FOOT
         if u.panel.tab == 3 || !u.cap_hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), false) { u.hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), 0, 0, false) }
@@ -383,11 +393,14 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         } } }
     }
     u.lay_lane(0, x - 1, w, kinds, false)
+    u.split_lane()
+    let near: (u64, u64, u64) = if u.panel.tab == 1 { u.panel.near_line(u.panel.top + all.len()) } else { (NOWHERE, 0, 0) }
     let end: u64 = u.panel_end() - 2
     let over: Option<u64> = if u.panel_on is .Some(line) && !u.finder.open { u.panel_row(line) } else { .None }
-    for r in 0..all.len() {
-        let (kind, i) = all[r]
+    for line in 0..all.len() {
+        let (kind, i) = all[line]
         if kind == LINE_GAP { continue }
+        let r: u64 = u.row_of_line(line) - 2
         let row: PanelRow = u.panel.rows[i].clone()
         let on: bool = (u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field)) || i == u.carry.over
         // The lines about one issue are one row.
@@ -399,6 +412,10 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         }
         // The field shows by its edge that it is the one in use.
         if row.act == "hub-find" { attr = 0 }
+        if u.panel.tab == 1 {
+            u.draw_tree_row(mut rows, r + 2, u.row_of_line(line + 1), x, w, i, on, attr, near)
+            continue
+        }
         if attr != 0 { for k in x..u.panel_end() { rows[r + 2].cells[k].attr = attr } }
         if kind == LINE_HEAD {
             put(mut rows, r + 2, x + 2, w - 9, u.words.exact(row.label), 0, attr | ttb.vt.BOLD)
@@ -474,7 +491,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             continue
         }
         let pad: u64 = 2 + std.num.min(if u.panel.tab == 0 { row.depth.saturating_sub(1) } else { row.depth }, 12) * 2
-        let (drawn, icon) = if u.panel.tab == 1 { with_icon(row) } else { (u.words.exact(row.label), 0u32) }
+        let drawn: str = u.words.exact(row.label).clone()
         if row.arg == "ScmCheckoutBranch" || row.act == "remotes" { drawn = "${std.text.from_scalar(SIGN_BRANCH)}  $drawn" }
         if row.act == "info-folder" { drawn = homely(drawn, u.home) }
         if row.about != "" {
@@ -507,14 +524,64 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             continue
         }
         let more: u64 = if row.detail == "" { 0 } else { std.num.min(breadth(row.detail), w / 2) + 2 }
-        // What git thinks of a file is said by its letter.
-        let color: u32 = if row.color == ACCENT || u.panel.tab == 1 && row.color != ttb.vt.PALETTE + 8 { 0 } else { row.color }
+        let color: u32 = if row.color == ACCENT { 0 } else { row.color }
         let used: u64 = put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 2 + more), clipped(drawn, w.saturating_sub(pad + 2 + more)), color, if row.act == "history" { attr | ttb.vt.BOLD } else { attr })
-        if icon != 0 && used > 2 { rows[r + 2].cells[x + pad + 2].fg = 0 }
         for c in row.hit..row.hit + row.hits { if c < used { rows[r + 2].cells[x + pad + c].attr |= ttb.vt.BOLD } }
         if row.hint != "" && x + pad + used + 3 < end { let _ = u.cap_hints(mut rows, r + 2, x + pad + used + 2, end - (x + pad + used + 2), row.hint, false) }
-        if row.detail != "" { put_end(mut rows, r + 2, end, elided(row.detail, more), if u.panel.tab == 1 { row.color } else { 0 }, attr | ttb.vt.DIM) }
+        if row.detail != "" { put_end(mut rows, r + 2, end, elided(row.detail, more), 0, attr | ttb.vt.DIM) }
     }
+}
+
+/// A row of the tree: lines down from the open folders it is in, its signs, its name in the color of what git
+/// thinks of it, and that as a letter at the end, or as a dot for a folder. `near` is the line that is brighter.
+fn Ui.draw_tree_row(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, next: u64, x: u64, w: u64, i: u64, on: bool, given: u16, near: (u64, u64, u64)) {
+    let row: PanelRow = u.panel.rows[i].clone()
+    let attr: u16 = given
+    if row.act == "naming" {
+        u.draw_naming(mut rows, y, next, x, row.depth, row.label)
+        u.draw_guides(mut rows, y, x, row.depth, i, near)
+        return
+    }
+    // What is wrong with the name above stands here.
+    if i > 0 && u.panel.rows[i - 1].act == "naming" && u.panel.tree.naming.why != "" { return }
+    // The pointer, the row picked and the keys have a mark each.
+    if i == u.panel.at && !on && row.act != "" {
+        attr = ttb.vt.INVERSE
+        rows[y].cells[x].bg = TAG_REST
+    }
+    if on && i == u.panel.at && u.panel.focus && u.touch.keyed && i != u.carry.over { rows[y].cells[x].bg = TAG_KEYED }
+    if attr != 0 { for k in x..u.panel_end() { rows[y].cells[k].attr = attr } }
+    let end: u64 = u.panel_end() - 2
+    if row.act == "" && row.color == ACCENT {
+        put(mut rows, y, x + 2, w - 9, row.label, 0, attr | ttb.vt.BOLD)
+        return
+    }
+    let own: bool = row.act == "file" || row.act == "folder"
+    let c: u64 = x + 2 + std.num.min(row.depth, 12) * 2
+    u.draw_guides(mut rows, y, x, row.depth, i, near)
+    if row.act == "" {
+        // Where the names of the others are.
+        let from: u64 = c + (if row.arg == "" { 0 } else { 5 })
+        let used: u64 = put(mut rows, y, from, end.saturating_sub(from), clipped(u.words.exact(row.label), end.saturating_sub(from)), if row.color == ttb.vt.PALETTE + 8 { 0 } else { row.color }, if row.color == ttb.vt.PALETTE + 8 { attr | ttb.vt.DIM } else { attr })
+        if row.hint != "" && from + used + 3 < end { let _ = u.cap_hints(mut rows, y, from + used + 2, end - (from + used + 2), row.hint, false) }
+        return
+    }
+    let (drawn, icon) = with_icon(row)
+    let more: u64 = if row.detail == "" { 0 } else if own { 3 } else { std.num.min(breadth(row.detail), w / 2) + 2 }
+    let color: u32 = if own { row.color } else { 0 }
+    let room: u64 = end.saturating_sub(c + more)
+    let used: u64 = put(mut rows, y, c, room, clipped(drawn, room), color, attr)
+    if color != 0 { tag(mut rows, y, c, c + used, TAG_NAMED) }
+    // The signs say what it is, not how it is.
+    if icon != 0 { for k in c..c + std.num.min(used, 3) { rows[y].cells[k].fg = 0 } }
+    if own && row.detail != "" {
+        put(mut rows, y, end - 1, 1, row.detail, row.color, attr | ttb.vt.DIM | ttb.vt.BOLD)
+        tag(mut rows, y, end - 1, end, TAG_NAMED)
+    } else if row.detail != "" { let _ = put_end(mut rows, y, end, elided(row.detail, more), 0, attr | ttb.vt.DIM) }
+}
+
+fn Ui.draw_guides(u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, depth: u64, i: u64, near: (u64, u64, u64)) {
+    for k in 0..std.num.min(depth, 12) { rows[y].cells[x + 2 + k * 2].bg = if k == near.0 && i >= near.1 && i < near.2 { TAG_GUIDE_NEAR } else { TAG_GUIDE } }
 }
 
 /// The rows of the list in a box: what each is, and which of `hits` it is about.
