@@ -11,6 +11,9 @@
 - The names of open files have the same buttons in place of `‹` and `+2`, which only said that there are more.
 - Open files have tabs: the one in front is part of the page below it, and each has a button that closes it, as the middle mouse button does. It is a dot while there are unsaved changes, and then asks first, with *Save and Close* among the answers. *Close File* is in Search Everywhere as well.
 - Fixed: going to the previous file changed the order of the files, so that a second time led back again.
+- Everything that can be clicked shows the pointer on it and shows being pressed: buttons, tabs, signs, words that act and the status bar. What loses work, such as *Discard*, is red, and a button that would do nothing now is dimmer.
+- Fixed: resting on a long name in the sidebar dimmed the whole window behind the card with the rest of it.
+- *Colors of groups* in the settings turns the colors of pinned groups off. They are on, and stay saved while this is off. *Mark of groups* makes their mark a square, as it was, or an upright rectangle.
 
 ## 0.2.7 (2026-12-26)
 

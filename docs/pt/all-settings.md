@@ -90,6 +90,8 @@ O que começa em um painel novo só está no arquivo:
 | Chave | Padrão | |
 |---|---|---|
 | `sidebar_agents_switch` | `true` | o seletor Terminal / Agentes abaixo da barra lateral |
+| `sidebar_group_colors` | `true` | a cor do `◆` dos grupos fixados; as cores ficam guardadas enquanto está desligado |
+| `sidebar_group_mark` | `"square"` | ou `rectangle`: a marca antes do nome de um grupo fixado, um `◆` ou um `▌` em pé |
 | `open_in_inbox` | `false` | começa pela caixa de entrada dos agentes |
 | `restore_agent_sessions` | `true` | retoma os agentes depois de um reinício |
 | `agent_launch` | | o comando que inicia um agente, como `{"claude": "claude --model opus"}`. **Usar argumentos de início atuais como padrão**, no menu de um painel, o copia do agente que roda ali |

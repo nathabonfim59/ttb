@@ -57,6 +57,8 @@ mostram os mesmos.
   também. Abas cuja pasta está dentro dela entram sozinhas; com pastas umas dentro das outras, vale a mais funda.
 - Uma aba só sai de um grupo quando você a tira: arraste-a para uma aba ou um cabeçalho abaixo dos grupos fixados.
 - **Cor…** no menu do cabeçalho muda a cor do `◆`: uma das cores do tema, ou qualquer outra, como `#7fb4ca`.
+  *Cores dos grupos*, nas configurações, desliga e liga as cores.
+  *Marca dos grupos* faz dela um quadrado ou um retângulo em pé.
 - Arraste os cabeçalhos para mudar a ordem dos grupos fixados. *Excluir grupo (as abas ficam)*, no menu dele, mantém as
   abas abertas.
 

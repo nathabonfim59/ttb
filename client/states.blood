@@ -1,0 +1,179 @@
+/// What the pointer and the keys do to what can be clicked: it shows that the pointer is on it, that it is
+/// being pressed, and which one the keys are on. What is drawn says where it can be clicked; a pass at the
+/// end marks the one in question, so that only its row differs and is painted again. A terminal has none of this.
+namespace ttb.client
+
+/// A place that a click does something with, and that isn't a whole row of a list.
+@derive(Eq)
+struct Hot {
+    row: u64
+    from: u64
+    to: u64
+    /// In a box over everything else.
+    over: bool = false
+}
+
+/// Where the pointer is, and what it holds down.
+struct Touch {
+    /// Its cell; nothing while it is outside of the window.
+    at: Option<(u64, u64)> = .None
+    /// The left button is down, and what it went down on.
+    held: bool = false
+    on: Option<Hot> = .None
+    /// The last thing that was done was done with a key.
+    keyed: bool = false
+}
+
+/// Notes that these columns can be clicked.
+fn Ui.hot(mut u: Ui, row: u64, from: u64, to: u64) { if to > from { u.hots.push(Hot { row, from, to, over: u.finder.open }) } }
+
+/// What can be clicked at a place.
+fn Ui.hot_at(u: Ui, row: u64, col: u64) -> Option<Hot> {
+    for h in u.hots { if h.row == row && col >= h.from && col < h.to && h.over == u.finder.open { return .Some(h.clone()) } }
+    for b in u.buttons { if b.row == row && col >= b.from && col < b.to && b.over == u.finder.open && !b.off { return .Some(Hot { row, from: b.from, to: b.to, over: b.over }) } }
+    .None
+}
+
+/// Whether the pointer is on these cells, for rows that say so themselves.
+fn Ui.touched(u: Ui, row: u64, from: u64, to: u64) -> bool { if u.touch.at is .Some(p) { u.paints() && !u.touch.held && p.0 == row && p.1 >= from && p.1 < to } else { false } }
+
+/// The pointer went somewhere, with its button down or not.
+fn Ui.point(mut u: Ui, row: u64, col: u64) { u.touch.at = .Some((row, col)) }
+
+/// The button went down there.
+fn Ui.hold(mut u: Ui, row: u64, col: u64, left: bool) {
+    u.point(row, col)
+    u.touch.keyed = false
+    if !left { return }
+    u.touch.held = true
+    u.touch.on = u.hot_at(row, col)
+}
+
+fn Ui.let_go(mut u: Ui) {
+    u.touch.held = false
+    u.touch.on = .None
+}
+
+/// The pointer left the window.
+pub fn Ui.gone_out(mut u: Ui) {
+    u.touch.at = .None
+    u.side_on = .None
+    u.panel_on = .None
+    u.file_on = .None
+    u.told.clear()
+}
+
+/// Marks cells with a state, whatever they are painted as.
+fn mark_state(mut rows: Vec<ttb.vt.Row>, row: u64, from: u64, to: u64, state: u32) {
+    if row >= rows.len() { return }
+    for c in from..std.num.min(to, rows[row].cells.len()) {
+        let was: u32 = rows[row].cells[c].bg
+        rows[row].cells[c].bg = if was >> 24 == 3 { was | state } else { TAG_WORD | state }
+    }
+}
+
+/// Shows the pointer on what is under it. Pressed lasts while the button is down and the pointer is still
+/// there; what is dragged elsewhere doesn't touch what it passes.
+fn Ui.show_touch(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    if !u.paints() { return }
+    for b in u.buttons { if b.off { mark_state(mut rows, b.row, b.from, b.to, STATE_OFF) } }
+    let .Some(p) = u.touch.at else { return }
+    let .Some(h) = u.hot_at(p.0, p.1) else { return }
+    if u.touch.held && u.touch.on != Option.Some(h.clone()) { return }
+    mark_state(mut rows, h.row, h.from, h.to, if u.touch.held { STATE_DOWN } else { STATE_OVER })
+}
+
+/// How something that can be clicked is painted.
+@derive(Copy, Eq)
+pub struct Look {
+    pub fill: u32
+    pub edge: u32
+    pub text: u32
+}
+
+/// The color so far from another one that the two can be told apart, on the way to a third or, where that
+/// isn't far enough, away from it.
+pub fn stepped(from: u32, toward: u32, least: f64) -> u32 {
+    for end in [toward, if light(from) > 0.18 { 0 } else { 0xffffff }] {
+        for i in 1..=50u64 {
+            let c: u32 = mixed(from, end, i.to_f64() / 50.0)
+            if contrast(c, from) >= least { return c }
+        }
+    }
+    from
+}
+
+/// Text on a surface, with as much of its color as leaves it readable.
+pub fn read_on(c: u32, fill: u32, t: Theme) -> u32 {
+    let near: u32 = clear_on(c, fill, t.front, 4.5)
+    if contrast(near, fill) >= 4.5 { near } else { clear_on(near, fill, if contrast(0, fill) > contrast(0xffffff, fill) { 0 } else { 0xffffff }, 4.5) }
+}
+
+/// The button for what one most likely came to do: its color and that of its text.
+pub fn main_of(t: Theme) -> (u32, u32) {
+    // The text on the accent is the theme's background or its text, whichever can be read.
+    let on: u32 = if contrast(t.accent, t.back) >= contrast(t.accent, t.front) { t.back } else { t.front }
+    if contrast(t.accent, on) >= 4.5 { (t.accent, on) } else { (t.front, t.back) }
+}
+
+/// A row of a list on `back`: with the pointer on it, and marked.
+pub fn row_fills(t: Theme, back: u32) -> (u32, u32) {
+    let held: u32 = held_of(t, mixed(t.back, t.front, TINT_MUTED.to_f64() / 100.0))
+    let over: u32 = stepped(back, held, STEP)
+    if contrast(held, back) >= STEP * STEP && contrast(held, over) >= STEP { return (over, held) }
+    // The theme's own mark is too near to what it lies on.
+    let near: u32 = stepped(back, tone_of(t), STEP)
+    (near, stepped(near, tone_of(t), STEP))
+}
+
+/// How a button (`TAG_BUTTON`, `TAG_MAIN`, `TAG_BAD`) or something without a box of its own (`TAG_WORD`) looks on
+/// `back`. `on` is for one that is switched on. Each state is a step away from the one before it.
+pub fn look_of(t: Theme, back: u32, what: u32, state: u32, on: bool) -> Look {
+    let tone: u32 = tone_of(t)
+    let edge: u32 = mixed(t.back, tone, part(TINT_EDGE, 100))
+    let strong: u32 = mixed(t.back, tone, part(TINT_FIELD, 100))
+    let steps: u64 = if state & STATE_DOWN != 0 { 2 } else if state & STATE_OVER != 0 { 1 } else { 0 }
+    let out: Look = Look { fill: back, edge: back, text: mixed(t.back, t.front, part(TINT_MUTED, 100)) }
+    if what == TAG_MAIN {
+        let (fill, text) = main_of(t)
+        // Away from its text, which gets clearer so, if there is that far to go.
+        let far: u32 = if light(text) < light(fill) { 0xffffff } else { 0 }
+        if contrast(fill, far) < STEP * STEP * 1.05 { far = 0xffffff - far }
+        for _ in 0..steps { fill = stepped(fill, far, STEP) }
+        out = Look { fill, edge: fill, text: read_on(text, fill, t) }
+    } else {
+        let bare: bool = what == TAG_WORD
+        let fill: u32 = if bare { back } else { mixed(t.back, tone, part(TINT_HOVER, 100)) }
+        if on {
+            let held: u32 = row_fills(t, fill).1
+            fill = held
+        }
+        if what == TAG_BAD && steps > 0 {
+            // More of the red each time, and where red is as light as what it is on, more of the text too.
+            for i in 0..steps {
+                let red: u32 = mixed(fill, t.ansi[1], part(TINT_BAD, 100))
+                fill = if contrast(red, fill) >= STEP { red } else { stepped(fill, if i == 0 { mixed(t.front, t.ansi[1], 0.6) } else { t.front }, STEP) }
+            }
+        } else { for _ in 0..steps { fill = stepped(fill, t.front, STEP) } }
+        let line: u32 = if bare { fill } else if what == TAG_BAD && steps > 0 { t.ansi[1] } else if steps > 0 { strong } else if on { mixed(edge, t.front, 0.12) } else { edge }
+        let text: u32 = if what == TAG_BAD { t.ansi[1] } else if bare && !on && steps == 0 { out.text } else { t.front }
+        out = Look { fill, edge: line, text: read_on(text, fill, t) }
+    }
+    if state & STATE_OFF != 0 {
+        out.text = mixed(out.fill, out.text, part(TINT_OFF, 100))
+        out.edge = mixed(out.fill, out.edge, part(TINT_OFF, 100))
+    }
+    out
+}
+
+/// Whether what is behind a box steps back: when it is a question or a list to choose from, not for a menu, a
+/// notice or a card at the pointer, which only say something beside what they are about.
+pub fn Ui.steps_back(u: Ui) -> bool { if u.finder.open { !u.menu_there() } else { !u.switching.is_empty() } }
+
+fn part(n: u32, of: u32) -> f64 { n.to_f64() / of.to_f64() }
+
+/// Whether a row of a menu or a question is about something that is lost by it.
+fn destroys(label: str) -> bool {
+    let all: Vec<str> = ["Close anyway", "Delete it", "Delete…", "Delete Workspace…", "Discard Changes…", "Discard All Changes…", "Discard changes to known files", "Discard them and delete untracked files", "Discard Changes & Remove", "Discard Changes & Remove All", "Reset and discard", "Reset, Discard Changes (Hard)…"]
+    all.contains(label)
+}

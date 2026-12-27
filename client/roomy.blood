@@ -146,6 +146,8 @@ fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         let used: u64 = put(mut rows, height - 1, 1, w - 3, " ${u.say("Terminal")} ", 0, if u.side_agents { 0 } else { ttb.vt.INVERSE })
         let more: u64 = put(mut rows, height - 1, used + 1, w - 3 - used, " ${u.say("Agents")} ", 0, if u.side_agents { ttb.vt.INVERSE } else { 0 })
         tag(mut rows, height - 1, 1, 1 + used + more, TAG_TAB)
+        u.hot(height - 1, 1, 1 + used)
+        u.hot(height - 1, 1 + used, 1 + used + more)
     }
     let (nth, agents) = (0u64, 0u64)
     let inside: Vec<u64> = []
@@ -164,15 +166,17 @@ fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
             put(mut rows, i, 1, 1, std.text.from_scalar(SIGN_BRANCH), 0, ttb.vt.DIM)
             let (branch, counts) = branch_parts(shared_branch(u.side, at, 1))
             put_branch(mut rows, i, 4, w - 2, branch, counts, 0)
+            u.hot(i, 1, w - 2)
             continue
         }
         if kind == LINE_HEAD {
             let c: u64 = 1
-            if x.group != 0 { c += put(mut rows, i, c, 2, "◆ ", tile_color(x.color), 0) }
+            if x.group != 0 { c += if u.conf.group_colors { put(mut rows, i, c, 2, "${u.group_mark()} ", tile_color(x.color), 0) } else { put(mut rows, i, c, 2, "${u.group_mark()} ", 0, ttb.vt.DIM) } }
             if x.folded { c += put(mut rows, i, c, 3, "▸  ", 0, ttb.vt.DIM) }
             put(mut rows, i, c, w - 4 - c, elided(u.say(if x.label == "Ungrouped" { "Other tabs" } else { x.label }), w - 4 - c), 0, ttb.vt.BOLD)
             nth += 1
             if u.badges == 2 && nth < 10 { put(mut rows, i, w - 3, 1, "$nth", ACCENT, ttb.vt.INVERSE) } else { put(mut rows, i, w - 3, 1, std.text.from_scalar(SIGN_PLUS), 0, ttb.vt.DIM) }
+            u.hot(i, w - 4, w - 1)
             continue
         }
         if x.add {
@@ -199,7 +203,10 @@ fn Ui.draw_side_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         }
         let loud: bool = news || x.status == "waiting" || x.status == "done"
         let used: u64 = put(mut rows, i, 4, end - 4, elided(x.label, end - 4), 0, if loud { attr | ttb.vt.BOLD } else if x.asleep { attr | ttb.vt.DIM } else { attr })
-        if u.own_branch(at) { put_branch(mut rows, i, 4 + used + 2, end, x.branch, x.counts, attr) }
+        if u.own_branch(at) {
+            put_branch(mut rows, i, 4 + used + 2, end, x.branch, x.counts, attr)
+            if x.counts != "" { u.hot(i, end - breadth(x.counts), end) }
+        }
         if u.badges == 3 && x.pane != 0 {
             agents += 1
             if agents < 10 { put(mut rows, i, 1, 1, "$agents", ACCENT, ttb.vt.INVERSE) }
@@ -222,6 +229,16 @@ fn Ui.panel_foot(u: Ui) -> str {
         0 => if u.panel.rows.any({ x => x.act == "forward" }) { "space on/off  s keep  x remove" } else { "" },
         _ => "",
     }
+}
+
+/// The keys of those buttons that do something now.
+fn Ui.foot_can(u: Ui) -> Vec<str> {
+    let act: str = if u.panel.at < u.panel.rows.len() { u.panel.rows[u.panel.at].act.clone() } else { "" }
+    let out: Vec<str> = ["p"]
+    if u.panel.rows.any({ x => x.act == "group" }) { out.push("c") }
+    if act == "staged" || act == "changed" || act == "new" || act == "merge" || act == "change-folder" { out.push("s") }
+    if act == "changed" || act == "new" { out.push("x") }
+    out
 }
 
 /// What the page lists, and at the end the sign that shows and hides the filters.
@@ -333,6 +350,13 @@ pub fn parts_in(s: str, room: u64) -> str {
 /// Rows that are drawn as a button.
 fn is_button(x: PanelRow) -> bool { x.arg == "ScmPush" || x.act == "again" || x.act == "more" || x.act == "forward-add" || x.arg == "ScmInit" || x.act == "hub-all" || x.act == "hub-retry" }
 
+/// Whether a place is in the row of such a button, but not on it.
+fn Ui.beside_button(u: Ui, row: u64, col: u64) -> bool {
+    if !u.paints() { return false }
+    let .Some(at) = u.panel_row(row) else { return false }
+    is_button(u.panel.rows[at]) && u.hot_at(row, col).is_none()
+}
+
 fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     let h: u64 = u.rows - 1
     u.show_picked()
@@ -347,8 +371,13 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     if foot != "" && h > 3 {
         kinds[h - 1] = LINE_FOOT
         u.hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), 0, 0, false)
-        // What one came for.
-        if u.panel.tab == 3 { for b in u.buttons { if b.row == h - 1 && b.keys == "c" { tag(mut rows, h - 1, b.from, b.to, TAG_MAIN) } } }
+        // What one came for, what loses work, and what the row picked has no use for.
+        let can: Vec<str> = u.foot_can()
+        if u.panel.tab == 3 { for b in mut u.buttons { if b.row == h - 1 {
+            if b.keys == "c" { tag(mut rows, h - 1, b.from, b.to, TAG_MAIN) }
+            if b.keys == "x" { tag(mut rows, h - 1, b.from, b.to, TAG_BAD) }
+            b.off = !can.contains(b.keys)
+        } } }
     }
     u.lay_lane(0, x - 1, w, kinds, false)
     let end: u64 = u.cols - 2
@@ -387,7 +416,10 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             // As in the settings, both can be seen and the one in use is filled.
             put(mut rows, r + 2, x + 2, w / 3, u.words.exact(row.label), 0, attr)
             let two: [(u64, u64, str); 2] = u.hub_states()
-            for k in 0..2u64 { put(mut rows, r + 2, two[k].0, two[k].1 - two[k].0, two[k].2, 0, if u.hub.closed == (k == 1) { ttb.vt.INVERSE } else { 0 }) }
+            for k in 0..2u64 {
+                put(mut rows, r + 2, two[k].0, two[k].1 - two[k].0, two[k].2, 0, if u.hub.closed == (k == 1) { ttb.vt.INVERSE } else { 0 })
+                u.hot(r + 2, two[k].0, two[k].1)
+            }
             tag(mut rows, r + 2, two[0].0, two[1].1, TAG_FEW)
             continue
         }
@@ -463,6 +495,12 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         if is_button(row) {
             let n: u64 = put(mut rows, r + 2, x + 1, w - 3, " $drawn ", 0, attr)
             tag(mut rows, r + 2, x + 1, x + 1 + n, TAG_BUTTON)
+            u.hot(r + 2, x + 1, x + 1 + n)
+            // The keys are on the button, not on the row around it.
+            if on {
+                for k in x..u.cols { rows[r + 2].cells[k].attr = 0 }
+                if u.touch.keyed && i != u.carry.over { mark_state(mut rows, r + 2, x + 1, x + 1 + n, STATE_RING) }
+            }
             continue
         }
         let more: u64 = if row.detail == "" { 0 } else { std.num.min(breadth(row.detail), w / 2) + 2 }
@@ -631,8 +669,10 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         for i in 0..some.len() {
             pages.push(LINE_PAGE)
             let on: bool = f.query == "" && !u.only_changed && some[i] == f.page
-            if on { for c in x..x + PAGE_COLS { rows[y + 2 + i].cells[c].attr = ttb.vt.INVERSE } }
-            let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
+            let over: bool = !on && u.touched(y + 2 + i, x + 1, x + PAGE_COLS)
+            let attr: u16 = if on || over { ttb.vt.INVERSE } else { 0 }
+            for c in x..x + PAGE_COLS { rows[y + 2 + i].cells[c].attr = attr }
+            if over { rows[y + 2 + i].cells[x].bg = TAG_OVER }
             put(mut rows, y + 2 + i, x + 2, 1, std.text.from_scalar(SIGN_PAGES + some[i].to_u32()), if on { ACCENT } else { 0 }, attr)
             put(mut rows, y + 2 + i, x + 5, PAGE_COLS - 7, u.say(PAGES[some[i]]), 0, attr)
         }
@@ -655,6 +695,7 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         for c in u.box_tabs() {
             put(mut rows, y + 1, c.1, c.2 - c.1, " ${u.say(TABS[c.0])} ", 0, if c.0 == f.tab { ttb.vt.INVERSE } else { 0 })
             tag(mut rows, y + 1, c.1, c.2, TAG_TAB)
+            u.hot(y + 1, c.1, c.2)
         }
     }
     if f.heads() > 0 { u.draw_places(mut rows, y + heads.len() - 1) }
@@ -700,9 +741,13 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
                     let more: str = if it.kind == "choice" || it.kind == "theme" || it.kind == "font" { "${std.text.from_scalar(SIGN_DOWN)} " } else { "" }
                     stop = put_end(mut rows, at, end, " ${clipped(u.value_name(detail), 24)} $more", 0, attr)
                     tag(mut rows, at, stop, end, TAG_BUTTON)
+                    u.hot(at, stop, end)
                 } else {
                     let now: str = it.detail.split("  ")[0].clone()
-                    for x in few { put(mut rows, at, x.0, x.1 - x.0, " ${u.value_name(x.2)} ", 0, if x.2 == now { ttb.vt.INVERSE } else { 0 }) }
+                    for x in few {
+                        put(mut rows, at, x.0, x.1 - x.0, " ${u.value_name(x.2)} ", 0, if x.2 == now { ttb.vt.INVERSE } else { 0 })
+                        u.hot(at, x.0, x.1)
+                    }
                     stop = few[0].0
                     tag(mut rows, at, stop, end, TAG_FEW)
                 }
@@ -736,6 +781,7 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         }
         free = stop
         let used: u64 = put(mut rows, at, c, stop.saturating_sub(c + 1), clipped(label, stop.saturating_sub(c + 1)), 0, attr)
+        if destroys(it.label) { tag(mut rows, at, c, c + used, TAG_LOSS) }
         if own && c + used + 2 < stop { put(mut rows, at, c + used + 1, 1, "•", ACCENT, attr) }
         // Without more to say, the patches stand below each other at the end.
         if it.color is .Some(k) && it.detail == "" && c + used + 5 < stop { put(mut rows, at, stop - 3, 2, "██", ttb.vt.RGB | k, attr) } else if it.color is .Some(k) && c + used + 5 < stop { put(mut rows, at, c + used + 2, 2, "██", ttb.vt.RGB | k, attr) }

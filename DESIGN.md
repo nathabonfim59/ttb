@@ -95,6 +95,24 @@ What lies inside something round is less round by its distance from the edge: a 
 | A question that came by itself | a notice in the lower right corner: what it is about, one filled button, an arrow with the other answers, and *Not Now*. It takes no keys, dims nothing, takes no click in its first half second and goes away |
 | Many fields | the ones that most people need, and *More options* |
 
+## States
+
+Whatever can be clicked shows that the pointer is on it, and that it is pressed: buttons, tabs, signs, words that act and
+the status bar. Pressed lasts while the button is down and the pointer is still there. Each state is a step of at least
+1.1 in contrast from the one before it, and its text keeps 4.5, in every theme; a test holds that.
+
+| Button | At rest | For |
+|---|---|---|
+| Main | filled with the accent | what one most likely came to do, one in each place |
+| Plain | a faint surface with an edge | everything else |
+| Quiet | no box; the pointer brings one | headers, signs, words in a list |
+| Loss | red text, more red under the pointer | what can't be undone: *Discard*, *Delete*, *Close anyway* |
+
+What the keys are on has a ring of 2 px a little off from it, and only after a key was used. It never looks like the
+pointer. What would do nothing now is dimmer and doesn't answer.
+
+Only what asks for an answer dims the window. A menu, a notice or a card at the pointer doesn't.
+
 A value reads as words: "When busy", never `when-busy`; a language is written in itself.
 
 ## Settings

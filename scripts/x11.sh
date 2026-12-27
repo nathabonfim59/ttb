@@ -56,6 +56,13 @@ check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
 spots() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.3; import -window "$id" "$dir/h.png"; for y in 17 52 125; do convert "$dir/h.png" -crop "1x1+9+$y" -depth 8 txt:- | grep -oE '#[0-9A-F]{6}' | head -1; done; }
 away=$(spots 600 300); tinted=0; for y in 17 52 125; do [ "$(spots 60 $y)" = "$away" ] || tinted=$((tinted + 1)); done
 check "a row shows that the pointer is over it" "$tinted" 1; check "and nothing stays of it" "$(spots 600 300)" "$away"
+# The half of the switch under the sidebar that is in use: at rest, under the pointer, pressed, and pressed with the pointer gone.
+eval "$(xdotool getwindowgeometry --shell "$id" | grep HEIGHT)"
+half() { sleep 0.3; import -window "$id" "$dir/h.png"; convert "$dir/h.png" -crop "4x4+16+$((HEIGHT - 59))" -depth 8 txt:- | md5sum | cut -c1-8; }
+xdotool mousemove --window "$id" 600 300; rest=$(half); xdotool mousemove --window "$id" 40 $((HEIGHT - 57)); over=$(half); xdotool mousedown 1; down=$(half)
+xdotool mousemove --window "$id" 600 300; slid=$(half); xdotool mouseup 1; after=$(half)
+check "a control shows the pointer on it and being pressed" "$(printf '%s\n' "$rest" "$over" "$down" | sort -u | wc -l)" 3
+check "and lets go when the pointer leaves" "$slid $after" "$rest $rest"
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
 xdotool type 'clear; cat > got'; xdotool key Return; sleep 0.2

@@ -347,8 +347,12 @@ fn Ui.inbox_columns(u: Ui) -> (u64, u64) {
 
 fn Ui.draw_entry(u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, x: u64, w: u64, e: Entry) {
     let on: bool = e.pane == u.inbox.at
-    let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
-    for r in row..std.num.min(row + 2, u.rows - 1) { for c in x..x + w { rows[r].cells[c].attr = attr } }
+    let over: bool = !on && !u.finder.open && (u.touched(row, x, x + w) || u.touched(row + 1, x, x + w))
+    let attr: u16 = if on || over { ttb.vt.INVERSE } else { 0 }
+    for r in row..std.num.min(row + 2, u.rows - 1) {
+        for c in x..x + w { rows[r].cells[c].attr = attr }
+        if over { rows[r].cells[x].bg = TAG_OVER }
+    }
     let age: str = if e.status == "waiting" || e.status == "done" { aged(e.secs) } else { "" }
     if row + 1 >= u.rows { return }
     // Painted, everything stands clear of the edge of a marked row.
@@ -405,6 +409,7 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         let from: u64 = c - 1
         c += if u.paints() { put(mut rows, 0, c - 1, 18, " ${u.say(name)} ", 0, if on { ttb.vt.INVERSE } else { 0 }) } else { put(mut rows, 0, c, 16, u.say(name), 0, if on { ttb.vt.BOLD | ttb.vt.UNDERLINE } else { ttb.vt.DIM }) + 2 }
         if u.paints() { tag(mut rows, 0, from, c - 1, TAG_TAB) }
+        u.hot(0, from, c - 1)
     }
     let hint: str = if u.inbox.typing { "/${u.inbox.query[0..u.inbox.pen.at(u.inbox.query)]}▏${u.inbox.query[u.inbox.pen.at(u.inbox.query)..u.inbox.query.len()]}" } else if u.inbox.query != "" { "/${u.inbox.query}" } else { if u.paints() { "${std.text.from_scalar(SIGN_FIND)} ${u.say("Search")}" } else { u.say("/ search") } }
     put(mut rows, 0, c + 1, end.saturating_sub(c + 3), hint, if u.inbox.typing { ACCENT } else { 0 }, if u.inbox.typing { 0 } else { ttb.vt.DIM })
@@ -419,6 +424,10 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
             if i + 2 >= u.rows { break }
             let name: str = if i == 0 { "" } else { u.inbox.projects[i - 1].clone() }
             let attr: u16 = if name == u.inbox.project { ttb.vt.INVERSE } else { 0 }
+            if attr == 0 && !u.finder.open && u.touched(i + 1, 0, left - 1) {
+                attr = ttb.vt.INVERSE
+                rows[i + 1].cells[0].bg = TAG_OVER
+            }
             for k in 0..left - 1 { rows[i + 1].cells[k].attr = attr }
             put(mut rows, i + 1, 2, left - 7, if i == 0 { u.say("All in workspace") } else { u.words.exact(name) }, 0, attr)
             let n: u64 = 0
@@ -453,7 +462,11 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         r += 2
     } }
     if all.is_empty() { put(mut rows, r, left + 1, wide - 3, u.say(if u.inbox.all.is_empty() { "No agent is running" } else { "No agent needs you" }), 0, ttb.vt.DIM) }
-    if r + 3 < u.rows && (more > 0 || u.inbox.others) { let _ = put(mut rows, if all.is_empty() { r + 2 } else { r + 1 }, left + (if u.paints() { 2 } else { 1 }), wide - 4, u.say(if u.inbox.others { "▾ Other agents" } else { "▸ Other agents ($more)" }), 0, ttb.vt.DIM) }
+    if r + 3 < u.rows && (more > 0 || u.inbox.others) {
+        let (at, c) = (if all.is_empty() { r + 2 } else { r + 1 }, left + (if u.paints() { 2 } else { 1 }))
+        let used: u64 = put(mut rows, at, c, wide - 4, u.say(if u.inbox.others { "▾ Other agents" } else { "▸ Other agents ($more)" }), 0, ttb.vt.DIM)
+        u.hot(at, c, c + used)
+    }
 }
 
 /// The first entry on screen, so that the one picked shows.

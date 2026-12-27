@@ -85,6 +85,8 @@ What starts in a new pane is only in the file:
 | Key | Default | |
 |---|---|---|
 | `sidebar_agents_switch` | `true` | the Terminal / Agents switch under the sidebar |
+| `sidebar_group_colors` | `true` | the color of the `◆` of pinned groups; the colors are kept while it is off |
+| `sidebar_group_mark` | `"square"` | or `rectangle`: the mark before the name of a pinned group, a `◆` or an upright `▌` |
 | `open_in_inbox` | `false` | start with the agent inbox |
 | `restore_agent_sessions` | `true` | resume agents after a restart |
 | `agent_launch` | | the command that starts an agent, like `{"claude": "claude --model opus"}`. **Set Current Launch Args as Default** in a pane's menu takes it from the agent that runs there |

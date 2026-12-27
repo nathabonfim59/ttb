@@ -285,6 +285,9 @@ struct Ui {
     right_at: Option<(u64, u64)> = .None
     /// Where a click does what a key does.
     buttons: Vec<Button> = []
+    /// What else can be clicked and isn't a whole row, and what the pointer does there.
+    hots: Vec<Hot> = []
+    touch: Touch = Touch {}
     /// Messages to agents that aren't sent yet, by pane, and the Enter that follows one.
     drafts: Vec<(u64, str)> = []
     enter_pane: u64 = 0
@@ -737,6 +740,7 @@ fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb.sys.Sys, std.sys.Host 
 /// False when the user leaves.
 fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.note = ""
+    u.touch.keyed = true
     if !u.switching.is_empty() {
         if bytes.len() > 0 && bytes[0] == 27 { u.switching.clear() }
         return true
@@ -925,6 +929,22 @@ fn status_row(u: Ui) -> ttb.vt.Row {
     rows[0].clone()
 }
 
+/// What of that row can be clicked: the tabs it lists, and the agents that wait.
+fn Ui.touch_status(mut u: Ui) {
+    let row: u64 = u.rows - 1
+    let c: u64 = 0
+    while c < u.cols && u.lists_below() && u.note == "" && !u.find.open {
+        let tab: Option<u64> = tab_at(u, c)
+        let from: u64 = c
+        c += 1
+        if tab.is_none() { continue }
+        while c < u.cols && tab_at(u, c) == tab { c += 1 }
+        u.hot(row, from, c)
+    }
+    let need: u64 = breadth(u.needy_text())
+    if need > 0 && need + 2 < u.cols { u.hot(row, u.cols - need, u.cols) }
+}
+
 /// The rows of a pane that stand between two places, `part` pixels lower than their own, and the
 /// one that shows above them.
 @derive(Eq)
@@ -1060,6 +1080,7 @@ fn Ui.draw_panes(mut u: Ui, mut rows: Vec<ttb.vt.Row>, landing: Option<Landing>)
 fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb.vt.Row>, at: Option<(u64, u64)>) -> Option<(u64, u64)> {
     let cursor: Option<(u64, u64)> = at
     u.buttons.clear()
+    u.hots.clear()
     u.lanes.clear()
     u.draw_strip(mut rows)
     if u.inbox.open {
@@ -1083,6 +1104,7 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb.vt.Row>, at: Option<(u64, u64)>) 
     if u.panel.focus && u.panel_width() > 0 { cursor = .None }
     if u.draw_panel(mut rows) is .Some(p) { cursor = .Some(p) }
     rows[u.rows - 1] = status_row(u)
+    u.touch_status()
     if u.flash { for c in mut rows[u.rows - 1].cells { c.attr ^= ttb.vt.INVERSE } }
     if u.paints() { u.beneath = rows.clone() }
     u.draw_told(mut rows)
@@ -1093,6 +1115,7 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb.vt.Row>, at: Option<(u64, u64)>) 
         cursor = .None
     }
     u.settle_lanes()
+    u.show_touch(mut rows)
     cursor
 }
 
