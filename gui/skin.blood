@@ -364,7 +364,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
     c = from
     while c < to {
         let what: u32 = r.cells[c].bg
-        if what >> 24 != 3 || what == ttb.client.TAG_END || what == ttb.client.TAG_QUIET || what == ttb.client.TAG_OVER || what == ttb.client.TAG_FIELD || what == ttb.client.TAG_PICKED {
+        if what >> 24 != 3 || what >= ttb.client.TAG_FILE || what == ttb.client.TAG_END || what == ttb.client.TAG_QUIET || what == ttb.client.TAG_OVER || what == ttb.client.TAG_FIELD || what == ttb.client.TAG_PICKED {
             c += 1
             continue
         }
@@ -609,6 +609,13 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
                 continue
             }
             let mark: u32 = if x.base() == 0x25b8 { ttb.client.SIGN_RIGHT } else if x.base() == 0x25be { ttb.client.SIGN_DOWN } else { x.base() }
+            if mark == ttb.client.SIGN_CLOSE {
+                // In the middle of its cell, as the dot is that it takes turns with.
+                let near: bool = x.bg == ttb.client.TAG_NEAR
+                p.sign(mark, (PAD + k * cw + cw / 2).to_f64(), mid.to_f64(), ttb.client.ICON_SIZE * a.unit, ttb.client.ICON_LINE * a.unit, if near { t.front } else { look.muted })
+                pen += cw.to_f64()
+                continue
+            }
             if ttb.client.is_sign(mark) {
                 let side: f64 = ttb.client.ICON_SIZE * a.unit
                 // Alone at the end it stands in the middle of its cell.
@@ -640,6 +647,44 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
         // Before the first letter it stands clear of it.
         let before: bool = if cursor is .Some(k) { k < to && !plain(r.cells[k]) && (k == from || plain(r.cells[k - 1])) } else { false }
         p.block(std.num.max(x - (if before { line.to_i64() * 2 } else { 0 }), 0).to_u64(), mid - (high / 2).to_i64(), line * 2, high, t.accent)
+    }
+}
+
+/// The tabs of open files on their bar: the one in front is part of the page below, one under the pointer
+/// has a round mark.
+fn Picture.file_tabs(mut p: Picture, r: ttb.vt.Row, from: u64, to: u64, cw: u64, a: Place, line: u64, t: ttb.client.Theme) {
+    let look: Tint = tint(t)
+    let mid: i64 = (a.y + a.high / 2).to_i64()
+    let k: u64 = from
+    while k < to {
+        let what: u32 = r.cells[k].bg
+        if what != ttb.client.TAG_FILE && what != ttb.client.TAG_PILL {
+            k += 1
+            continue
+        }
+        let end: u64 = k
+        let near: Option<u64> = .None
+        while end < to && (r.cells[end].bg == what || r.cells[end].bg == ttb.client.TAG_NEAR) {
+            if r.cells[end].bg == ttb.client.TAG_NEAR { near = .Some(end) }
+            end += 1
+        }
+        let (x, wide) = ((PAD + k * cw).to_i64(), (end - k) * cw)
+        if what == ttb.client.TAG_FILE {
+            let gap: u64 = a.px(ttb.client.FILE_GAP)
+            let till: u64 = p.clip_end
+            // Its lower corners are below the bar, where the page is.
+            p.clip_end = std.num.min(till, a.y + a.high)
+            p.edged(x, (a.y + gap).to_i64(), wide, a.high + a.px(ttb.client.CORNER_BOX) * 2, ttb.client.CORNER_BOX * a.unit, line, t.back, look.line)
+            p.clip_end = till
+        } else {
+            let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), a.high)
+            p.round(x, mid - (high / 2).to_i64(), wide, high, ttb.client.CORNER_ITEM * a.unit, mixed(look.side, look.tone, ttb.client.TINT_CARD), 255)
+        }
+        if near is .Some(n) {
+            let side: u64 = a.px(ttb.client.SHUT_SIZE)
+            p.round((PAD + n * cw + cw / 2).to_i64() - (side / 2).to_i64(), mid - (side / 2).to_i64(), side, side, ttb.client.CORNER_ROW * a.unit, look.edge, 255)
+        }
+        k = end
     }
 }
 
@@ -705,11 +750,16 @@ fn Picture.around(mut p: Picture, mut ui: Vec<Face>, mut g: Face, mut u: ttb.cli
             for k in lines { p.block(PAD + (c + k) * cw + cw / 2, a.y.to_i64(), line, long, look.edge) }
             p.pieces(g, mut u, one, PAD + c * cw, a.y.to_i64())
         } else {
-            let back: u32 = if kind == 1 || (r == 0 && o.strip) { look.side } else { t.back }
+            let bar: bool = kind == 3 && u.files_bar
+            let back: u32 = if kind == 1 || bar || (r == 0 && o.strip) { look.side } else { t.back }
             p.fill(from, top, to - from, end - top, back)
+            if bar {
+                p.fill(from, a.y + a.high - line, to - from, line, look.line)
+                p.file_tabs(rows[r], c, stop, cw, a, line, t)
+            }
             p.strip(mut ui, rows[r], c, stop, cw, a, back, t, cursor, false)
             // The name of a file stands above a line.
-            if kind == 3 { p.fill(from, a.y + a.high - line, to - from, line, look.line) }
+            if kind == 3 && !bar { p.fill(from, a.y + a.high - line, to - from, line, look.line) }
         }
         c = stop
     }
@@ -939,6 +989,15 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
             if o.side > 0 { cv.p.fill(x, 0, line, foot, color) }
             if o.panel > 0 { cv.p.fill(end.saturating_sub(line), 0, line, foot, color) }
         }
+    }
+    if o.strip && u.files_bar && !rows.is_empty() {
+        // Below the tabs on top the sheet has a line; the file in front is open to its page there too.
+        let line: u64 = std.num.max(u.px(1.0), 1)
+        let at: u64 = 0
+        while at < rows[0].cells.len() && rows[0].cells[at].bg != ttb.client.TAG_FILE { at += 1 }
+        let end: u64 = at
+        while end < rows[0].cells.len() && (rows[0].cells[end].bg == ttb.client.TAG_FILE || rows[0].cells[end].bg == ttb.client.TAG_NEAR) { end += 1 }
+        if end > at { cv.p.fill(PAD + at * cw + line, PAD + ch, (end - at) * cw - line * 2, line, u.theme.back) }
     }
     if !cards.is_empty() {
         // On a light theme less of it is enough, and a menu at the pointer leaves the rest as it is.

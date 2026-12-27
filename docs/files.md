@@ -14,7 +14,8 @@ Each tab has its own open files, which come back after a restart, and fills or d
 Window or Dock*).
 
 A tab keeps the files you open; their names are at the top, `●` marks unsaved ones. Click one, or use Alt-PageUp and
-Alt-PageDown. Escape closes the one in front.
+Alt-PageDown. Escape closes the one in front; the `×` of a tab or the middle mouse button closes any. One
+with unsaved changes asks first.
 
 **Download** puts the file into `~/Downloads` of this computer, also from another machine. A right click on a name has
 *Show in Files*, which opens the tree with the file picked, whatever project it is in, *Copy Path* and more.

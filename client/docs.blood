@@ -3,6 +3,8 @@
 namespace ttb.client
 
 const MAX_FILES: u64 = 30
+/// Stands for the file in front among the places of the others.
+const FRONT_FILE: u64 = 0xffff_fff2
 
 /// Whether the document in front is one to come back to.
 fn Doc.stays(d: Doc) -> bool { d.open && d.path != "" && d.kind != "diff" && d.kind != "split" && d.kind != "log" }
@@ -25,6 +27,7 @@ fn Ui.put_by_doc(mut u: Ui) {
 
 /// Closes the document in front; the one beside it comes up.
 fn Ui.close_doc(mut u: Ui) {
+    u.close_offers()
     u.doc = Doc {}
     if u.files.is_empty() { return }
     u.file_at = std.num.min(u.file_at, u.files.len())
@@ -36,13 +39,17 @@ fn Ui.close_doc(mut u: Ui) {
 fn Ui.show_doc(mut u: Ui, i: u64) {
     if i >= u.files.len() { return }
     let d: Doc = u.files.remove(i) catch { _ => return }
+    // What was offered was for the other.
+    u.close_offers()
     let at: u64 = i
-    if i < u.file_at { u.file_at -= 1 }
+    // The one it takes turns with comes before it only when it did.
+    let after: bool = i >= u.file_at
+    if !after { u.file_at -= 1 }
     if u.doc.stays() {
         let fresh: Doc = Doc {}
         let was: Doc = std.mem.replace(mut u.doc, move fresh)
         u.files.insert(u.file_at, move was) catch { _ => {} }
-        if i >= u.file_at { at += 1 }
+        if after { at += 1 }
     }
     u.file_at = std.num.min(at, u.files.len())
     u.doc = move d
@@ -50,17 +57,52 @@ fn Ui.show_doc(mut u: Ui, i: u64) {
     u.doc_seen = 0
 }
 
-/// The open files in their order: the place among the others, or nothing for the one in front.
-fn Ui.doc_order(u: Ui) -> Vec<(Option<u64>, str)> {
-    let out: Vec<(Option<u64>, str)> = []
-    let name: str = "${ttb.server.leaf(u.doc.title)}${if u.doc.dirty { " ●" } else { "" }}"
+/// The open files in their order: the place among the others, or nothing for the one in front, the name
+/// and whether it has unsaved changes. One that is alone has its whole title.
+fn Ui.doc_order(u: Ui) -> Vec<(Option<u64>, str, bool)> {
+    let out: Vec<(Option<u64>, str, bool)> = []
+    let name: str = if u.files.is_empty() { u.doc.title.clone() } else { ttb.server.leaf(u.doc.title) }
     let at: u64 = std.num.min(u.file_at, u.files.len())
     for i in 0..u.files.len() {
-        if i == at { out.push((.None, name.clone())) }
-        out.push((.Some(i), "${ttb.server.leaf(u.files[i].title)}${if u.files[i].dirty { " ●" } else { "" }}"))
+        if i == at { out.push((.None, name.clone(), u.doc.dirty)) }
+        out.push((.Some(i), ttb.server.leaf(u.files[i].title), u.files[i].dirty))
     }
-    if at == u.files.len() { out.push((.None, name)) }
+    if at == u.files.len() { out.push((.None, name, u.doc.dirty)) }
     out
+}
+
+/// Whether the open files have tabs. One that is alone has a title in a terminal, where there is less
+/// room, and so has a diff, a log or a picture.
+fn Ui.has_file_tabs(u: Ui) -> bool { u.doc.open && (!u.files.is_empty() || (u.paints() && u.doc.stays() && u.doc.kind != "picture")) }
+
+/// Closes an open file, by its place among the others or the one in front. One with unsaved changes comes
+/// to the front and asks.
+fn Ui.close_file(mut u: Ui, mut l: Link, k: u64, how: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.doc.open { return }
+    if k < u.files.len() {
+        if !u.files[k].dirty {
+            let _ = u.files.remove(k) catch { _ => return }
+            if k < u.file_at { u.file_at -= 1 }
+            return
+        }
+        u.show_doc(k)
+    }
+    if how == "save" {
+        u.doc.focus = true
+        u.doc_keys(mut l, [19])?
+        // What went wrong is said below.
+        if u.doc.dirty { return }
+    }
+    if u.doc.dirty && how != "yes" {
+        let all: Vec<(str, str, str)> = [("Keep it open", "KeepOpen", "")]
+        // Neovim saves when it gets to it.
+        if !u.nv_has() { all.push(("Save and Close", "CloseDocument", "save")) }
+        all.push(("Close anyway", "CloseDocument", "yes"))
+        u.menu("${u.doc.title} has unsaved changes", all)
+        return
+    }
+    u.close_doc()
+    u.doc.focus = u.doc.open
 }
 
 fn Ui.step_doc(mut u: Ui, on: bool) {
@@ -70,14 +112,18 @@ fn Ui.step_doc(mut u: Ui, on: bool) {
     u.show_doc(if on { if at < n { at } else { 0 } } else { if at > 0 { at - 1 } else { n - 1 } })
 }
 
-/// How wide the names of the open files are with a space on each side, in the room they had last.
+/// How wide the tabs of the open files are, in the room they had last.
 fn Ui.files_wide(u: Ui) -> Vec<u64> {
     let out: Vec<u64> = []
     // A name longer than the row loses its middle.
-    let most: u64 = std.num.max(u.files_room.saturating_sub((ARROW_COLS + 1) * 2), 5)
-    for x in u.doc_order() { out.push(std.num.min(breadth(x.1) + 2 + (if x.0.is_none() { u.bold_more(x.1) } else { 0 }), most)) }
+    let most: u64 = std.num.max(if u.files.is_empty() { u.files_room } else { u.files_room.saturating_sub((ARROW_COLS + 1) * 2) }, 8)
+    for x in u.doc_order() { out.push(std.num.min(breadth(x.1) + u.beside_name() + (if x.0.is_none() { u.bold_more(x.1) } else { 0 }), most)) }
     out
 }
+
+/// What a tab has besides its name: a space at each side, and the button that closes it. Painted, that
+/// stands apart from the name.
+fn Ui.beside_name(u: Ui) -> u64 { if u.paints() { 5 } else { 4 } }
 
 /// Bold letters are wider than their cells.
 fn Ui.bold_more(u: Ui, name: str) -> u64 { if u.paints() { breadth(name) / 4 + 1 } else { 0 } }
@@ -105,15 +151,20 @@ fn Ui.wheel_files(mut u: Ui, up: bool) -> bool {
     true
 }
 
-/// Draws the names of the open files; answers the columns that took.
+/// Draws the tabs of the open files; answers the columns that took. The button at the end of each closes
+/// it, and is a dot while there are unsaved changes.
 fn Ui.draw_files(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) -> u64 {
     u.doc_chips.clear()
-    if u.files.is_empty() { return 0 }
+    u.doc_shuts.clear()
+    u.files_bar = false
+    if !u.has_file_tabs() { return 0 }
+    let painted: bool = u.paints()
+    u.files_bar = painted
     // The space before the first name is left of where a title begins.
     let left: u64 = x - 1
     u.files_room = std.num.min(std.num.max(w * 3 / 4, 20), w) + 1
     u.reveal_file()
-    let all: Vec<(Option<u64>, str)> = u.doc_order()
+    let all: Vec<(Option<u64>, str, bool)> = u.doc_order()
     let wide: Vec<u64> = u.files_wide()
     let s: Shelf = shelf(wide, 1, u.files_room, u.files_from)
     let end: u64 = 0
@@ -124,19 +175,47 @@ fn Ui.draw_files(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) -> u64 {
             u.doc_chips.push((t.1, t.2, t.0))
             continue
         }
-        let front: bool = all[t.0].0.is_none()
+        let k: u64 = all[t.0].0 ?? FRONT_FILE
+        let front: bool = k == FRONT_FILE
         let cut: bool = t.2 - t.1 < wide[t.0]
-        let room: u64 = wide[t.0].saturating_sub(2 + (if front { u.bold_more(all[t.0].1) } else { 0 }))
-        put(mut rows, 0, t.1 + 1, (t.2 - t.1).saturating_sub(if cut { 1 } else { 2 }), elided(all[t.0].1, room), if front { ACCENT } else { 0 }, if front { ttb.vt.BOLD } else { ttb.vt.DIM })
-        if cut && !front && u.paints() {
-            // It fades toward the button.
-            rows[0].cells[t.1].attr = ttb.vt.DIM
-            tag(mut rows, 0, t.1, t.2, TAG_TAB)
+        let quiet: u16 = if front { ttb.vt.BOLD } else { ttb.vt.DIM }
+        let over: bool = painted && !cut && u.file_on is .Some(o) && o.0 == t.1
+        let room: u64 = wide[t.0].saturating_sub(u.beside_name() + (if front { u.bold_more(all[t.0].1) } else { 0 }))
+        put(mut rows, 0, t.1 + 1, std.num.min(room, (t.2 - t.1).saturating_sub(1)), elided(all[t.0].1, room), if front { ACCENT } else { 0 }, quiet)
+        u.doc_chips.push((t.1, t.2, k))
+        if painted && (front || over) { tag(mut rows, 0, t.1, t.2, if front { TAG_FILE } else { TAG_PILL }) }
+        if cut {
+            if !front && painted {
+                // It fades toward the button.
+                rows[0].cells[t.1].attr = ttb.vt.DIM
+                tag(mut rows, 0, t.1, t.2, TAG_TAB)
+            }
+            continue
         }
-        if all[t.0].0 is .Some(k) { u.doc_chips.push((t.1, t.2, k)) }
-        if !cut && t.2 < left + u.files_room { put(mut rows, 0, t.2, 1, "│", 0, ttb.vt.DIM) }
+        let at: u64 = t.2 - 2
+        let near: bool = over && u.file_on is .Some(o) && o.1
+        u.doc_shuts.push((at - (if painted { 1 } else { 0 }), t.2, k))
+        // Under the pointer the dot is the button; the others show theirs there only.
+        if all[t.0].2 && !over { put(mut rows, 0, at, 1, "●", ACCENT, if front { 0 } else { quiet }) } else if !painted { put(mut rows, 0, at, 1, "×", 0, ttb.vt.DIM) } else if front || over { put(mut rows, 0, at, 1, std.text.from_scalar(SIGN_CLOSE), 0, ttb.vt.DIM) }
+        if near { tag(mut rows, 0, at, at + 1, TAG_NEAR) }
+        if !painted && t.2 < left + u.files_room { put(mut rows, 0, t.2, 1, "│", 0, ttb.vt.DIM) }
     }
     if s.next { u.files_room - 1 } else { std.num.min(end, w) }
+}
+
+/// Notes which tab of an open file the pointer is on, by its first column, and whether on its button.
+fn Ui.rest_on_files(mut u: Ui, row: u64, col: u64) {
+    let on: Option<(u64, bool)> = .None
+    if row == 0 && u.paints() && u.doc.open && !u.finder.open { for x in u.doc_chips { if col >= x.0 && col < x.1 && x.2 != BACK_TAB && x.2 != NEXT_TAB { on = .Some((x.0, u.shut_at(col).is_some())) } } }
+    if on == u.file_on { return }
+    u.file_on = on
+    u.stale = true
+}
+
+/// The file whose button to close it is at a column of the first row.
+fn Ui.shut_at(u: Ui, col: u64) -> Option<u64> {
+    for x in u.doc_shuts { if col >= x.0 && col < x.1 { return .Some(x.2) } }
+    .None
 }
 
 /// How the file in front is written: its indents, its encoding and its line ends.
@@ -409,6 +488,7 @@ fn Ui.doc_menu(mut u: Ui) {
         all.push(("Document: Bytes or Text", "ToggleDocumentBytes", ""))
     }
     if !u.files.is_empty() { all.push(("Open Files…", "DocumentList", "")) }
+    all.push(("Close File", "CloseDocument", ""))
     u.menu(u.doc.title.clone(), all)
 }
 
@@ -424,6 +504,7 @@ fn Ui.name_menu(mut u: Ui) {
     all.push(("Copy Path", "CopyThis", u.doc.path.clone()))
     all.push(("Give to Agent", "DocumentToAgent", ""))
     if !u.files.is_empty() { all.push(("Open Files…", "DocumentList", "")) }
+    all.push(("Close File", "CloseDocument", ""))
     u.menu(u.doc.title.clone(), all)
 }
 
@@ -500,6 +581,11 @@ fn Ui.doc_deed(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb.sys.Sys,
         },
         "DocumentGo" => {
             u.show_doc(std.num.parse_u64(arg) ?? 0)
+            return
+        },
+        "CloseDocument" => {
+            if !u.doc.open { u.note = "no file is open" }
+            u.close_file(mut l, FRONT_FILE, arg)?
             return
         },
         "DocumentCloseAll" => {

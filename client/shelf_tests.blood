@@ -183,3 +183,52 @@ test "the names of open files keep the one in front in view, with buttons for th
         assert !u.wheel_files(true)
     }
 }
+
+test "a file closes by its tab, and one with unsaved changes says so" {
+    for painted_too in [true, false] {
+        let u: Ui = painted()
+        u.conf.painted = painted_too
+        for n in ["src/a.ts", "src/b.ts"] { u.files.push(text_doc("file", n, "/x/$n", "x")) }
+        u.doc = text_doc("file", "src/c.ts", "/x/src/c.ts", "x")
+        u.file_at = 2
+        u.files[0].dirty = true
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+        let _ = u.draw_files(mut rows, 5, 80)
+        // Each has its button, inside its own tab, and the dot stands where that is.
+        assert u.doc_shuts.len() == 3 && u.doc_shuts[2].2 == FRONT_FILE && u.shut_at(u.doc_chips[1].0).is_none()
+        for i in 0..3u64 { assert u.doc_shuts[i].0 > u.doc_chips[i].0 + 5 && u.doc_shuts[i].1 == u.doc_chips[i].1 && u.shut_at(u.doc_shuts[i].0) == .Some(u.doc_shuts[i].2) }
+        assert rows[0].cells[u.doc_chips[0].1 - 2].ch == 0x25cf && rows[0].cells[u.doc_chips[1].1 - 2].ch != 0x25cf
+        if painted_too {
+            assert rows[0].cells[u.doc_chips[2].0].bg == TAG_FILE && rows[0].cells[u.doc_chips[1].0].bg == 0
+            // The pointer on it makes the dot a button.
+            u.rest_on_files(0, u.doc_shuts[0].0)
+            rows = ttb.vt.blank_rows(u.rows, u.cols)
+            let _ = u.draw_files(mut rows, 5, 80)
+            assert rows[0].cells[u.doc_chips[0].0].bg == TAG_PILL && rows[0].cells[u.doc_chips[0].1 - 2].ch == SIGN_CLOSE && rows[0].cells[u.doc_chips[0].1 - 2].bg == TAG_NEAR
+        }
+        // Alone it has its whole title, in a terminal without a tab; what isn't a file to come back to has no tab.
+        u.files.clear()
+        u.file_at = 0
+        rows = ttb.vt.blank_rows(u.rows, u.cols)
+        if painted_too { assert u.draw_files(mut rows, 5, 80) > 0 && rows[0].text().contains("src/c.ts") && u.doc_shuts.len() == 1 } else { assert u.draw_files(mut rows, 5, 80) == 0 }
+        u.doc.kind = "diff"
+        assert u.draw_files(mut rows, 5, 80) == 0 && u.doc_shuts.is_empty()
+    }
+}
+
+test "going from file to file leaves their tabs where they are" {
+    let u: Ui = painted()
+    let open: Vec<str> = ["a", "b", "c", "d"]
+    for n in open.slice(0, 3) { u.files.push(text_doc("file", n, n, "x")) }
+    u.doc = text_doc("file", "d", "d", "x")
+    u.file_at = 3
+    let said: str = ""
+    for on in [false, false, false, false, true, true, false, true] {
+        u.step_doc(on)
+        said.push(u.doc.title)
+        let order: Vec<str> = []
+        for x in u.doc_order() { order.push(x.1.clone()) }
+        assert order == open
+    }
+    assert said == "cbadabab"
+}
