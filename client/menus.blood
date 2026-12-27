@@ -1,0 +1,186 @@
+/// How menus are put in order: entries that belong together stand together with a thin line between them,
+/// what loses something is the last of its group, and what closes or deletes the thing itself comes last.
+namespace ttb.client
+
+/// Up to so many entries can be seen at once, so nothing is needed to search them until something is typed.
+const FEW_ENTRIES: u64 = 12
+/// With fewer than these a menu isn't divided.
+const FEWEST_DIVIDED: u64 = 4
+
+/// The actions that belong together. One that isn't here goes with the entry before it. The letters are those
+/// of `SftpKey`.
+const MENU_GROUPS: [str; 14] = [
+    "OpenPath OpenOutside OpenBytes ScmOpen ScmDiffStaged ScmDiffChanged ScmDiffNew ScmDiffAll ScmShow ScmCopySha Connect HostSpaces GithubOpen GithubDiff GoWorkspace OpenWorkspaceWindow ResumeSession ForkSession OpenHint SftpEnter Sftpd",
+    "FileNew FolderNew SftpN Sftpn Sftpu",
+    "NewTab NewTabMenu GroupTab LaunchShell",
+    "GroupNew GroupFolder NewTabAt LaunchAgent FindAgents",
+    "GroupTabName GroupName GroupMove GroupPut GroupCopy GroupColor GroupSetFolder GroupHere GroupNoFolder FileRename WorkspaceName StopWorkspace Sftpm Sftpo Sftpy SftpY HostEdit HostPorts HostCopy",
+    "GroupUnread HibernateTab GroupWake EditThisHost HostForget InstallFar BringHome CopyWithHost ShowTransfers",
+    "SplitRight SplitDown ZoomPane NewWorktreeTab ToggleHiddenFiles Sftpg Sftpr Sftpt",
+    "ForkAgentSession CopyAgentSessionId SendSelection ComposeMessage ForkAgentRight ForkAgentDown KeepLaunchArgs GithubComment GithubToAgent GithubCheckout GithubStart",
+    "CopyText CopyRaw CutText PasteText SelectAll FindInTerminal DocumentCopy DocumentCut",
+    "DocumentFind DocumentReplace DocumentLine DocumentSymbols DocumentOneMore DocumentComment ShowChange CopyWorkingDirectory ClearScrollback OpenLink GithubLinks",
+    "DocumentDefinition DocumentUses DocumentAbout DocumentRename DocumentDeeds DocumentLayout NextChange PrevChange ToggleDiffViewMode GithubRemotes GithubAgain GithubReload GithubLabels",
+    "ScmStage ScmUnstage ScmStageAll ScmUnstageAll ScmTake ScmCommit ScmCommitPush ScmCommitAll ScmStash ScmAskDiscard ScmDiscardAll ScmHunk ScmHunkDrop ScmBranchAt ScmDetach ScmPick ScmRevert DocumentToAgent DocumentInTree DocumentKeep DocumentCopyPicture DocumentSaveAs DocumentEncoding DocumentEnding ToggleDocumentBytes DocumentList",
+    "ScmReset Nothing",
+    // These come last, whatever the menu.
+    "GroupTabClose CloseOtherTabs CloseTabsToTheRight ClosePane CloseDocument GroupDelete FileDelete HostDelete WorkspaceDelete HideSession Sftpx",
+]
+
+/// The group of an entry, counted from 1; 0 when the table doesn't have it.
+fn menu_group(act: str, arg: str) -> u64 {
+    let name: str = act.clone()
+    // What a tab does once it is in front, and what a key does over SFTP.
+    if act == "TabThen" {
+        let f: Vec<str> = arg.split(" ")
+        name = f[f.len() - 1].clone()
+    } else if act == "SftpKey" { name = "Sftp${arg.split("\t")[0]}" }
+    for i in 0..MENU_GROUPS.len() { if " ${MENU_GROUPS[i]} ".contains(" $name ") { return i + 1 } }
+    0
+}
+
+/// The entries of a menu in the order they are shown in, and whether a line stands above each.
+pub fn in_groups(all: Vec<(str, str, str)>) -> Vec<((str, str, str), bool)> {
+    let out: Vec<((str, str, str), bool)> = []
+    // A question has an order of its own, and so has a list of things that all do the same.
+    let plain: bool = all.len() < FEWEST_DIVIDED || all.any({ x => x.1 == "KeepOpen" })
+    let of: Vec<u64> = []
+    let groups: Vec<u64> = []
+    let last: u64 = MENU_GROUPS.len()
+    for i in 0..all.len() {
+        let g: u64 = if plain { 0 } else { menu_group(all[i].1, all[i].2) }
+        if g == 0 && i > 0 { g = of[i - 1] }
+        of.push(g)
+        if g != last && !groups.contains(g) { groups.push(g) }
+    }
+    if of.contains(last) { groups.push(last) }
+    for g in groups {
+        let first: bool = true
+        for bad in [false, true] { for i in 0..all.len() {
+            if of[i] != g || destroys(all[i].0) != bad && !plain { continue }
+            if plain && bad { continue }
+            out.push((all[i].clone(), first && !out.is_empty()))
+            first = false
+        } }
+    }
+    out
+}
+
+/// Whether the field isn't shown: a short menu needs none until something is typed.
+fn Finder.hushed(f: Finder) -> bool { f.menu && f.mode == "pick" && f.query == "" && f.all.len() <= FEW_ENTRIES }
+
+/// Whether the field is on top of the box, without a title above it.
+fn Finder.tops(f: Finder) -> bool { f.mode == "" || f.paged || f.goes() }
+
+/// Whether a line stands above a row. What was found has no groups.
+fn Finder.parted(f: Finder, i: u64) -> bool { i > 0 && f.query == "" && f.hits[i].apart }
+
+/// The rows of the list that a terminal shows: what each is, and which of `hits` it is about.
+fn Ui.text_lines(u: Ui) -> Vec<(u8, u64)> {
+    let f: view Finder = u.finder
+    let list: u64 = u.finder_list()
+    let all: Vec<(u8, u64)> = []
+    let at: u64 = 0
+    for i in 0..f.hits.len() {
+        if f.parted(i) { all.push((LINE_GAP, i)) }
+        if i == f.at { at = all.len() }
+        all.push((LINE_ROW, i))
+    }
+    let from: u64 = if list > 0 && at >= list { at + 1 - list } else { 0 }
+    all.slice(from, std.num.min(from + list, all.len()))
+}
+
+/// The row of a terminal where that list begins, below the top of the box.
+fn Finder.text_top(f: Finder) -> u64 { (if f.hushed() { 1 } else { 2 }) + f.heads() }
+
+/// The first or the last entry, for Home and End while there is nothing typed to move in.
+fn first_or_last(b: [u8], mut i: u64) -> Option<bool> {
+    let j: u64 = i
+    let .Some(m) = moving(b, mut j) else { return .None }
+    if (m.0 != 'H' && m.0 != 'F') || m.1 || m.2 { return .None }
+    i = j
+    .Some(m.0 == 'F')
+}
+
+/// Where a menu of so many rows goes that was asked for at a place: below it, above it where there is no
+/// room, and never out of the window.
+pub fn menu_at(at: (u64, u64), rows: u64, wide: u64, room: (u64, u64)) -> (u64, u64) {
+    let most: u64 = room.0.saturating_sub(1)
+    let y: u64 = if at.0 + 1 + rows <= most { at.0 + 1 } else if at.0 >= rows && at.0 <= most { at.0 - rows } else { most.saturating_sub(rows) }
+    (y, std.num.min(at.1, room.1.saturating_sub(wide)))
+}
+
+/// Moves the menu that was laid last to the row it was asked for at. Its rows are lower than those of the grid, above
+/// all its lines, so it has room in more places than its number of rows says.
+fn Ui.hang_lane(mut u: Ui, row: u64) {
+    let n: u64 = u.lanes.len()
+    let .Some(s) = u.sizes else { return }
+    if n == 0 { return }
+    let ends: u64 = u.lanes[n - 1].tops.len() - 1
+    let first: u64 = u.lanes[n - 1].tops[0]
+    let to: u64 = hung_at(row * s.1, s.1, u.lanes[n - 1].tops[ends] - first, u.grid_top(u.rows).saturating_sub(u.px(EDGE_HIGH / 2.0)))
+    for t in mut u.lanes[n - 1].tops { t = t - first + to }
+}
+
+/// The first pixel of a menu so high for a row at `top`: below the row, else above it, else at the end.
+fn hung_at(top: u64, row: u64, high: u64, room: u64) -> u64 { if top + row + high <= room { top + row } else if top >= high && top <= room { top - high } else { room.saturating_sub(high) } }
+
+/// The row of the grid that a click was on, seen by its pixels: rows of a list aren't as high as those.
+fn Ui.click_cell(u: Ui, row: u64, col: u64) -> (u64, u64) {
+    if row >= FAR || !u.paints() || u.sizes.is_none() { return u.outer_cell(row, col) }
+    let (_, top, high, _) = u.place_in(row, col, false)
+    let cell: u64 = std.num.max(u.px(ROW_HIGH), 1)
+    ((top + std.num.max(high, 1) - 1) / cell, col)
+}
+
+test "entries that belong together stand together, and what is lost by one is last" {
+    let all: Vec<(str, str, str)> = [("Open", "OpenPath", "a"), ("New File…", "FileNew", "/"), ("New Folder…", "FolderNew", "/"), ("Rename…", "FileRename", "a"), ("Copy Path", "CopyThis", "a"), ("Delete…", "FileDelete", "a"), ("Show Hidden Files", "ToggleHiddenFiles", "")]
+    let got: Vec<str> = []
+    for x in in_groups(all) { got.push("${if x.1 { "-" } else { "" }}${x.0.0}") }
+    assert got == ["Open", "-New File…", "New Folder…", "-Rename…", "Copy Path", "-Show Hidden Files", "-Delete…"]
+    // Apart, but of one group: they come together, the red one after the others.
+    got.clear()
+    for x in in_groups([("Open Changes", "ScmDiffChanged", "a"), ("Discard Changes…", "ScmAskDiscard", "a"), ("Stage Changes", "ScmStage", "a"), ("Open", "ScmOpen", "a")]) { got.push("${if x.1 { "-" } else { "" }}${x.0.0}") }
+    assert got == ["Open Changes", "Open", "-Stage Changes", "Discard Changes…"]
+    // Questions and short menus stay as they were written.
+    let asks: Vec<(str, str, str)> = [("Keep them", "KeepOpen", ""), ("Discard changes to known files", "ScmDiscardAll", "x"), ("a", "OpenPath", ""), ("b", "FileNew", "")]
+    let short: Vec<(str, str, str)> = [("b", "FileNew", ""), ("a", "OpenPath", "")]
+    for few in [asks, short] {
+        let same: Vec<((str, str, str), bool)> = in_groups(few)
+        assert same.len() == few.len()
+        for i in 0..few.len() { assert same[i].0 == few[i] && !same[i].1 }
+    }
+    // What a tab does once it is in front is known by that.
+    assert menu_group("TabThen", "3 SplitRight") == menu_group("SplitRight", "") && menu_group("SftpKey", "x\tfile\ta") == MENU_GROUPS.len()
+}
+
+test "a menu is below what was clicked, or above it, and always in the window" {
+    assert menu_at((4, 30), 8, 26, (30, 100)) == (5, 30) && menu_at((26, 90), 8, 26, (30, 100)) == (18, 74)
+    // Neither below nor above there is room.
+    // In pixels it hangs on the row that was clicked, whatever its lines take in the grid.
+    assert hung_at(352, 32, 155, 560) == 384 && hung_at(480, 32, 155, 560) == 325 && hung_at(100, 32, 500, 560) == 60 && hung_at(0, 32, 700, 560) == 0
+    assert menu_at((10, 0), 18, 26, (24, 100)) == (5, 0) && menu_at((10, 0), 40, 26, (24, 100)) == (0, 0)
+}
+
+test "a short menu has a field once something is typed" {
+    let u: Ui = Ui { ws: "1", rows: 30, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    let all: Vec<(str, str, str)> = [("Open", "OpenPath", "a"), ("New File…", "FileNew", "/"), ("Rename…", "FileRename", "a"), ("Delete…", "FileDelete", "a")]
+    u.menu("a", all)
+    assert u.finder.hushed() && u.finder.hits.len() == 4 && u.text_lines().len() == 7
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(30, 100)
+    assert u.draw_finder(mut rows).is_none()
+    let (y, x, h, _) = u.finder_box()
+    assert h == 9 && u.finder_row(y + 1, x + 3) == Option.Some(0) && u.finder_row(y + 2, x + 3).is_none() && u.finder_row(y + 7, x + 3) == Option.Some(3)
+    u.finder.query = "ren"
+    u.filter_hits()
+    assert !u.finder.hushed() && u.finder.hits.len() == 1 && u.draw_finder(mut rows).is_some() && u.finder_row(y + 2, x + 3) == Option.Some(0)
+    let many: Vec<(str, str, str)> = []
+    for i in 0..13u64 { many.push(("Entry $i", "Nothing", "$i")) }
+    u.menu("many", many)
+    assert !u.finder.hushed()
+    // Home and End go to its ends; with Shift they mean something else.
+    let i: u64 = 0
+    assert first_or_last(b"\x1b[F", mut i) == Option.Some(true) && i == 3
+    i = 0
+    assert first_or_last(b"\x1b[1;2H", mut i).is_none() && i == 0
+}

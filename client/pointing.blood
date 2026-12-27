@@ -10,13 +10,14 @@ pub fn Ui.finder_box(u: Ui) -> (u64, u64, u64, u64) {
     let w: u64 = std.num.min(u.cols.saturating_sub(2), 76)
     let h: u64 = std.num.min(u.finder_list() + f.heads() + 4, u.rows)
     if f.mode == "pick" && f.beside is .Some(at) {
-        h = std.num.min(u.finder_list() + 3, u.rows)
+        h = std.num.min(u.finder_list() + (if f.hushed() { 2 } else { 3 }), u.rows)
         let wide: u64 = breadth(f.title) + 6
-        for x in f.all { wide = std.num.max(wide, breadth(if x.also != "" { x.also } else { x.label }) + (if x.detail == "" { 5 } else { breadth(x.detail) + 8 })) }
+        for x in f.all { wide = std.num.max(wide, breadth(if x.also != "" { x.also } else { x.label }) + (if x.detail != "" { breadth(x.detail) + 8 } else if x.cap != "" { breadth(u.keys_text(x.cap)) + 7 } else { 5 })) }
         w = std.num.min(std.num.max(wide, 26), w)
-        // Below the click, or as far up as it has to be.
-        return (std.num.min(at.0 + 1, (u.rows - 1).saturating_sub(h)), std.num.min(at.1, u.cols - w), h, w)
+        let (y, x) = menu_at(at, h, w, (u.rows, u.cols))
+        return (y, x, h, w)
     }
+    if f.hushed() { h = std.num.min(u.finder_list() + 2, u.rows) }
     if f.mode == "form" { h = std.num.min(f.asked() * u.form_step() + (if u.form_step() == 1 { 4 } else { 3 }), u.rows) }
     // A short list doesn't move the box, only its end.
     let full: u64 = if f.mode == "form" { h } else { std.num.max(h, std.num.min(u.most_listed() + 4, u.rows)) }
@@ -31,7 +32,12 @@ fn Ui.finder_list(u: Ui) -> u64 {
     if u.paints() && u.finder.mode != "form" && u.finder.mode != "write" { return u.box_shown().len() }
     if u.finder.mode == "ask" || u.finder.mode == "record" { return 0 }
     let most: u64 = std.num.min(u.rows.saturating_sub(6 + u.finder.heads()), 16)
-    if u.finder.mode == "pick" { std.num.min(most, std.num.max(u.finder.all.len(), 1)) } else if u.paints() { std.num.min(most, std.num.max(u.finder.hits.len(), 1)) } else { most }
+    if u.finder.mode == "pick" && !u.finder.goes() {
+        let lines: u64 = u.finder.all.len()
+        for i in 0..u.finder.hits.len() { if u.finder.parted(i) { lines += 1 } }
+        return std.num.min(most, std.num.max(lines, 1))
+    }
+    if u.finder.goes() { most } else if u.paints() { std.num.min(most, std.num.max(u.finder.hits.len(), 1)) } else { most }
 }
 
 /// A cell of the terminals as one of what is around them.
@@ -66,11 +72,10 @@ fn Ui.finder_row(u: Ui, row: u64, col: u64) -> Option<u64> {
         return if i < f.asked() { .Some(i) } else { .None }
     }
     if u.paints() { return if u.box_row(row, col) is .Some(p) && !p.0 { .Some(p.1) } else { .None } }
-    let list: u64 = u.finder_list()
-    let y: u64 = y + f.heads()
-    if row < y + 2 || row >= y + 2 + list { return .None }
-    let i: u64 = (if f.at >= list { f.at - list + 1 } else { 0 }) + row - y - 2
-    if i < f.hits.len() { .Some(i) } else { .None }
+    let top: u64 = y + f.text_top()
+    let shown: Vec<(u8, u64)> = u.text_lines()
+    if row < top || row >= top + shown.len() || shown[row - top].0 == LINE_GAP { return .None }
+    .Some(shown[row - top].1)
 }
 
 /// The text of the field that is typed into, and whether it shows as dots.
@@ -151,7 +156,11 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
 
 /// The row under the pointer is the one that Enter takes, as long as that doesn't move the list.
 fn Ui.finder_hover(mut u: Ui, row: u64, col: u64) {
-    if u.finder.mode == "write" || u.finder.mode == "form" || u.finder.mode == "theme" || (!u.paints() && u.finder.at >= u.finder_list()) { return }
+    if u.finder.mode == "write" || u.finder.mode == "form" || u.finder.mode == "theme" { return }
+    if !u.paints() {
+        let shown: Vec<(u8, u64)> = u.text_lines()
+        if !shown.is_empty() && shown[0].1 != 0 { return }
+    }
     // As long as that doesn't move the list.
     if u.paints() && !u.finder.hits.is_empty() && u.box_shown().len() < u.box_lines().len() && u.box_shown()[0].1 != 0 { return }
     if u.finder_row(row, col) is .Some(i) { u.finder.at = i }

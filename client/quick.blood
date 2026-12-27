@@ -1,0 +1,459 @@
+/// Going to a file by its name. The list is read while the box is open already, and kept as the one text
+/// that git wrote, so that a key is quick with many files. What is found always belongs to what is typed:
+/// each key looks through the files before the next one is taken.
+namespace ttb.client
+
+/// The title of the box, by which it is known as well.
+const GO_TO_FILE: str = "Go to file"
+/// How many of those that match are listed.
+pub const MOST_LISTED: u64 = 500
+/// How long until it says that it is still reading.
+const SLOW: u64 = 800
+
+/// One file in that text: where its path begins, where its name does, and where both end.
+@derive(Copy, Eq)
+struct FileAt {
+    from: u64
+    name: u64
+    to: u64
+}
+
+struct Quick {
+    root: str = ""
+    text: Vec<u8> = []
+    files: Vec<FileAt> = []
+    /// Those opened lately, the last one first.
+    late: Vec<str> = []
+    /// What git knows of them: their mark by path.
+    marks: Map<str, str> = Map.new()
+    /// Who is asked for the files, and for what changed.
+    asked: Vec<Other> = []
+    asked_marks: Vec<Other> = []
+    waits: bool = false
+    since: u64 = 0
+    /// It took so long that it says so.
+    slow: bool = false
+    /// Enter, pressed before they were there: the keys that came. Any other key takes it back.
+    early: Vec<u8> = []
+    /// How many match, and which ones did for the text before: more letters only leave fewer of them.
+    many: u64 = 0
+    kept: Vec<u64> = []
+    kept_for: str = ""
+}
+
+/// Whether this is the list of files.
+fn Finder.goes(f: Finder) -> bool { f.mode == "pick" && f.title == GO_TO_FILE }
+
+/// Takes apart what lists the files, one after the other with `end` between them.
+fn Quick.read(mut q: Quick, move text: Vec<u8>, end: u8) {
+    q.files.clear()
+    q.kept.clear()
+    q.kept_for = ""
+    let (from, name): (u64, u64) = (0, 0)
+    for i in 0..text.len() + 1 {
+        let c: u8 = if i < text.len() { text[i] } else { end }
+        if c == '/' { name = i + 1 }
+        if c != end { continue }
+        if i > from + 1 && text[from] == '.' && text[from + 1] == '/' { from += 2 }
+        if i > from { q.files.push(FileAt { from, name: std.num.max(name, from), to: i }) }
+        from = i + 1
+        name = from
+    }
+    q.text = move text
+}
+
+fn Quick.path(q: Quick, i: u64) -> str { std.text.from_utf8_lossy(q.text.view_of()[q.files[i].from..q.files[i].to]) }
+
+/// How well a file fits, `None` when a word is neither in its name nor in its path. A word in the name counts
+/// more than any in the folder.
+fn Quick.fits(q: Quick, mut m: fuzzy.Matcher, words: Vec<Vec<u8>>, f: FileAt) -> Option<u64> {
+    let total: i64 = 0
+    let all: [u8] = q.text.view_of()
+    for w in words {
+        if m.score_only(w.view_of(), all[f.name..f.to]) is .Some(n) { total += 100000 + n } else if m.score_only(w.view_of(), all[f.from..f.to]) is .Some(n) { total += n } else { return .None }
+    }
+    .Some(std.num.max(total, 0).to_u64())
+}
+
+/// The best of the files for what is typed, the best one first. Shorter names come before longer ones that fit
+/// as well, then those used lately.
+fn Quick.look(mut q: Quick, query: str) -> Vec<Hit> {
+    let words: Vec<Vec<u8>> = typed_words(query)
+    let late: Map<str, u64> = Map.new()
+    for i in 0..q.late.len() { late.insert(q.late[i].clone(), i) }
+    let best: Vec<u64> = []
+    if words.is_empty() {
+        q.many = q.files.len()
+        q.kept.clear()
+        q.kept_for = ""
+        let first: Vec<(u64, u64)> = []
+        for i in 0..q.files.len() { if late.len() > 0 { if late.lookup(q.path(i)) is .Some(n) { first.push((n, i)) } } }
+        first.sort_by { a, b => a.0.cmp(b.0) }
+        for x in first { best.push(x.1) }
+        for i in 0..q.files.len() {
+            if best.len() >= MOST_LISTED { break }
+            if !first.any({ x => x.1 == i }) { best.push(i) }
+        }
+    } else {
+        let m: fuzzy.Matcher = fuzzy.Matcher.new(.Insensitive)
+        let some: bool = q.kept_for != "" && query.starts_with(q.kept_for)
+        let from: Vec<u64> = if some { std.mem.replace(mut q.kept, []) } else { [] }
+        let kept: Vec<u64> = []
+        // One number for each: how well it fits, how short its name is, and its place in the list.
+        let keys: Vec<u64> = []
+        let least: u64 = 0
+        for k in 0..(if some { from.len() } else { q.files.len() }) {
+            let i: u64 = if some { from[k] } else { k }
+            let f: FileAt = q.files[i]
+            let .Some(n) = q.fits(mut m, words, f) else { continue }
+            kept.push(i)
+            let key: u64 = (n * 256 + (255 - std.num.min(f.to - f.name, 255))) * 16777216 + (16777215 - std.num.min(i, 16777215))
+            if key <= least { continue }
+            keys.push(key)
+            // Only the best are kept, so that sorting them stays quick.
+            if keys.len() >= MOST_LISTED * 8 {
+                keys.sort()
+                keys = keys.slice(keys.len() - MOST_LISTED, keys.len())
+                least = keys[0]
+            }
+        }
+        keys.sort()
+        let at: u64 = keys.len()
+        while at > 0 && best.len() < MOST_LISTED {
+            at -= 1
+            best.push(16777215 - keys[at] % 16777216)
+        }
+        // Among those that fit alike, what was used lately.
+        if late.len() > 0 { best = q.by_use(mut m, words, best, late) }
+        q.many = kept.len()
+        q.kept = kept
+        q.kept_for = query.clone()
+    }
+    let out: Vec<Hit> = []
+    let m: fuzzy.Matcher = fuzzy.Matcher.new(.Insensitive)
+    for i in best { out.push(q.hit(mut m, words, i)) }
+    out
+}
+
+/// Puts those used lately before others that fit exactly as well.
+fn Quick.by_use(q: Quick, mut m: fuzzy.Matcher, words: Vec<Vec<u8>>, best: Vec<u64>, late: Map<str, u64>) -> Vec<u64> {
+    let all: Vec<(u64, u64, u64)> = []
+    for k in 0..best.len() { all.push((q.fits(mut m, words, q.files[best[k]]) ?? 0, late.lookup(q.path(best[k])) ?? 1000000 + k, best[k])) }
+    all.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
+    let out: Vec<u64> = []
+    for x in all { out.push(x.2) }
+    out
+}
+
+/// A row of the list: the name, its folder after it, and which bytes of both match.
+fn Quick.hit(q: Quick, mut m: fuzzy.Matcher, words: Vec<Vec<u8>>, i: u64) -> Hit {
+    let f: FileAt = q.files[i]
+    let all: [u8] = q.text.view_of()
+    let path: str = q.path(i)
+    let h: Hit = Hit { label: std.text.from_utf8_lossy(all[f.name..f.to]), act: "OpenPath", arg: "${q.root}/$path", mark: q.marks.lookup(path) ?? "" }
+    if f.name > f.from { h.detail = std.text.from_utf8_lossy(all[f.from..f.name - 1]) }
+    h.light(mut m, words)
+    h
+}
+
+fn typed_words(query: str) -> Vec<Vec<u8>> {
+    let words: Vec<Vec<u8>> = []
+    for w in query.split(" ") { if w != "" { words.push(std.bytes.of_str(w)) } }
+    words
+}
+
+/// Whether a row is a file, which is drawn with its name first.
+fn Hit.is_file(h: Hit, f: Finder) -> bool { f.goes() || h.act == "DocumentGo" }
+
+/// Takes a path apart, with the sign behind it of a file that isn't saved.
+fn Hit.name_first(mut h: Hit) {
+    if h.label.ends_with(" ●") {
+        h.mark = "●"
+        h.label = h.label[0..h.label.len() - " ●".len()].clone()
+    }
+    h.detail = std.path.parent(h.label) ?? ""
+    if h.detail == "." { h.detail = "" }
+    h.label = last_part(h.label)
+}
+
+/// Notes which bytes match: those of the name when all of a word is in it, otherwise those of the whole path.
+fn Hit.light(mut h: Hit, mut m: fuzzy.Matcher, words: Vec<Vec<u8>>) {
+    h.lit.clear()
+    h.lit_more.clear()
+    let path: str = if h.detail == "" { h.label.clone() } else { "${h.detail}/${h.label}" }
+    let at: u64 = path.len() - h.label.len()
+    for w in words {
+        if m.match_indices(w.view_of(), std.bytes.of_str(h.label)) is .Some(x) { for p in x.positions { h.lit.push(p) } } else if m.match_indices(w.view_of(), std.bytes.of_str(path)) is .Some(x) { for p in x.positions { if p >= at { h.lit.push(p - at) } else { h.lit_more.push(p) } } }
+    }
+}
+
+/// Draws a file between two columns: its name, its folder after it as far as there is room, and at the end what
+/// git thinks of it.
+fn Ui.draw_file_hit(u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, from: u64, end: u64, it: Hit, attr: u16) {
+    let c: u64 = from
+    if u.paints() {
+        put(mut rows, row, c, 1, std.text.from_scalar(PAGE), 0, attr)
+        c += 3
+    }
+    let stop: u64 = end
+    if it.mark != "" {
+        stop -= 3
+        let color: u32 = if it.mark == "●" { ACCENT } else { mark_color(it.mark) }
+        if u.paints() { put_end(mut rows, row, end, it.mark, color, attr | ttb.vt.BOLD) } else { put(mut rows, row, end - 1, 1, it.mark, color, attr) }
+    }
+    let name: str = clipped(it.label, stop.saturating_sub(c))
+    let used: u64 = put(mut rows, row, c, stop.saturating_sub(c), name, 0, attr)
+    u.light_up(mut rows, row, c, name, it.lit, 0, used)
+    c += used + (if u.paints() { 1 } else { 2 })
+    if it.detail == "" || c + 4 > stop { return }
+    let (folder, gone) = folder_end(it.detail, stop - c)
+    let long: u64 = put(mut rows, row, c, stop - c, folder, 0, attr | ttb.vt.DIM)
+    u.light_up(mut rows, row, c, folder, it.lit_more, gone, long)
+}
+
+/// Fills the list for what is typed. `name:12:5` is a file and a place in it.
+fn Ui.quick_hits(mut u: Ui) {
+    let wanted: str = u.finder.query.clone()
+    let (line, column): (u64, u64) = (0, 0)
+    let p: (str, u64, u64) = place_in(wanted)
+    if p.1 != 0 {
+        wanted = p.0.clone()
+        line = p.1
+        column = p.2
+    } else if wanted.ends_with(":") { wanted = wanted[0..wanted.len() - 1].clone() }
+    u.finder.at = 0
+    u.finder.hits = u.quick.look(wanted)
+    if line != 0 { for h in mut u.finder.hits {
+        h.act = "OpenHint"
+        h.arg = "file\n${h.arg}\n$line\n$column"
+    } }
+}
+
+/// What a file is remembered by, on this machine or another.
+fn Ui.use_of(u: Ui, path: str) -> str { "file:${u.host}:$path" }
+
+/// Opens the box and has the files listed.
+fn Ui.go_to_file(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    u.find_repo(mut l)?
+    let root: str = u.root()
+    u.quick_stop()
+    u.quick = Quick { root: root.clone(), since: std.sys.Clock.now() }
+    let before: str = u.use_of("$root/")
+    let times: Vec<(u64, str)> = []
+    let all: Uses = uses()
+    for k in all.all.keys_view() { if k.starts_with(before) { if all.all.lookup(k) is .Some(x) { times.push((x.1, k[before.len()..k.len()].clone())) } } }
+    times.sort_by { a, b => b.0.cmp(a.0) }
+    // The one in front is where one is already.
+    for t in times { if u.quick.late.len() < 20 && !(u.doc.open && u.doc.path == "$root/${t.1}") { u.quick.late.push(t.1.clone()) } }
+    u.finder = Finder { open: true, mode: "pick", title: GO_TO_FILE, foot: "Enter open  Alt-Enter open beside  Esc close" }
+    let git: bool = u.panel.repo != ""
+    let argv: Vec<str> = if git { ["git", "ls-files", "-z", "-c", "-o", "--exclude-standard"] } else { ["sh", "-c", "find . -name '.?*' -prune -o -type f -print 2>/dev/null | head -20000"] }
+    let changed: Vec<str> = ["git", "status", "--porcelain", "-z", "--untracked-files=all"]
+    if l.far {
+        u.quick.read(std.bytes.of_str(u.run(mut l, argv, root).out), if git { 0 } else { 10 })
+        if git { u.quick_marks(u.run(mut l, changed, root).out) }
+        u.filter_hits()
+        return
+    }
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"]
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env: env.clone(), cwd: root.clone() }) catch { e => {
+        u.note = e.text()
+        return
+    } }
+    let until: u64 = std.sys.Clock.now() / MS + 20000
+    u.quick.waits = true
+    u.quick.asked.push(Other { name: if git { "git" } else { "find" }, child: c, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until })
+    if !git { return }
+    let s: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv: changed, env, cwd: root }) catch { ttb.sys.SysError { .. } => return }
+    u.quick.asked_marks.push(Other { name: "status", child: s, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new(), until })
+}
+
+fn Ui.quick_stop(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    for o in mut u.quick.asked { o.stop() }
+    for o in mut u.quick.asked_marks { o.stop() }
+    u.quick.asked.clear()
+    u.quick.asked_marks.clear()
+    u.quick.waits = false
+    u.quick.early.clear()
+}
+
+fn Ui.quick_marks(mut u: Ui, said: str) {
+    for c in changes(said) { u.quick.marks.insert(c.path.clone(), c.mark.clone()) }
+}
+
+/// Reads what was asked for. Once the files are there, an Enter that came before them is done.
+fn Ui.watch_quick(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.quick.asked.is_empty() && u.quick.asked_marks.is_empty() { return }
+    if !u.finder.open || !u.finder.goes() {
+        u.quick_stop()
+        return
+    }
+    let now: u64 = std.sys.Clock.now()
+    if u.quick.waits && !u.quick.slow && now >= u.quick.since + SLOW * MS {
+        u.quick.slow = true
+        u.stale = true
+    }
+    if !u.quick.asked_marks.is_empty() && ended(mut u.quick.asked_marks[0], now / MS) {
+        let said: str = std.text.from_utf8_lossy(u.quick.asked_marks[0].out.view_of())
+        u.quick.asked_marks.clear()
+        u.quick_marks(said)
+        let before: u64 = u.quick.root.len() + 1
+        for h in mut u.finder.hits { if h.act == "OpenPath" { h.mark = u.quick.marks.lookup(h.arg[before..h.arg.len()]) ?? "" } }
+        u.stale = true
+    }
+    if u.quick.asked.is_empty() || !ended(mut u.quick.asked[0], now / MS) { return }
+    let end: u8 = if u.quick.asked[0].name == "git" { 0 } else { 10 }
+    let said: Vec<u8> = std.bytes.Bytes.into_vec(std.mem.replace(mut u.quick.asked[0].out, std.bytes.Bytes.new()))
+    u.quick.asked.clear()
+    u.quick.waits = false
+    u.quick.read(said, end)
+    u.filter_hits()
+    u.stale = true
+    let early: Vec<u8> = std.mem.replace(mut u.quick.early, [])
+    if !early.is_empty() && !u.finder.hits.is_empty() { if !u.finder_keys(mut l, early)? { u.leaving = true } }
+}
+
+/// Reads what a program says; true once that is all, or it took too long. A pipe holds little, so this stays
+/// with it for a moment while more comes, which is much sooner than coming back for each part.
+fn ended(mut o: Other, now: u64) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let done: bool = false
+    let since: u64 = std.sys.Clock.now()
+    loop {
+        let got: ttb.sys.Got = ttb.sys.read_some(o.child.stdout, mut o.out, 131072)
+        if got is .Closed {
+            done = true
+            break
+        }
+        if std.sys.Clock.now() > since + 20 * MS { break }
+        if got is .Empty && !ttb.sys.wait_one(o.child.stdout, ttb.sys.POLLIN, 4) { break }
+    }
+    let _ = ttb.sys.read_some(o.child.stderr, mut o.err, 65536)
+    if !done && now < o.until { return false }
+    o.stop()
+    true
+}
+
+/// Opens a file in the other half, beside the one in front.
+fn Ui.open_beside(mut u: Ui, mut l: Link, act: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.doc.open && u.doc.kind == "file" && !u.nv_has() {
+        if u.side().is_none() { u.split_doc() }
+        if u.side().is_some() { u.other_half() }
+    }
+    let note: str = u.note.clone()
+    let stay: bool = u.act(mut l, act, arg)?
+    if u.note == "" { u.note = note }
+    stay
+}
+
+/// How many files there are, for the end of the field.
+fn Ui.count_said(u: Ui) -> str {
+    let n: u64 = u.quick.many
+    if u.quick.waits { "" } else if n == 1 { u.say("1 file") } else { u.say("$n files") }
+}
+
+/// What stands in the list when it is empty.
+fn Ui.nothing_said(u: Ui) -> str { if !u.finder.goes() || !u.quick.waits { u.say("Nothing matches") } else if u.quick.slow { u.say("Loading…") } else { "" } }
+
+/// The end of a folder in so many columns, cut at a slash where there is one, and how many bytes are gone.
+pub fn folder_end(s: str, room: u64) -> (str, u64) {
+    if breadth(s) <= room { return (s.clone(), 0) }
+    if room < 3 { return ("", s.len()) }
+    let at: u64 = 0
+    let wide: u64 = breadth(s)
+    let c: u64 = 0
+    while at < s.len() && wide - c + 1 > room {
+        let d: std.text.Decoded = std.text.decode_char(s, at)
+        c += ttb.vt.char_width(d.c).to_u64()
+        at += d.len
+    }
+    let slash: u64 = s.find_from("/", at) catch { NotFound { .. } => at }
+    // Not when nearly nothing would be left.
+    if breadth(s[slash..s.len()]) * 2 >= room { at = slash }
+    ("…${s[at..s.len()]}", at)
+}
+
+/// Marks the letters that match in a text that was drawn at a column. `skipped` bytes of it were cut from its
+/// front, where a sign stands for them.
+fn Ui.light_up(u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, col: u64, text: str, lit: Vec<u64>, skipped: u64, room: u64) {
+    if lit.is_empty() || row >= rows.len() { return }
+    let c: u64 = col
+    let at: u64 = 0
+    // The sign in front takes three bytes.
+    let gone: u64 = if skipped > 0 { 3 } else { 0 }
+    while at < text.len() {
+        let d: std.text.Decoded = std.text.decode_char(text, at)
+        let n: u64 = ttb.vt.char_width(d.c).to_u64()
+        if c + n > col + room || c >= rows[row].cells.len() { return }
+        if at >= gone && lit.contains(at - gone + skipped) {
+            rows[row].cells[c].attr |= ttb.vt.BOLD
+            if u.paints() { rows[row].cells[c].bg = TAG_MATCH } else {
+                rows[row].cells[c].fg = ACCENT
+                if rows[row].cells[c].attr & ttb.vt.DIM != 0 { rows[row].cells[c].attr ^= ttb.vt.DIM }
+            }
+        }
+        c += n
+        at += d.len
+    }
+}
+
+/// What is listed for a text, for the tests.
+fn files_listed(mut q: Quick, s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in q.look(s) { out.push(if h.detail == "" { h.label.clone() } else { "${h.label} ${h.detail}" }) }
+    out
+}
+
+test "files are found by their name first, then by their folder" {
+    let q: Quick = Quick { root: "/w" }
+    q.read(std.bytes.of_str("src/total/index.ts\0src/cart/subtotal.ts\0src/cart/total.ts\0src/deep/b.txt\0docs/total-of-all.md\0"), 0)
+    assert files_listed(mut q, "total") == ["total.ts src/cart", "total-of-all.md docs", "subtotal.ts src/cart", "index.ts src/total"]
+    assert files_listed(mut q, "deepb") == ["b.txt src/deep"] && q.many == 1
+    // More letters go on from those that were left, and fewer begin again.
+    assert files_listed(mut q, "deepbq").is_empty() && files_listed(mut q, "deepb").len() == 1 && files_listed(mut q, "b.tx") == ["b.txt src/deep"]
+    // Two words, one for the name and one for the folder.
+    assert files_listed(mut q, "total cart")[0] == "total.ts src/cart" && files_listed(mut q, "cart total")[0] == "total.ts src/cart"
+    let h: Hit = q.look("deepb")[0].clone()
+    assert h.lit == [0] && h.lit_more == [4, 5, 6, 7] && h.arg == "/w/src/deep/b.txt"
+    // What was used lately is first when nothing is typed, and among those that fit alike.
+    q.late = ["src/deep/b.txt", "docs/total-of-all.md"]
+    assert files_listed(mut q, "")[0] == "b.txt src/deep" && files_listed(mut q, "")[1] == "total-of-all.md docs" && files_listed(mut q, "").len() == 5
+    q.read(std.bytes.of_str("a/one.ts\0b/one.ts\0"), 0)
+    q.late = ["b/one.ts"]
+    assert files_listed(mut q, "one") == ["one.ts b", "one.ts a"]
+}
+
+test "lists of find and of git are read alike" {
+    let q: Quick = Quick {}
+    q.read(std.bytes.of_str("./a.txt\n./b/c.txt\n"), 10)
+    assert q.files.len() == 2 && q.path(0) == "a.txt" && q.path(1) == "b/c.txt" && q.files[1].name == q.files[1].from + 2
+    q.read([], 0)
+    assert q.files.is_empty() && q.look("a").is_empty()
+}
+
+test "a long folder keeps its end" {
+    assert folder_end("src/app", 10) == ("src/app", 0)
+    let (s, gone) = folder_end("packages/storefront/src/checkout", 16)
+    assert s == "…/src/checkout" && gone == "packages/storefront".len()
+    let (t, _) = folder_end("averyveryverylongfolder", 10)
+    assert breadth(t) == 10 && t.starts_with("…") && folder_end("abc/def", 2).0 == ""
+}
+
+test "an Enter that comes too early waits for the files" {
+    let u: Ui = Ui { ws: "1", rows: 30, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.quick = Quick { root: "/w", waits: true }
+    u.finder = Finder { open: true, mode: "pick", title: GO_TO_FILE }
+    u.finder.query = "one"
+    u.filter_hits()
+    assert u.finder.hits.is_empty() && u.nothing_said() == "" && u.count_said() == ""
+    u.quick.waits = false
+    u.quick.read(std.bytes.of_str("a/one.ts\0b/two.ts\0"), 0)
+    u.filter_hits()
+    assert u.finder.hits.len() == 1 && u.finder.hits[0].arg == "/w/a/one.ts" && u.count_said() == "1 file"
+    u.finder.query = "one:12:5"
+    u.filter_hits()
+    assert u.finder.hits[0].act == "OpenHint" && u.finder.hits[0].arg == "file\n/w/a/one.ts\n12\n5"
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(30, 100)
+    let (y, x, _, _) = u.finder_box()
+    assert u.draw_finder(mut rows).is_some() && rows[y + 2].cells[x + 2].ch == 'o' && rows[y + 2].cells[x + 2].fg == ACCENT && rows[y + 2].cells[x + 10].ch == 'a' && rows[y + 2].cells[x + 10].attr & ttb.vt.BOLD == 0
+}

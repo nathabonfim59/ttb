@@ -47,6 +47,9 @@ Os menus abrem no ponteiro. As linhas de todo menu podem ser clicadas; um clique
 `^S salvar` também podem ser clicadas; a janela desenha cada tecla.
 Os menus dela mostram que teclas fazem o mesmo.
 
+Em um menu, o que combina fica junto, o que exclui é vermelho e vem por último, e a linha a que ele se refere fica
+marcada. Um menu curto não tem campo: digite, e ele aparece. Home e End vão ao primeiro e ao último item.
+
 ## Grupos fixados
 {: #pinned-groups}
 

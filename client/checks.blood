@@ -1,0 +1,86 @@
+/// What is wrong with an answer, told below the field it is in before the box goes away.
+namespace ttb.client
+
+/// Which field has the mistake, and what it is; nothing when the answer can be used.
+fn Ui.fault_in(mut u: Ui, mut l: Link, act: str, said: str) -> Option<(u64, str)> needs { ttb.sys.Sys, std.sys.Host } {
+    let f: Vec<str> = said.split("\t")
+    if u.finder.mode == "ask" && f[0].trim() == "" { return .None }
+    let path: str = f[f.len() - 1].clone()
+    match act {
+        "FindInDocument" => {
+            if u.doc.kind == "hex" { return .None }
+            u.doc.ways = u.seek.here
+            let fault: str = match sought(said, u.seek.here) {
+                .Err(why) => why,
+                .Ok(_) => if u.doc.count_of(said).1 == 0 { "$said isn't in this file" } else { "" },
+            }
+            u.doc.ways = Ways {}
+            if fault != "" { return .Some((0, fault)) }
+        },
+        "DocumentToLine" => {
+            let p: Vec<str> = said.trim().split(":")
+            if (std.num.parse_u64(p[0]) ?? 0) == 0 || p.len() > 2 || p.len() == 2 && p[1] != "" && (std.num.parse_u64(p[1]) ?? 0) == 0 { return .Some((0, "a line is a number, like 12 or 12:5")) }
+        },
+        "GroupPaint" => if !ttb.server.is_group_color(f[0]) { return .Some((0, "a color looks like #7fb4ca")) },
+        "FileNew" | "FolderNew" => if f.len() == 2 { return u.fault_of_place(mut l, "$path/${f[0]}", f[0]) },
+        "FileRename" => if f.len() == 2 {
+            let to: str = if ttb.sys.rooted(f[0]) { f[0].clone() } else { "${std.path.parent(path) ?? "/"}/${f[0]}" }
+            if to != path { return u.fault_of_place(mut l, to, f[0]) }
+        },
+        "GroupFolder" | "GroupSetFolder" => if ttb.sys.rooted(f[0]) || f[0].starts_with("~") {
+            if u.kind_of(mut l, f[0]) != "dir" { return .Some((0, "there is no folder ${f[0]}")) }
+        },
+        "DocumentWriteTo" => {
+            let to: str = u.meant_path(said.trim())
+            if said.trim() == "" { return .Some((0, "it needs a name")) }
+            if u.kind_of(mut l, to) == "dir" { return .Some((0, "$said is a folder")) }
+            let up: str = std.path.parent(to) ?? "/"
+            if u.kind_of(mut l, up) == "none" { return .Some((0, "there is no folder $up")) }
+        },
+        "DocumentSwap" => if f.len() == 4 {
+            if f[0] == "" { return .Some((0, "it needs a text to look for")) }
+            if u.doc.count_of(f[0]).1 == 0 { return .Some((0, "${f[0]} isn't in this file")) }
+        },
+        "ScmCreateBranch" | "ScmBranchAt" => if u.panel.repo != "" {
+            if u.run(mut l, ["git", "check-ref-format", "refs/heads/${f[0]}"], u.panel.repo).code == 1 || f[0].starts_with("-") { return .Some((0, "a branch can't be called ${f[0]}")) }
+            if u.run(mut l, ["git", "show-ref", "--verify", "--quiet", "refs/heads/${f[0]}"], u.panel.repo).code == 0 { return .Some((0, "there is already a branch ${f[0]}")) }
+        },
+        "SftpTouch" | "SftpMkdir" | "SftpRename" => if u.panel.far.files.any({ x => x.name == f[0] }) && !(act == "SftpRename" && last_part(path) == f[0]) { return .Some((0, "${f[0]} is already there")) },
+        "SftpChmod" => if f[0].len() < 3 || f[0].len() > 4 || (std.num.parse_u64_radix(f[0], 8) catch { _ => 9999 }) >= 4096 { return .Some((0, "permissions are three or four digits from 0 to 7")) },
+        "PortForward" => if f.len() >= 4 && forward_of(form_forward(f)).is_none() { return .Some((1, "a forward needs a port, and an address like localhost:3000")) },
+        "HostPortAdd" => if f.len() >= 3 && ttb.server.whole_number(f[1]).is_none() { return .Some((1, "a forward needs a port, and an address like localhost:3000")) },
+        "WorktreeMake" => if f[0] == "" || f[0].contains("/") || f[0].starts_with(".") || f[0].starts_with("-") || f[0].contains(" ") { return .Some((0, if f[0] == "" { "it needs a name" } else { "${f[0]} can't name a folder" })) },
+        _ => {},
+    }
+    .None
+}
+
+/// A place for something new: nothing is there yet, and the folder it goes into is.
+fn Ui.fault_of_place(mut u: Ui, mut l: Link, to: str, said: str) -> Option<(u64, str)> needs { ttb.sys.Sys, std.sys.Host } {
+    if u.kind_of(mut l, to) != "none" { return .Some((0, "$said is already there")) }
+    let up: str = std.path.parent(to) ?? "/"
+    if u.kind_of(mut l, up) == "none" { return .Some((0, "there is no folder $up")) }
+    .None
+}
+
+/// "dir", "file" or "none"; "" when nobody can say.
+fn Ui.kind_of(u: Ui, mut l: Link, path: str) -> str needs { ttb.sys.Sys, std.sys.Host } { ttb.server.text(l.call("file.stat", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return "" }, "kind") }
+
+/// Shows a mistake below its field, which gets the keys.
+fn Ui.show_fault(mut u: Ui, at: u64, why: str) {
+    u.finder.open = true
+    u.finder.said = why.clone()
+    u.finder.fault = true
+    if u.finder.mode == "form" && at != u.finder.at {
+        u.finder.at = at
+        u.finder.pen = Pen {}
+    }
+    u.stale = true
+}
+
+/// It was about what stood there then.
+fn Ui.drop_fault(mut u: Ui) {
+    if !u.finder.fault { return }
+    u.finder.fault = false
+    u.finder.said = ""
+}

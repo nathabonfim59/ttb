@@ -46,11 +46,11 @@ P
 beam=$(shape 600 300); hand=$(shape 60 17); edge=$(shape 208 300); none=$(shape 60 300)
 check "the pointer is another one over a tab" "$([ -n "$hand" ] && [ "$beam" != "$hand" ] && echo so)" so; check "over the edge of the sidebar" "$([ "$edge" != "$hand" ] && [ "$edge" != "$beam" ] && [ "$edge" != "$none" ] && echo so)" so
 check "and below the tabs" "$([ "$none" != "$hand" ] && [ "$none" != "$beam" ] && echo so)" so; check "a beam again over text" "$(shape 600 300)" "$beam"
-# Rows are 32 high, from 6; the menu has a title and a field above its rows: a right click on the tab, a row of its menu, one of the next and a name.
+# Rows are 32 high, from 6; a menu begins below the row clicked, and the next one has its title above its rows: a right click on the tab, a row of its menu, one of the next and a name.
 tap() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.15; xdotool click "$3"; sleep 0.5; }
-tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 148 1; tap 120 115 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
+tap 60 17 3; import -window "$id" "$pics/menu.png"; tap 120 94 1; import -window "$id" "$pics/next.png"; tap 120 94 1; xdotool type --delay 20 Pointed; xdotool key Return; sleep 0.6
 check "a group is made with the pointer alone" "$("$t" tab ls --json)" '"name":"Pointed"'
-tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 468 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
+tap 60 400 3; import -window "$id" "$pics/below.png"; tap 120 334 1; xdotool type --delay 20 Second; xdotool key Return; sleep 0.6; import -window "$id" "$pics/groups.png"
 check "and one from below the tabs" "$("$t" ls --json)" '"name":"Second"'
 # A row gets a tint under the pointer and loses it again, the heading of a group too; the one picked has its own.
 spots() { xdotool mousemove --window "$id" "$1" "$2"; sleep 0.3; import -window "$id" "$dir/h.png"; for y in 17 52 125; do convert "$dir/h.png" -crop "1x1+9+$y" -depth 8 txt:- | grep -oE '#[0-9A-F]{6}' | head -1; done; }

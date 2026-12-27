@@ -28,6 +28,10 @@
 - A new name is typed in the row of the file, with the name selected and not its ending, and a name that is taken or can't be used is told below it at once. Escape leaves everything as it was.
 - Fixed: renaming a file could replace a link that leads nowhere, or a file that came there a moment before.
 - Folding a folder reads only what is new, so a folder of 10,000 files folds about ten times as fast.
+- Menus open without a search field when they are short; typing still filters, and the field appears then. Entries that belong together stand together, what deletes is red and last, the row that was clicked stays marked, Home and End work, and a menu near an edge stays inside the window.
+- *Go to File* shows the name first and its folder after it, marks the letters that match, says what git thinks of each file, and has those used lately at the top. It is much quicker with many files, Alt-Enter opens a file beside the one in front, and an Enter pressed before the files are there waits for them instead of being lost.
+- Fields have a clear edge, and a ring while they have the keys. A mistake, such as a name that is already there, is told below the field, which stays open.
+- Finding in a file has the switches of the search in files inside its field: match case, whole words and regular expression. A wrong expression says what is wrong with it.
 
 ## 0.2.7 (2026-12-26)
 

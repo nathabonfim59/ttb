@@ -32,6 +32,12 @@ pub struct Hit {
     more: str = ""
     /// Its name in the other languages and in the shortcuts file, found only by a part of it.
     others: str = ""
+    /// A line stands above it, as another group begins.
+    apart: bool = false
+    /// Of a file: what git thinks of it, and which bytes of its name and of its folder match.
+    mark: str = ""
+    lit: Vec<u64> = []
+    lit_more: Vec<u64> = []
 }
 
 pub struct Finder {
@@ -68,8 +74,15 @@ pub struct Finder {
     fields: Vec<Field> = []
     /// How many of them show, 0 for all: the rest is asked for with Ctrl-O.
     few: u64 = 0
-    /// What came of trying what is in a form.
+    /// What came of trying what is in a form, or with `fault` the mistake in the field that has the keys.
     said: str = ""
+    fault: bool = false
+    /// It is a menu, which has a field only when it is long or something is typed, and whether its title
+    /// would only say what was clicked.
+    menu: bool = false
+    untitled: bool = false
+    /// What the keys do, below the list.
+    foot: str = ""
     /// Of a "write", whose `tab` is the pane it is for.
     draft: Vec<Doc> = []
     /// What a comment is on, when it isn't for an agent.
@@ -140,7 +153,7 @@ fn Ui.filter_hits(mut u: Ui) {
         if there != h.label { h.also = there }
     } } }
     if u.finder.mode == "" && !own { for h in mut u.finder.all { if h.others == "" && h.tab == 1 { h.others = "${std.text.ascii_lower_str(h.act)}|${std.text.ascii_lower_str(h.label)}|${u.words.others.lookup(h.label) ?? ""}" } } }
-    u.finder.filter()
+    if u.finder.goes() { u.quick_hits() } else { u.finder.filter() }
 }
 
 pub fn Finder.filter(mut f: Finder) {
@@ -148,17 +161,6 @@ pub fn Finder.filter(mut f: Finder) {
     f.hits.clear()
     let m: fuzzy.Matcher = fuzzy.Matcher.new(.Insensitive)
     let groups: Vec<Vec<Hit>> = [[], [], [], [], []]
-    // `name:12:5` is a file and a place in it.
-    let wanted: str = f.query.clone()
-    let (line, column): (u64, u64) = (0, 0)
-    if f.title == "Go to file" {
-        let p: (str, u64, u64) = place_in(f.query)
-        if p.1 != 0 {
-            wanted = p.0.clone()
-            line = p.1
-            column = p.2
-        } else if wanted.ends_with(":") { wanted = wanted[0..wanted.len() - 1].clone() }
-    }
     let first: Vec<Hit> = f.place_rows()
     for h in f.all {
         if f.switches() && (f.query.starts_with("@") || (f.place != ANYWHERE && h.place(f.here) != Option.Some(f.place.clone()))) { continue }
@@ -167,15 +169,11 @@ pub fn Finder.filter(mut f: Finder) {
         if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
         if f.paged && f.query == "" && h.page != f.page && (h.page != EVERY_PAGE || own_page(f.page)) { continue }
-        let s: i64 = scored(mut m, wanted, "${h.label} ${h.also} ${h.detail} ${h.keys} ${h.more}")
+        let s: i64 = scored(mut m, f.query, "${h.label} ${h.also} ${h.detail} ${h.keys} ${h.more}")
         if s < 0 && f.query.len() > 1 && h.others.contains(std.text.ascii_lower_str(f.query)) { s = 1 }
         if s < 0 { continue }
         let one: Hit = h.clone()
-        if line != 0 {
-            // The path stands behind the name of what opens it.
-            one.act = "OpenHint"
-            one.arg = "file\n${h.arg}\n$line\n$column"
-        }
+        if one.act == "DocumentGo" { one.light(mut m, typed_words(f.query)) }
         // What was typed in full, or its beginning, comes before what is used a lot.
         let typed: str = std.text.ascii_lower_str(f.query)
         let name: str = std.text.ascii_lower_str(if h.also != "" { h.also } else { h.label })
@@ -396,6 +394,37 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
             }
             continue
         }
+        // Without anything typed the ends of the list are meant.
+        if u.finder.query == "" && u.finder.mode != "ask" && u.finder.mode != "form" && u.finder.mode != "record" { if first_or_last(b, mut i) is .Some(last) {
+            u.finder.at = if last { u.finder.hits.len().saturating_sub(1) } else { 0 }
+            u.after_finder_key(mut l)
+            continue
+        } }
+        if u.seeks_here() && b[i] == 27 && i + 1 < b.len() && (b[i + 1] == 'c' || b[i + 1] == 'w' || b[i + 1] == 'r') {
+            u.seek.here.turn(std.text.from_scalar(b[i + 1].to_u32()))
+            u.drop_fault()
+            i += 2
+            continue
+        }
+        if u.finder.goes() {
+            let beside: bool = b.len() - i == 2 && b[i] == 27 && b[i + 1] == 13
+            if beside || b[i] == 13 {
+                if u.quick.waits {
+                    // The files aren't there yet: it is done once they are.
+                    u.quick.early = if beside { [27u8, 13] } else { [13u8] }
+                    i += if beside { 2 } else { 1 }
+                    continue
+                }
+                if u.finder.hits.is_empty() {
+                    i += if beside { 2 } else { 1 }
+                    continue
+                }
+                if beside {
+                    u.finder.open = false
+                    return u.open_beside(mut l, u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone())?
+                }
+            } else { u.quick.early.clear() }
+        }
         // Alt-Enter, or Ctrl-Enter in the window: runs the command instead of only taking it.
         if u.finder.mode == "past" && b.len() - i == 2 && b[i] == 27 && b[i + 1] == 13 {
             u.finder.open = false
@@ -425,6 +454,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
         let did: u8 = u.finder.typed(b, mut i, mut copied)
         if copied != "" { u.to_copy = copied.clone() }
         if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+        if did == PEN_CHANGED { u.drop_fault() }
         if did != PEN_NOT && u.finder.mode == "form" {
             // An answer was about what stood there then.
             if did == PEN_CHANGED && u.finder.said != "" {
@@ -445,7 +475,14 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
                 u.finder.said = ""
                 u.drop_trial()
             }
-            if u.finder.form_key(k) is .Some(said) { if !u.act(mut l, u.finder.act.clone(), said)? { return false } }
+            if u.finder.fault && !(k is .Enter) { u.drop_fault() }
+            if u.finder.form_key(k) is .Some(said) {
+                if u.fault_in(mut l, u.finder.act.clone(), said) is .Some(x) {
+                    u.show_fault(x.0, x.1)
+                    return true
+                }
+                if !u.act(mut l, u.finder.act.clone(), said)? { return false }
+            }
             continue
         }
         let count: u64 = u.finder.hits.len()
@@ -459,6 +496,10 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
             },
             .Enter => {
                 let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.secret { u.finder.query.clone() } else if u.finder.query.trim() == "" { if u.finder.act == "NewWorkspace" { "\t" } else { "" } } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
+                if u.finder.mode == "ask" { if u.fault_in(mut l, act, arg) is .Some(x) {
+                    u.show_fault(0, x.1)
+                    return true
+                } }
                 u.finder.open = false
                 if u.finder.mode == "" && act != "" && act != "GoTab" && act != "GoWorkspace" && act != "ResumeSession" && act != "LaunchAgent" { used("$act:${if count > 0 && u.finder.hits[u.finder.at].tab == 1 { "" } else { arg.clone() }}") }
                 if act != "" && (u.finder.mode != "ask" || arg != "") { if !u.act(mut l, act, arg)? { return false } }
@@ -544,16 +585,23 @@ fn Ui.frame(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, h: u64, w: u64
     if title != "" { let _ = put(mut rows, y, x + 2, w - 4, " ${u.say(title)} ", ACCENT, ttb.vt.BOLD) }
 }
 
-/// Draws the finder over everything else; answers where the cursor goes.
-fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
-    if u.finder.mode == "form" { return u.draw_form(mut rows) }
-    if u.finder.mode == "write" { return u.draw_writing(mut rows) }
-    if u.finder.mode == "code" { return u.draw_code(mut rows) }
-    if u.paints() { return u.draw_box_roomy(mut rows) }
+/// Draws the finder over everything else; answers where the cursor goes, if there is a field for it.
+fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
+    if u.finder.mode == "form" { return .Some(u.draw_form(mut rows)) }
+    if u.finder.mode == "write" { return .Some(u.draw_writing(mut rows)) }
+    if u.finder.mode == "code" { return .Some(u.draw_code(mut rows)) }
+    let hushed: bool = u.finder.hushed()
+    if u.paints() {
+        let at: (u64, u64) = u.draw_box_roomy(mut rows)
+        if hushed { u.finder.pen.place = nowhere() }
+        return if hushed { .None } else { .Some(at) }
+    }
     let (y, x, h, w) = u.finder_box()
-    let written: Written = u.finder.pen.show(u.finder.query, u.finder.secret, y + 1, x + 4, w.saturating_sub(6))
-    let f: view Finder = u.finder
-    let list: u64 = u.finder_list()
+    let ways: u64 = if u.seeks_here() { 9 } else { 0 }
+    let written: Written = u.finder.pen.show(u.finder.query, u.finder.secret, y + 1, x + 4, w.saturating_sub(6 + ways))
+    if hushed { u.finder.pen.place = nowhere() }
+    let f: Finder = u.finder.clone()
+    let shown: Vec<(u8, u64)> = u.text_lines()
     u.frame(mut rows, y, x, h, w, if f.mode == "" { "" } else { f.title.clone() })
     if f.mode == "" {
         let c: u64 = x + 2
@@ -565,30 +613,45 @@ fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         }
     }
     let q: str = written.text.clone()
-    put(mut rows, y + 1, x + 2, w - 4, if f.mode == "record" && q == "" { u.say("Press the keys…") } else { "› $q" }, 0, 0)
-    u.show_picked_text(mut rows, y + 1, x + 4, written)
+    if !hushed {
+        put(mut rows, y + 1, x + 2, w - 4 - ways, if f.mode == "record" && q == "" { u.say("Press the keys…") } else { "› $q" }, 0, 0)
+        u.show_picked_text(mut rows, y + 1, x + 4, written)
+        if ways > 0 { let _ = u.draw_ways(mut rows, y + 1, x + w - 2, u.seek.here, true) }
+        if f.goes() { let _ = put(mut rows, y + 1, x + w - 2 - breadth(u.count_said()), breadth(u.count_said()), u.count_said(), 0, ttb.vt.DIM) }
+    }
+    if f.mode == "ask" && f.fault { put(mut rows, y + 2, x + 4, w - 6, u.say(f.said), ttb.vt.PALETTE + 1, 0) }
     if f.mode == "record" && h > 3 { put(mut rows, y + 2, x + 2, w - 4, u.say("Esc keeps the old ones, Backspace takes one back or leaves none"), 0, ttb.vt.DIM) }
     let heads: u64 = f.heads()
     if heads > 0 { u.draw_places(mut rows, y + 2) }
-    let from: u64 = if f.at >= list && list > 0 { f.at - list + 1 } else { 0 }
-    for r in 0..list {
-        let i: u64 = from + r
-        if i >= f.hits.len() { break }
-        let at: u64 = y + 2 + heads + r
+    let top: u64 = y + f.text_top()
+    for r in 0..shown.len() {
+        let (kind, i) = shown[r]
+        let at: u64 = top + r
+        if kind == LINE_GAP {
+            for c in x + 2..x + w - 2 { rows[at].cells[c] = ttb.vt.Cell { ch: 0x2500, attr: ttb.vt.DIM } }
+            continue
+        }
+        let it: Hit = f.hits[i].clone()
         let attr: u16 = if i == f.at { ttb.vt.INVERSE } else { 0 }
         for c in x + 1..x + w - 1 { rows[at].cells[c].attr = attr }
+        if it.is_file(f) {
+            u.draw_file_hit(mut rows, at, x + 2, x + w - 2, it, attr)
+            continue
+        }
         let nth: u64 = if f.numbered() && w > 20 { 2 } else { 0 }
         if nth > 0 && i < 9 { put(mut rows, at, x + 2, 1, "${i + 1}", 0, attr | ttb.vt.DIM) }
-        let used: u64 = nth + put(mut rows, at, x + 2 + nth, w - 4 - nth, if f.hits[i].also != "" { f.hits[i].also } else if f.hits[i].act == "Connect" || f.hits[i].act == "MachineLook" || f.hits[i].act == "LookAt" { u.say(f.hits[i].label) } else { f.hits[i].label }, 0, attr)
-        if f.hits[i].color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb.vt.RGB | c, 0) + 1 }
-        if used + 6 < w {
-            let detail: str = u.words.exact(f.hits[i].detail)
-            // Painted, it stands at the other end.
-            let long: u64 = std.num.min(breadth(detail), w - 6 - used)
-            let c: u64 = if u.windowed && u.conf.painted { x + w - 2 - long } else { x + 4 + used }
-            let _ = put(mut rows, at, c, long, detail, 0, if i == f.at { attr } else { ttb.vt.DIM })
+        let used: u64 = nth + put(mut rows, at, x + 2 + nth, w - 4 - nth, if it.also != "" { it.also } else if it.act == "Connect" || it.act == "MachineLook" || it.act == "LookAt" { u.say(it.label) } else { it.label }, if destroys(it.label) { ttb.vt.PALETTE + 1 } else { 0 }, attr)
+        if it.color is .Some(c) && used + 8 < w { used += put(mut rows, at, x + 4 + used, 3, "██", ttb.vt.RGB | c, 0) + 1 }
+        if used + 6 < w && it.detail != "" {
+            let detail: str = u.words.exact(it.detail)
+            let _ = put(mut rows, at, x + 4 + used, std.num.min(breadth(detail), w - 6 - used), detail, 0, if i == f.at { attr } else { ttb.vt.DIM })
+        } else if it.cap != "" {
+            let keys: str = u.keys_text(it.cap)
+            if used + breadth(keys) + 6 <= w { put(mut rows, at, x + w - 2 - breadth(keys), breadth(keys), keys, 0, attr | ttb.vt.DIM) }
         }
     }
-    if list > 0 && f.hits.is_empty() { put(mut rows, y + 2 + heads, x + 2, w - 4, u.say("Nothing matches"), 0, ttb.vt.DIM) }
-    (y + 1, std.num.min(x + 4 + written.caret, x + w - 2))
+    if u.finder_list() > 0 && f.hits.is_empty() { put(mut rows, top, x + 2, w - 4, u.nothing_said(), 0, ttb.vt.DIM) }
+    if f.foot != "" && h > 4 { u.hints(mut rows, y + h - 2, x + 2, w - 4, u.say(f.foot), 0, ttb.vt.DIM, true) }
+    if hushed { return .None }
+    .Some((y + 1, std.num.min(x + 4 + written.caret, x + w - 2 - ways)))
 }

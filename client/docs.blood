@@ -445,6 +445,9 @@ fn Ui.find_once_more(mut u: Ui, on: bool) {
         u.ask("Find in this file", "FindInDocument")
         return
     }
+    // As the switches of the field say.
+    u.doc.ways = u.seek.here
+    defer u.doc.ways = Ways {}
     if !(if on { u.doc.find(s) } else { u.doc.find_back(s) }) {
         u.note = "$s isn't in this file"
         return
@@ -457,20 +460,16 @@ fn Ui.find_once_more(mut u: Ui, on: bool) {
 
 pub fn Doc.find_back(mut d: Doc, want: str) -> bool {
     d.mark = .None
-    let w: str = std.text.ascii_lower_str(want)
-    if w == "" { return false }
+    if want == "" { return false }
+    let s: Sought = match sought(want, d.ways) {
+        .Ok(x) => x,
+        .Err(_) => return false,
+    }
     let n: u64 = d.lines.len()
     for i in 0..n + 1 {
         let row: u64 = (d.row + n * 2 - i) % n
-        let l: str = std.text.ascii_lower_str(d.lines[row])
         let last: Option<u64> = .None
-        let from: u64 = 0
-        while from <= l.len() {
-            let at: u64 = l.find_from(w, from) catch { NotFound { .. } => break }
-            if i == 0 && at >= d.col { break }
-            last = .Some(at)
-            from = at + w.len()
-        }
+        for x in s.all(d.lines[row]) { if i != 0 || x.0 < d.col { last = .Some(x.0) } }
         if last is .Some(at) {
             d.row = row
             d.col = at

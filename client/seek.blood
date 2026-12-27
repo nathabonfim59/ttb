@@ -25,6 +25,8 @@ struct Seek {
     found: Vec<Found> = []
     why: str = ""
     cut: bool = false
+    /// The same switches for looking in a file, which are kept until the window goes.
+    here: Ways = Ways {}
 }
 
 /// Takes apart what `grep -n` and `git grep -n` print.
@@ -122,7 +124,10 @@ fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
     }
     if (name == "FileNew" || name == "FolderNew" || name == "FileRename") && (f[0] == "" || f[0].contains("\0")) { return true }
     match name {
-        "OpenPath" => u.open_file(mut l, arg, 1)?,
+        "OpenPath" => {
+            used(u.use_of(arg))
+            u.open_file(mut l, arg, 1)?
+        },
         "OpenBytes" => {
             u.as_bytes = true
             u.open_file(mut l, arg, 1)?
@@ -140,18 +145,7 @@ fn Ui.file_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
             u.reload()
             u.fill_panel(mut l)?
         },
-        "GoToFile" => {
-            u.find_repo(mut l)?
-            let root: str = u.root()
-            let r: ttb.sys.Done = if u.panel.repo != "" { u.run(mut l, ["git", "ls-files", "-c", "-o", "--exclude-standard"], root) } else { u.run(mut l, ["sh", "-c", "find . -name '.?*' -prune -o -type f -print 2>/dev/null | head -20000"], root) }
-            let all: Vec<Hit> = []
-            for x in r.out.lines() {
-                let short: str = if x.starts_with("./") { x[2..x.len()].clone() } else { x.clone() }
-                if short != "" { all.push(Hit { label: short.clone(), act: "OpenPath", arg: "$root/$short" }) }
-            }
-            u.finder = Finder { open: true, mode: "pick", title: "Go to file", all }
-            u.filter_hits()
-        },
+        "GoToFile" => u.go_to_file(mut l)?,
         _ => return false,
     }
     true
@@ -183,7 +177,7 @@ fn Ui.find_in_files(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } 
         if u.seek.word { argv.push("-w") }
         if u.panel.repo == "" && !u.conf.hidden { for a in ["--exclude=.*", "--exclude-dir=.?*"] { argv.push(a.clone()) } }
         argv.push("-e")
-        argv.push(q)
+        argv.push(q.clone())
         argv.push(if u.panel.repo == "" { "." } else { "--" })
         // Neither hidden files nor what is in hidden folders.
         if u.panel.repo != "" && !u.conf.hidden { for a in [":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**"] { argv.push(a.clone()) } }
@@ -194,6 +188,8 @@ fn Ui.find_in_files(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } 
             for f in found_in(r.out) { if u.seek.found.len() < MOST_LINES { u.seek.found.push(Found { path: f.path.clone(), line: f.line.clone(), text: f.text.clone(), root: root.clone() }) } }
             if r.code > 1 && u.seek.found.is_empty() { u.seek.why = r.err.trim().replace("\n", " ") }
         }
+        // In words, whatever the program that searches calls it.
+        if u.seek.why != "" && regex && pattern_fault(q) != "" { u.seek.why = u.say(pattern_fault(q)).clone() }
         u.seek.cut = u.seek.found.len() >= MOST_LINES
     }
     u.seek_rows()
@@ -275,6 +271,8 @@ fn Ui.seek_types(mut u: Ui, b: [u8], mut i: u64) -> bool needs { std.sys.Clock }
 
 /// The keys of the Search page; false for one that means the same on every page.
 fn Ui.seek_key(mut u: Ui, mut l: Link, k: Key) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    // What is typed was not searched for yet: nothing of what was before is gone to.
+    if u.seek.due != 0 && (k is .Down || k is .Enter) { u.find_in_files(mut l) }
     match k {
         .Up => if u.panel.at == 0 { u.seek.field = true } else { u.panel.at -= 1 },
         .Down => if u.seek.field && !u.panel.rows.is_empty() { u.seek.field = false } else if u.panel.at + 1 < u.panel.rows.len() { u.panel.at += 1 },

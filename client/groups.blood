@@ -13,6 +13,8 @@ fn Ui.side_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs 
         return
     }
     if button == 2 {
+        // Its row stays marked while the menu is open.
+        u.side_on = .Some(row)
         u.side_menu(x)
         return
     }
@@ -171,9 +173,17 @@ fn Ui.pin(mut u: Ui, mut l: Link, x: SideRow) -> u64 needs { ttb.sys.Sys, std.sy
 
 fn Ui.menu(mut u: Ui, title: str, all: Vec<(str, str, str)>) {
     let hits: Vec<Hit> = []
-    let now: Map<str, str> = if u.paints() { bindings(u.conf.keys, u.conf.group_keys) } else { Map.new() }
-    for x in all { hits.push(Hit { label: x.0.clone(), act: x.1.clone(), arg: x.2.clone(), cap: if u.paints() { u.menu_keys(now, x.1, x.2) } else { "" } }) }
-    u.finder = Finder { open: true, mode: "pick", title: title.clone(), all: hits, beside: u.right_at }
+    let now: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
+    for (x, apart) in in_groups(all) {
+        let h: Hit = Hit { label: x.0.clone(), act: x.1.clone(), arg: x.2.clone(), cap: u.menu_keys(now, x.1, x.2), apart }
+        // Files have their name first, as where one goes to any of them.
+        if h.act == "DocumentGo" { h.name_first() }
+        hits.push(h)
+    }
+    // The menu that a click opened says nothing more with a title; those that come after it do.
+    let first: bool = u.right_at.is_some() && u.finder.beside != u.right_at
+    // What has a name in the file is looked for by it.
+    u.finder = Finder { open: true, mode: "pick", title: title.clone(), all: hits, beside: u.right_at, menu: title != "Go to name", untitled: first }
     u.filter_hits()
 }
 
@@ -189,16 +199,16 @@ fn Ui.side_menu(mut u: Ui, x: SideRow) {
         let all: Vec<(str, str, str)> = [("Rename…", "GroupTabName", t.clone()), ("Move to Group…", "GroupMove", t.clone())]
         if x.group != 0 { all.push(("Take out of its group", "GroupPut", "$t 0")) }
         if x.cwd != "" { all.push(("Copy Working Directory", "GroupCopy", x.cwd.clone())) }
+        all.push((if u.unread.contains(x.tab) { "Mark as Read" } else { "Mark as Unread" }, "GroupUnread", t.clone()))
         if x.asleep { all.push(("Wake Tab", "GroupWake", t.clone())) } else if x.tab != u.current() { all.push(("Hibernate Tab", "HibernateTab", t.clone())) }
         if x.host && x.tab == u.current() { all.push(("Edit or Save This SSH Machine…", "EditThisHost", "")) }
         all.push(("Split Right", "TabThen", "$t SplitRight"))
         all.push(("Split Down", "TabThen", "$t SplitDown"))
+        all.push(("New Worktree Tab…", "NewWorktreeTab", ""))
         if x.agent != "" {
             all.push(("Fork Agent Session", "TabThen", "$t ForkAgentSession"))
             all.push(("Copy Session ID", "TabThen", "$t CopyAgentSessionId"))
         }
-        all.push(("New Worktree Tab…", "NewWorktreeTab", ""))
-        all.push((if u.unread.contains(x.tab) { "Mark as Read" } else { "Mark as Unread" }, "GroupUnread", t.clone()))
         all.push(("Close Tab", "GroupTabClose", t.clone()))
         if u.tab_ids().len() > 1 {
             all.push(("Close Other Tabs", "TabThen", "$t CloseOtherTabs"))
@@ -230,7 +240,7 @@ fn Ui.group_colors(mut u: Ui, id: str) {
     }
     hits.push(Hit { label: "Another Color…", act: "GroupPaintOwn", arg: id.clone(), color: if now.starts_with("#") { hex(now) } else { .None } })
     if now.starts_with("#") { at = hits.len() - 1 }
-    u.finder = Finder { open: true, mode: "pick", title: "Color of the group", all: hits, beside: u.right_at }
+    u.finder = Finder { open: true, mode: "pick", title: "Color of the group", all: hits, beside: u.right_at, menu: true }
     u.filter_hits()
     u.finder.at = at
 }
