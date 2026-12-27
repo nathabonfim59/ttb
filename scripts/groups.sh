@@ -73,6 +73,10 @@ key "$(for _ in $(seq 60); do printf '\e[<64;5;5M'; done)"; sleep 0.5; check "an
 key --key C-b; key c; sleep 0.6; key --key C-b; key ','; key 'fresh-one' --enter; sleep 1.2; check "a new tab comes into view" "$(bar)" fresh-one
 key "$(for _ in $(seq 60); do printf '\e[<64;5;5M'; done)"; sleep 1.2; check "and lets the list be turned away from it" "$(bar)" "$top"
 key --key C-b; key p; sleep 0.6; key --key C-b; key n; sleep 0.6; check "until it is in front again" "$(bar)" fresh-one
+echo '{"sidebar_group_mark":"rectangle"}' > "$dir/conf/config.json"; sleep 2.5; key "$(for _ in $(seq 60); do printf '\e[<64;5;5M'; done)"; sleep 0.5
+check "a setting makes the mark of groups a rectangle" "$(bar)" "▌ Renamed"
+echo '{"sidebar_group_colors":false}' > "$dir/conf/config.json"; sleep 2.5; check "and another only takes the colors" "$(bar)" "◆ Renamed"
+key $'\e[<2;5;'"$(line '◆ Renamed')"M; check "with none to choose in the menu" "$(screen | grep -c 'Color…')" 0; key --key Escape
 inner server stop >/dev/null; sleep 0.5
 check "groups are kept on disk" "$(grep -rhs '"groups"' "$dir" --include=layout.json)" '"name":"Renamed"'
 check "with their color" "$(grep -rhs '"groups"' "$dir" --include=layout.json)" '"color":"#12ab90"'

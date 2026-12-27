@@ -1,0 +1,160 @@
+/// The views of the right panel in the window: a sign for each down its right edge, and in the header the
+/// name of the one that shows, what it is about and what it can do. A terminal has a row of words
+/// instead, in shelf.blood.
+namespace ttb.client
+
+/// The signs of the views, in their order.
+const VIEW_SIGNS: [u32; 5] = [SIGN_INFO, SIGN_FILES, SIGN_FIND, SIGN_CHANGES, SIGN_PULL]
+
+/// How many columns the strip takes: as many as it is wide, and none in a terminal.
+pub fn Ui.rail(u: Ui) -> u64 {
+    if !u.paints() || u.panel_width() == 0 { return 0 }
+    let cell: u64 = if u.sizes is .Some(s) { std.num.max(s.0, 1) } else { 8 }
+    (u.px(RAIL_WIDE) + cell - 1) / cell
+}
+
+/// Where the content of the panel ends.
+fn Ui.panel_end(u: Ui) -> u64 { u.cols - u.rail() }
+
+/// Draws the strip. A click on the sign that is lit hides the panel, one on another shows that.
+fn Ui.draw_rail(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    let wide: u64 = u.rail()
+    let h: u64 = u.rows - 1
+    if wide == 0 || h == 0 { return }
+    let x: u64 = u.cols - wide
+    let kinds: Vec<u8> = []
+    for i in 0..h { kinds.push(if i < u.panels() { LINE_RAIL } else { LINE_ROW }) }
+    for r in 0..std.num.min(h, u.panels()) {
+        let on: bool = r == u.panel.tab
+        for c in x..u.cols { rows[r].cells[c] = ttb.vt.Cell { bg: TAG_RAIL, attr: if on { ttb.vt.INVERSE } else { 0 } } }
+        let many: str = if r == 3 && u.panel.many > 0 { if u.panel.many > 99 { "99+" } else { "${u.panel.many}" } } else { "" }
+        put(mut rows, r, x, wide, "${std.text.from_scalar(VIEW_SIGNS[r])}$many", 0, if on { ttb.vt.INVERSE } else { 0 })
+        let show: str = "\0ShowRightPanel${PANELS[r]}"
+        u.hot_sign(r, x, u.cols, PANELS[r], show)
+        u.buttons.push(Button { row: r, from: x, to: u.cols, keys: if on { "\0ToggleRightPanel" } else { show }, name: u.panel_name(r) })
+    }
+    u.lay_lane(0, x, wide, kinds, false)
+}
+
+/// What the view is about: the project, for changes the branch, on GitHub the repository there.
+fn Ui.panel_about(u: Ui) -> str {
+    if u.panel.tab == 1 && !u.panel.far.args.is_empty() { return u.panel.far.host.clone() }
+    if u.panel.tab == 4 && u.hub.slug() != "" { return u.hub.slug() }
+    if u.panel.tab == 3 && u.panel.repo != "" { for x in u.side { if x.tab == u.current() && x.tab != 0 && x.branch != "" { return x.branch.clone() } } }
+    last_part(u.root())
+}
+
+/// The signs in the header: each with its name, what a press types or the action after a zero byte, and whether it is on.
+fn Ui.panel_deeds(u: Ui) -> Vec<(u32, str, str, bool)> {
+    match u.panel.tab {
+        1 if u.panel.far.args.is_empty() => [(SIGN_NEW_FILE, "New File…", "\0FileNew", false), (SIGN_NEW_FOLDER, "New Folder…", "\0FolderNew", false), (SIGN_FOLD, "Fold All", "\0FoldFiles", false), (SIGN_EYE, "Hidden Files", ".", u.conf.hidden)],
+        3 if u.panel.repo != "" => [(SIGN_FILTER, "Filter Changed Files…", "/", u.panel.only != ""), (SIGN_MORE, "More", "m", false)],
+        4 if u.hub.slug() != "" => [(SIGN_MORE, "More", "m", false)],
+        _ => [],
+    }
+}
+
+/// The first row of the panel in the window.
+fn Ui.draw_panel_head(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64) {
+    let end: u64 = u.panel_end() - 1
+    let all: Vec<(u32, str, str, bool)> = u.panel_deeds()
+    for k in 0..all.len() {
+        let d: (u32, str, str, bool) = all[all.len() - 1 - k].clone()
+        if end < x + 12 { break }
+        put(mut rows, 0, end - 3, 3, " ${std.text.from_scalar(d.0)} ", 0, if d.3 { ttb.vt.INVERSE } else { 0 })
+        tag(mut rows, 0, end - 3, end, TAG_BUTTON)
+        u.buttons.push(Button { row: 0, from: end - 3, to: end, keys: d.2.clone(), name: u.say(d.1).clone(), sign: true })
+        end -= 4
+    }
+    let c: u64 = x + 1
+    c += put(mut rows, 0, c, end.saturating_sub(c), u.panel_name(u.panel.tab), 0, ttb.vt.BOLD) + 2
+    let about: str = u.panel_about()
+    if c + 4 < end { let _ = put(mut rows, 0, c, end - c - 1, elided(about, end - c - 1), 0, ttb.vt.DIM) }
+}
+
+/// Whether the second row of the panel has something in the window.
+fn Ui.panel_has_second(u: Ui) -> bool { u.panel.tab == 2 || (u.panel.tab == 1 && !u.panel.far.args.is_empty()) || (u.panel.tab == 4 && u.hub.slug() != "") }
+
+/// How many columns at the end of the status row are for the sign that shows and hides the panel.
+fn Ui.panel_sign(u: Ui) -> u64 { if u.paints() && !u.find.open && u.cols > 20 { 5 } else { 0 } }
+
+fn Ui.touch_panel_sign(mut u: Ui) {
+    let n: u64 = u.panel_sign()
+    if n == 0 { return }
+    u.buttons.push(Button { row: u.rows - 1, from: u.cols - n, to: u.cols - 1, keys: "\0ToggleRightPanel", name: u.say("Show or Hide the Panel").clone(), sign: true })
+}
+
+fn rail_window() -> (Ui, Vec<ttb.vt.Row>) {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 130, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    u.panel.open = true
+    u.panel.repo = "/home/me/shop"
+    (u, ttb.vt.blank_rows(20, 130))
+}
+
+test "the views of the panel are signs down the edge" {
+    let (u, rows) = rail_window()
+    u.panel.tab = 3
+    u.panel.many = 120
+    let _ = u.draw_panel(mut rows)
+    // 42 px are six columns of eight.
+    assert u.rail() == 6 && u.panel_end() == 124
+    for i in 0..5u64 { assert rows[i].cells[124].base() == VIEW_SIGNS[i] && (rows[i].cells[124].attr & ttb.vt.INVERSE != 0) == (i == 3) }
+    assert rows[3].cells[125].ch == '9' && rows[3].cells[127].ch == '+' && rows[0].cells[125].ch <= 32
+    // The lit one hides the panel, another one shows its view; each says its name and the keys of its view.
+    assert u.button_at(3, 126) == "\0ToggleRightPanel" && u.button_at(1, 126) == "\0ShowRightPanelFiles"
+    let .Some(h) = u.hot_at(1, 126) else { assert false }
+    assert h.tip == "Files" && h.does == "\0ShowRightPanelFiles" && u.pointer_over(1, 126, false) == HAND && u.pointer_over(7, 126, false) == ARROW
+    // They stand 36 px apart, whatever the rows beside them are.
+    assert u.place_of(1, 126).1 - u.place_of(0, 126).1 == 36 && u.place_of(4, 126).1 - u.place_of(3, 126).1 == 36
+    // Without its module GitHub has none, and with the panel the strip is gone.
+    u.conf.github = false
+    let less: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 130)
+    u.buttons.clear()
+    let _ = u.draw_panel(mut less)
+    assert less[4].cells[124].base() != SIGN_PULL && u.button_at(4, 126) == ""
+    u.panel.open = false
+    assert u.rail() == 0 && u.panel_width() == 0
+}
+
+test "the header of the panel says what it shows and what it can do" {
+    let (u, rows) = rail_window()
+    u.panel.tab = 1
+    u.conf.hidden = true
+    let _ = u.draw_panel(mut rows)
+    let said: str = rows[0].text()
+    assert said.contains("Files  shop") && !said.contains("Search")
+    let names: Vec<str> = []
+    for b in u.buttons { if b.row == 0 && b.sign { names.push(b.name.clone()) } }
+    assert names == ["Hidden Files", "Fold All", "New Folder…", "New File…"]
+    // The one that is on is lit.
+    let on: u64 = 0
+    for c in 0..124u64 { if rows[0].cells[c].attr & ttb.vt.INVERSE != 0 && rows[0].cells[c].bg == TAG_BUTTON { on += 1 } }
+    assert on == 3
+    u.hub.repo = ""
+    for t in 0..5u64 {
+        u.panel.tab = t
+        let some: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 130)
+        let _ = u.draw_panel(mut some)
+        assert some[0].text().contains(PANELS[t])
+    }
+}
+
+test "a terminal keeps the row of words" {
+    let (u, rows) = rail_window()
+    u.windowed = false
+    let _ = u.draw_panel(mut rows)
+    assert u.rail() == 0 && u.panel_sign() == 0
+    for x in PANELS { assert rows[0].text().contains(x) }
+    for r in rows { for c in r.cells { assert c.bg >> 24 != 3 } }
+}
+
+test "no sign has the number of a cell that means something else" {
+    for s in SIGN_INFO..SIGN_MORE + 1 {
+        assert is_sign(s) && sign_lines(s) != "" && s != SEE && s != PIECE && s != ttb.vt.HOLE
+    }
+    for i in 0..5u64 { assert is_sign(VIEW_SIGNS[i]) && sign_lines(VIEW_SIGNS[i]) != "" }
+}

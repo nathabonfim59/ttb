@@ -40,7 +40,7 @@ Ctrl and a click pick more tabs, Shift and a click all up to there; a right clic
   shows its pane alone; zoom (Ctrl-B z) brings the others back.
 
 Menus open at the pointer. Rows of every menu can be clicked; a click beside a menu closes it. Hints like `^S save` can
-be clicked too; the window shows them as buttons.
+be clicked too; the window draws each key as a cap. Menus there show which keys do the same.
 
 ## Pinned groups
 
@@ -52,6 +52,8 @@ same ones.
   Tabs whose folder is inside join by themselves; with folders inside each other, the deepest one wins.
 - A tab only leaves a group when you take it out: drag it onto a tab or header below the pinned groups.
 - **Color…** in the menu of its header changes the color of the `◆`: one of the theme's, or any other, like `#7fb4ca`.
+  *Colors of groups* in the settings turns the colors off and on.
+  *Mark of groups* makes it a square or an upright rectangle.
 - Drag headers to change the order of pinned groups. *Delete Group* in its menu keeps its tabs open.
 
 *Move to Group…* in the menu of a tab has *No group* to take it out again. *Set Folder…* in the menu of a group changes

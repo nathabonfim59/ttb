@@ -38,7 +38,7 @@ máquina que servem para um terminal; *Outro nome…* aceita qualquer outra.
 
 Partes de que nem todos precisam podem ser ligadas e desligadas por inteiro:
 
-- **GitHub** vem ligado. Desligado, a aba dele sai do painel lateral, e issues e pull requests não são mais carregados.
+- **GitHub** vem ligado. Desligado, a página dele sai do painel lateral, e issues e pull requests não são mais carregados.
 - **Tailscale** vem desligado. Ligado, ganha uma página própria nas configurações, para [um celular](phone.md#with-tailscale) e
   para [suas outras máquinas](remote.md#machines-in-your-tailscale-network). Antes disso, o ttb não verifica se o Tailscale existe.
 - **Servidores de linguagem** vêm desligados. Ligados, o editor mostra erros, sugere nomes e vai para definições, com

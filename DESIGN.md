@@ -80,7 +80,7 @@ once, without a fade.
 ## Corners
 
 What lies inside something round is less round by its distance from the edge: a box or card has 8, a row or button in it
-4, what slides in a switch 2, a key 3. Only dots are circles.
+4, what slides in a switch 2, a key 4. Only dots are circles.
 
 ## Controls
 
@@ -90,10 +90,37 @@ What lies inside something round is less round by its distance from the edge: a 
 | Two or three choices | all of them beside each other; the one in use lies on top |
 | More choices, a theme, a font | the value with an arrow; it opens a list that starts at the one in use |
 | A number or text | the value as a button; Enter asks for a new one |
-| Something to do | a button with a verb; in the header of a file or panel a small muted word without a surface |
+| Something to do | a button with a verb; in the header of a file a small muted word without a surface, in that of the panel a sign with a tooltip; words stay where something is saved, committed or lost |
+| Views of the panel | a strip of 42 px on the right edge with a sign for each in a box of 32 px; the one shown is lit, a number is a pill in its corner |
 | The rest of a word that is typed | a menu right under the word, in the font of the text; nothing is marked at first |
 | A question that came by itself | a notice in the lower right corner: what it is about, one filled button, an arrow with the other answers, and *Not Now*. It takes no keys, dims nothing, takes no click in its first half second and goes away |
 | Many fields | the ones that most people need, and *More options* |
+
+## States
+
+Whatever can be clicked shows that the pointer is on it, and that it is pressed: buttons, tabs, signs, words that act and
+the status bar. Pressed lasts while the button is down and the pointer is still there. Each state is a step of at least
+1.1 in contrast from the one before it, and its text keeps 4.5, in every theme; a test holds that.
+
+| Button | At rest | For |
+|---|---|---|
+| Main | filled with the accent | what one most likely came to do, one in each place |
+| Plain | a faint surface with an edge | everything else |
+| Quiet | no box; the pointer brings one | headers, signs, words in a list |
+| Loss | red text, more red under the pointer | what can't be undone: *Discard*, *Delete*, *Close anyway* |
+
+Each key is a small cap of its own, 20 px high with a thicker lower edge, and what it does stands beside it: in menus at
+the end of the row, in lines of hints, on empty pages and in the settings, where a dash says there is none. Keys pressed
+one after the other have *then* between them. A terminal shows the letters alone.
+
+A sign without a word says its name and keys on a small card when the pointer has rested on it for half a second, and the
+next one at once. It is 6 px below its sign, or above it where there is no room, and 8 px clear of the edges of the
+window. A press or a key puts it away.
+
+What the keys are on has a ring of 2 px a little off from it, and only after a key was used. It never looks like the
+pointer. What would do nothing now is dimmer and doesn't answer.
+
+Only what asks for an answer dims the window. A menu, a notice or a card at the pointer doesn't.
 
 A value reads as words: "When busy", never `when-busy`; a language is written in itself.
 

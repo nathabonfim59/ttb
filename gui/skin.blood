@@ -19,6 +19,10 @@ struct Skin {
     deep_cursor: Option<(u64, u64)> = .None
     /// The shape of the cursor there.
     shape: str = ""
+    /// The card at a sign, where it is painted with its shadow (x, y, wide, high) and what is under that.
+    tip: Option<ttb.client.TipCard> = .None
+    tip_at: Option<(u64, u64, u64, u64)> = .None
+    tip_under: Vec<u8> = []
 }
 
 /// A box over everything else, in cells.
@@ -26,7 +30,7 @@ struct Skin {
 pub struct Card { row: u64, col: u64, rows: u64, cols: u64 }
 
 /// The colors of the interface, made from the theme's.
-struct Tint { side: u32, line: u32, held: u32, faint: u32, muted: u32, card: u32, edge: u32, sheet: u32, focus: u32, tone: u32, main: u32, on_main: u32 }
+struct Tint { side: u32, line: u32, held: u32, faint: u32, muted: u32, card: u32, edge: u32, sheet: u32, focus: u32, tone: u32 }
 
 /// `part` of 100 of the way from one color to the other.
 pub fn mixed(a: u32, b: u32, part: u32) -> u32 {
@@ -52,9 +56,6 @@ fn tint(t: ttb.client.Theme) -> Tint {
     let tone: u32 = ttb.client.tone_of(t)
     let muted: u32 = mixed(t.back, t.front, ttb.client.TINT_MUTED)
     let card: u32 = if light { t.back } else { mixed(t.back, tone, ttb.client.TINT_BOX) }
-    // The text on the accent is the theme's background or its text, whichever can be read.
-    let on_main: u32 = if ttb.client.contrast(t.accent, t.back) >= ttb.client.contrast(t.accent, t.front) { t.back } else { t.front }
-    let clear: bool = ttb.client.contrast(t.accent, on_main) >= 4.5
     Tint {
         side: frame_of(t),
         line: mixed(t.back, tone, ttb.client.TINT_LINE),
@@ -66,8 +67,6 @@ fn tint(t: ttb.client.Theme) -> Tint {
         sheet: mixed(t.back, tone, if light { 3 } else { ttb.client.TINT_CARD }),
         focus: if ttb.client.contrast(t.accent, card) >= 3.0 { t.accent } else { mixed(t.back, t.front, ttb.client.TINT_FOCUS) },
         tone,
-        main: if clear { t.accent } else { t.front },
-        on_main: if clear { on_main } else { t.back },
     }
 }
 
@@ -156,6 +155,22 @@ fn Picture.edged(mut p: Picture, x: i64, y: i64, w: u64, h: u64, r: f64, line: u
     if w > line * 2 && h > line * 2 { p.round(x + line.to_i64(), y + line.to_i64(), w - line * 2, h - line * 2, (r - line.to_f64()).max(0.0), fill, 255) }
 }
 
+/// How wide a key is with these letters.
+fn cap_wide(mut f: Face, text: Vec<u32>, a: Place) -> f64 { (f.long(text, 0) + ttb.client.KEY_PAD * 2.0 * a.unit).max(ttb.client.KEY_HIGH * a.unit).round() }
+
+/// One key as a cap: a faint surface with an edge that is thicker below.
+fn Picture.cap(mut p: Picture, mut f: Face, text: Vec<u32>, x: f64, mid: i64, a: Place, on: bool, t: ttb.client.Theme) {
+    let look: Tint = tint(t)
+    let (wide, high, line) = (cap_wide(mut f, text, a), a.px(ttb.client.KEY_HIGH), a.px(1.0))
+    let low: u64 = a.px(ttb.client.KEY_LOW)
+    let (left, top) = (x.round().to_i64(), mid - (high / 2).to_i64())
+    p.round(left, top, wide.to_u64(), high, ttb.client.CORNER_KEY * a.unit, if on { mixed(look.edge, t.front, 12) } else { look.edge }, 255)
+    p.round(left + line.to_i64(), top + line.to_i64(), wide.to_u64() - line * 2, high - line - low, ttb.client.CORNER_KEY * a.unit - line.to_f64(), if on { look.held } else { look.faint }, 255)
+    let pen: f64 = x.round() + (wide - f.long(text, 0)) / 2.0
+    let base: i64 = mid + (f.size * 0.36).round().to_i64() - (low / 2).to_i64()
+    let _ = p.word(mut f, text, pen, base, t.front, 0)
+}
+
 /// The sheet that the terminals and files lie on: what is left around it is frame, its corners are
 /// round and it has a fine edge.
 fn Picture.sheet(mut p: Picture, x: u64, y: u64, w: u64, h: u64, r: f64, line: u64, t: ttb.client.Theme, alone: bool) {
@@ -208,7 +223,17 @@ fn mark_at(r: ttb.vt.Row, end: u64, cw: u64, a: Place) -> f64 {
     let x: f64 = (PAD + end * cw).to_f64() - cw.to_f64() / 2.0
     if end + 1 >= r.cells.len() || r.cells[end + 1].ch != 0x2502 { return x }
     let edge: u64 = PAD + (end + 1) * cw - std.num.min(a.px(ttb.client.ROW_INSET), cw)
-    x.min(edge.to_f64() - (ttb.client.KEY_GAP + ttb.client.LETTER_SIZE / 2.0) * a.unit)
+    x.min(edge.to_f64() - (ttb.client.LETTER_GAP + ttb.client.LETTER_SIZE / 2.0) * a.unit)
+}
+
+/// Whether a cell belongs to something that has its own box in every state.
+fn draws_itself(c: ttb.vt.Cell) -> bool {
+    match c.bg {
+        ttb.client.TAG_BUTTON | ttb.client.TAG_MAIN | ttb.client.TAG_BAD | ttb.client.TAG_FEW | ttb.client.TAG_HINT => true,
+        // A tab that is cut off fades instead.
+        ttb.client.TAG_TAB => c.attr & ttb.vt.DIM == 0,
+        _ => false,
+    }
 }
 
 /// How wide a character is.
@@ -295,16 +320,39 @@ fn Picture.squares(mut p: Picture, r: ttb.vt.Row, from: u64, to: u64, cw: u64, a
     }
 }
 
+/// What a cell is painted as, without the state it is in.
+fn kind_of(bg: u32) -> u32 { if bg >> 24 == 3 { bg & ~ttb.client.TAG_STATES } else { bg } }
+
+fn state_of(bg: u32) -> u32 { if bg >> 24 == 3 { bg & ttb.client.TAG_STATES } else { 0 } }
+
+/// A ring around what the keys are on, a little off from it.
+fn Picture.halo(mut p: Picture, x: i64, y: i64, w: u64, h: u64, r: f64, a: Place, color: u32, back: u32) {
+    let (gap, thick) = (a.px(ttb.client.RING_GAP), a.px(ttb.client.RING))
+    let all: u64 = gap + thick
+    p.round(x - all.to_i64(), y - all.to_i64(), w + all * 2, h + all * 2, r + all.to_f64(), color, 255)
+    p.round(x - gap.to_i64(), y - gap.to_i64(), w + gap * 2, h + gap * 2, r + gap.to_f64(), back, 255)
+}
+
 /// One row between two columns: surfaces first, then what is selected, then the letters.
-fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to: u64, cw: u64, a: Place, back: u32, t: ttb.client.Theme, cursor: Option<u64>, boxed: bool) {
+fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64, to: u64, cw: u64, a: Place, back: u32, t: ttb.client.Theme, cursor: Option<u64>, boxed: bool) {
     if a.kind == ttb.client.LINE_CODE {
-        p.squares(r, from, to, cw, a)
+        p.squares(given, from, to, cw, a)
         return
     }
     let look: Tint = tint(t)
+    // The state of each cell, and the row without them.
+    let r: ttb.vt.Row = given.clone()
+    let state: Vec<u32> = []
+    for k in from..to {
+        state.push(state_of(r.cells[k].bg))
+        r.cells[k].bg = kind_of(r.cells[k].bg)
+        if r.cells[k].bg == ttb.client.TAG_WORD { r.cells[k].bg = 0 }
+    }
+    let (over, held) = ttb.client.row_fills(t, back)
     let left: i64 = PAD.to_i64()
     let (y, ch) = (a.y, a.high)
     let line: u64 = a.px(1.0)
+    let start: u64 = from
     let half: f64 = a.unit * ttb.client.HALF_NEAR
     // Both halves of a row with two lines come closer together.
     let mid: i64 = (y + ch / 2).to_i64() + (if a.kind == ttb.client.LINE_UPPER { half } else if a.kind == ttb.client.LINE_LOWER { 0.0 - half } else { 0.0 }).to_i64()
@@ -316,9 +364,15 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
     // What of it is marked faintly, and what is painted already.
     let picked: Vec<bool> = []
     let done: Vec<bool> = []
+    // What each cell lies on.
+    let lies: Vec<u32> = []
+    // It has the pointer or is pressed, so its text is as clear as that of a button.
+    let clear: Vec<bool> = []
     for _ in from..to {
         picked.push(false)
         done.push(false)
+        lies.push(back)
+        clear.push(false)
     }
     let c: u64 = from
     while c < to {
@@ -330,7 +384,9 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
         while end < to && (r.cells[end].attr & ttb.vt.INVERSE != 0 || r.cells[end].bg == ttb.client.TAG_FEW) { end += 1 }
         let soft: bool = r.cells[c].attr & ttb.vt.DIM != 0
         if soft { for k in c..end { picked[k - from] = true } }
-        let color: u32 = if soft { mixed(back, look.held, 55) } else if r.cells[c].bg == ttb.client.TAG_OVER { mixed(back, look.held, 40) } else { look.held }
+        let hovered: bool = r.cells[c].bg == ttb.client.TAG_OVER
+        let color: u32 = if soft { mixed(back, held, 55) } else if hovered { over } else { held }
+        for k in c..end { lies[(k - from)] = color }
         if end - c > 12 || c == from {
             // A whole row, or one of the halves of one.
             let (top, high) = if a.kind == ttb.client.LINE_UPPER { (y.to_i64(), ch * 2) } else if a.kind == ttb.client.LINE_LOWER { (y.to_i64() - ch.to_i64(), ch * 2) } else if a.kind == ttb.client.LINE_MIDDLE { (y.to_i64() - ch.to_i64(), ch * 3) } else { (y.to_i64(), ch) }
@@ -358,13 +414,56 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
         }
         c = end
     }
+    // What has no box of its own gets one from the pointer.
+    c = from
+    while c < to {
+        let now: u32 = state[c - from]
+        if now == 0 || now == ttb.client.STATE_OFF || draws_itself(r.cells[c]) {
+            c += 1
+            continue
+        }
+        let end: u64 = c
+        while end < to && state[end - from] == now && !draws_itself(r.cells[end]) { end += 1 }
+        let (first, last) = (c, end)
+        while first < last && plain(r.cells[first]) { first += 1 }
+        while last > first && plain(r.cells[last - 1]) { last -= 1 }
+        let look: ttb.client.Look = ttb.client.look_of(t, lies[c - from], ttb.client.TAG_WORD, now, false)
+        let high: u64 = if a.gap > 0 && a.kind == ttb.client.LINE_ROW { ch - a.gap * 2 } else { std.num.min(a.px(ttb.client.BUTTON_HIGH), ch) }
+        let (x0, x1) = ((PAD + first * cw).to_f64(), (PAD + last * cw).to_f64())
+        if first < last && r.cells[c].attr & ttb.vt.UNDERLINE == 0 {
+            let (l, e) = (x0, x1)
+            if last == first + 1 {
+                // A sign alone is in the middle of a square.
+                let mid: f64 = if r.cells[first].base() == ttb.client.SIGN_PLUS && first + 2 < r.cells.len() && r.cells[first + 2].ch == 0x2502 { mark_at(r, first + 1, cw, a) } else if ttb.client.is_sign(r.cells[first].base()) { x0 + ttb.client.ICON_SIZE * a.unit / 2.0 } else { x0 + cw.to_f64() / 2.0 }
+                l = mid - high.to_f64() / 2.0
+                e = mid + high.to_f64() / 2.0
+            } else if end - c > 12 && a.gap > 0 {
+                // A tab on top, as wide as its cells.
+                l = (PAD + c * cw + inset).to_f64()
+                e = (PAD + end * cw).to_f64() - std.num.min(inset, cw).to_f64()
+            } else {
+                let size: u64 = if a.kind == ttb.client.LINE_HEAD || r.cells[first].attr & ttb.vt.DIM != 0 { 1 } else { 0 }
+                let text: f64 = 0.0
+                for k in first..last { if r.cells[k].width != 0 { text += if ttb.client.is_sign(r.cells[k].base()) { (ttb.client.ICON_SIZE + 4.0) * a.unit } else { ui[size].wide(r.cells[k].base(), style_of(r.cells[k]) & 1) } } }
+                if r.cells[last - 1].bg == ttb.client.TAG_END { if r.cells[first].bg == ttb.client.TAG_END { l = e - text.min(e - l) } } else if text < e - l { e = l + text }
+                l -= ttb.client.WORD_PAD * a.unit
+                e += ttb.client.WORD_PAD * a.unit
+            }
+            p.round(l.round().to_i64(), mid - (high / 2).to_i64(), (e - l).max(1.0).round().to_u64(), high, corner, look.fill, 255)
+        }
+        for k in c..end {
+            lies[k - from] = look.fill
+            clear[k - from] = true
+        }
+        c = end
+    }
     // Keys, buttons, letters and switches. On a card they stand in the middle of both lines of a row.
     let at: i64 = if a.gap > 0 && a.kind == ttb.client.LINE_UPPER { (y + ch).to_i64() } else { mid }
     let low: i64 = at + (ui[main].size * 0.36).round().to_i64()
     c = from
     while c < to {
         let what: u32 = r.cells[c].bg
-        if what >> 24 != 3 || what >= ttb.client.TAG_FILE || what == ttb.client.TAG_END || what == ttb.client.TAG_QUIET || what == ttb.client.TAG_OVER || what == ttb.client.TAG_FIELD || what == ttb.client.TAG_PICKED {
+        if what >> 24 != 3 || (what >= ttb.client.TAG_FILE && what != ttb.client.TAG_BAD && what != ttb.client.TAG_HINT) || what == ttb.client.TAG_END || what == ttb.client.TAG_QUIET || what == ttb.client.TAG_OVER || what == ttb.client.TAG_FIELD || what == ttb.client.TAG_PICKED {
             c += 1
             continue
         }
@@ -376,13 +475,20 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
             end += 1
         }
         let on: bool = r.cells[c].attr & ttb.vt.INVERSE != 0
+        let now: u32 = state[c - from]
         let fill: u32 = if on { look.edge } else { look.held }
         let right: f64 = (PAD + end * cw).to_f64()
         let words: Vec<Vec<u32>> = [[]]
+        // How each of them is marked.
+        let marks: Vec<u16> = [0]
         for k in c..end {
             let one: u32 = r.cells[k].base()
-            if one <= 32 { if !words[words.len() - 1].is_empty() { words.push([]) } } else if r.cells[k].width != 0 {
+            if one <= 32 { if !words[words.len() - 1].is_empty() {
+                words.push([])
+                marks.push(0)
+            } } else if r.cells[k].width != 0 {
                 let n: u64 = words.len() - 1
+                marks[n] = r.cells[k].attr
                 words[n].push(one)
             }
         }
@@ -391,23 +497,47 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
         match what {
             ttb.client.TAG_KEY => {
                 // They end where the row does, however wide they are.
-                let high: u64 = a.px(ttb.client.KEY_HIGH)
                 let x: f64 = right
                 let i: u64 = words.len()
                 while i > 0 {
                     i -= 1
-                    let w: f64 = ui[1].long(words[i], 0)
-                    let wide: f64 = (w + ttb.client.KEY_PAD * 2.0 * a.unit).max(high.to_f64())
-                    x -= wide
-                    p.edged(x.round().to_i64(), at - (high / 2).to_i64(), wide.round().to_u64(), high, ttb.client.CORNER_KEY * a.unit, line, if on { look.held } else { look.faint }, if on { mixed(look.edge, t.front, 12) } else { look.edge })
-                    p.word(mut ui[1], words[i], x + (wide - w) / 2.0, small, t.front, 0)
+                    // The word between two keys has no cap.
+                    if marks[i] & ttb.vt.DIM != 0 {
+                        x -= ui[1].long(words[i], 0)
+                        p.word(mut ui[1], words[i], x, small, look.muted, 0)
+                    } else {
+                        x -= cap_wide(mut ui[1], words[i], a)
+                        p.cap(mut ui[1], words[i], x, at, a, on, t)
+                    }
                     x -= ttb.client.KEY_GAP * a.unit
                 }
             },
-            ttb.client.TAG_BUTTON | ttb.client.TAG_MAIN => {
+            ttb.client.TAG_HINT => {
+                let gap: f64 = ui[1].wide(32, 0)
+                let wide: f64 = 0.0
+                for i in 0..words.len() { wide += if marks[i] & ttb.vt.DIM != 0 { ui[1].long(words[i], 0) + gap } else { cap_wide(mut ui[1], words[i], a) + (if i + 1 < words.len() && marks[i + 1] & ttb.vt.DIM == 0 { ttb.client.KEY_GAP } else { ttb.client.KEY_WORD }) * a.unit } }
+                wide -= gap
+                let x: f64 = (PAD + c * cw).to_f64()
+                let drawn: ttb.client.Look = ttb.client.look_of(t, back, ttb.client.TAG_WORD, now, false)
+                let lit: bool = now & (ttb.client.STATE_OVER | ttb.client.STATE_DOWN) != 0
+                if lit {
+                    let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), ch)
+                    let room: f64 = ttb.client.KEY_GAP * a.unit
+                    p.round((x - room).round().to_i64(), at - (high / 2).to_i64(), (wide + room * 2.0 + ttb.client.KEY_GAP * a.unit).round().to_u64(), high, ttb.client.CORNER_ROW * a.unit, drawn.fill, 255)
+                }
+                for i in 0..words.len() {
+                    if marks[i] & ttb.vt.DIM != 0 { x += p.word(mut ui[1], words[i], x, small, if lit { drawn.text } else { look.muted }, 0) + gap } else {
+                        p.cap(mut ui[1], words[i], x, at, a, false, t)
+                        x += cap_wide(mut ui[1], words[i], a) + (if i + 1 < words.len() && marks[i + 1] & ttb.vt.DIM == 0 { ttb.client.KEY_GAP } else { ttb.client.KEY_WORD }) * a.unit
+                    }
+                }
+            },
+            ttb.client.TAG_BUTTON | ttb.client.TAG_MAIN | ttb.client.TAG_BAD => {
                 let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), ch)
                 let main: bool = what == ttb.client.TAG_MAIN
-                let color: u32 = if main { look.on_main } else if a.quiet && !on { look.muted } else { t.front }
+                // Those that step back have no box until the pointer is on them.
+                let drawn: ttb.client.Look = ttb.client.look_of(t, back, if a.quiet && what == ttb.client.TAG_BUTTON { ttb.client.TAG_WORD } else { what }, now, on && !boxed)
+                let color: u32 = drawn.text
                 let text: Vec<u32> = []
                 for i in 0..words.len() {
                     if i > 0 { text.push(32) }
@@ -417,11 +547,10 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
                 let long: u64 = (end - c) * cw
                 let arrow: bool = text.len() == 1 && (text[0] == ttb.client.SIGN_LEFT || text[0] == ttb.client.SIGN_RIGHT)
                 if !arrow && end + 3 < to && plain(r.cells[end]) && plain(r.cells[end + 1]) && plain(r.cells[end + 2]) { long = std.num.max(long, std.num.min((ui[0].long(text, 0) + 20.0 * a.unit).ceil().to_u64(), long + cw * 2)) }
-                // What one came for has the accent; the others have an edge.
-                let (inner, edge) = if main { (look.main, look.main) } else if a.quiet { if on { (look.held, look.held) } else { (back, back) } } else if on { (fill, mixed(look.edge, t.front, 12)) } else { (look.faint, look.edge) }
                 // On a card all of them end at the same place.
                 let start: u64 = if a.gap > 0 { PAD + end * cw - long } else { PAD + c * cw }
-                p.edged(start.to_i64(), at - (high / 2).to_i64(), long, high, ttb.client.CORNER_ROW * a.unit, line, inner, edge)
+                if now & ttb.client.STATE_RING != 0 { p.halo(start.to_i64(), at - (high / 2).to_i64(), long, high, ttb.client.CORNER_ROW * a.unit, a, look.focus, back) }
+                p.edged(start.to_i64(), at - (high / 2).to_i64(), long, high, ttb.client.CORNER_ROW * a.unit, line, drawn.fill, drawn.edge)
                 let x: f64 = start.to_f64() + long.to_f64() / 2.0
                 let n: u64 = text.len()
                 if n > 2 && ttb.client.is_sign(text[n - 1]) {
@@ -430,7 +559,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
                     let w: f64 = ui[0].long(mine, 0)
                     let wide: f64 = w + side + 6.0 * a.unit
                     p.word(mut ui[0], mine, x - wide / 2.0, low, color, 0)
-                    p.sign(text[n - 1], x + wide / 2.0 - side / 2.0, at.to_f64(), side, ttb.client.ICON_LINE * a.unit, look.muted)
+                    p.sign(text[n - 1], x + wide / 2.0 - side / 2.0, at.to_f64(), side, ttb.client.ICON_LINE * a.unit, mixed(drawn.fill, color, 70))
                 } else if text.len() == 1 && ttb.client.sign_lines(text[0]) != "" { p.sign(text[0], x, at.to_f64(), ttb.client.ICON_SIZE * a.unit, ttb.client.ICON_LINE * a.unit, color) } else {
                     let size: u64 = if (a.quiet && !main) || ui[0].long(text, 0) > ((end - c) * cw).to_f64() - 3.0 * a.unit { 1 } else { 0 }
                     let w: f64 = ui[size].long(text, 0)
@@ -445,28 +574,30 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
                     for one in words[i] { text.push(one) }
                 }
                 let long: u64 = (end - c) * cw
-                if on { p.round(left + (c * cw).to_i64(), at - (high / 2).to_i64(), long, high, ttb.client.CORNER_ROW * a.unit, look.held, 255) }
+                let drawn: ttb.client.Look = ttb.client.look_of(t, back, ttb.client.TAG_WORD, now, on)
+                if on || now != 0 { p.round(left + (c * cw).to_i64(), at - (high / 2).to_i64(), long, high, ttb.client.CORNER_ROW * a.unit, drawn.fill, 255) }
                 if !on && r.cells[c].attr & ttb.vt.DIM != 0 {
                     // Cut off by the button after it: it begins where it would, and fades toward its end.
                     let pen: f64 = (PAD + (c + 1) * cw).to_f64()
                     // As large as the names beside it.
                     let size: u64 = if a.quiet { 1 } else { 0 }
                     let foot: i64 = at + (ui[size].size * 0.36).round().to_i64()
-                    for i in 0..text.len() { pen += p.word(mut ui[size], [text[i]], pen, foot, mixed(look.muted, back, (i * 85 / std.num.max(text.len() - 1, 1)).to_u32()), 0) }
+                    for i in 0..text.len() { pen += p.word(mut ui[size], [text[i]], pen, foot, mixed(drawn.text, drawn.fill, (i * 85 / std.num.max(text.len() - 1, 1)).to_u32()), 0) }
                     c = end
                     continue
                 }
                 // The middle of its cells, smaller if that is what it takes.
                 let size: u64 = if ui[0].long(text, 0) > long.to_f64() - 6.0 * a.unit { 1 } else { 0 }
                 let w: f64 = ui[size].long(text, 0)
-                p.word(mut ui[size], text, (PAD + c * cw).to_f64() + (long.to_f64() - w) / 2.0, at + (ui[size].size * 0.36).round().to_i64(), if on { t.front } else { look.muted }, 0)
+                p.word(mut ui[size], text, (PAD + c * cw).to_f64() + (long.to_f64() - w) / 2.0, at + (ui[size].size * 0.36).round().to_i64(), drawn.text, 0)
             },
             ttb.client.TAG_FEW => {
                 // A track with the choices in it; the one chosen lies on it.
                 let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), ch)
                 let gap: u64 = a.px(ttb.client.TRACK_PAD)
                 let corner: f64 = ttb.client.CORNER_ROW * a.unit
-                p.edged(left + (c * cw).to_i64(), at - (high / 2).to_i64(), (end - c) * cw, high, corner, line, mixed(back, t.back, 60), look.edge)
+                let track: u32 = mixed(back, t.back, 60)
+                p.edged(left + (c * cw).to_i64(), at - (high / 2).to_i64(), (end - c) * cw, high, corner, line, track, look.edge)
                 let k: u64 = c
                 while k < end {
                     let e: u64 = k + 1
@@ -475,10 +606,12 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
                     for i in k + 1..std.num.max(e, 1) - 1 { if r.cells[i].width != 0 { text.push(std.num.max(r.cells[i].base(), 32)) } }
                     let own: bool = r.cells[k].attr & ttb.vt.INVERSE != 0
                     let (from, long) = (PAD + k * cw, (e - k) * cw)
-                    if own { p.edged((from + gap).to_i64(), at - (high / 2).to_i64() + gap.to_i64(), long - gap * 2, high - gap * 2, (corner - gap.to_f64()).max(1.0), line, look.main, look.main) }
+                    let now: u32 = state[k - start]
+                    let drawn: ttb.client.Look = ttb.client.look_of(t, track, if own { ttb.client.TAG_MAIN } else { ttb.client.TAG_WORD }, now, false)
+                    if own || now != 0 { p.edged((from + gap).to_i64(), at - (high / 2).to_i64() + gap.to_i64(), long - gap * 2, high - gap * 2, (corner - gap.to_f64()).max(1.0), line, drawn.fill, drawn.fill) }
                     let size: u64 = if ui[0].long(text, 0) > long.to_f64() - 8.0 * a.unit { 1 } else { 0 }
                     let w: f64 = ui[size].long(text, 0)
-                    p.word(mut ui[size], text, from.to_f64() + (long.to_f64() - w) / 2.0, at + (ui[size].size * 0.36).round().to_i64(), if own { look.on_main } else { look.muted }, 0)
+                    p.word(mut ui[size], text, from.to_f64() + (long.to_f64() - w) / 2.0, at + (ui[size].size * 0.36).round().to_i64(), drawn.text, 0)
                     k = e
                 }
             },
@@ -497,7 +630,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
             ttb.client.TAG_LETTER => {
                 let side: u64 = a.px(ttb.client.LETTER_SIZE)
                 let x: f64 = mark_at(r, end, cw, a)
-                p.round((x - side.to_f64() / 2.0).round().to_i64(), at - (side / 2).to_i64(), side, side, ttb.client.CORNER_KEY * a.unit, fill, 255)
+                p.round((x - side.to_f64() / 2.0).round().to_i64(), at - (side / 2).to_i64(), side, side, ttb.client.CORNER_LETTER * a.unit, fill, 255)
                 if !words.is_empty() {
                     let w: f64 = ui[1].long(words[0], 1)
                     p.word(mut ui[1], words[0], x - w / 2.0, small, t.front, 1)
@@ -529,7 +662,9 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
             let here: bool = false
             for k in c..end { if r.cells[k].bg == ttb.client.TAG_FIELD { here = true } }
             // It is a hole rather than a button, with an edge that can be told apart.
-            p.edged(x, y, long, high, corner, line, t.back, if here { look.focus } else { mixed(t.back, look.tone, ttb.client.TINT_FIELD) })
+            // One with choices is pressed like a button.
+            let fill: u32 = if state[c - from] == 0 { t.back } else { ttb.client.look_of(t, t.back, ttb.client.TAG_WORD, state[c - from], false).fill }
+            p.edged(x, y, long, high, corner, line, fill, if here { look.focus } else { mixed(t.back, look.tone, ttb.client.TINT_FIELD) })
         }
         c = std.num.max(end, c + 1)
     }
@@ -580,10 +715,12 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
             let style: u32 = if a.kind == ttb.client.LINE_HEAD { if x.attr & ttb.vt.BOLD != 0 { 1 } else { 0 } } else { style_of(x) & 1 }
             let color: u32 = rgb_of(t, x.fg, t.front)
             // Headings are told apart by their place and weight; color is for what something is.
-            if x.fg == ttb.client.ACCENT { color = ttb.client.clear_on(color, if x.attr & ttb.vt.INVERSE != 0 { look.held } else { back }, t.front, 3.0) }
-            if x.fg == ttb.client.ACCENT && !ttb.client.is_sign(x.base()) && x.base() != 0x2022 && x.base() != 0x25cf && x.base() != 0x25a3 && x.base() != 0x25c6 && !(x.base() >= '0' && x.base() <= '9' && x.attr & ttb.vt.INVERSE != 0) { color = t.front }
+            if x.fg == ttb.client.ACCENT { color = ttb.client.clear_on(color, lies[k - from], t.front, 3.0) }
+            if x.fg == ttb.client.ACCENT && !ttb.client.is_sign(x.base()) && x.base() != 0x2022 && x.base() != 0x25cf && x.base() != 0x25a3 && x.base() != 0x25c6 && x.base() != 0x258c && !(x.base() >= '0' && x.base() <= '9' && x.attr & ttb.vt.INVERSE != 0) { color = t.front }
             if x.bg == ttb.client.TAG_QUIET { color = look.muted }
+            if x.bg == ttb.client.TAG_LOSS { color = ttb.client.read_on(t.ansi[1], lies[k - from], t) }
             if x.attr & ttb.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.muted } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb.client.LINE_HEAD && x.fg == 0 { color = look.muted }
+            if clear[k - from] && x.base() != 0x25cf && x.base() != 0x2022 { color = ttb.client.read_on(if x.fg == 0 || x.fg == ttb.client.ACCENT { t.front } else { color }, lies[k - from], t) }
             let w: f64 = ui[face].wide(x.base(), style)
             if x.bg == ttb.client.TAG_PICKED {
                 let high: u64 = (ui[main].size * 1.4).to_u64()
@@ -618,9 +755,9 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
             }
             if ttb.client.is_sign(mark) {
                 let side: f64 = ttb.client.ICON_SIZE * a.unit
-                // Alone at the end it stands in the middle of its cell.
-                if end == c + 1 && end + 2 >= to && c > from { pen = (PAD + end * cw).to_f64() - side }
-                p.sign(mark, if mark == ttb.client.SIGN_PLUS && k + 2 < r.cells.len() && r.cells[k + 2].ch == 0x2502 { mark_at(r, k + 1, cw, a) } else { pen + side / 2.0 }, mid.to_f64(), side, ttb.client.ICON_LINE * a.unit, if color == t.front { look.muted } else { color })
+                // Alone at the end it stands in the middle of its cell; the plus behind the tabs has room there.
+                if mark != ttb.client.SIGN_PLUS && end == c + 1 && end + 2 >= to && c > from { pen = (PAD + end * cw).to_f64() - side }
+                p.sign(mark, if mark == ttb.client.SIGN_PLUS && k + 2 < r.cells.len() && r.cells[k + 2].ch == 0x2502 { mark_at(r, k + 1, cw, a) } else { pen + side / 2.0 }, mid.to_f64(), side, ttb.client.ICON_LINE * a.unit, if color == t.front && !clear[k - from] { look.muted } else { color })
                 pen += side + a.unit * 4.0
                 continue
             }
@@ -628,6 +765,15 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to
                 // A pinned group: a small tile.
                 let side: u64 = a.px(ttb.client.DOT_SIZE)
                 p.round(pen.to_i64(), mid - (side / 2).to_i64(), side, side, side.to_f64() * 0.3, ttb.client.clear_on(color, back, t.front, 3.0), 255)
+                pen += cw.to_f64() * 1.3
+                continue
+            }
+            if x.base() == 0x258c {
+                // The same as an upright rectangle, in the middle of where the tile would be, so names don't move.
+                let wide: u64 = a.px(ttb.client.BAR_WIDE)
+                let high: u64 = a.px(ttb.client.BAR_HIGH)
+                let left: i64 = ((a.px(ttb.client.DOT_SIZE) - wide) / 2).to_i64()
+                p.round(pen.to_i64() + left, mid - (high / 2).to_i64(), wide, high, wide.to_f64() * 0.3, ttb.client.clear_on(color, back, t.front, 3.0), 255)
                 pen += cw.to_f64() * 1.3
                 continue
             }
@@ -657,18 +803,19 @@ fn Picture.file_tabs(mut p: Picture, r: ttb.vt.Row, from: u64, to: u64, cw: u64,
     let mid: i64 = (a.y + a.high / 2).to_i64()
     let k: u64 = from
     while k < to {
-        let what: u32 = r.cells[k].bg
+        let what: u32 = kind_of(r.cells[k].bg)
         if what != ttb.client.TAG_FILE && what != ttb.client.TAG_PILL {
             k += 1
             continue
         }
         let end: u64 = k
         let near: Option<u64> = .None
-        while end < to && (r.cells[end].bg == what || r.cells[end].bg == ttb.client.TAG_NEAR) {
-            if r.cells[end].bg == ttb.client.TAG_NEAR { near = .Some(end) }
+        while end < to && (kind_of(r.cells[end].bg) == what || kind_of(r.cells[end].bg) == ttb.client.TAG_NEAR) {
+            if kind_of(r.cells[end].bg) == ttb.client.TAG_NEAR { near = .Some(end) }
             end += 1
         }
         let (x, wide) = ((PAD + k * cw).to_i64(), (end - k) * cw)
+        let lies: u32 = t.back
         if what == ttb.client.TAG_FILE {
             let gap: u64 = a.px(ttb.client.FILE_GAP)
             let till: u64 = p.clip_end
@@ -678,11 +825,12 @@ fn Picture.file_tabs(mut p: Picture, r: ttb.vt.Row, from: u64, to: u64, cw: u64,
             p.clip_end = till
         } else {
             let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), a.high)
-            p.round(x, mid - (high / 2).to_i64(), wide, high, ttb.client.CORNER_ITEM * a.unit, mixed(look.side, look.tone, ttb.client.TINT_CARD), 255)
+            lies = ttb.client.look_of(t, look.side, ttb.client.TAG_WORD, ttb.client.STATE_OVER, false).fill
+            p.round(x, mid - (high / 2).to_i64(), wide, high, ttb.client.CORNER_ITEM * a.unit, lies, 255)
         }
         if near is .Some(n) {
             let side: u64 = a.px(ttb.client.SHUT_SIZE)
-            p.round((PAD + n * cw + cw / 2).to_i64() - (side / 2).to_i64(), mid - (side / 2).to_i64(), side, side, ttb.client.CORNER_ROW * a.unit, look.edge, 255)
+            p.round((PAD + n * cw + cw / 2).to_i64() - (side / 2).to_i64(), mid - (side / 2).to_i64(), side, side, ttb.client.CORNER_ROW * a.unit, ttb.client.look_of(t, lies, ttb.client.TAG_WORD, if state_of(r.cells[n].bg) != 0 { state_of(r.cells[n].bg) } else { ttb.client.STATE_OVER }, false).fill, 255)
         }
         k = end
     }
@@ -730,7 +878,7 @@ fn Picture.around(mut p: Picture, mut ui: Vec<Face>, mut g: Face, mut u: ttb.cli
         // Beside each other there can be two lists.
         for x in u.lanes { if !x.over { stop = std.num.min(stop, if c < x.col { x.col } else if c < x.col + x.cols { x.col + x.cols } else { stop }) } }
         let (sort, y, high, long) = u.place_in(r, c, false)
-        let a: Place = Place { kind: sort, y: PAD + y, high, unit: u.unit, quiet: kind == 3 || (r == 1 && n - o.panel <= c), gap: if r == 0 && o.strip { u.px(ttb.client.CARD_PAD) } else { 0 } }
+        let a: Place = Place { kind: sort, y: PAD + y, high, unit: u.unit, quiet: kind == 3 || (r <= 1 && n - o.panel <= c), gap: if r == 0 && o.strip { u.px(ttb.client.CARD_PAD) } else { 0 } }
         let top: u64 = if r == 0 { 0 } else { a.y }
         let end: u64 = a.y + long
         done = (std.num.min(done.0, top), std.num.max(done.1, end))
@@ -756,6 +904,11 @@ fn Picture.around(mut p: Picture, mut ui: Vec<Face>, mut g: Face, mut u: ttb.cli
             if bar {
                 p.fill(from, a.y + a.high - line, to - from, line, look.line)
                 p.file_tabs(rows[r], c, stop, cw, a, line, t)
+            }
+            if kind_of(rows[r].cells[c].bg) == ttb.client.TAG_RAIL {
+                p.rail_sign(mut ui, rows[r], c, stop, a, t)
+                c = stop
+                continue
             }
             p.strip(mut ui, rows[r], c, stop, cw, a, back, t, cursor, false)
             // The name of a file stands above a line.
@@ -839,6 +992,103 @@ fn Picture.card(mut p: Picture, mut ui: Vec<Face>, g: Face, u: ttb.client.Ui, ro
             c = stop
         }
     }
+}
+
+/// The same with the name of the sign under the pointer over all of it. What is under that is put back
+/// first, so nothing else is painted again for it.
+fn Canvas.dressed(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face, mut g: Face, mut glass: Vec<Face>, move under: ttb.client.Under, move rows: Vec<ttb.vt.Row>, given: Option<(u64, u64)>) -> (u64, u64) {
+    let was: (u64, u64, u64, u64) = s.tip_at ?? (0, 0, 0, 0)
+    if !s.tip_under.is_empty() { cv.p.swap_patch(was, mut s.tip_under, false) }
+    let cw: u64 = g.cell_w
+    let done: (u64, u64) = cv.skinned(mut s, mut u, mut f, mut g, mut glass, move under, move rows, given)
+    let now: Option<ttb.client.TipCard> = u.tip_card()
+    let same: bool = now == s.tip
+    s.tip_under = []
+    let here: (u64, u64, u64, u64) = (0, 0, 0, 0)
+    if now is .Some(k) {
+        let (at, under) = cv.p.tip_card(mut s.text, u, k, cw)
+        here = at
+        s.tip_under = under
+    }
+    s.tip = now
+    s.tip_at = .Some(here)
+    if same && here == was { return done }
+    let (top, end) = if done == (0, 0) { (cv.p.h, 0u64) } else { done }
+    for x in [was, here] { if x.3 > 0 {
+        top = std.num.min(top, x.1)
+        end = std.num.max(end, std.num.min(x.1 + x.3, cv.p.h))
+    } }
+    if end <= top { done } else { (top, end) }
+}
+
+/// Keeps the pixels of a part of the picture, or puts them back.
+fn Picture.swap_patch(mut p: Picture, at: (u64, u64, u64, u64), mut kept: Vec<u8>, keep: bool) {
+    let (x, y, w, h) = at
+    if keep { kept.clear() } else if kept.len() != w * h * 4 || x + w > p.w || y + h > p.h {
+        kept.clear()
+        return
+    }
+    for j in 0..h {
+        let from: u64 = ((y + j) * p.w + x) * 4
+        for i in 0..w * 4 { if keep { kept.push(p.px[from + i]) } else { p.px[from + i] = kept[j * w * 4 + i] } }
+    }
+    if !keep { kept.clear() }
+}
+
+fn letters_of(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let one: u32 = c
+        out.push(one)
+    }
+    out
+}
+
+/// Paints the name of a sign and its keys; answers the part that it covers, shadow included, and what was there.
+fn Picture.tip_card(mut p: Picture, mut ui: Vec<Face>, u: ttb.client.Ui, k: ttb.client.TipCard, cw: u64) -> ((u64, u64, u64, u64), Vec<u8>) {
+    let t: ttb.client.Theme = u.theme.clone()
+    let look: Tint = tint(t)
+    let a: Place = place(u, k.row, k.from)
+    let pad: f64 = ttb.client.TIP_PAD * u.unit
+    let text: Vec<u32> = letters_of(k.text)
+    let long: f64 = ui[1].long(text, 0)
+    let words: Vec<Vec<u32>> = []
+    let wide: f64 = pad * 2.0 + long
+    let gap: f64 = ttb.client.KEY_GAP * u.unit
+    for i in 0..k.caps.len() {
+        let one: Vec<u32> = letters_of(if k.caps[i] == "" { u.say("then").clone() } else { k.caps[i].clone() })
+        wide += if k.caps[i] == "" { ui[1].long(one, 0) } else { cap_wide(mut ui[1], one, a) }
+        wide += if i == 0 { ttb.client.TIP_EDGE * u.unit } else { gap }
+        words.push(one)
+    }
+    let size: (u64, u64) = (wide.ceil().to_u64(), a.px(ttb.client.TIP_HIGH))
+    let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), a.high)
+    let sign: (u64, u64, u64, u64) = (PAD + k.from * cw, a.y + (a.high - high) / 2, (k.to - k.from) * cw, high)
+    let (x, y) = ttb.client.tip_place(sign, size, (p.w, p.h), a.px(ttb.client.TIP_GAP), a.px(ttb.client.TIP_EDGE))
+    let reach: u64 = a.px(ttb.client.TIP_EDGE)
+    let (l, top) = (x.saturating_sub(reach), y.saturating_sub(reach))
+    let all: (u64, u64, u64, u64) = (l, top, std.num.min(x + size.0 + reach, p.w) - l, std.num.min(y + size.1 + reach * 2, p.h) - top)
+    let kept: Vec<u8> = []
+    p.swap_patch(all, mut kept, true)
+    let was: (u64, u64) = (p.clip_top, p.clip_end)
+    p.clip_top = all.1
+    p.clip_end = all.1 + all.3
+    let corner: f64 = ttb.client.CORNER_TIP * u.unit
+    p.shadow(x.to_i64(), y.to_i64(), size.0, size.1, corner, reach, if ttb.client.is_light(t) { ttb.client.SHADOW_LIGHT } else { ttb.client.SHADOW_DARK })
+    p.edged(x.to_i64(), y.to_i64(), size.0, size.1, corner, a.px(1.0), look.card, look.edge)
+    let mid: i64 = (y + size.1 / 2).to_i64()
+    let base: i64 = mid + (ui[1].size * 0.36).round().to_i64()
+    let pen: f64 = x.to_f64() + pad
+    pen += p.word(mut ui[1], text, pen, base, t.front, 0) + ttb.client.TIP_EDGE * u.unit
+    for i in 0..words.len() {
+        if k.caps[i] == "" { pen += p.word(mut ui[1], words[i], pen, base, look.muted, 0) + gap } else {
+            p.cap(mut ui[1], words[i], pen, mid, a, false, t)
+            pen += cap_wide(mut ui[1], words[i], a) + gap
+        }
+    }
+    p.clip_top = was.0
+    p.clip_end = was.1
+    (all, kept)
 }
 
 /// Paints the terminals and what is around them; answers from where to where something changed.
@@ -992,20 +1242,22 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
             if o.side > 0 { cv.p.fill(x, 0, line, foot, color) }
             if o.panel > 0 { cv.p.fill(end.saturating_sub(line), 0, line, foot, color) }
         }
+        // Between the panel and the signs of its views.
+        if u.rail() > 0 { cv.p.fill(cv.p.w.saturating_sub(u.px(ttb.client.RAIL_WIDE)), 0, line, foot, tint(u.theme).line) }
     }
     if o.strip && u.files_bar && !rows.is_empty() {
         // Below the tabs on top the sheet has a line; the file in front is open to its page there too.
         let line: u64 = std.num.max(u.px(1.0), 1)
         let at: u64 = 0
-        while at < rows[0].cells.len() && rows[0].cells[at].bg != ttb.client.TAG_FILE { at += 1 }
+        while at < rows[0].cells.len() && kind_of(rows[0].cells[at].bg) != ttb.client.TAG_FILE { at += 1 }
         let end: u64 = at
-        while end < rows[0].cells.len() && (rows[0].cells[end].bg == ttb.client.TAG_FILE || rows[0].cells[end].bg == ttb.client.TAG_NEAR) { end += 1 }
+        while end < rows[0].cells.len() && (kind_of(rows[0].cells[end].bg) == ttb.client.TAG_FILE || kind_of(rows[0].cells[end].bg) == ttb.client.TAG_NEAR) { end += 1 }
         if end > at { cv.p.fill(PAD + at * cw + line, PAD + ch, (end - at) * cw - line * 2, line, u.theme.back) }
     }
     if !cards.is_empty() {
-        // On a light theme less of it is enough, and a menu at the pointer leaves the rest as it is.
+        // On a light theme less of it is enough. Only what asks for an answer lets the rest step back.
         let bright: bool = ttb.client.is_light(u.theme)
-        if !u.menu_there() && !u.only_asks() && u.float.is_none() { cv.p.dim(if bright { ttb.client.DIM_LIGHT } else { ttb.client.DIM_DARK }) }
+        if u.steps_back() { cv.p.dim(if bright { ttb.client.DIM_LIGHT } else { ttb.client.DIM_DARK }) }
         for k in cards { 
             let (top, high) = card_span(u, k)
             cv.p.shadow((PAD + k.col * cw).to_i64(), top.to_i64(), k.cols * cw, high, ttb.client.CORNER_BOX * u.unit, u.px(ttb.client.SHADOW_REACH), if bright { ttb.client.SHADOW_LIGHT } else { ttb.client.SHADOW_DARK }) }
@@ -1054,13 +1306,14 @@ fn take_knobs(mut line: ttb.vt.Row) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     let c: u64 = 0
     while c < line.cells.len() {
-        if line.cells[c].bg != ttb.client.TAG_BUTTON {
+        let what: u32 = line.cells[c].bg
+        if kind_of(what) != ttb.client.TAG_BUTTON && kind_of(what) != ttb.client.TAG_BAD {
             c += 1
             continue
         }
         let from: u64 = c
         let under: u32 = if from > 0 { line.cells[from - 1].bg } else { 0 }
-        while c < line.cells.len() && line.cells[c].bg == ttb.client.TAG_BUTTON {
+        while c < line.cells.len() && line.cells[c].bg == what {
             line.cells[c] = ttb.vt.Cell { bg: under }
             c += 1
         }
@@ -1071,7 +1324,8 @@ fn take_knobs(mut line: ttb.vt.Row) -> Vec<(u64, u64)> {
 
 /// A button like those of the lists, as high as a line of the document allows.
 fn Picture.knob(mut p: Picture, mut ui: Vec<Face>, cells: Vec<ttb.vt.Cell>, x: u64, y: i64, w: u64, h: u64, unit: f64, t: ttb.client.Theme) {
-    let look: Tint = tint(t)
+    let what: u32 = if cells.is_empty() { ttb.client.TAG_BUTTON } else { cells[0].bg }
+    let look: ttb.client.Look = ttb.client.look_of(t, t.back, kind_of(what), state_of(what), false)
     let text: Vec<u32> = []
     for c in cells { if c.width != 0 { text.push(c.base()) } }
     while !text.is_empty() && text[0] == 32 { let _ = try text.remove(0) }
@@ -1079,9 +1333,32 @@ fn Picture.knob(mut p: Picture, mut ui: Vec<Face>, cells: Vec<ttb.vt.Cell>, x: u
     let line: u64 = std.num.max(unit.round().to_u64(), 1)
     let high: u64 = std.num.min((ttb.client.BUTTON_HIGH * unit).round().to_u64(), h.saturating_sub(line * 2))
     let mid: i64 = y + (h / 2).to_i64()
-    p.edged(x.to_i64(), mid - (high / 2).to_i64(), w, high, ttb.client.CORNER_ROW * unit, line, look.faint, look.edge)
+    p.edged(x.to_i64(), mid - (high / 2).to_i64(), w, high, ttb.client.CORNER_ROW * unit, line, look.fill, look.edge)
     let long: f64 = ui[1].long(text, 0)
-    let _ = p.word(mut ui[1], text, x.to_f64() + (w.to_f64() - long) / 2.0, mid + (ui[1].size * 0.36).round().to_i64(), t.front, 0)
+    let _ = p.word(mut ui[1], text, x.to_f64() + (w.to_f64() - long) / 2.0, mid + (ui[1].size * 0.36).round().to_i64(), look.text, 0)
+}
+
+/// The sign of a view of the panel in its box, and how much there is to see.
+fn Picture.rail_sign(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64, to: u64, a: Place, t: ttb.client.Theme) {
+    let cell: ttb.vt.Cell = r.cells[from]
+    let on: bool = cell.attr & ttb.vt.INVERSE != 0
+    let side: u32 = tint(t).side
+    let look: ttb.client.Look = ttb.client.look_of(t, side, ttb.client.TAG_WORD, state_of(cell.bg), on)
+    let box: u64 = a.px(ttb.client.RAIL_BOX)
+    let x: i64 = p.w.to_i64() - ((a.px(ttb.client.RAIL_WIDE) + box) / 2).to_i64()
+    let y: i64 = (a.y + a.px(ttb.client.RAIL_TOP)).to_i64() - PAD.to_i64()
+    p.round(x, y, box, box, ttb.client.CORNER_ROW * a.unit, look.fill, 255)
+    p.sign(cell.base(), x.to_f64() + box.to_f64() / 2.0, y.to_f64() + box.to_f64() / 2.0, 16.0 * a.unit, 1.3 * a.unit, look.text)
+    let many: Vec<u32> = []
+    for c in from + 1..to { if r.cells[c].base() > 32 { many.push(r.cells[c].base()) } }
+    if many.is_empty() { return }
+    let long: f64 = ui[1].long(many, 1)
+    let high: u64 = a.px(ttb.client.COUNT_HIGH)
+    let wide: u64 = std.num.max((long + 6.0 * a.unit).ceil().to_u64(), high)
+    let (fill, text) = ttb.client.main_of(t)
+    let at: i64 = x + box.to_i64() + a.px(1.0).to_i64() - wide.to_i64()
+    p.round(at, y, wide, high, high.to_f64() / 2.0, fill, 255)
+    let _ = p.word(mut ui[1], many, at.to_f64() + (wide.to_f64() - long) / 2.0, y + (high / 2).to_i64() + (ui[1].size * 0.36).round().to_i64(), text, 1)
 }
 
 /// Takes the surface of a row on to both sides of the page, past its first and last cell.

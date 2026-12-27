@@ -5,7 +5,7 @@
 
 ![A página GitHub com uma lista de issues abertas e suas etiquetas.](../assets/manual/github-light.webp "As issues do repositório, primeiro as de atividade mais recente.")
 
-Não usa o GitHub? Desligue-o em [Módulos](settings.md#modules) nas configurações, e a aba some.
+Não usa o GitHub? Desligue-o em [Módulos](settings.md#modules) nas configurações, e a página some.
 
 ## Orientar-se
 {: #find-your-way}

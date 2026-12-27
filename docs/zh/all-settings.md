@@ -89,6 +89,8 @@
 | 键 | 默认值 | |
 |---|---|---|
 | `sidebar_agents_switch` | `true` | 侧边栏下方的“终端”/“智能体”切换 |
+| `sidebar_group_colors` | `true` | 固定分组的 `◆` 的颜色；关闭时颜色仍会保留 |
+| `sidebar_group_mark` | `"square"` | 或 `rectangle`：固定分组名称前的标记，为 `◆` 或竖条 `▌` |
 | `open_in_inbox` | `false` | 启动时打开智能体收件箱 |
 | `restore_agent_sessions` | `true` | 重启后恢复智能体 |
 | `agent_launch` | | 启动智能体的命令，如 `{"claude": "claude --model opus"}`。窗格菜单中的**将当前启动参数设为默认**会采用正在那里运行的智能体的参数 |

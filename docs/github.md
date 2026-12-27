@@ -4,7 +4,7 @@
 
 ![The GitHub page with a list of open issues and their labels.](assets/manual/github-light.webp "The issues of the repository, newest activity first.")
 
-Not using GitHub? Turn it off under [Modules](settings.md#modules) in the settings, and the tab is gone.
+Not using GitHub? Turn it off under [Modules](settings.md#modules) in the settings, and its page is gone.
 
 ## Find your way
 
@@ -45,7 +45,7 @@ The agent has to run in a pane of the workspace. If you see *no agent runs in th
 ## Sign in
 
 The login is `GH_TOKEN`, `GITHUB_TOKEN` or that of the GitHub CLI; public repositories work without one, 60 requests an
-hour. ttb asks from your computer, also for a far workspace, and only while the tab is open.
+hour. ttb asks from your computer, also for a far workspace, and only while the page is open.
 
 The simplest way is the [GitHub CLI](https://cli.github.com). Run this once in a shell:
 

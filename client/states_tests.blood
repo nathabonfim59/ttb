@@ -1,0 +1,132 @@
+namespace ttb.client
+
+/// What buttons and words lie on: the frame, the terminals, boxes and cards.
+fn grounds(t: Theme) -> Vec<u32> {
+    let tone: u32 = tone_of(t)
+    let light: bool = is_light(t)
+    let deep: u32 = mixed(mixed(t.back, t.accent, TINT_FRAME_HUE.to_f64() / 100.0), 0, TINT_FRAME_DARK.to_f64() / 100.0)
+    let frame: u32 = if light || contrast(t.back, 0) < 1.1 { mixed(t.back, tone, TINT_FRAME_LIGHT.to_f64() / 100.0) } else { deep }
+    [frame, t.back, if light { t.back } else { mixed(t.back, tone, TINT_BOX.to_f64() / 100.0) }, mixed(t.back, tone, (if light { 3.0 } else { TINT_CARD.to_f64() }) / 100.0)]
+}
+
+test "the pointer and a press can be seen on everything, in every theme, and the text stays readable" {
+    for t in built_in() { for back in grounds(t) {
+        for what in [TAG_BUTTON, TAG_MAIN, TAG_BAD, TAG_WORD] { for on in [false, true] {
+            if on && (what == TAG_MAIN || what == TAG_BAD) { continue }
+            let rest: Look = look_of(t, back, what, 0, on)
+            let over: Look = look_of(t, back, what, STATE_OVER, on)
+            let down: Look = look_of(t, back, what, STATE_DOWN, on)
+            let named: str = "${t.id} on $back what $what on $on: ${rest.fill} ${over.fill} ${down.fill}"
+            if contrast(rest.fill, over.fill) < 1.1 || contrast(over.fill, down.fill) < 1.1 || contrast(rest.fill, down.fill) < 1.1 {
+                dbg(named)
+                assert false
+            }
+            for x in [rest, over, down] { if contrast(x.text, x.fill) < 4.5 {
+                dbg("text ${x.text} $named")
+                assert false
+            } }
+            // Switched on it differs from one that is off, and what can't be used is dimmer.
+            if on { assert contrast(rest.fill, look_of(t, back, what, 0, false).fill) >= 1.1 }
+            let off: Look = look_of(t, back, what, STATE_OFF, on)
+            assert off.fill == rest.fill && contrast(off.text, off.fill) < contrast(rest.text, rest.fill)
+        } }
+        let (over, held) = row_fills(t, back)
+        assert contrast(over, back) >= 1.1 && contrast(held, over) >= 1.1 && contrast(read_on(t.front, held, t), held) >= 4.5
+    } }
+}
+
+/// The marks of a few cells after the pass, with their rows.
+fn marks_drawn(mut u: Ui) -> Vec<u32> {
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 100)
+    tag(mut rows, 3, 10, 18, TAG_BUTTON)
+    u.show_touch(mut rows)
+    let out: Vec<u32> = []
+    for r in 0..20u64 { for c in [9u64, 10, 17, 18, 24, 41] { if rows[r].cells[c].bg != 0 { out.push((r.to_u32() * 0x1000_0000) | (rows[r].cells[c].bg & 0xffff)) } } }
+    out
+}
+
+test "a button is lit while the pointer is on it, pressed while it is held there, and only its row changes" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.buttons.push(Button { row: 3, from: 10, to: 18, keys: "a" })
+    u.buttons.push(Button { row: 3, from: 20, to: 28, keys: "b", off: true })
+    u.hot(5, 40, 44)
+    let (three, five) = (0x3000_0000u32, 0x5000_0000u32)
+    let off: u32 = three | ((TAG_WORD | STATE_OFF) & 0xffff)
+    let button: u32 = three | (TAG_BUTTON & 0xffff)
+    assert marks_drawn(mut u) == [button, button, off]
+    u.point(3, 12)
+    assert marks_drawn(mut u) == [button | STATE_OVER, button | STATE_OVER, off]
+    u.hold(3, 12, true)
+    assert marks_drawn(mut u) == [button | STATE_DOWN, button | STATE_DOWN, off]
+    // Pulled off it, it is let go, and what the pointer passes stays as it is.
+    u.point(5, 41)
+    assert marks_drawn(mut u) == [button, button, off]
+    u.point(3, 17)
+    assert marks_drawn(mut u) == [button | STATE_DOWN, button | STATE_DOWN, off]
+    u.let_go()
+    u.point(5, 41)
+    assert marks_drawn(mut u) == [button, button, off, five | ((TAG_WORD | STATE_OVER) & 0xffff)]
+    u.gone_out()
+    assert marks_drawn(mut u) == [button, button, off]
+    // What can't be used does nothing either.
+    assert u.button_at(3, 22) == "" && u.button_at(3, 12) == "a" && u.hot_at(3, 22).is_none()
+    // A terminal shows none of it.
+    u.windowed = false
+    u.point(3, 12)
+    assert marks_drawn(mut u) == [button, button]
+}
+
+test "only what asks for an answer lets the window step back" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.side_on = .Some(2)
+    u.told = ["a tab with a long name"]
+    assert !u.steps_back()
+    u.finder = Finder { open: true, mode: "ask" }
+    assert u.steps_back()
+    u.finder = Finder { open: true, mode: "pick", beside: .Some((3, 3)) }
+    assert !u.steps_back()
+    u.finder = Finder {}
+    u.switching = [1, 2]
+    assert u.steps_back()
+}
+
+test "a group keeps its color in the sidebar, whatever the pointer is on" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.conf.sidebar = true
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    u.side = [SideRow { tab: 0, label: "shop", key: "a", group: 3, color: "#12ab90" }, SideRow { tab: 1, label: "One" }]
+    for at in [(0u64, 3u64), (1, 3), (0, 90)] {
+        u.point(at.0, at.1)
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 100)
+        u.hots.clear()
+        u.lanes.clear()
+        u.draw_side(mut rows)
+        u.show_touch(mut rows)
+        assert rows[0].cells[1].ch == 0x25c6 && rows[0].cells[1].fg == tile_color("#12ab90") && tile_color("#12ab90") == ttb.vt.RGB | 0x12ab90
+    }
+    // The setting turns it off, in a terminal too, and keeps what was chosen.
+    assert u.conf.group_colors
+    u.conf.group_colors = false
+    for windowed in [true, false] {
+        u.windowed = windowed
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 100)
+        u.draw_side(mut rows)
+        assert rows[0].cells[1].ch == 0x25c6 && rows[0].cells[1].fg == 0 && u.side[0].color == "#12ab90"
+    }
+    // The mark is a square or an upright rectangle, in the same color and place.
+    u.conf = settings_of(std.json.decode<std.json.Value>("{\"sidebar_group_mark\":\"rectangle\"}") ?? .Null)
+    assert u.conf.group_bar && u.conf.group_colors && !settings_of(.Null).group_bar
+    u.conf.sidebar = true
+    for windowed in [true, false] {
+        u.windowed = windowed
+        u.conf.painted = windowed
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 100)
+        u.draw_side(mut rows)
+        assert rows[0].cells[1].ch == 0x258c && rows[0].cells[1].fg == tile_color("#12ab90")
+    }
+}

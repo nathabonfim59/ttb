@@ -7,10 +7,16 @@
 - While they are on, the settings have a page for them: for each language its server, whether it runs, its memory and a switch, and for the one picked another server, a command of your own, settings sent to it, *Restart*, *Stop* and its log. *Add a Server…* takes one for a language that ttb doesn't know.
 - A language server can have an exact version: the page installs `rust-analyzer`, `clangd`, `pyright`, `typescript-language-server` and `gopls` into a folder of ttb, only when asked, compares the checksum where the maker gives one, and removes those that aren't used.
 - The sidebar moves to the tab in front whenever that is another one. A new tab below the end of a long list was opened out of sight.
-- The tabs of the panel, and those on top, have a button at each end that hides some of them, and the one that is cut off there fades. A click on it or the wheel moves the row, and the tab in use always comes into view. In the panel this replaces the three dots and their menu.
+- The tabs on top have a button at each end that hides some of them, and the one that is cut off there fades. A click on it or the wheel moves the row, and the tab in use always comes into view.
 - The names of open files have the same buttons in place of `‹` and `+2`, which only said that there are more.
 - Open files have tabs: the one in front is part of the page below it, and each has a button that closes it, as the middle mouse button does. It is a dot while there are unsaved changes, and then asks first, with *Save and Close* among the answers. *Close File* is in Search Everywhere as well.
 - Fixed: going to the previous file changed the order of the files, so that a second time led back again.
+- Everything that can be clicked shows the pointer on it and shows being pressed: buttons, tabs, signs, words that act and the status bar. What loses work, such as *Discard*, is red, and a button that would do nothing now is dimmer.
+- Fixed: resting on a long name in the sidebar dimmed the whole window behind the card with the rest of it.
+- *Colors of groups* in the settings turns the colors of pinned groups off. They are on, and stay saved while this is off. *Mark of groups* makes their mark a square, as it was, or an upright rectangle.
+- Keys are drawn as caps everywhere in the window: in menus, lines of hints, empty pages and the settings, as they were in Search Everywhere. Menus say which keys do the same, and keys pressed one after the other have *then* between them.
+- Resting the pointer on a sign without a word says what it does and which keys do the same.
+- In the window the pages of the panel are signs down its right edge instead of a row of words: a click on the lit one hides the panel, and *Changes* shows how many files changed. The header has the name, the project or branch, and signs for what can be done there: in *Files* a new file or folder, folding all, and hidden files. A sign at the end of the status bar shows and hides the panel. In a terminal the words stay, and when they don't fit, buttons at the ends move them.
 
 ## 0.2.7 (2026-12-26)
 

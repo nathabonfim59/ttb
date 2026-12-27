@@ -1,0 +1,151 @@
+/// What a sign is for: its name and keys on a small card, once the pointer has rested on it. The window
+/// paints it over everything else, to the pixel; a terminal has words instead of signs.
+namespace ttb.client
+
+/// How long the pointer rests before the first one, and within what time the next comes at once.
+pub const TIP_REST: u64 = 500
+pub const TIP_NEAR: u64 = 200
+
+/// The sign the pointer is on, since when, and what is shown of it.
+struct Tip {
+    on: Option<Hot> = .None
+    at: u64 = 0
+    shown: bool = false
+    /// A press or a key put it away until the pointer goes somewhere else.
+    hushed: bool = false
+    /// When the last one went.
+    gone: u64 = 0
+    /// Its keys as they were when it came.
+    keys: str = ""
+}
+
+/// What the window paints: where the sign is, its name and caps, and the word between keys pressed one
+/// after the other, which stands for an empty cap.
+@derive(Eq)
+pub struct TipCard { pub row: u64, pub from: u64, pub to: u64, pub text: str, pub caps: Vec<str> }
+
+/// Notes a sign that can be clicked, with its name and its keys: those of an action after a zero byte, or as they are.
+fn Ui.hot_sign(mut u: Ui, row: u64, from: u64, to: u64, tip: str, does: str) {
+    if to > from { u.hots.push(Hot { row, from, to, over: u.finder.open, tip: u.say(tip).clone(), does: does.clone() }) }
+}
+
+/// Follows the pointer from sign to sign.
+fn Ui.follow_tip(mut u: Ui, now: u64) {
+    let on: Option<Hot> = .None
+    if u.paints() && !u.touch.held && !u.dragging && u.touch.at is .Some(p) { on = u.hot_at(p.0, p.1) }
+    if on is .Some(h) { if h.tip == "" { on = .None } }
+    if on != u.tip.on {
+        if u.tip.shown { u.tip.gone = now }
+        u.tip.on = on.clone()
+        u.tip.at = now
+        u.tip.hushed = false
+        u.tip.shown = false
+        if on.is_some() && u.tip.gone != 0 && now < u.tip.gone + TIP_NEAR * MS { u.show_tip() }
+        return
+    }
+    if on.is_some() && !u.tip.shown && !u.tip.hushed && now >= u.tip.at + TIP_REST * MS { u.show_tip() }
+}
+
+fn Ui.show_tip(mut u: Ui) {
+    let .Some(h) = u.tip.on else { return }
+    u.tip.shown = true
+    u.tip.keys = u.keys_for(h.does)
+}
+
+/// The keys of what a press types or of the action after a zero byte.
+fn Ui.keys_for(u: Ui, does: str) -> str {
+    if !does.starts_with("\0") { return key_spelled(does) }
+    let best: str = ""
+    for k in u.keys_of(does[1..does.len()].clone()) { if best == "" || k.len() < best.len() || k.len() == best.len() && k < best { best = k.clone() } }
+    best
+}
+
+/// A press or a key: it goes, and doesn't come back for the same sign.
+fn Ui.hush_tip(mut u: Ui) {
+    u.tip.shown = false
+    u.tip.hushed = true
+    u.tip.gone = 0
+}
+
+/// How long until one comes, for a wait of at most `ms`.
+fn Ui.tip_nap(u: Ui, ms: u64, now: u64) -> u64 {
+    if u.tip.on.is_none() || u.tip.shown || u.tip.hushed { ms } else { std.num.min(ms, (u.tip.at + TIP_REST * MS).saturating_sub(now) / MS + 1) }
+}
+
+/// What is to be painted now.
+pub fn Ui.tip_card(u: Ui) -> Option<TipCard> {
+    if !u.tip.shown { return .None }
+    let .Some(h) = u.tip.on else { return .None }
+    let caps: Vec<str> = []
+    for k in caps_of(u.tip.keys) { caps.push(k.clone()) }
+    .Some(TipCard { row: h.row, from: h.from, to: h.to, text: h.tip.clone(), caps })
+}
+
+/// Where a card of this size goes, in pixels: below the middle of its sign, above it where there is no
+/// room, and never nearer to an edge of the window than that.
+pub fn tip_place(sign: (u64, u64, u64, u64), size: (u64, u64), window: (u64, u64), gap: u64, edge: u64) -> (u64, u64) {
+    let mid: u64 = sign.0 + sign.2 / 2
+    let x: u64 = std.num.max(std.num.min(mid.saturating_sub(size.0 / 2), window.0.saturating_sub(size.0 + edge)), std.num.min(edge, window.0.saturating_sub(size.0)))
+    let below: u64 = sign.1 + sign.3 + gap
+    let y: u64 = if below + size.1 + edge <= window.1 { below } else { sign.1.saturating_sub(size.1 + gap) }
+    (x, y)
+}
+
+test "a sign says its name after a moment, and the next one at once" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    u.hot_sign(0, 10, 13, "New Tab", "\0NewTab")
+    u.hot_sign(0, 14, 17, "More", "m")
+    u.hot(0, 30, 40)
+    let t: u64 = 1000 * MS
+    u.point(0, 11)
+    u.follow_tip(t)
+    assert u.tip_card().is_none() && u.tip_nap(4000, t) == TIP_REST + 1 && u.tip_nap(20, t) == 20
+    u.follow_tip(t + 499 * MS)
+    assert u.tip_card().is_none()
+    u.follow_tip(t + 500 * MS)
+    let .Some(c) = u.tip_card() else { assert false }
+    assert c.text == "New Tab" && c.from == 10 && c.caps[c.caps.len() - 1] == "T" && u.tip_nap(4000, t) == 4000
+    // Its neighbour says its own right away, also after a short way over nothing.
+    u.point(0, 13)
+    u.follow_tip(t + 600 * MS)
+    assert u.tip_card().is_none()
+    u.point(0, 15)
+    u.follow_tip(t + 750 * MS)
+    let .Some(d) = u.tip_card() else { assert false }
+    assert d.text == "More" && d.caps == ["M"]
+    // A key puts it away until the pointer was somewhere else; words have none.
+    u.hush_tip()
+    u.follow_tip(t + 5000 * MS)
+    assert u.tip_card().is_none()
+    u.point(0, 35)
+    u.follow_tip(t + 5100 * MS)
+    u.follow_tip(t + 6000 * MS)
+    assert u.tip_card().is_none()
+    u.point(0, 15)
+    u.follow_tip(t + 6100 * MS)
+    assert u.tip_card().is_none()
+    u.follow_tip(t + 6600 * MS)
+    assert u.tip_card().is_some()
+    // It doesn't stay behind when the pointer leaves the window, and a terminal has none.
+    u.gone_out()
+    u.follow_tip(t + 6700 * MS)
+    assert u.tip_card().is_none()
+    u.windowed = false
+    u.point(0, 15)
+    u.follow_tip(t + 6710 * MS)
+    u.follow_tip(t + 9000 * MS)
+    assert u.tip_card().is_none()
+}
+
+test "a card at a sign stays inside the window" {
+    // Below its middle; at the right edge as far as it can; at the foot above it.
+    assert tip_place((100, 10, 26, 26), (60, 30), (800, 600), 6, 8) == (83, 42)
+    assert tip_place((770, 10, 26, 26), (120, 30), (800, 600), 6, 8) == (672, 42)
+    assert tip_place((2, 570, 26, 26), (120, 30), (800, 600), 6, 8) == (8, 534)
+    // Wider than the window, it begins where that does.
+    assert tip_place((2, 10, 26, 26), (120, 30), (100, 600), 6, 8).0 == 0
+}

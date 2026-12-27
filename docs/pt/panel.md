@@ -17,6 +17,14 @@ A mesma tecla de novo o fecha. Ctrl-Shift-J só mostra ou esconde o painel later
 ## Mover-se nele
 {: #move-around}
 
+Na janela, uma faixa de símbolos na borda direita tem um para cada página. O da página aberta fica aceso: um clique nele
+esconde o painel lateral, um clique em outro troca de página. *Alterações* mostra quantos arquivos mudaram. Pare o ponteiro
+sobre um símbolo para ver o nome e as teclas. Escondido, o painel lateral leva a faixa junto, e o pequeno símbolo no fim da
+barra de status traz os dois de volta.
+
+Ao lado do nome da página ficam o projeto ou o branch e o que se pode fazer ali: em *Arquivos*, novo arquivo, nova pasta,
+recolher todas as pastas e mostrar arquivos ocultos. Em um terminal, as páginas são uma linha de palavras.
+
 Tab passa de uma página a outra, Enter abre uma linha, Escape volta para o shell.
 
 Up e Down escolhem uma linha, `r` lê de novo a maioria das páginas, e um clique direito ou `m` mostra o que pode ser
