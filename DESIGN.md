@@ -91,6 +91,9 @@ What lies inside something round is less round by its distance from the edge: a 
 | More choices, a theme, a font | the value with an arrow; it opens a list that starts at the one in use |
 | A number or text | the value as a button; Enter asks for a new one |
 | Something to do | a button with a verb; in the header of a file a small muted word without a surface, in that of the panel a sign with a tooltip; words stay where something is saved, committed or lost |
+| Files that are open | tabs: the one in front is part of the page, one that is only previewed is slanted; a line of 1 px between two in the back, one of 2 px in the accent where a dragged one lands |
+| What the status bar says | each in a place of its own, so that a problem's text beside its count moves nothing; a notice goes after 8 seconds, but waits while the pointer is on it or the window is in the back |
+| Something that loads | nothing for 800 ms, then *Loading…* |
 | Views of the panel | a strip of 42 px on the right edge with a sign for each in a box of 32 px; the one shown is lit, a number is a pill in its corner |
 | The rest of a word that is typed | a menu right under the word, in the font of the text; nothing is marked at first |
 | A question that came by itself | a notice in the lower right corner: what it is about, one filled button, an arrow with the other answers, and *Not Now*. It takes no keys, dims nothing, takes no click in its first half second and goes away |

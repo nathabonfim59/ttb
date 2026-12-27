@@ -108,6 +108,7 @@
 | `editor_zoom` | `100` | エディターの文字の大きさ。端末の文字に対する割合で 50～300 %。ウィンドウで有効 |
 | `editor_soft_wrap` | `false` | エディターで長い行を折り返す。Alt-Z で切り替え |
 | `editor_markdown_preview` | `false` | Markdown を整形して開く |
+| `editor_previews` | `true` | ツリーや検索での 1 回のクリックはプレビューだけで、次のファイルと入れ替わる。ダブルクリック、編集、「開いたままにする」で残る |
 | `editor_git_gutter` | `true` | git と違う行に印を付ける |
 | `editor_neovim` | `false` | ここにインストールされた Neovim（0.10 以降）で、そのモードと自分の設定のままファイルを編集する。[Neovim](neovim.md) を参照 |
 | `diff_view` | `"split"` | または `unified` |

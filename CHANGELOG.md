@@ -10,6 +10,11 @@
 - The tabs on top have a button at each end that hides some of them, and the one that is cut off there fades. A click on it or the wheel moves the row, and the tab in use always comes into view.
 - The names of open files have the same buttons in place of `‹` and `+2`, which only said that there are more.
 - Open files have tabs: the one in front is part of the page below it, and each has a button that closes it, as the middle mouse button does. It is a dot while there are unsaved changes, and then asks first, with *Save and Close* among the answers. *Close File* is in Search Everywhere as well.
+- A file opened with one click in the tree, or picked in the results of a search, is a preview: its name is slanted, and the next one takes its place. Two clicks, a change or *Keep Open* keep it. `editor_previews` turns that off.
+- Tabs of files can be dragged into another order. Between those in the back are thin lines, and when several are closed in a row the next button stays under the pointer.
+- The line and column and the number of problems are in the status bar instead of the title of the file. A click on the first asks for a line, one on the second lists the problems, and the text of a problem appears beside its number without moving anything. An arrow in the header lists all open files.
+- Notices in the status bar go by themselves after a few seconds. They wait while the pointer is on them or the window is in the back, as does the question of a program that wants to copy. *Loading…* appears only when something takes longer than 800 ms.
+- Fixed: with a picture in front, a click on the tab of another file did nothing.
 - Fixed: going to the previous file changed the order of the files, so that a second time led back again.
 - Everything that can be clicked shows the pointer on it and shows being pressed: buttons, tabs, signs, words that act and the status bar. What loses work, such as *Discard*, is red, and a button that would do nothing now is dimmer.
 - Fixed: resting on a long name in the sidebar dimmed the whole window behind the card with the rest of it.

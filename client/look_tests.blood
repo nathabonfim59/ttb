@@ -1,0 +1,34 @@
+namespace ttb.client
+
+/// The numbers of all constants in look.blood that begin with `what` and are of a type, with those there twice named.
+fn numbers_of(source: str, what: str, kind: str) -> (u64, Vec<str>) {
+    let seen: Map<str, str> = Map.new()
+    let twice: Vec<str> = []
+    for l in source.lines() {
+        if !l.starts_with("pub const $what") && !l.starts_with("const $what") { continue }
+        let sides: Vec<str> = l.split(" = ")
+        if sides.len() != 2 || !sides[0].ends_with(": $kind") { continue }
+        let name: str = sides[0].clone()
+        let worth: str = sides[1].replace("_", "").trim()
+        if seen.lookup(worth) is .Some(first) { twice.push("$first and $name are $worth") }
+        seen.insert(worth, name)
+    }
+    (seen.len(), twice)
+}
+
+test "a number that is there twice is found" {
+    let (n, twice) = numbers_of("pub const TAG_A: u32 = 0x0300_0001\nconst TAG_B: u32 = 0x03000001\npub const TAG_C: u32 = 0x0300_0002\n", "TAG_", "u32")
+    assert n == 2 && twice.len() == 1
+}
+
+/// Branches that are worked on side by side easily take the same one, and nothing else notices.
+test "no two tags and no two kinds of lines have the same number" {
+    provide { std.sys.Host } {
+        let source: str = std.sys.Fs.read_text("client/look.blood") catch { _ => "" }
+        let (tags, tags_twice) = numbers_of(source, "TAG_", "u32")
+        let (lines, lines_twice) = numbers_of(source, "LINE_", "u8")
+        assert tags > 30 && lines > 18
+        assert tags_twice == []
+        assert lines_twice == []
+    }
+}

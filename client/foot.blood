@@ -1,0 +1,167 @@
+/// The last row: the workspace and its branch, the problems and what the one at the cursor is, then where in
+/// the file the cursor is, how the file is written and the agents that wait. Each has its own place, so
+/// that what is said beside them moves nothing.
+namespace ttb.client
+
+/// Milliseconds that a notice stays while it can be seen.
+const NOTE_STAYS: u64 = 8000
+
+/// The least columns for what is said between the two ends, and the most for the names around the cursor.
+const SAID_LEAST: u64 = 20
+const CRUMBS_MOST: u64 = 40
+
+/// A piece of the row that a click does something with.
+struct FootPart { from: u64, to: u64, does: str, name: str }
+
+struct Foot {
+    parts: Vec<FootPart> = []
+    /// Where the notice is, when there is one.
+    note: Option<(u64, u64)> = .None
+    /// What is said lies over the tabs.
+    over: bool = false
+}
+
+/// How long a notice has been seen, and which one.
+struct Noted {
+    text: str = ""
+    left: u64 = 0
+    at: u64 = 0
+}
+
+/// Errors and warnings of all open files, as their list has them.
+fn Ui.fault_sums(u: Ui) -> (u64, u64) {
+    let (bad, warn) = (0u64, 0u64)
+    for p in u.faults.keys_view() { for f in u.faults_of(p) { if f.weight == 1 { bad += 1 } else if f.weight == 2 { warn += 1 } } }
+    (bad, warn)
+}
+
+/// Draws the row and notes what of it can be clicked.
+fn status_row(mut u: Ui) -> ttb.vt.Row {
+    let painted: bool = u.paints()
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(1, u.cols)
+    let flat: u16 = ttb.vt.INVERSE
+    let foot: Foot = Foot {}
+    for c in mut rows[0].cells { c.attr = flat }
+    // The left end: what stands there whatever else is said.
+    let name: str = ttb.server.text(u.space, "name")
+    let left: str = " $name ${if u.host == "" { "" } else { "· ${u.host} " }}"
+    if u.lists_below() {
+        let current: u64 = ttb.server.num(u.space, "active_tab") ?? 0
+        for x in u.status_tabs() { left.push(if x.0 == current { "[${x.1}]" } else { " ${x.1} " }) }
+    }
+    let on: str = u.branch_here()
+    let end: u64 = breadth(left) + (if on == "" { 0 } else { breadth(on) + 6 })
+    let (bad, warn) = u.fault_sums()
+    let count: str = if bad + warn == 0 { "" } else if warn == 0 { " ✗ $bad " } else if bad == 0 { " ! $warn " } else { " ✗ $bad  ! $warn " }
+    let from: u64 = end + breadth(count)
+    // What is said now. A notice and what is asked may take the left end too, when they are long.
+    let edits: bool = u.doc.open && u.doc.kind == "file"
+    let whole: bool = u.find.open || (u.prefix && u.note == "")
+    let worth: str = if u.doc.open && u.doc.focus && u.doc.kind == "hex" { u.doc.worth() } else { "" }
+    let fault: str = u.fault_text()
+    let said: str = if u.find.open { u.find_text() } else if u.note != "" { " ${u.say(u.note)}" } else if u.prefix { HELP } else if worth != "" { " $worth" } else if fault != "" { " $fault" } else { "" }
+    let long: u64 = breadth(said)
+    let edge: u64 = u.cols - u.panel_sign()
+    // The right end, from its edge.
+    let need: str = u.needy_text()
+    let place: str = if edits { " ${u.doc.row + 1}:${std.text.char_count(u.doc.lines[u.doc.row][0..u.doc.col]) + 1} " } else { "" }
+    let how: str = if edits { "${if u.text_zoom() != 100 { "${u.text_zoom()} %  " } else { "" }}${u.doc.manner_text()} " } else { "" }
+    let wide: u64 = (if need == "" { 0 } else { breadth(need) + 1 }) + breadth(place) + breadth(how) + 2
+    let over: bool = said != "" && (whole || from + wide + (if fault != "" && u.note == "" && worth == "" { SAID_LEAST } else { long }) > edge)
+    foot.over = over
+    let least: u64 = if over { long + 1 } else { from }
+    let stop: u64 = edge
+    if need != "" && least + breadth(need) + 2 < stop {
+        stop -= breadth(need)
+        put(mut rows, 0, stop, breadth(need), need, 0, flat | ttb.vt.BOLD)
+        if painted { tag(mut rows, 0, stop, edge - 1, TAG_END) }
+        stop -= 1
+    }
+    let shows_how: bool = how != "" && least + breadth(how) + breadth(place) + 2 < stop
+    if shows_how {
+        stop -= breadth(how)
+        put(mut rows, 0, stop, breadth(how), how, 0, flat)
+        stop -= 1
+    }
+    if place != "" && least + breadth(place) + 1 < stop {
+        stop -= breadth(place)
+        put(mut rows, 0, stop, breadth(place), place, 0, flat)
+        if painted { tag(mut rows, 0, stop, stop + breadth(place), TAG_END) }
+        foot.parts.push(FootPart { from: stop, to: stop + breadth(place), does: "DocumentLine", name: "Go to Line…" })
+        stop -= 1
+        let crumbs: str = clipped(u.doc.crumbs().replace(" › ", "\n").trim().replace("\n", " › "), CRUMBS_MOST)
+        if crumbs != "" && !over && from + SAID_LEAST + breadth(crumbs) + 2 < stop {
+            stop -= breadth(crumbs) + 1
+            put(mut rows, 0, stop, breadth(crumbs), crumbs, 0, flat | ttb.vt.DIM)
+            stop -= 1
+        }
+    }
+    if over { put(mut rows, 0, 0, if whole { u.cols } else { stop }, if whole { said } else { clipped(said, stop) }, 0, flat) } else {
+        put(mut rows, 0, 0, stop, left, 0, flat)
+        if painted {
+            for c in 1..std.num.min(1 + breadth(name), u.cols) { rows[0].cells[c].attr |= ttb.vt.BOLD }
+            if on != "" { let _ = put(mut rows, 0, breadth(left) + 2, stop.saturating_sub(breadth(left) + 2), "${std.text.from_scalar(SIGN_BRANCH)}  $on", 0, flat | ttb.vt.DIM) }
+        }
+        if count != "" && from < stop {
+            put(mut rows, 0, end, breadth(count), count, 0, if painted { flat } else { flat | ttb.vt.BOLD })
+            // Their signs have the color of what they are.
+            if painted { for c in end..from { if rows[0].cells[c].ch == 0x2717 || rows[0].cells[c].ch == '!' { rows[0].cells[c].fg = ttb.vt.PALETTE + (if rows[0].cells[c].ch == '!' { 3 } else { 1 }) } } }
+            foot.parts.push(FootPart { from: end, to: from, does: "DocumentFaults", name: "Problems" })
+        }
+        let room: u64 = stop.saturating_sub(from + 1)
+        // Only what is wrong at the cursor is muted; a notice is news.
+        let quiet: u16 = if painted && u.note == "" { ttb.vt.DIM } else { 0 }
+        if said != "" { let _ = put(mut rows, 0, from, room, clipped(said, room), 0, flat | quiet) }
+    }
+    if u.find.open { u.show_picked_find(mut rows) }
+    if u.note != "" && !u.find.open { foot.note = .Some(if over { (0, std.num.min(long + 1, stop)) } else { (from, std.num.min(from + long + 1, stop)) }) }
+    // Who only uses the mouse gets the panel back here.
+    if edge < u.cols { put(mut rows, 0, u.cols - 4, 1, std.text.from_scalar(SIGN_PANEL), 0, flat | (if u.panel_width() > 0 { 0 } else { ttb.vt.DIM })) }
+    u.foot = move foot
+    rows[0].clone()
+}
+
+/// What of that row can be clicked: the tabs it lists, the problems, the place in the file and the agents that wait.
+fn Ui.touch_status(mut u: Ui) {
+    let row: u64 = u.rows - 1
+    let c: u64 = 0
+    while c < u.cols && u.lists_below() && !u.foot.over {
+        let tab: Option<u64> = tab_at(u, c)
+        let from: u64 = c
+        c += 1
+        if tab.is_none() { continue }
+        while c < u.cols && tab_at(u, c) == tab { c += 1 }
+        u.hot(row, from, c)
+    }
+    for p in u.foot.parts.clone() { u.buttons.push(Button { row, from: p.from, to: p.to, keys: "\0${p.does}", name: u.say(p.name).clone(), sign: true }) }
+    let need: u64 = breadth(u.needy_text())
+    let end: u64 = u.cols - u.panel_sign()
+    if need > 0 && need + 2 < end { u.hot(row, end - need, end) }
+    u.touch_panel_sign()
+}
+
+/// Whether the pointer of a window is on the notice. A terminal doesn't say where its pointer is.
+fn Ui.on_note(u: Ui) -> bool {
+    if !u.windowed { return false }
+    if u.touch.at is .Some(p) && u.foot.note is .Some(n) { p.0 + 1 == u.rows && p.1 >= n.0 && p.1 < n.1 } else { false }
+}
+
+/// Whether a notice tells of something that goes on or stays wrong, and so stays itself.
+fn stays_said(s: str) -> bool { s.ends_with("…") || s.ends_with("config.json isn't valid JSON") || s.starts_with("config.json: ") }
+
+/// Takes a notice away once it could be read. It waits while the pointer is on it and while the window is in the back.
+fn Ui.settle_note(mut u: Ui, now: u64) {
+    if u.note != u.noted.text {
+        u.noted = Noted { text: u.note.clone(), left: NOTE_STAYS * MS, at: now }
+        return
+    }
+    if u.note == "" { return }
+    let gone: u64 = now.saturating_sub(u.noted.at)
+    u.noted.at = now
+    if !u.focused || u.on_note() || u.find.open || stays_said(u.note) { return }
+    u.noted.left = u.noted.left.saturating_sub(gone)
+    if u.noted.left > 0 { return }
+    u.note = ""
+    u.noted.text = ""
+    u.stale = true
+}

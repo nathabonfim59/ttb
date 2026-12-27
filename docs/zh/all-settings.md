@@ -108,6 +108,7 @@
 | `editor_zoom` | `100` | 用于窗口：编辑器文字的大小，以终端字号的百分比表示，50 到 300 |
 | `editor_soft_wrap` | `false` | 编辑器中长行换行；Alt-Z 切换 |
 | `editor_markdown_preview` | `false` | 以渲染方式打开 Markdown |
+| `editor_previews` | `true` | 在文件树或搜索中单击只预览文件：下一个会取代它，直到双击、修改或“保持打开” |
 | `editor_git_gutter` | `true` | 标记与 git 中不同的行 |
 | `editor_neovim` | `false` | 用本机安装的 Neovim（0.10 或更高版本）编辑文件，带有它的模式和你的配置；见 [Neovim](neovim.md) |
 | `diff_view` | `"split"` | 或 `unified` |

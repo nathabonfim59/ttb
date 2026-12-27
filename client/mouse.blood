@@ -162,7 +162,7 @@ pub fn mouse_report(m: ttb.vt.Modes, button: u32, row: u64, col: u64, press: boo
 
 /// The tab whose label covers a column of the status row.
 fn tab_at(u: Ui, col: u64) -> Option<u64> {
-    if !u.lists_below() { return .None }
+    if !u.lists_below() || u.foot.over { return .None }
     let x: u64 = std.text.char_count(ttb.server.text(u.space, "name")) + 2
     for t in u.status_tabs() {
         let w: u64 = std.text.char_count(t.1) + 2
@@ -175,6 +175,8 @@ fn tab_at(u: Ui, col: u64) -> Option<u64> {
 /// A press of a button: 0 left, 1 middle, 2 right. `count` is 2 for a double click.
 pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: u32, force: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.hold(row, col, button == 0)
+    u.touch.clicks = count
+    u.tab_held = .None
     u.dragging = false
     u.tapped = false
     u.swept = ""
@@ -242,9 +244,12 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         // The middle button closes, as it does with tabs.
         if button == 1 { for x in u.doc_chips { if col >= x.0 && col < x.1 && x.2 != BACK_TAB && x.2 != NEXT_TAB { shut = .Some(x.2) } } }
         if shut is .Some(k) {
+            u.hold_shut(k)
             u.close_file(mut l, k, "")?
+            u.held_shut()
             return
         }
+        if button == 0 && u.press_tab(col, count) { return }
     }
     if over && row == 0 && button == 2 {
         for x in u.doc_chips.clone() { if col >= x.0 && col < x.1 {
@@ -433,6 +438,10 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, 
         u.seek.pen.go(q, to, true)
         return
     }
+    if u.tab_held.is_some() {
+        u.drag_tab(row, col, std.sys.Clock.now())
+        return
+    }
     if u.carry.pressed is .Some(at) {
         let place: (u64, u64) = (at.0, at.1 + u.cols - u.panel_width())
         if place == (row, col) { return }
@@ -501,6 +510,10 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sy
     if u.finder.pen.held || u.seek.pen.held {
         u.finder.pen.held = false
         u.seek.pen.held = false
+        return
+    }
+    if u.tab_held.is_some() {
+        u.drop_tab()
         return
     }
     if u.edge != 0 {

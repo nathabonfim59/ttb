@@ -1,0 +1,177 @@
+namespace ttb.client
+
+/// A window or a terminal with these files open, the last one in front.
+fn with_files(names: Vec<str>, painted_too: bool) -> Ui {
+    let u: Ui = painted()
+    u.conf.painted = painted_too
+    u.windowed = painted_too
+    for i in 0..names.len() - 1 { u.files.push(text_doc("file", names[i], "/x/${names[i]}", "x")) }
+    u.doc = text_doc("file", names[names.len() - 1], "/x/${names[names.len() - 1]}", "x")
+    u.file_at = names.len() - 1
+    u
+}
+
+fn drawn_tabs(mut u: Ui, w: u64) -> ttb.vt.Row {
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+    let _ = u.draw_files(mut rows, 5, w)
+    rows[0].clone()
+}
+
+fn order_of(u: Ui) -> str {
+    let s: str = ""
+    for x in u.doc_order() { s.push(x.1) }
+    s
+}
+
+test "a file that is only looked at gives its place to the next one" {
+    let u: Ui = with_files(["a", "b", "c"], true)
+    u.doc.preview = true
+    u.file_at = 1
+    u.peeking = true
+    u.put_by_doc()
+    u.doc = text_doc("file", "d", "/x/d", "x")
+    u.doc.preview = true
+    assert order_of(u) == "adb"
+    // It leans, the others don't.
+    let row: ttb.vt.Row = drawn_tabs(mut u, 100)
+    for x in u.doc_chips { assert (row.cells[x.0 + 1].attr & ttb.vt.ITALIC != 0) == (x.2 == FRONT_FILE) }
+    // Another one in front leaves it in the back, where it is replaced too.
+    u.show_doc(1)
+    assert order_of(u) == "adb" && u.files[1].preview
+    u.put_by_doc()
+    u.doc = text_doc("file", "e", "/x/e", "x")
+    assert order_of(u) == "abe"
+    u.peeking = false
+    u.put_by_doc()
+    assert u.files.len() == 3
+}
+
+test "a change keeps a file that was only looked at" {
+    let u: Ui = with_files(["a", "b"], true)
+    u.doc.preview = true
+    u.doc.keep(true)
+    u.doc.insert("y")
+    assert !u.doc.preview && u.doc.dirty
+    // Also one that was changed some other way.
+    u.doc.preview = true
+    u.peeking = true
+    u.put_by_doc()
+    assert u.files.len() == 2 && u.files[1].dirty && !u.files[1].preview
+}
+
+test "two clicks on a tab keep its file" {
+    let u: Ui = with_files(["a", "b"], true)
+    u.files[0].preview = true
+    let _ = drawn_tabs(mut u, 100)
+    let col: u64 = u.doc_chips[0].0 + 1
+    assert u.press_tab(col, 1) && u.doc.preview && u.doc.title == "a"
+    assert u.press_tab(col, 2) && !u.doc.preview
+    assert !u.press_tab(100, 1)
+}
+
+test "thin lines are between tabs in the back only" {
+    let u: Ui = with_files(["one", "two", "three", "four", "five"], true)
+    u.show_doc(1)
+    let seams: Vec<u64> = []
+    let row: ttb.vt.Row = drawn_tabs(mut u, 110)
+    for c in 0..u.cols { if row.cells[c].bg == TAG_SEAM { seams.push(c) } }
+    assert seams == [u.doc_chips[3].0 - 1, u.doc_chips[4].0 - 1]
+    // None beside the one under the pointer.
+    u.rest_on_files(0, u.doc_chips[4].0 + 1)
+    row = drawn_tabs(mut u, 110)
+    assert row.cells[u.doc_chips[4].0 - 1].bg != TAG_SEAM && row.cells[u.doc_chips[3].0 - 1].bg == TAG_SEAM
+    // A terminal has its lines everywhere, and none of these.
+    let t: Ui = with_files(["one", "two", "three"], false)
+    for c in drawn_tabs(mut t, 110).cells { assert c.bg == 0 }
+}
+
+/// Closes the tab whose button is at a column, as a press there does.
+fn shut_there(mut u: Ui, col: u64) -> bool {
+    let .Some(k) = u.shut_at(col) else { return false }
+    u.hold_shut(k)
+    if k < u.files.len() {
+        let _ = try u.files.remove(k)
+        if k < u.file_at { u.file_at -= 1 }
+    } else { u.close_doc() }
+    u.held_shut()
+    true
+}
+
+test "the next button to close stays under the pointer until it leaves" {
+    for w in [60u64, 110] { for first in 0..5u64 {
+        let u: Ui = with_files(["a-long-name.ts", "b.ts", "middle.ts", "another-long-one.ts", "c.ts"], true)
+        if w == 60 { for _ in 0..4 { u.turn_files(true) } }
+        let _ = drawn_tabs(mut u, w)
+        if first >= u.doc_shuts.len() { continue }
+        let col: u64 = u.doc_shuts[first].1 - 2
+        let left: u64 = 5
+        while left > 0 {
+            u.rest_on_files(0, col)
+            assert shut_there(mut u, col)
+            left -= 1
+            assert u.files_open() == left
+            if left > 0 { let _ = drawn_tabs(mut u, w) }
+            // The button there looks like one under the pointer.
+            if left > 0 { assert u.file_on is .Some(o) && o.1 }
+        }
+    } }
+    let u: Ui = with_files(["a.ts", "a-much-longer-name.ts", "b.ts"], true)
+    let _ = drawn_tabs(mut u, 110)
+    let col: u64 = u.doc_shuts[0].1 - 2
+    u.rest_on_files(0, col)
+    assert shut_there(mut u, col)
+    let _ = drawn_tabs(mut u, 110)
+    let narrow: u64 = u.doc_chips[0].1 - u.doc_chips[0].0
+    // Within the row nothing changes; below it the name has its room again.
+    u.rest_on_files(0, col + 3)
+    let _ = drawn_tabs(mut u, 110)
+    assert u.doc_chips[0].1 - u.doc_chips[0].0 == narrow
+    u.rest_on_files(1, col)
+    let _ = drawn_tabs(mut u, 110)
+    assert u.doc_chips[0].1 - u.doc_chips[0].0 > narrow && u.shut_hold.is_none()
+}
+
+test "a tab lands where the line is" {
+    for painted_too in [true, false] { for from in 0..4u64 { for to in 0..5u64 {
+        let u: Ui = with_files(["a", "b", "c", "d"], painted_too)
+        let _ = drawn_tabs(mut u, 110)
+        assert u.press_tab(u.doc_chips[from].0 + 1, 1)
+        let _ = drawn_tabs(mut u, 110)
+        assert !u.drags_tab()
+        let col: u64 = if to < 4 { u.doc_chips[to].0 } else { u.doc_chips[3].1 + 2 }
+        u.drag_tab(0, col, 0)
+        let row: ttb.vt.Row = drawn_tabs(mut u, 110)
+        let stays: bool = to == from || to == from + 1
+        let marks: u64 = 0
+        for c in row.cells { if (painted_too && c.bg == TAG_DROP) || (!painted_too && c.ch == 0x2502 && c.fg == ACCENT) { marks += 1 } }
+        assert u.drags_tab() && marks == (if stays { 0 } else { 1 })
+        u.drop_tab()
+        let want: Vec<str> = ["a", "b", "c", "d"]
+        let moved: str = want.remove(from) catch { _ => "" }
+        want.insert(if to > from { to - 1 } else { to }, moved.clone()) catch { _ => {} }
+        assert order_of(u) == std.text.join(want, "") && u.doc.title == moved && !u.drags_tab()
+    } } }
+}
+
+test "a tab that is let go outside of the row stays" {
+    let u: Ui = with_files(["a", "b", "c"], true)
+    let _ = drawn_tabs(mut u, 110)
+    assert u.press_tab(u.doc_chips[2].0 + 1, 1)
+    u.drag_tab(0, u.doc_chips[0].0, 0)
+    u.drag_tab(4, u.doc_chips[0].0, 0)
+    assert u.pointer_over(4, 3, false) == "grab"
+    u.drop_tab()
+    assert order_of(u) == "abc"
+}
+
+test "the row turns while a tab is held over the button at its end" {
+    let u: Ui = with_files(["first-name.ts", "second-name.ts", "third-name.ts", "fourth-name.ts"], true)
+    let _ = drawn_tabs(mut u, 50)
+    assert u.doc_chips[0].2 == BACK_TAB && u.press_tab(u.doc_chips[1].0 + 4, 1)
+    let was: u64 = u.files_from
+    u.drag_tab(0, u.doc_chips[0].0 + 1, 1000 * MS)
+    let once: u64 = u.files_from
+    assert once < was
+    u.drag_tab(0, u.doc_chips[0].0, 1001 * MS)
+    assert u.files_from == once
+}
