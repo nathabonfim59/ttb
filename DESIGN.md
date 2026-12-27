@@ -52,6 +52,7 @@ that they have the hue of the theme and aren't gray. A test holds every built-in
 | Edge of the field in use, a switch that is on | accent, or 52 % to text where the accent is too weak | 3:1 |
 | Marks: the sign of the page in use, a changed setting, news | accent, with some of the text color where it is too weak | 3:1 |
 | Tile of a group | accent, or the color chosen for it, made clear the same way | 3:1 |
+| Changed line of a diff / the words that changed in it | 14 % / 37 % to the theme's red or green | 4.5:1 for all code on it, which moves towards the text color where it has to |
 | Line between rows / between terminals | 13 % / 17 % to tone | |
 
 ## Text

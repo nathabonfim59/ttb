@@ -243,9 +243,13 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
             u.note = "copied ${u.to_copy}"
         },
         "ScmShow" => {
-            let r: ttb.sys.Done = u.run(mut l, ["git", "show", "--stat", "--patch", arg.clone()], u.panel.repo)
+            let r: ttb.sys.Done = u.run(mut l, diff_line("show", ["--stat", "--patch", arg.clone()]), u.panel.repo)
             if r.code == 0 {
                 u.open_diff(arg, r.out)
+                if u.doc.is_diff() {
+                    u.doc.root = u.panel.repo.clone()
+                    u.learn_diff(mut l)
+                }
                 u.panel.focus = false
             } else { u.note = "git: ${r.err.trim()}" }
         },
@@ -286,22 +290,19 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
             u.diff_all(mut l, at, arg)?
         },
         "ScmDiffNew" => {
-            let argv: Vec<str> = ["git", "diff", "--no-index", "--", "/dev/null", arg.clone()]
+            let argv: Vec<str> = diff_line("diff", ["--no-index", "--", "/dev/null", arg.clone()])
             let r: ttb.sys.Done = u.run(mut l, argv, u.panel.repo)
             if r.out == "" { u.note = "git: ${r.err.trim()}" } else {
                 u.open_diff(arg, r.out)
-                u.keep_up(argv, u.panel.repo.clone())
+                u.keep_up(mut l, argv, u.panel.repo.clone(), "new")
             }
         },
         "ScmDiffStaged" | "ScmDiffChanged" => {
-            let argv: Vec<str> = ["git", "diff"]
-            if name == "ScmDiffStaged" { argv.push("--cached") }
-            argv.push("--")
-            argv.push(arg.clone())
+            let argv: Vec<str> = diff_line("diff", if name == "ScmDiffStaged" { ["--cached", "--", arg.clone()] } else { ["--", arg.clone()] })
             let r: ttb.sys.Done = u.run(mut l, argv, u.panel.repo)
             if r.code == 0 {
                 u.open_diff(arg, r.out)
-                u.keep_up(argv, u.panel.repo.clone())
+                u.keep_up(mut l, argv, u.panel.repo.clone(), if name == "ScmDiffStaged" { "staged" } else { "changed" })
             } else { u.note = "git: ${r.err.trim()}" }
             u.panel.focus = false
         },
@@ -323,7 +324,7 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
             // One without any known file has nothing to restore, which git calls a mistake.
             _ => if u.git(mut l, ["clean", "-f", "-d", "-q"], "")? { let _ = u.git(mut l, ["checkout-index", "-a", "-f", "-q"], "discarded the changes and deleted untracked files")? },
         },
-        _ => return false,
+        _ => return u.hunk_act(mut l, name, arg)?,
     }
     true
 }

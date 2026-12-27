@@ -4,87 +4,71 @@ namespace ttb.client
 /// More lines than this in one diff, and the files after it are folded.
 const DIFF_ROOM: u64 = 20000
 
-/// Puts the diff on the screen as it is folded now.
-fn Ui.lay_patch(mut u: Ui) {
-    let lines: Vec<str> = text_doc("diff", "", "", gathered(u.doc.patch, u.doc.turned)).lines
-    if u.doc.kind == "split" {
-        let shown: Vec<str> = side_by_side(lines, u.doc.half)
-        u.doc.source = lines
-        u.doc.lines = shown
-    } else { u.doc.lines = lines }
-    let last: u64 = u.doc.lines.len() - 1
-    u.doc.row = std.num.min(u.doc.row, last)
-    u.doc.top = std.num.min(u.doc.top, u.doc.row)
-    u.doc.col = 0
-    u.doc.mark = .None
-}
-
-/// Folds or unfolds the file at the cursor, which goes to its first row; "" stands for all of them.
+/// Folds or unfolds the file at the cursor, which goes to its first row; or all of them.
 fn Ui.fold_file(mut u: Ui, all: bool) {
-    if u.doc.patch == "" { return }
-    let paths: Vec<str> = patch_files(u.doc.patch)
-    let here: str = changed_at(u.doc.lines, u.doc.row).0
+    if u.doc.diff.files.is_empty() { return }
+    let none: u64 = u.doc.diff.files.len()
+    let here: u64 = u.doc.diff.rows[u.doc.row].file
+    let some: Vec<u64> = []
     if all {
         // Whatever is open is folded; when nothing is, all opens.
-        let open: Vec<str> = []
-        for i in 0..u.doc.lines.len() { if u.doc.lines[i].starts_with("@@") {
-            let p: str = changed_at(u.doc.lines, i).0
-            if !open.contains(p) { open.push(p) }
-        } }
-        for p in if open.is_empty() { paths.clone() } else { open } { if u.doc.turned.contains(p) { u.doc.turned.retain { x => x != p } } else { u.doc.turned.push(p.clone()) } }
-    } else {
-        if here == "" { return }
-        if u.doc.turned.contains(here) { u.doc.turned.retain { x => x != here } } else { u.doc.turned.push(here.clone()) }
+        for i in 0..none { if !u.doc.diff.is_shut(i) { some.push(i) } }
+        if some.is_empty() { for i in 0..none { some.push(i) } }
+    } else if here < none { some.push(here) }
+    for i in some {
+        let p: str = u.doc.diff.files[i].path.clone()
+        if u.doc.turned.contains(p) { u.doc.turned.retain { x => x != p } } else { u.doc.turned.push(p) }
     }
     u.lay_patch()
-    for i in 0..u.doc.lines.len() { if u.doc.lines[i].starts_with("diff --git ") && changed_at(u.doc.lines, i).0 == here {
+    for i in 0..u.doc.diff.rows.len() { if u.doc.diff.rows[i].kind == DIFF_HEAD && u.doc.diff.rows[i].file == here {
         u.doc.row = i
         break
     } }
     u.doc.top = std.num.min(u.doc.top, u.doc.row)
 }
 
-/// The files a diff is about.
-fn patch_files(text: str) -> Vec<str> {
-    let lines: Vec<str> = text.lines()
-    let out: Vec<str> = []
-    for i in 0..lines.len() { if lines[i].starts_with("diff --git ") {
-        let p: str = changed_at(lines, i).0.clone()
-        out.push(p)
-    } }
-    out
-}
-
-/// Remembers what the diff that is open came from, so that it keeps up.
-fn Ui.keep_up(mut u: Ui, argv: Vec<str>, root: str) needs { std.sys.Clock } {
-    if u.doc.kind != "diff" && u.doc.kind != "split" { return }
+/// Remembers what the diff that is open came from, so that it keeps up, and what can be done with it.
+fn Ui.keep_up(mut u: Ui, mut l: Link, argv: Vec<str>, root: str, sort: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.doc.is_diff() { return }
     u.doc.asked = argv.clone()
     u.doc.root = root.clone()
+    u.doc.diff.sort = sort.clone()
+    u.learn_diff(mut l)
     u.doc.asked_at = std.sys.Clock.now() + 2000 * MS
 }
 
 /// Reads an open diff again; the more seldom the longer that takes.
 fn Ui.watch_diff(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.doc.diff.learned { u.learn_diff(mut l) }
     let now: u64 = std.sys.Clock.now()
     if u.doc.asked.is_empty() || now < u.doc.asked_at || u.doc.mark.is_some() { return }
     let argv: Vec<str> = u.doc.asked.clone()
     let r: ttb.sys.Done = u.run(mut l, argv, u.doc.root)
+    // Something can be staged without any other difference to the last commit.
+    let staged: bool = u.doc.diff.sort == "all" && u.run(mut l, diff_line("diff", ["--cached"]), u.doc.root).out != u.doc.diff.staged_text
     let end: u64 = std.sys.Clock.now()
     u.doc.asked_at = end + std.num.max(2000 * MS, (end - now) * 20)
-    if r.out == u.doc.patch || (r.out == "" && r.err != "") { return }
+    if r.out == "" && r.err != "" { return }
+    if r.out == u.doc.patch {
+        if staged {
+            u.learn_diff(mut l)
+            u.stale = true
+        }
+        return
+    }
     let was: str = u.doc.lines[u.doc.row].clone()
+    let kind: u8 = u.doc.diff.rows[u.doc.row].kind
     let (row, top) = (u.doc.row, u.doc.top)
-    u.doc.patch = r.out.clone()
-    u.lay_patch()
-    if r.out == "" { u.doc.lines = [u.say("Nothing is changed any more")] }
+    u.take_patch(r.out)
+    u.learn_diff(mut l)
     // The cursor stays with its line where that is still there.
     let best: u64 = std.num.min(row, u.doc.lines.len() - 1)
     for far in 0..u.doc.lines.len() {
-        if row + far < u.doc.lines.len() && u.doc.lines[row + far] == was {
+        if row + far < u.doc.lines.len() && u.doc.lines[row + far] == was && u.doc.diff.rows[row + far].kind == kind {
             best = row + far
             break
         }
-        if far <= row && row - far < u.doc.lines.len() && u.doc.lines[row - far] == was {
+        if far <= row && row - far < u.doc.lines.len() && u.doc.lines[row - far] == was && u.doc.diff.rows[row - far].kind == kind {
             best = row - far
             break
         }
@@ -135,12 +119,4 @@ test "changes as a tree" {
     rows.clear()
     under_folders(files, "", 1, ["changed\tsrc/"], 3, mut rows)
     assert rows.len() == 4 && rows[0].label == "▸ src" && rows[0].detail == "3" && rows[0].arg == "changed\tsrc/"
-}
-
-test "files of a diff fold" {
-    let text: str = "commit abc\n\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-a\n+b\n"
-    assert gathered(text, []) == text.trim()
-    let l: Vec<str> = gathered(text, ["x"]).split("\n")
-    assert l.len() == 12 && l[5] == "▸ 6 lines: Enter shows them" && l[6].starts_with("diff --git a/y")
-    assert patch_files(text) == ["x", "y"]
 }

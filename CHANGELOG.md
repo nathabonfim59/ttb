@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Diffs are drawn, instead of showing git's text: a header for each file with its name and counts, the line numbers of both sides, highlighted code, a tint for changed lines and a stronger one for the words that changed. Lines that didn't change fold, and a click or Enter opens them. Each change has *Stage* and *Discard* (or *Unstage*), also as `s` and `x`, and `n` and `p` go from one to the next. New, renamed, deleted, binary and very large files say what they are, and copying gives the code alone.
 - The sidebar moves to the tab in front whenever that is another one. A new tab below the end of a long list was opened out of sight.
 - The tabs of the panel, and those on top, have a button at each end that hides some of them, and the one that is cut off there fades. A click on it or the wheel moves the row, and the tab in use always comes into view. In the panel this replaces the three dots and their menu.
 - The names of open files have the same buttons in place of `‹` and `+2`, which only said that there are more.

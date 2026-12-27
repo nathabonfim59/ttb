@@ -1,0 +1,170 @@
+namespace ttb.client
+
+const SMALL_PATCH: str = "diff --git a/src/total.ts b/src/total.ts\nindex 1111111..2222222 100644\n--- a/src/total.ts\n+++ b/src/total.ts\n@@ -4,5 +4,6 @@\n four\n-  let sum = 0\n+  let sum = 1\n+  let more = 2\n six\n seven\n eight\n@@ -14,2 +15,2 @@\n fourteen\n-a\n+b\n"
+
+fn showing(text: str, painted_too: bool) -> Ui {
+    let u: Ui = painted()
+    u.windowed = painted_too
+    u.conf.sidebar = false
+    u.conf.split_diff = false
+    u.conf.doc_fills = true
+    u.open_diff("All Changes", text)
+    u
+}
+
+fn drawn_rows(mut u: Ui, w: u64) -> Vec<str> {
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, w)
+    let _ = u.draw_text(mut rows, 0, w, 38)
+    let out: Vec<str> = []
+    for r in rows.slice(1, 1 + u.doc.lines.len()) { out.push(r.text()) }
+    out
+}
+
+fn kinds(u: Ui) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for r in u.doc.diff.rows { out.push(r.kind) }
+    out
+}
+
+test "a diff has numbers, signs and folds, and no words of git" {
+    let u: Ui = showing(SMALL_PATCH, false)
+    let l: Vec<str> = drawn_rows(mut u, 80)
+    let all: str = std.text.join(l, "\n")
+    assert l[0].contains("▾ total.ts  src  +3 −2") && l[1].contains("3 unchanged lines")
+    assert l[2].starts_with("  4  4   four") && l[3].starts_with("  5    -   let sum = 0") && l[4].starts_with("     5 +   let sum = 1") && l[5].starts_with("     6 +   let more = 2")
+    assert l[9].contains("5 unchanged lines") && !all.contains("@@") && !all.contains("index ") && !all.contains("+++")
+    // The text of a row is its code alone.
+    assert u.doc.lines[4] == "  let sum = 1" && u.doc.lines[0] == "src/total.ts"
+    // Its place in the file, also from the header and where something is gone.
+    assert u.doc.diff.place_at(4) == ("src/total.ts", 5) && u.doc.diff.place_at(0) == ("src/total.ts", 5) && u.doc.diff.place_at(3) == ("src/total.ts", 5) && u.doc.diff.place_at(99) == ("", 1)
+}
+
+test "what is copied from a diff is code" {
+    let u: Ui = showing(SMALL_PATCH, false)
+    u.doc.mark = .Some((0, 0))
+    u.doc.row = 10
+    u.doc.col = 8
+    assert u.doc.marked_text() == "four\n  let sum = 0\n  let sum = 1\n  let more = 2\nsix\nseven\neight\nfourteen"
+}
+
+test "lines that are the same open, as many as were asked for" {
+    let u: Ui = showing(SMALL_PATCH, false)
+    let text: Vec<str> = []
+    for i in 1..18u64 { text.push("old $i") }
+    u.doc.diff.texts.insert("1111111", text)
+    u.doc.diff.longs.insert("1111111", 17)
+    u.doc.diff.opened.push(("1111111", 9, 11))
+    u.lay_patch()
+    let r: Vec<DiffRow> = u.doc.diff.rows.clone()
+    assert r[9].kind == DIFF_SAME && r[9].old == 9 && r[9].new == 10 && u.doc.lines[10] == "old 10" && r[11].kind == DIFF_FOLD && r[11].many == 3
+    // How long the file is says what comes after the last change.
+    assert r[r.len() - 1].kind == DIFF_FOLD && r[r.len() - 1].many == 2 && r[r.len() - 1].old == 16
+    u.doc.diff.longs.insert("1111111", 15)
+    u.lay_patch()
+    assert u.doc.diff.rows[u.doc.diff.rows.len() - 1].kind == DIFF_NEW
+}
+
+test "files fold, long ones by themselves" {
+    let long: str = ""
+    for i in 0..500 { long.push("+line $i\n") }
+    let u: Ui = showing("${SMALL_PATCH}diff --git a/big b/big\nnew file mode 100644\n--- /dev/null\n+++ b/big\n@@ -0,0 +1,500 @@\n$long", false)
+    let n: u64 = u.doc.diff.rows.len()
+    assert u.doc.lines[n - 1] == "501 lines: Enter shows them" && u.doc.diff.is_shut(1) && !u.doc.diff.is_shut(0)
+    u.doc.row = 4
+    u.fold_file(false)
+    assert u.doc.row == 0 && u.doc.diff.is_shut(0) && kinds(u) == [DIFF_HEAD, DIFF_GAP, DIFF_HEAD, DIFF_NOTE]
+    // With nothing open, all of them open.
+    u.fold_file(true)
+    assert !u.doc.diff.is_shut(0) && !u.doc.diff.is_shut(1) && u.doc.diff.rows.len() > 500
+    u.fold_file(true)
+    assert u.doc.diff.is_shut(0) && u.doc.diff.is_shut(1)
+}
+
+test "two columns where they fit, and one where they don't" {
+    let u: Ui = showing(SMALL_PATCH, false)
+    u.doc.kind = "split"
+    let l: Vec<str> = drawn_rows(mut u, 101)
+    assert u.doc.diff.two && l[3].contains("let sum = 0") && l[3].contains("│") && l[3].contains("let sum = 1") && l[4].contains("+   let more = 2") && kinds(u).slice(3, 5) == [DIFF_PAIR, DIFF_PAIR]
+    // The cursor is in the new text, and Tab takes it to the old one.
+    u.doc.row = 3
+    assert u.doc.lines[3] == "  let sum = 1"
+    u.swap_sides()
+    assert u.doc.lines[3] == "  let sum = 0" && u.doc.lines[4] == ""
+    l = drawn_rows(mut u, 99)
+    assert !u.doc.diff.two && l[3].contains("-   let sum = 0") && !l[3].contains("let sum = 1") && u.doc.lines[u.doc.row].contains("let sum")
+}
+
+test "a line is beside the one it became" {
+    let u: Ui = showing("diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-  return max(sum, 0)\n+  // Never less than nothing.\n+  return max(round(sum), 0)\n", false)
+    let r: Vec<DiffRow> = u.doc.diff.rows.clone()
+    assert r.len() == 4 && r[1].kind == DIFF_GONE && r[1].mate == .Some(3) && r[2].mate.is_none() && r[3].mate == .Some(1)
+    u.doc.kind = "split"
+    let l: Vec<str> = drawn_rows(mut u, 110)
+    assert !l[1].contains("return") && l[1].contains("Never less") && l[2].contains("max(sum, 0)") && l[2].contains("round(sum)")
+}
+
+test "from change to change" {
+    let u: Ui = showing(SMALL_PATCH, false)
+    let at: Vec<u64> = []
+    for on in [true, true, true, false, false] {
+        assert u.doc.step_change(on)
+        at.push(u.doc.row)
+    }
+    assert at == [3, 11, 3, 11, 3] && u.doc.diff.rows[11].block == 2
+    let none: Ui = showing("", false)
+    assert !none.doc.step_change(true) && none.doc.lines == ["Nothing is changed any more"]
+}
+
+test "the change at the cursor has buttons" {
+    for painted_too in [false, true] {
+        let u: Ui = showing(SMALL_PATCH, painted_too)
+        u.doc.diff.sort = "changed"
+        let l: Vec<str> = drawn_rows(mut u, 90)
+        assert l[0].contains("Stage File") && u.doc.diff.knobs.len() == 1
+        u.doc.row = 4
+        l = drawn_rows(mut u, 90)
+        assert l[3].contains("Stage") && l[3].contains("Discard") && !l[11].contains("Stage") && u.doc.diff.knobs.len() == 3
+        u.doc.diff.over = .Some((0, 2))
+        l = drawn_rows(mut u, 90)
+        assert l[11].contains("Discard")
+        u.doc.diff.sort = "staged"
+        l = drawn_rows(mut u, 90)
+        assert l[3].contains("Unstage") && !l[3].contains("Discard")
+        u.doc.diff.sort = ""
+        let _ = drawn_rows(mut u, 90)
+        assert u.doc.diff.knobs.is_empty()
+    }
+}
+
+test "everything on a tint can be read, in every theme" {
+    let bad: Vec<str> = []
+    for t in built_in() { for gone in [true, false] { for strong in [true, false] {
+        let back: u32 = changed_tint(t, gone, strong)
+        let all: Vec<u32> = t.ansi.clone()
+        all.push(t.front)
+        all.push(t.accent)
+        all.push(mixed(t.back, t.front, TINT_MUTED.to_f64() / 100.0))
+        for c in all { if contrast(ink_on(c, back, t), back) < 4.5 { bad.push("${t.id} ${hex_of(c)} on ${hex_of(back)}") } }
+        // The words stand out from their line, and the line from the page.
+        if !strong && (contrast(back, t.back) < 1.05 || contrast(changed_tint(t, gone, true), back) < 1.1) { bad.push("${t.id} is all one") }
+    } } }
+    assert std.text.join(bad, "; ") == ""
+}
+
+test "tints are drawn where there are colors for them" {
+    for many in [false, true] {
+        let u: Ui = showing(SMALL_PATCH, false)
+        u.many_colors = many
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, 80)
+        let _ = u.draw_text(mut rows, 0, 80, 38)
+        let (sign, digit) = (rows[4].cells[7].clone(), rows[4].cells[21].clone())
+        assert sign.ch == '-' && digit.ch == '0'
+        if many {
+            assert sign.bg == ttb.vt.RGB | changed_tint(u.theme, true, false) && digit.bg == ttb.vt.RGB | changed_tint(u.theme, true, true)
+            assert contrast(digit.fg & 0xffffff, digit.bg & 0xffffff) >= 4.5 && rows[4].cells[79].bg == sign.bg
+        } else { assert sign.bg == 0 && sign.fg == ttb.vt.PALETTE + 1 && digit.fg == ttb.vt.PALETTE + 1 && digit.attr & ttb.vt.BOLD != 0 }
+        // Terminals never get what only the window paints.
+        for r in rows { for c in r.cells { assert c.bg >> 24 != 3 } }
+    }
+    assert more_colors("truecolor") && !more_colors("") && !more_colors("yes")
+}

@@ -1,0 +1,561 @@
+/// A diff as it is drawn: a header for each file, the numbers of both sides, the code in its colors,
+/// tints for what changed, and what didn't change folded away.
+namespace ttb.client
+
+/// The header of a file, code that is the same, gone or new, an old line beside a new one, lines that
+/// aren't shown, something said about a file, text before the first one, and air.
+const DIFF_HEAD: u8 = 0
+const DIFF_SAME: u8 = 1
+const DIFF_GONE: u8 = 2
+const DIFF_NEW: u8 = 3
+const DIFF_PAIR: u8 = 4
+const DIFF_FOLD: u8 = 5
+const DIFF_NOTE: u8 = 6
+const DIFF_TEXT: u8 = 7
+const DIFF_GAP: u8 = 8
+
+pub struct DiffRow {
+    kind: u8
+    /// Which file it is of; as many as there are for none.
+    file: u64 = 0
+    /// Its line of the patch, and the one it took the place of or that took its place.
+    line: Option<u64> = .None
+    mate: Option<u64> = .None
+    /// Its number on both sides, or the next one there. Of a fold, the first line that isn't shown.
+    old: u64 = 0
+    new: u64 = 0
+    /// How many lines are folded.
+    many: u64 = 0
+    block: u64 = 0
+    /// The first row of its change.
+    first: bool = false
+    said: str = ""
+}
+
+pub struct Diff {
+    before: Vec<str> = []
+    files: Vec<PatchFile> = []
+    rows: Vec<DiffRow> = []
+    /// Old and new are side by side now.
+    two: bool = false
+    /// The cursor is in the old text then.
+    old_side: bool = false
+    /// "changed", "staged", "all" since the last commit, "new", or "" for one that is only read.
+    sort: str = ""
+    /// Of "all": what is staged, as git says it and read.
+    staged_text: str = ""
+    staged: Vec<PatchFile> = []
+    /// Texts and how many lines they have, by git's name for them, and which of their lines were opened.
+    texts: Map<str, Vec<str>> = Map.new()
+    longs: Map<str, u64> = Map.new()
+    opened: Vec<(str, u64, u64)> = []
+    /// The rest about it was asked for.
+    learned: bool = false
+    /// The change under the pointer, as file and block, and where buttons are: row, columns, and what they do.
+    over: Option<(u64, u64)> = .None
+    knobs: Vec<(u64, u64, u64, str)> = []
+}
+
+/// Whether the document in front is a diff.
+pub fn Ui.draws_diff(u: Ui) -> bool { u.doc.open && u.doc.is_diff() }
+
+fn Doc.is_diff(d: Doc) -> bool { d.kind == "diff" || d.kind == "split" }
+
+/// Whether a row is a line of a file.
+fn DiffRow.is_code(r: DiffRow) -> bool { r.kind >= DIFF_SAME && r.kind <= DIFF_PAIR }
+
+/// The lines `from..to` of the old text that are the same on both sides, folded but for what was opened.
+fn Diff.same_rows(d: Diff, file: u64, from: u64, to: u64, new: u64, mut out: Vec<DiffRow>) {
+    let blob: str = d.files[file].blob
+    let at: u64 = from
+    while at < to {
+        let end: u64 = to
+        let open: bool = false
+        for x in d.opened { if x.0 == blob {
+            if x.1 <= at && at < x.2 {
+                open = true
+                end = std.num.min(x.2, to)
+            } else if x.1 > at && !open { end = std.num.min(end, x.1) }
+        } }
+        if open && d.texts.contains(blob) { for i in at..end { out.push(DiffRow { kind: DIFF_SAME, file, old: i, new: new + i - from }) } } else { out.push(DiffRow { kind: DIFF_FOLD, file, old: at, new: new + at - from, many: end - at }) }
+        at = end
+    }
+}
+
+/// What there is to say about a file that has no lines to show.
+fn PatchFile.said(f: PatchFile) -> str {
+    if f.large { return "Too large to be shown here" }
+    if f.binary { return "A binary file: there is no text to compare" }
+    if f.state == "conflict" && f.lines.is_empty() { return "In conflict: Enter opens it" }
+    if !f.lines.is_empty() { return "" }
+    if f.state == "new" { return "An empty file" }
+    if f.state == "deleted" { return "It was empty" }
+    if f.state == "renamed" || f.state == "copied" { return "The text is the same" }
+    if f.mode_now != "" { return "Only the mode is different" }
+    ""
+}
+
+/// What happened to a file, for its header.
+fn PatchFile.fate(f: PatchFile) -> Vec<str> {
+    let out: Vec<str> = []
+    match f.state {
+        "new" => out.push("New file"),
+        "deleted" => out.push("Deleted"),
+        "renamed" => out.push("Renamed from ${f.was}"),
+        "copied" => out.push("Copied from ${f.was}"),
+        "conflict" => out.push("In conflict"),
+        _ => {},
+    }
+    if f.mode_now != "" { out.push(if f.mode_now == "100755" { "Can be run now" } else if f.mode_was == "100755" && f.mode_now == "100644" { "Can't be run any more" } else { "Mode ${f.mode_was} → ${f.mode_now}" }) }
+    out
+}
+
+/// In larger changes lines are matched by their order alone.
+const MOST_MATCHED: u64 = 400
+
+/// The old and new lines of a change beside each other, each old one with the next new one that is much
+/// like it. Those that are like none share rows in their order.
+fn PatchFile.matched(f: PatchFile, gone: Vec<u64>, came: Vec<u64>) -> Vec<(Option<u64>, Option<u64>)> {
+    let out: Vec<(Option<u64>, Option<u64>)> = []
+    let (a, b): (u64, u64) = (0, 0)
+    let pairs: Vec<(u64, u64)> = []
+    if gone.len() * came.len() <= MOST_MATCHED {
+        let from: u64 = 0
+        for i in 0..gone.len() { for j in from..came.len() { if alike(f.lines[gone[i]].text, f.lines[came[j]].text) {
+            pairs.push((i, j))
+            from = j + 1
+            break
+        } } }
+    }
+    pairs.push((gone.len(), came.len()))
+    for p in pairs {
+        for k in 0..std.num.max(p.0 - a, p.1 - b) { out.push((if a + k < p.0 { .Some(gone[a + k]) } else { .None }, if b + k < p.1 { .Some(came[b + k]) } else { .None })) }
+        if p.0 < gone.len() { out.push((.Some(gone[p.0]), .Some(came[p.1]))) }
+        a = p.0 + 1
+        b = p.1 + 1
+    }
+    out
+}
+
+/// Makes the rows anew: for one column or two, with the files in `turned` folded the other way than
+/// they would be.
+pub fn Diff.lay(mut d: Diff, two: bool, turned: Vec<str>) {
+    let out: Vec<DiffRow> = []
+    let none: u64 = d.files.len()
+    for s in d.before { out.push(DiffRow { kind: DIFF_TEXT, file: none, said: s.clone() }) }
+    for i in 0..std.num.min(none, MOST_FILES) {
+        let f: PatchFile = d.files[i].clone()
+        if !out.is_empty() { out.push(DiffRow { kind: DIFF_GAP, file: i }) }
+        out.push(DiffRow { kind: DIFF_HEAD, file: i })
+        let long: bool = none > 1 && (f.lines.len() > LONG_DIFF || out.len() > DIFF_ROOM)
+        if long != turned.contains(f.path) {
+            if long { out.push(DiffRow { kind: DIFF_NOTE, file: i, many: f.lines.len(), said: "${f.lines.len()} lines: Enter shows them" }) }
+            continue
+        }
+        let said: str = f.said()
+        if said != "" { out.push(DiffRow { kind: DIFF_NOTE, file: i, said }) }
+        let folds: bool = !f.many && f.blob != "" && f.state != "new" && f.state != "deleted"
+        // The next line on both sides after what is there already.
+        let (old, new): (u64, u64) = (1, 1)
+        let k: u64 = 0
+        while k < f.lines.len() {
+            let l: PatchLine = f.lines[k].clone()
+            if l.sign == '@' {
+                if folds { d.same_rows(i, old, l.old, new, mut out) } else if f.many && k > 0 { out.push(DiffRow { kind: DIFF_GAP, file: i }) }
+                old = l.old
+                new = l.new
+                k += 1
+                continue
+            }
+            if l.block == 0 {
+                out.push(DiffRow { kind: DIFF_SAME, file: i, line: .Some(k), old: l.old, new: l.new })
+                if l.bare { out.push(DiffRow { kind: DIFF_NOTE, file: i, said: "Nothing ends the last line" }) }
+                old = l.old + 1
+                new = l.new + 1
+                k += 1
+                continue
+            }
+            let (gone, came): (Vec<u64>, Vec<u64>) = ([], [])
+            let (bare_old, bare_new): (bool, bool) = (false, false)
+            while k < f.lines.len() && f.lines[k].block == l.block {
+                if f.lines[k].sign == '-' {
+                    gone.push(k)
+                    old = f.lines[k].old + 1
+                    if f.lines[k].bare { bare_old = true }
+                } else {
+                    came.push(k)
+                    new = f.lines[k].new + 1
+                    if f.lines[k].bare { bare_new = true }
+                }
+                k += 1
+            }
+            let begin: u64 = out.len()
+            let mates: Vec<(Option<u64>, Option<u64>)> = f.matched(gone, came)
+            if two { for m in mates { out.push(DiffRow { kind: DIFF_PAIR, file: i, line: m.0, mate: m.1, old: if m.0 is .Some(x) { f.lines[x].old } else { old }, new: if m.1 is .Some(x) { f.lines[x].new } else { new }, block: l.block }) } } else {
+                for m in mates { if m.0 is .Some(x) { out.push(DiffRow { kind: DIFF_GONE, file: i, line: m.0, mate: m.1, old: f.lines[x].old, new: f.lines[x].new, block: l.block }) } }
+                for m in mates { if m.1 is .Some(x) { out.push(DiffRow { kind: DIFF_NEW, file: i, line: m.1, mate: m.0, old: f.lines[x].old, new: f.lines[x].new, block: l.block }) } }
+            }
+            out[begin].first = true
+            if bare_old != bare_new { out.push(DiffRow { kind: DIFF_NOTE, file: i, said: if bare_new { "Nothing ends the last line any more" } else { "The last line has an end now" } }) } else if bare_new { out.push(DiffRow { kind: DIFF_NOTE, file: i, said: "Nothing ends the last line" }) }
+        }
+        if folds && !f.lines.is_empty() && d.longs.lookup(f.blob) is .Some(all) && all >= old { d.same_rows(i, old, all + 1, new, mut out) }
+    }
+    if none > MOST_FILES { out.push(DiffRow { kind: DIFF_TEXT, file: none, said: "… and ${none - MOST_FILES} more files" }) }
+    if out.is_empty() { out.push(DiffRow { kind: DIFF_TEXT, file: none, said: "Nothing is changed any more" }) }
+    d.rows = out
+    d.two = two
+}
+
+/// The code of a row on one side; nothing where that side has none.
+fn Diff.code(d: Diff, r: DiffRow, old: bool) -> Option<str> {
+    let at: Option<u64> = if r.kind == DIFF_PAIR && !old { r.mate } else { r.line }
+    if (r.kind == DIFF_GONE && !old) || (r.kind == DIFF_NEW && old) || !r.is_code() { return .None }
+    let s: str = ""
+    if at is .Some(k) { s = d.files[r.file].lines[k].text.clone() } else {
+        if r.kind == DIFF_PAIR { return .None }
+        let .Some(all) = d.texts.get_view(d.files[r.file].blob) else { return .None }
+        if r.old == 0 || r.old > all.len() { return .None }
+        s = all[r.old - 1].clone()
+    }
+    .Some(if s.ends_with("\r") { s[0..s.len() - 1].clone() } else { s })
+}
+
+/// What a row says as text: the code alone, so that copying and finding see nothing else.
+fn Ui.diff_line(u: Ui, r: DiffRow) -> str {
+    let d: view Diff = u.doc.diff
+    match r.kind {
+        DIFF_HEAD => d.files[r.file].path.clone(),
+        DIFF_FOLD => u.say(if r.many == 1 { "1 unchanged line" } else { "${r.many} unchanged lines" }),
+        DIFF_NOTE => u.say(r.said),
+        DIFF_TEXT => if d.files.is_empty() || r.said.starts_with("… and ") { u.say(r.said) } else { r.said.clone() },
+        DIFF_GONE => d.code(r, true) ?? "",
+        DIFF_PAIR => d.code(r, d.old_side) ?? "",
+        DIFF_GAP => "",
+        _ => d.code(r, false) ?? "",
+    }
+}
+
+/// Puts the diff on the screen as it is folded now, in as many columns as it was last drawn in.
+fn Ui.lay_patch(mut u: Ui) {
+    let two: bool = u.doc.diff.two
+    let turned: Vec<str> = u.doc.turned.clone()
+    u.doc.diff.lay(two, turned)
+    u.say_diff()
+    u.doc.row = std.num.min(u.doc.row, u.doc.lines.len() - 1)
+    u.doc.top = std.num.min(u.doc.top, u.doc.row)
+    u.doc.col = 0
+    u.doc.mark = .None
+}
+
+fn Ui.say_diff(mut u: Ui) {
+    let out: Vec<str> = []
+    for r in u.doc.diff.rows { out.push(u.diff_line(r)) }
+    u.doc.lines = out
+}
+
+/// Reads what git said.
+fn Ui.take_patch(mut u: Ui, text: str) {
+    let (before, files) = patch_of(text)
+    u.doc.patch = text.clone()
+    u.doc.diff.before = before
+    u.doc.diff.files = files
+    u.doc.diff.over = .None
+    u.lay_patch()
+}
+
+/// Lays it out for one column or two and stays at the same line.
+fn Ui.turn_diff(mut u: Ui, two: bool) {
+    u.doc.diff.two = two
+    let here: DiffRow = u.doc.diff.rows[u.doc.row].clone()
+    let off: u64 = u.doc.row - std.num.min(u.doc.top, u.doc.row)
+    u.doc.diff.old_side = false
+    u.lay_patch()
+    let best: u64 = 0
+    for i in 0..u.doc.diff.rows.len() {
+        let r: view DiffRow = u.doc.diff.rows[i]
+        if r.file > here.file || (r.file == here.file && r.is_code() && here.is_code() && (r.new > here.new || (r.new == here.new && r.old > here.old))) { break }
+        if r.file == here.file && r.kind != DIFF_GAP && (r.is_code() || r.kind == here.kind || best == 0) { best = i }
+        if !here.is_code() && r.file == here.file && r.kind == here.kind && r.old == here.old && r.said == here.said { break }
+    }
+    u.doc.row = best
+    u.doc.top = best.saturating_sub(off)
+}
+
+/// The tint of a changed line, or of the words in it that changed.
+pub fn changed_tint(t: Theme, gone: bool, strong: bool) -> u32 {
+    let n: u64 = if gone { 1 } else { 2 }
+    mixed(t.back, t.ansi[n], (if strong { TINT_WORDS } else { TINT_CHANGED }).to_f64() / 100.0)
+}
+
+/// A color as text on a surface: with as much of the theme's text as it takes to be read there, and
+/// beyond that with black or white.
+pub fn ink_on(c: u32, back: u32, t: Theme) -> u32 {
+    let one: u32 = clear_on(c, back, t.front, 4.5)
+    if contrast(one, back) >= 4.5 { one } else { clear_on(t.front, back, if is_light(t) { 0 } else { 0xffffff }, 4.5) }
+}
+
+/// The color of the theme that a cell means.
+fn meant_color(c: u32, t: Theme) -> u32 {
+    if c >= ttb.vt.RGB { return c & 0xffffff }
+    if c == ACCENT { return t.accent }
+    let n: u64 = (c & 255).to_u64()
+    if c < ttb.vt.PALETTE || n >= t.ansi.len() { t.front } else { t.ansi[n] }
+}
+
+/// The colors of the code in rows, on the old side and the new one, for `count` rows from `from`.
+/// What is above is read as well, up to where something is left out.
+fn Diff.tones(d: Diff, from: u64, count: u64) -> Vec<(Vec<u32>, Vec<u32>)> {
+    let out: Vec<(Vec<u32>, Vec<u32>)> = []
+    let i: u64 = from
+    while i > 0 && from - i < 2000 && i < d.rows.len() && (d.rows[i - 1].is_code() || d.rows[i - 1].kind == DIFF_NOTE) { i -= 1 }
+    let ext: str = ""
+    let (a, b): (syntax.Lexer, syntax.Lexer) = (syntax.start(""), syntax.start(""))
+    let anew: bool = true
+    while i < std.num.min(from + count, d.rows.len()) {
+        let r: view DiffRow = d.rows[i]
+        let two: (Vec<u32>, Vec<u32>) = ([], [])
+        if r.is_code() {
+            if anew {
+                let name: Vec<str> = ttb.server.leaf(d.files[r.file].path).split(".")
+                ext = name[name.len() - 1].clone()
+                a = syntax.start(ext)
+                b = syntax.start(ext)
+                anew = false
+            }
+            let plain: bool = syntax.lang_from_name(ext) == syntax.Lang.Plain
+            if d.code(r, true) is .Some(s) { two.0 = if plain { colored(s, "file") } else { toned(mut a, s) } }
+            if d.code(r, false) is .Some(s) { two.1 = if plain { colored(s, "file") } else { toned(mut b, s) } }
+        } else if r.kind != DIFF_NOTE { anew = true }
+        if i >= from { out.push(two) }
+        i += 1
+    }
+    out
+}
+
+/// The columns before the text of a row: one, or those of the numbers and signs.
+fn Doc.gutter_at(d: Doc, row: u64) -> u64 { if !d.is_diff() || (row < d.diff.rows.len() && d.diff.rows[row].is_code()) { d.gutter } else { 1 } }
+
+/// A side of a line of code: where it goes, its number or numbers with their columns, and what it is.
+struct OneSide {
+    row: u64
+    x: u64
+    w: u64
+    gutter: u64
+    numbers: Vec<(u64, u64)>
+    /// '-', '+' or ' '.
+    sign: u8
+}
+
+/// How a diff can be told in colors here: with tints, or with the letters alone.
+fn Ui.tints(u: Ui) -> bool { u.theme.ansi.len() > 2 && (u.windowed || u.many_colors) }
+
+/// Draws one side of a line. `inks` remembers colors that were worked out.
+fn Ui.draw_side_line(u: Ui, mut rows: Vec<ttb.vt.Row>, a: OneSide, text: str, tones: Vec<u32>, words: Vec<(u64, u64)>, line: u64, marked: Vec<(u64, u64, u64, u64)>, here: bool, mut inks: Map<(u32, u32), u32>) {
+    let changed: bool = a.sign != ' '
+    let tints: bool = changed && u.tints()
+    let own: u32 = ttb.vt.PALETTE + (if a.sign == '-' { 1 } else { 2 })
+    let (weak, strong): (u32, u32) = if tints { (changed_tint(u.theme, a.sign == '-', false), changed_tint(u.theme, a.sign == '-', true)) } else { (0, 0) }
+    let end: u64 = a.x + a.w
+    if tints { for c in a.x..end { rows[a.row].cells[c] = ttb.vt.Cell { bg: ttb.vt.RGB | weak } } } else if here && u.paints() {
+        let held: u32 = ttb.vt.RGB | mixed(u.theme.back, u.theme.accent, 0.18)
+        for c in a.x..end { rows[a.row].cells[c].bg = held }
+    }
+    let quiet: u32 = if tints { ttb.vt.RGB | ink_on(mixed(u.theme.back, u.theme.front, TINT_MUTED.to_f64() / 100.0), weak, u.theme) } else { 0 }
+    for n in a.numbers { if n.0 != 0 {
+        let said: str = "${n.0}"
+        put(mut rows, a.row, n.1.saturating_sub(said.len()), said.len(), said, if here && u.paints() { 0 } else { quiet }, if here { ttb.vt.BOLD } else if tints { 0 } else { ttb.vt.DIM })
+    } }
+    let signs: u32 = if tints { ttb.vt.RGB | ink_on(meant_color(own, u.theme), weak, u.theme) } else { own }
+    if changed { put(mut rows, a.row, a.x + a.gutter - 2, 1, if a.sign == '-' { "-" } else { "+" }, signs, ttb.vt.BOLD) }
+    let room: u64 = a.w.saturating_sub(a.gutter)
+    let (col, k, byte): (u64, u64, u64) = (0, 0, 0)
+    for ch in text.chars() {
+        let cw: u64 = if ch == 9 { 4 - col % 4 } else { ttb.vt.char_width(ch).to_u64() }
+        if col >= u.doc.left && col + cw <= u.doc.left + room && cw > 0 && (ch >= 32 || ch == 9) && !(ch >= 127 && ch < 160) {
+            let c: u64 = a.x + a.gutter + col - u.doc.left
+            let loud: bool = words.any({ w => byte >= w.0 && byte < w.1 })
+            let picked: u16 = if held_in(marked, line, byte) { ttb.vt.INVERSE } else { 0 }
+            let one: ttb.vt.Cell = ttb.vt.Cell { ch: if ch == 9 { 32 } else { ch }, bg: rows[a.row].cells[c].bg, attr: picked, width: if ch == 9 { 1 } else { cw.to_u8() } }
+            let tone: u32 = if k < tones.len() { tones[k] } else { 0 }
+            if tints {
+                let back: u32 = if loud { strong } else { weak }
+                one.bg = ttb.vt.RGB | back
+                let key: (u32, u32) = (tone, back)
+                one.fg = if inks.lookup(key) is .Some(x) { x } else {
+                    let x: u32 = ttb.vt.RGB | ink_on(meant_color(tone, u.theme), back, u.theme)
+                    inks.insert(key, x)
+                    x
+                }
+            } else if changed {
+                // The color of the line has to say it alone.
+                one.fg = own
+                if loud { one.attr |= ttb.vt.BOLD | ttb.vt.UNDERLINE }
+            } else { one.fg = u.clear_tone(tone) }
+            for j in 0..cw { rows[a.row].cells[c + j] = if j == 0 || ch == 9 { one.clone() } else { ttb.vt.Cell { ch: 0, width: 0 } } }
+        }
+        col += cw
+        k += 1
+        byte += std.text.from_scalar(ch).len()
+        if col >= u.doc.left + room { break }
+    }
+}
+
+/// Draws a diff; answers where the cursor is.
+fn Ui.draw_diff(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) -> (u64, u64) {
+    let two: bool = u.doc.kind == "split" && w >= TWO_COLS
+    if two != u.doc.diff.two { u.turn_diff(two) }
+    u.doc.row = std.num.min(u.doc.row, u.doc.lines.len() - 1)
+    if u.doc.row < u.doc.top { u.doc.top = u.doc.row }
+    if u.doc.row >= u.doc.top + h { u.doc.top = u.doc.row - h + 1 }
+    let most: u64 = 0
+    for r in u.doc.diff.rows { most = std.num.max(most, std.num.max(r.old, r.new)) }
+    let digits: u64 = std.num.max("$most".len(), 2)
+    // One number and a sign on each side, or both numbers and a sign.
+    let half: u64 = (w - 1) / 2
+    let gutter: u64 = if two { digits + 4 } else { digits * 2 + 5 }
+    let wide: u64 = if two { half } else { w }
+    let right: bool = two && !u.doc.diff.old_side
+    u.doc.gutter = gutter + (if right { w - half } else { 0 })
+    let room: u64 = std.num.max(wide.saturating_sub(gutter + 1), 1)
+    u.doc.room = room
+    u.doc.map.clear()
+    u.doc.diff.knobs.clear()
+    let at: u64 = columns(u.doc.lines[u.doc.row], u.doc.col)
+    let code: bool = u.doc.diff.rows[u.doc.row].is_code()
+    if code || u.doc.diff.rows[u.doc.row].kind == DIFF_TEXT {
+        if at < u.doc.left { u.doc.left = at }
+        if at >= u.doc.left + room { u.doc.left = at - room + 1 }
+    } else {
+        u.doc.col = 0
+        at = u.doc.left
+    }
+    let tones: Vec<(Vec<u32>, Vec<u32>)> = u.doc.diff.tones(u.doc.top, h)
+    let marked: Vec<(u64, u64, u64, u64)> = u.doc.all_ends()
+    let inks: Map<(u32, u32), u32> = Map.new()
+    let grey: u32 = if u.paints() { ttb.vt.RGB | mixed(u.theme.back, u.theme.front, TINT_MUTED.to_f64() / 100.0) } else { 0 }
+    let faint: u16 = if u.paints() { 0 } else { ttb.vt.DIM }
+    let now: DiffRow = u.doc.diff.rows[u.doc.row].clone()
+    for i in u.doc.top..std.num.min(u.doc.top + h, u.doc.diff.rows.len()) {
+        let r: DiffRow = u.doc.diff.rows[i].clone()
+        let y: u64 = i - u.doc.top + 1
+        let here: bool = i == u.doc.row && u.doc.focus && marked.is_empty()
+        if r.is_code() {
+            let (a, b): (Option<str>, Option<str>) = (u.doc.diff.code(r, true), u.doc.diff.code(r, false))
+            // What a changed line is compared with.
+            let (was, is_now): (Option<str>, Option<str>) = (a.clone(), b.clone())
+            if r.kind != DIFF_PAIR && r.mate is .Some(m) {
+                let other: str = u.doc.diff.files[r.file].lines[m].text.clone()
+                if r.kind == DIFF_GONE { is_now = .Some(other) } else { was = .Some(other) }
+            }
+            let words: (Vec<(u64, u64)>, Vec<(u64, u64)>) = if r.block != 0 && was is .Some(s) && is_now is .Some(t) { words_changed(s, t) } else { ([], []) }
+            let colors: (Vec<u32>, Vec<u32>) = tones[i - u.doc.top].clone()
+            if two {
+                let left_sign: u8 = if r.kind == DIFF_PAIR { '-' } else { ' ' }
+                let right_sign: u8 = if r.kind == DIFF_PAIR { '+' } else { ' ' }
+                put(mut rows, y, x + half, 1, "│", 0, ttb.vt.DIM)
+                if a is .Some(s) { u.draw_side_line(mut rows, OneSide { row: y, x, w: half, gutter, numbers: [(r.old, x + 1 + digits)], sign: left_sign }, s, colors.0, words.0, i, if u.doc.diff.old_side { marked.clone() } else { [] }, here && !right, mut inks) }
+                if b is .Some(s) { u.draw_side_line(mut rows, OneSide { row: y, x: x + w - half, w: half, gutter, numbers: [(r.new, x + w - half + 1 + digits)], sign: right_sign }, s, colors.1, words.1, i, if u.doc.diff.old_side { [] } else { marked.clone() }, here && right, mut inks) }
+            } else {
+                let gone: bool = r.kind == DIFF_GONE
+                let sign: u8 = if gone { '-' } else if r.kind == DIFF_NEW { '+' } else { ' ' }
+                let numbers: Vec<(u64, u64)> = [(if r.kind == DIFF_NEW { 0 } else { r.old }, x + 1 + digits), (if gone { 0 } else { r.new }, x + 2 + digits * 2)]
+                u.draw_side_line(mut rows, OneSide { row: y, x, w, gutter, numbers, sign }, (if gone { a } else { b }) ?? "", if gone { colors.0 } else { colors.1 }, if gone { words.0 } else { words.1 }, i, marked, here, mut inks)
+            }
+            // The change that is meant has its buttons.
+            let mine: (u64, u64) = (r.file, r.block)
+            if r.first && ((u.doc.focus && now.block != 0 && mine == (now.file, now.block)) || u.doc.diff.over == .Some(mine)) { u.draw_knobs(mut rows, y, x + w - 1, u.knobs_of(r.file, r.block)) }
+            continue
+        }
+        let back: u32 = if !u.paints() || r.kind > DIFF_FOLD && !here { 0 } else if here { ttb.vt.RGB | mixed(u.theme.back, u.theme.accent, 0.18) } else { ttb.vt.RGB | mixed(u.theme.back, tone_of(u.theme), (if r.kind == DIFF_HEAD { TINT_LINE } else { TINT_BOX }).to_f64() / 100.0) }
+        for c in x..x + w { rows[y].cells[c].bg = back }
+        let line: str = u.doc.lines[i].clone()
+        match r.kind {
+            DIFF_HEAD => u.draw_file_head(mut rows, y, x, w, r.file, grey, faint),
+            DIFF_FOLD => {
+                let n: u64 = breadth(line)
+                put(mut rows, y, x + w.saturating_sub(n) / 2, w, line, grey, faint)
+            },
+            DIFF_NOTE => { let _ = put(mut rows, y, x + std.num.min(gutter, w), w.saturating_sub(gutter), line, grey, faint) },
+            _ => {
+                let byte: u64 = 0
+                let col: u64 = 0
+                for ch in line.chars() {
+                    let cw: u64 = if ch == 9 { 4 - col % 4 } else { ttb.vt.char_width(ch).to_u64() }
+                    if col >= u.doc.left && col + cw < u.doc.left + w && ch >= 32 && !(ch >= 127 && ch < 160) && cw > 0 {
+                        let c: u64 = x + 1 + col - u.doc.left
+                        rows[y].cells[c] = ttb.vt.Cell { ch, fg: if line.starts_with("commit ") { ttb.vt.PALETTE + 6 } else { 0 }, bg: back, width: cw.to_u8(), attr: if held_in(marked, i, byte) { ttb.vt.INVERSE } else { 0 } }
+                        if cw == 2 { rows[y].cells[c + 1] = ttb.vt.Cell { ch: 0, width: 0 } }
+                    }
+                    col += cw
+                    byte += std.text.from_scalar(ch).len()
+                }
+            },
+        }
+        if here && !u.paints() { for c in x..x + w { rows[y].cells[c].attr |= ttb.vt.INVERSE } }
+    }
+    (u.doc.row - u.doc.top + 1, x + u.doc.gutter_at(u.doc.row) + at - u.doc.left)
+}
+
+/// The header of a file: whether it is folded, its name, where it is, what happened to it, how many
+/// lines came and went, and a button for all of it.
+fn Ui.draw_file_head(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, file: u64, grey: u32, faint: u16) {
+    let f: PatchFile = u.doc.diff.files[file].clone()
+    let shut: bool = u.doc.diff.is_shut(file)
+    let end: u64 = x + w - 1
+    let all: Vec<(str, str)> = u.knobs_of(file, 0)
+    let used: u64 = 0
+    for b in all { used += breadth(u.say(b.0)) + 3 }
+    if used + 24 < w { end = u.draw_knobs(mut rows, y, end, all).saturating_sub(1) }
+    let name: str = ttb.server.leaf(f.path)
+    let c: u64 = x + 1
+    c += put(mut rows, y, c, 2, if shut { "▸ " } else { "▾ " }, grey, faint)
+    c += put(mut rows, y, c, end.saturating_sub(c), elided(name, end.saturating_sub(c)), 0, ttb.vt.BOLD) + 2
+    let counts: Vec<(str, u32)> = []
+    if f.add > 0 { counts.push(("+${f.add}", 2)) }
+    if f.gone > 0 { counts.push(("−${f.gone}", 1)) }
+    let long: u64 = 0
+    for n in counts { long += breadth(n.0) + 1 }
+    let back: u32 = rows[y].cells[x].bg
+    let words: Vec<(str, bool)> = []
+    if f.path.len() > name.len() { words.push((f.path[0..f.path.len() - name.len() - 1].clone(), false)) }
+    for s in f.fate() { words.push((u.say(s), true)) }
+    for s in words {
+        let left: u64 = end.saturating_sub(c + long + 1)
+        if left < 4 { continue }
+        c += put(mut rows, y, c, left, elided(s.0, left), if s.1 { 0 } else { grey }, if s.1 { 0 } else { faint }) + 2
+    }
+    for n in counts {
+        if c + breadth(n.0) > end { break }
+        let color: u32 = ttb.vt.PALETTE + n.1
+        c += put(mut rows, y, c, breadth(n.0), n.0, if back != 0 { ttb.vt.RGB | ink_on(meant_color(color, u.theme), back & 0xffffff, u.theme) } else { color }, 0) + 1
+    }
+}
+
+/// Whether the lines of a file are folded away.
+fn Diff.is_shut(d: Diff, file: u64) -> bool {
+    for r in d.rows { if r.file == file && (r.is_code() || (r.kind == DIFF_NOTE && r.many == 0)) { return false } }
+    !d.files[file].lines.is_empty() || d.files[file].said() != ""
+}
+
+/// Buttons that end before a column; answers where they begin.
+fn Ui.draw_knobs(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, end: u64, all: Vec<(str, str)>) -> u64 {
+    let at: u64 = end
+    let k: u64 = all.len()
+    while k > 0 {
+        k -= 1
+        let word: str = u.say(all[k].0)
+        let n: u64 = breadth(word) + 2
+        if at < n + 1 { break }
+        let from: u64 = at - n
+        for c in from..at { rows[y].cells[c].attr = 0 }
+        // Only a document with cells of its own has them painted.
+        let painted: bool = u.magnified()
+        put(mut rows, y, from, n, " $word ", if painted || all[k].1 == "" { 0 } else { ACCENT }, if all[k].1 == "" { ttb.vt.DIM } else { ttb.vt.BOLD })
+        if all[k].1 != "" {
+            tag(mut rows, y, from, at, if painted { TAG_BUTTON } else { 0 })
+            u.doc.diff.knobs.push((y, from, at, all[k].1.clone()))
+        } else if !u.paints() { tag(mut rows, y, from, at, 0) }
+        at = from.saturating_sub(1)
+    }
+    at + 1
+}
