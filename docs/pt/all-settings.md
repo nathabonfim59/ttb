@@ -179,6 +179,7 @@ O que começa em um painel novo só está no arquivo:
 | Chave | Padrão | |
 |---|---|---|
 | `server` | `""` | qual deles, onde há vários; sem isso, o primeiro instalado |
+| `version` | `"installed"` | a do seu `PATH`, ou uma versão exata como `2026-12-21`, que [a página](editor.md#language-servers) instala |
 | `command` | `""` | um comando com argumentos em vez do usual; nenhum shell o lê |
 | `settings` | `{}` | enviadas ao servidor quando ele inicia e quando as pede |
 | `on` | `true` | `false` deixa esta linguagem sem servidor |

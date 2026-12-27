@@ -1,0 +1,338 @@
+/// Exact versions of language servers: fetched when someone presses Install, into ttb's own folder, and
+/// kept until someone takes another. A helper does all that takes time.
+namespace ttb.client
+
+/// server | how it comes | the project, package or module | the program
+const KEPT: str = """
+rust-analyzer|github|rust-lang/rust-analyzer|rust-analyzer
+clangd|github|clangd/clangd|clangd
+pyright|npm|pyright|pyright-langserver
+typescript-language-server|npm|typescript-language-server|typescript-language-server
+gopls|go|golang.org/x/tools/gopls|gopls
+"""
+/// This server brings no compiler. It takes that of the project, and this one where there is none.
+const TYPESCRIPT: str = "typescript@5.9.3"
+
+/// What a helper is asked for a server, and by which language.
+struct Fetching {
+    /// "newest", "install" or "remove".
+    what: str
+    server: str
+    version: str
+    lang: str
+    job: Updating
+}
+
+/// The row of that table, empty for a server that ttb can't fetch.
+fn kept_row(server: str) -> Vec<str> {
+    for l in KEPT.trim().lines() {
+        let f: Vec<str> = l.split("|")
+        if f[0] == server { return f }
+    }
+    []
+}
+
+/// The server that an exact version is of, "" when none of a language can be fetched.
+fn Chosen.exact(c: Chosen) -> str {
+    let some: Vec<str> = if c.server != "" { [c.server.clone()] } else { servers_of(c.name) }
+    for s in some { if !kept_row(s).is_empty() { return s.clone() } }
+    ""
+}
+
+fn servers_dir() -> str needs { ttb.sys.Sys, std.sys.Host } { "${ttb.server.state_dir(ttb.server.socket_path())}/language-servers" }
+
+/// Where the program is in the folder of a version.
+pub fn kept_program(server: str, version: str, windows: bool) -> str {
+    let f: Vec<str> = kept_row(server)
+    if f.is_empty() { return "" }
+    if f[1] == "npm" { return "node_modules/.bin/${f[3]}${if windows { ".cmd" } else { "" }}" }
+    "${if server == "clangd" { "clangd_$version/bin/" } else { "" }}${f[3]}${if windows { ".exe" } else { "" }}"
+}
+
+/// How an exact version is started.
+fn kept_words(dir: str, server: str, version: str) -> Vec<str> {
+    let w: Vec<str> = start_line(server).split(" ")
+    w[0] = "$dir/$server/$version/${kept_program(server, version, std.os.windows())}"
+    w
+}
+
+/// The name of the file that a maker has for a kind of computer, "" for none. `system` is what `uname -sm` says.
+pub fn server_file(server: str, version: str, system: str) -> str {
+    let arm: bool = system.ends_with("arm64") || system.ends_with("aarch64") || system.ends_with("ARM64")
+    let known: bool = arm || system.ends_with("x86_64") || system.ends_with("AMD64")
+    if !known { return "" }
+    let os: str = system.split(" ")[0].clone()
+    if server == "rust-analyzer" {
+        let end: str = match os { "Linux" => "unknown-linux-gnu.gz", "Darwin" => "apple-darwin.gz", "Windows" => "pc-windows-msvc.zip", _ => return "" }
+        return "rust-analyzer-${if arm { "aarch64" } else { "x86_64" }}-$end"
+    }
+    if server == "clangd" {
+        return match os { "Linux" if !arm => "clangd-linux-$version.zip", "Darwin" => "clangd-mac-$version.zip", "Windows" if !arm => "clangd-windows-$version.zip", _ => "" }
+    }
+    ""
+}
+
+/// The version a maker's release has, and for a file of it the address and the checksum, "" where there is none.
+pub fn server_release(raw: str, file: str) -> (str, str, str) {
+    let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return ("", "", "") }
+    let version: str = ttb.server.text(v, "tag_name")
+    for a in list_in(v, "assets") { if file != "" && ttb.server.text(a, "name") == file {
+        let sum: str = ttb.server.text(a, "digest")
+        return (version, ttb.server.text(a, "browser_download_url"), if sum.starts_with("sha256:") { sum[7..sum.len()].clone() } else { "" })
+    } }
+    (version, "", "")
+}
+
+/// Where the releases of a project are listed; the place for ttb's own updates stands in for it too.
+fn releases_of(project: str) -> str needs { std.sys.Host } { if std.sys.Env.var_non_empty("TTB_UPDATE_URL") is .Some(x) { "$x/servers/$project" } else { "https://api.github.com/repos/$project/releases" } }
+
+fn this_system() -> str needs { ttb.sys.Sys, std.sys.Host } { if std.os.windows() { "Windows ${std.sys.Env.var("PROCESSOR_ARCHITECTURE") ?? ""}" } else { ttb.sys.output(["uname", "-sm"]).trim() } }
+
+fn wants_tool(tool: str, server: str) needs { std.sys.Env, std.sys.Fs } fails { Fail } { if !ttb.sys.has_program(tool) { fail Fail { msg: "$server comes with $tool, which isn't installed" } } }
+
+/// Runs npm or go, which have their own checks of what they fetch.
+fn fetched_by(conf: Settings, argv: Vec<str>, more: Vec<str>) -> str needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let env: Vec<str> = proxies(conf)
+    for m in more { env.push(m.clone()) }
+    let all: Vec<str> = argv.clone()
+    if std.os.windows() { all[0] = ttb.sys.which(argv[0]) }
+    let r: ttb.sys.Done = ttb.sys.finish(all, "/", env, 900000)
+    if r.code != 0 {
+        let said: str = r.err.trim()
+        let short: str = said[0..said.floor_char_boundary(std.num.min(said.len(), 300))].clone()
+        fail Fail { msg: if short == "" { "${argv[0]} ended with ${r.code}" } else { short.replace("\n", " ") } }
+    }
+    r.out.trim()
+}
+
+/// The newest version there is of a server. Asks its maker.
+pub fn newest_server(server: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = kept_row(server)
+    if f.is_empty() { fail Fail { msg: "ttb can't fetch $server" } }
+    let conf: Settings = load_settings()
+    wants_tool(if f[1] == "github" { "curl" } else { f[1] }, server)?
+    let v: str = match f[1] {
+        "npm" => fetched_by(conf, ["npm", "view", f[2].clone(), "version"], [])?,
+        "go" => fetched_by(conf, ["go", "list", "-m", "-f", "{{.Version}}", "${f[2]}@latest"], [])?,
+        _ => server_release(fetch(conf, "${releases_of(f[2])}/latest", "")?, "").0,
+    }
+    if !plain_version(v) { fail Fail { msg: "the maker of $server names no version" } }
+    v
+}
+
+/// Fetches a version, checks it and puts it in its folder. It is made beside that and moved when it is complete.
+pub fn install_server(server: str, version: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = kept_row(server)
+    if f.is_empty() { fail Fail { msg: "ttb can't fetch $server" } }
+    if !plain_version(version) || version == HERE { fail Fail { msg: "that isn't a version" } }
+    let dir: str = "${servers_dir()}/$server"
+    let program: str = kept_program(server, version, std.os.windows())
+    if std.sys.Fs.exists("$dir/$version/$program") ?? false { return }
+    let conf: Settings = load_settings()
+    wants_tool(if f[1] == "github" { "curl" } else { f[1] }, server)?
+    forget_work(dir)
+    let work: str = "$dir/.work-${ttb.sys.me()}"
+    defer { clear_out(work) }
+    let made: str = "$work/made"
+    std.sys.Fs.make_dir_all(made) catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $dir" } }
+    match f[1] {
+        "npm" => {
+            let argv: Vec<str> = ["npm", "install", "--prefix", made.clone(), "--ignore-scripts", "--no-audit", "--no-fund", "--save-exact", "${f[2]}@$version"]
+            if server == "typescript-language-server" { argv.push(TYPESCRIPT.clone()) }
+            let _ = fetched_by(conf, argv, [])?
+        },
+        "go" => {
+            let _ = fetched_by(conf, ["go", "install", "${f[2]}@$version"], ["GOBIN=$made"])?
+        },
+        _ => released(conf, server, f[2], version, work, made)?,
+    }
+    if !(std.sys.Fs.exists("$made/$program") ?? false) { fail Fail { msg: "$server $version came without its program" } }
+    if f[1] != "npm" && ttb.sys.finish(["$made/$program", if server == "gopls" { "version" } else { "--version" }], "/", [], 20000).code != 0 { fail Fail { msg: "$server $version doesn't run on this computer" } }
+    // What is left there of an earlier one has no program.
+    clear_out("$dir/$version")
+    std.sys.Fs.rename(made, "$dir/$version") catch { std.sys.IoError { .. } => {
+        // Another window was faster.
+        if !(std.sys.Fs.exists("$dir/$version/$program") ?? false) { fail Fail { msg: "can't write $dir" } }
+    } }
+}
+
+/// Fetches the file of a release into `work` and unpacks it into `made`.
+fn released(conf: Settings, server: str, project: str, version: str, work: str, made: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let file: str = server_file(server, version, this_system())
+    if file == "" { fail Fail { msg: "$server has nothing for this system" } }
+    let tool: str = if file.ends_with(".gz") { "gzip" } else if std.os.windows() || ttb.sys.output(["uname", "-s"]).trim() == "Darwin" { "tar" } else { "unzip" }
+    if !ttb.sys.has_program(tool) { fail Fail { msg: "$server needs $tool to be unpacked, which isn't installed" } }
+    let r: (str, str, str) = server_release(fetch(conf, "${releases_of(project)}/tags/$version", "")?, file)
+    if r.0 != version || r.1 == "" { fail Fail { msg: "$server $version has nothing for this system" } }
+    // Only from the maker's own releases.
+    if std.sys.Env.var_non_empty("TTB_UPDATE_URL").is_none() && !r.1.starts_with("https://github.com/$project/releases/download/") { fail Fail { msg: "$server $version isn't where its releases are" } }
+    let pack: str = "$work/${if file.ends_with(".gz") { "$server.gz" } else { "pack.zip" }}"
+    let _ = fetch(conf, r.1, pack)?
+    if r.2 != "" {
+        let data: Vec<u8> = std.sys.Fs.read(pack) catch { std.sys.IoError { .. } => fail Fail { msg: "can't read $pack" } }
+        if hex_sum(data) != r.2 { fail Fail { msg: "$file doesn't match its checksum, so it was thrown away" } }
+    }
+    match tool {
+        "gzip" => {
+            must(["gzip", "-d", pack])?
+            must(["chmod", "755", "$work/$server"])?
+            std.sys.Fs.rename("$work/$server", "$made/$server") catch { std.sys.IoError { .. } => fail Fail { msg: "can't write $made" } }
+        },
+        "tar" => must(["${if std.os.windows() { "${ttb.sys.slashes(std.sys.Env.var("SystemRoot") ?? "C:/Windows")}/System32/tar.exe" } else { "tar" }}", "-xf", pack, "-C", made.clone()])?,
+        _ => must(["unzip", "-q", pack, "-d", made.clone()])?,
+    }
+}
+
+/// Removes what a helper left that was stopped halfway.
+fn forget_work(dir: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let alive: Vec<ttb.sys.Proc> = ttb.sys.processes()
+    for x in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] } { if x.name.starts_with(".work-") {
+        let pid: u64 = std.num.parse_u64(x.name[6..x.name.len()]) catch { _ => 0 }
+        if !alive.any({ p => p.pid.to_u64() == pid }) { clear_out("$dir/${x.name}") }
+    } }
+}
+
+/// Deletes a version that no language uses.
+pub fn remove_server(server: str, version: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if kept_row(server).is_empty() || !plain_version(version) { fail Fail { msg: "that isn't a version" } }
+    for c in load_settings().servers { if c.version == version && c.exact() == server { fail Fail { msg: "$server $version is in use" } } }
+    clear_out("${servers_dir()}/$server/$version")
+}
+
+/// The versions in ttb's folder, as `server version`.
+fn servers_kept() -> Vec<str> needs { ttb.sys.Sys, std.sys.Host } {
+    let out: Vec<str> = []
+    let dir: str = servers_dir()
+    for l in KEPT.trim().lines() {
+        let s: str = l.split("|")[0].clone()
+        let some: Vec<str> = []
+        for x in std.sys.Fs.list("$dir/$s") catch { std.sys.IoError { .. } => [] } { if plain_version(x.name) && (std.sys.Fs.exists("$dir/$s/${x.name}/${kept_program(s, x.name, std.os.windows())}") ?? false) { some.push("$s ${x.name}") } }
+        some.sort()
+        for x in some { out.push(x.clone()) }
+    }
+    out
+}
+
+/// Asks a helper for something that takes time; one at a time.
+fn Ui.fetch_server(mut u: Ui, what: str, server: str, version: str, lang: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.fetching.is_empty() {
+        u.note = "Still busy with ${u.fetching[0].server}"
+        return
+    }
+    let argv: Vec<str> = [own_program(), "tongues", what.clone(), server.clone(), version.clone()]
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env: own_env(), cwd: "/" }) catch { ttb.sys.SysError { .. } => return }
+    u.fetch_said = ""
+    u.fetching.push(Fetching { what: what.clone(), server: server.clone(), version: version.clone(), lang: lang.clone(), job: Updating { child: c, out: std.bytes.Bytes.new(), until: std.sys.Clock.now() + 1800000 * MS, asked: true } })
+}
+
+fn Ui.end_fetching(mut u: Ui) needs { ttb.sys.Sys } {
+    for j in mut u.fetching {
+        let _ = j.job.child.kill_group()
+        j.job.child.close_pipes()
+        ttb.sys.end_child(j.job.child.pid)
+    }
+    u.fetching.clear()
+}
+
+/// Takes what came of it.
+fn Ui.watch_fetching(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.fetching.is_empty() { return }
+    let ended: bool = ttb.sys.read_some(u.fetching[0].job.child.stdout, mut u.fetching[0].job.out, 65536) is .Closed
+    if !ended && std.sys.Clock.now() < u.fetching[0].job.until { return }
+    let v: std.json.Value = std.json.Value.parse(std.text.from_utf8_lossy(u.fetching[0].job.out.view_of())) catch { std.json.Bad { .. } => .Null }
+    let (what, server, version, lang) = (u.fetching[0].what.clone(), u.fetching[0].server.clone(), u.fetching[0].version.clone(), u.fetching[0].lang.clone())
+    u.end_fetching()
+    let why: str = if v.is_null() { "it was ended" } else { ttb.server.text(v, "why") }
+    u.tongues_at = 0
+    u.stale = true
+    if why != "" {
+        u.fetch_said = why.clone()
+        u.note = "$server: $why"
+    } else if what == "newest" { u.newest.insert(server.clone(), ttb.server.text(v, "version")) } else if what == "remove" {
+        u.tongue_facts.kept.retain { x => x != "$server $version" }
+        u.note = "$server $version is removed"
+    } else {
+        if !u.tongue_facts.kept.contains("$server $version") { u.tongue_facts.kept.push("$server $version") }
+        let _ = save_server(lang, "server", json_of(server))
+        if !save_server(lang, "version", json_of(version)) { u.note = "couldn't write ${config_dir()}/config.json" } else { u.note = "$server $version is installed" }
+        u.reload()
+        u.renew_tongues()
+        // The settings may have named it before it was there.
+        u.end_language(lang)
+    }
+    if u.finder.open && u.finder.act == VERSIONS_OF && u.finder.mode == "pick" { u.versions_page(lang) } else { u.fresh_tongues() }
+}
+
+const VERSIONS_OF: str = "versions"
+
+/// What the row for the version says.
+fn Ui.version_words(u: Ui, c: Chosen) -> str {
+    for j in u.fetching { if j.server == c.exact() && j.what == "install" { return u.say("Installing ${j.version}…").clone() } }
+    if c.version == HERE { u.say("the installed one").clone() } else { c.version.clone() }
+}
+
+fn version_hit(label: str, detail: str, act: str, arg: str) -> Hit { Hit { label: label.clone(), detail: detail.clone(), act: act.clone(), arg: arg.clone() } }
+
+/// The versions of a server that are here, and what can be done about others.
+fn Ui.version_hits(u: Ui, c: Chosen) -> Vec<Hit> {
+    let server: str = c.exact()
+    let out: Vec<Hit> = []
+    out.push(version_hit(u.say("The Installed One"), u.say(if c.version == HERE { "in use" } else if u.tongue_facts.known && !u.tongue_facts.found.contains(server) { "Not installed" } else { "from your PATH" }), "TongueTake", "$HERE\t${c.name}"))
+    let here: Vec<str> = []
+    for k in u.tongue_facts.kept { if k.starts_with("$server ") { here.push(k[server.len() + 1..k.len()].clone()) } }
+    for v in here { out.push(version_hit(v, if v == c.version { u.say("in use") } else { "" }, "TongueTake", "$v\t${c.name}")) }
+    for j in u.fetching {
+        out.push(version_hit(match j.what { "newest" => u.say("Asking the maker…"), "remove" => u.say("Removing ${j.version}…"), _ => u.say("Installing ${j.version}…") }, j.server, "TongueVersion", c.name))
+        return out
+    }
+    let offered: Vec<str> = []
+    if c.version != HERE && !here.contains(c.version) { offered.push(c.version.clone()) }
+    if u.newest.lookup(server) is .Some(n) {
+        if here.contains(n) { out.push(version_hit(u.say("$n Is the Newest"), "", "TongueVersion", c.name)) } else if !offered.contains(n) { offered.push(n.clone()) }
+    } else { out.push(version_hit(u.say("Look for the Newest"), u.say("asks its maker"), "TongueNewest", c.name)) }
+    for v in offered { out.push(version_hit(u.say("Install $v"), u.say(if u.newest.lookup(server) == .Some(v.clone()) { "the newest" } else { "in the settings, but not here" }), "TongueInstall", "$v\t${c.name}")) }
+    out.push(version_hit(u.say("Install Another Version…"), "", "TongueInstall", c.name))
+    for v in here { if v != c.version { out.push(version_hit(u.say("Remove $v"), "", "TongueDiscard", "$v\t${c.name}")) } }
+    out
+}
+
+fn Ui.versions_page(mut u: Ui, lang: str) {
+    let c: Chosen = u.conf.chosen_for(lang) ?? Chosen { name: "" }
+    if c.exact() == "" { return }
+    let at: u64 = if u.finder.act == VERSIONS_OF { u.finder.at } else { 0 }
+    u.finder = Finder { open: true, mode: "pick", title: "Version of ${c.exact()}", act: VERSIONS_OF, all: u.version_hits(c), back: TONGUE_PAGE }
+    u.filter_hits()
+    u.finder.at = std.num.min(at, u.finder.hits.len().saturating_sub(1))
+}
+
+/// The actions for versions; false when `name` isn't one.
+fn Ui.version_act(mut u: Ui, name: str, lang: str, given: Option<str>) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let .Some(c) = u.conf.chosen_for(lang) else { return false }
+    let server: str = c.exact()
+    if server == "" { return false }
+    let v: str = given ?? ""
+    match name {
+        "TongueVersion" => u.versions_page(lang),
+        "TongueTake" => {
+            if v != HERE { let _ = save_server(lang, "server", json_of(server)) }
+            u.set_tongue(lang, "version", if v == HERE { .Null } else { json_of(v) }, "TongueVersion")
+        },
+        "TongueNewest" => {
+            u.fetch_server("newest", server, "", lang)
+            u.versions_page(lang)
+        },
+        "TongueInstall" => if given.is_none() { u.ask_about("Version of $server to install", name, lang, "") } else if !plain_version(v) || v == HERE {
+            u.note = "That isn't a version"
+            u.versions_page(lang)
+        } else {
+            u.fetch_server("install", server, v, lang)
+            u.versions_page(lang)
+        },
+        "TongueDiscard" => {
+            u.fetch_server("remove", server, v, lang)
+            u.versions_page(lang)
+        },
+        _ => return false,
+    }
+    true
+}

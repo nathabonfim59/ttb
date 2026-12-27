@@ -74,6 +74,11 @@ log. *Add a Server…* is for a language that isn't in the list: a name, the fil
 the [file of the settings](all-settings.md#language-servers) too. A command is only taken from there, never from the files
 of a project.
 
+*Version* is the server in your `PATH`, or an exact one that stays until you change it. ttb fetches one only when you
+press *Install*, and asks for newer ones only when you press *Look for the Newest*. `rust-analyzer` and `clangd` come
+from their makers' releases on GitHub, `pyright` and `typescript-language-server` with `npm`, and `gopls` with `go`, which
+have to be installed for that. They are kept in `~/.local/state/ttb/language-servers`; *Remove* deletes one that isn't used.
+
 If nothing happens, look at the title and the status line: *No language server for …* means the program isn't in the
 `PATH` that ttb was started with. Install it, then open the file again. *Problems* counts only what is wrong in open
 files.

@@ -16,6 +16,8 @@ pub struct Facts {
     /// Servers in `PATH`, and languages whose own command is there.
     pub found: Vec<str> = []
     pub own: Vec<str> = []
+    /// Exact versions in ttb's folder, as `server version`.
+    pub kept: Vec<str> = []
     /// The process of a server, and the kilobytes that it and all it started take.
     pub memory: Vec<(u64, u64)> = []
 }
@@ -40,7 +42,7 @@ pub fn family(pid: i32, all: Vec<ttb.sys.Proc>) -> Vec<i32> {
 
 /// Looks for the servers, and at the processes given. Takes a moment.
 pub fn facts_now(pids: Vec<i32>) -> Facts needs { ttb.sys.Sys, std.sys.Host } {
-    let f: Facts = Facts { known: true }
+    let f: Facts = Facts { known: true, kept: servers_kept() }
     let conf: Settings = load_settings()
     let home: str = std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? ""
     for l in SERVERS.trim().lines() {
@@ -60,12 +62,12 @@ pub fn facts_now(pids: Vec<i32>) -> Facts needs { ttb.sys.Sys, std.sys.Host } {
 pub fn Facts.json(f: Facts) -> str {
     let rows: Vec<str> = []
     for m in f.memory { rows.push("[${m.0},${m.1}]") }
-    "{\"found\":${std.json.encode(f.found)},\"own\":${std.json.encode(f.own)},\"memory\":[${std.text.join(rows, ",")}]}"
+    "{\"found\":${std.json.encode(f.found)},\"own\":${std.json.encode(f.own)},\"kept\":${std.json.encode(f.kept)},\"memory\":[${std.text.join(rows, ",")}]}"
 }
 
 pub fn facts_told(raw: str) -> Facts {
     let v: std.json.Value = std.json.Value.parse(raw) catch { std.json.Bad { .. } => return Facts {} }
-    let f: Facts = Facts { known: true, found: ttb.server.texts(v, "found"), own: ttb.server.texts(v, "own") }
+    let f: Facts = Facts { known: true, found: ttb.server.texts(v, "found"), own: ttb.server.texts(v, "own"), kept: ttb.server.texts(v, "kept") }
     for x in list_in(v, "memory") {
         let two: Vec<std.json.Value> = values_in(x)
         if two.len() == 2 { f.memory.push((two[0].as_u64() ?? 0, two[1].as_u64() ?? 0)) }
@@ -79,12 +81,14 @@ fn Ui.tongues_show(u: Ui) -> bool { u.finder.open && (u.finder.paged && u.finder
 /// Hears what the helper said, and asks again while the page shows.
 fn Ui.watch_fluent(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     if !u.conf.tongues {
-        if u.tongues_asked.is_empty() && !u.tongue_facts.known { return }
+        if u.tongues_asked.is_empty() && u.fetching.is_empty() && !u.tongue_facts.known { return }
         u.end_facts()
+        u.end_fetching()
         u.tongue_facts = Facts {}
         u.tongues_at = 0
         return
     }
+    u.watch_fetching()
     let now: u64 = std.sys.Clock.now()
     if u.tongues_asked.is_empty() {
         if u.tongues_show() && (u.tongues_at == 0 || now > u.tongues_at + FACTS_MS * MS) { u.ask_facts() }
@@ -97,7 +101,7 @@ fn Ui.watch_fluent(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     u.tongues_at = now
     if !f.known || f == u.tongue_facts { return }
     // One that was installed meanwhile is for the files that are open too.
-    if f.found != u.tongue_facts.found || f.own != u.tongue_facts.own {
+    if f.found != u.tongue_facts.found || f.own != u.tongue_facts.own || f.kept != u.tongue_facts.kept {
         u.spoken.clear()
         u.unspoken.clear()
     }
@@ -143,6 +147,7 @@ fn Ui.tongue_state(u: Ui, c: Chosen) -> str {
     if u.stumbles.keys_view().any({ k => k.starts_with("${c.name}\t") && (u.stumbles.lookup(k) ?? 0) > TRIES }) { return "failed" }
     if !u.tongue_facts.known { return "" }
     if c.command != "" { return if u.tongue_facts.own.contains(c.name) { "ready" } else { "missing" } }
+    if c.version != HERE { return if u.tongue_facts.kept.contains("${c.exact()} ${c.version}") { "ready" } else { "missing" } }
     let some: Vec<str> = if c.server != "" { [c.server.clone()] } else { servers_of(c.name) }
     if some.any({ s => u.tongue_facts.found.contains(s) }) { "ready" } else { "missing" }
 }
@@ -157,6 +162,7 @@ fn Ui.state_words(u: Ui, state: str, lang: str) -> str {
 
 /// The server that is used for a language, or would be.
 fn Ui.server_name(u: Ui, c: Chosen) -> str {
+    if c.command == "" && c.version != HERE { return "${c.exact()} ${c.version}" }
     for t in u.tongues { if t.lang == c.name { return t.name.clone() } }
     if c.command != "" { return if c.server != "" { c.server.clone() } else { c.command.clone() } }
     if c.server != "" { return c.server.clone() }
@@ -187,6 +193,7 @@ fn Ui.tongue_card(u: Ui) -> Vec<Hit> {
     for e in c.endings() { dotted.push(".$e") }
     let out: Vec<Hit> = [Hit { label: "Use It", more: std.text.join(dotted, " "), act: "TongueSwitch", arg: c.name.clone(), kind: if c.on { "on" } else { "off" } }]
     if servers_of(c.name).len() > 1 { out.push(Hit { label: "Server", more: "The program that knows this language", detail: if c.server == "" { u.say("automatic").clone() } else { c.server.clone() }, act: "TongueServer", arg: c.name.clone(), kind: "value" }) }
+    if c.exact() != "" && c.command == "" { out.push(Hit { label: "Version", more: if u.fetch_said != "" { u.fetch_said.clone() } else { "From your PATH, or an exact one" }, detail: u.version_words(c), act: "TongueVersion", arg: c.name.clone(), kind: "value" }) }
     if !c.known() { out.push(Hit { label: "File Endings", more: "Files that end so are given to it", detail: std.text.join(c.files, ", "), act: "TongueFiles", arg: c.name.clone(), kind: "value" }) }
     out.push(Hit { label: "Command and Arguments", more: "To start it in your own way", detail: if c.command == "" { u.say("automatic").clone() } else { c.command.clone() }, act: "TongueCommand", arg: c.name.clone(), kind: "value" })
     out.push(Hit { label: "Settings of the Server", more: "Sent to it as they are, in JSON", detail: if c.settings.is_null() { u.say("none").clone() } else { c.settings.encode() }, act: "TongueSettings", arg: c.name.clone(), kind: "value" })
@@ -327,6 +334,7 @@ fn Ui.fluent_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { tt
     match name {
         "TonguePage" => u.tongue_page(false),
         "TonguePick" => {
+            u.fetch_said = ""
             u.tongue_pick = lang.clone()
             u.tongue_page(true)
             // In a window what can be chosen stands below the list.
@@ -337,7 +345,10 @@ fn Ui.fluent_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { tt
             let from: str = if given { f[0].clone() } else { name.clone() }
             u.set_tongue(lang, "on", std.json.Value.parse(if c.on { "false" } else { "true" }) ?? .Null, from)
         },
-        "TongueServer" => if given { u.set_tongue(lang, "server", if f[0] == "" { .Null } else { json_of(f[0]) }, name) } else {
+        "TongueServer" => if given {
+            // A version is one of a server.
+            if c.version != HERE && f[0] != c.exact() { let _ = save_server(lang, "version", .Null) }
+            u.set_tongue(lang, "server", if f[0] == "" { .Null } else { json_of(f[0]) }, name) } else {
             let hits: Vec<Hit> = [Hit { label: "Automatic", detail: if c.server == "" { u.say("in use").clone() } else { u.say("the first that is installed").clone() }, act: name.clone(), arg: "\t$lang" }]
             for s in servers_of(lang) { hits.push(Hit { label: s.clone(), detail: u.say(if s == c.server { "in use" } else if u.tongue_facts.known && !u.tongue_facts.found.contains(s) { "Not installed" } else { "" }).clone(), act: name.clone(), arg: "$s\t$lang" }) }
             u.finder = Finder { open: true, mode: "pick", title: "Server for ${c.label()}", all: hits, back: TONGUE_PAGE }
@@ -403,7 +414,7 @@ fn Ui.fluent_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { tt
             u.tongue_page(false)
         },
         "TongueKeep" => u.tongue_back(lang, "TongueRemove"),
-        _ => return false,
+        _ => return u.version_act(name, lang, if given { .Some(f[0].clone()) } else { .None }),
     }
     true
 }

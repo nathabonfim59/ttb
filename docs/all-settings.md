@@ -167,6 +167,7 @@ What starts in a new pane is only in the file:
 | Key | Default | |
 |---|---|---|
 | `server` | `""` | which one, where there are several; without it the first that is installed |
+| `version` | `"installed"` | the one in your `PATH`, or an exact version like `2026-12-21`, which [the page](editor.md#language-servers) installs |
 | `command` | `""` | a command with its arguments instead of the usual one; no shell reads it |
 | `settings` | `{}` | sent to the server when it starts and when it asks for them |
 | `on` | `true` | `false` leaves this language without a server |
