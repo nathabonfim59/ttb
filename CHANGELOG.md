@@ -14,6 +14,7 @@
 - Everything that can be clicked shows the pointer on it and shows being pressed: buttons, tabs, signs, words that act and the status bar. What loses work, such as *Discard*, is red, and a button that would do nothing now is dimmer.
 - Fixed: resting on a long name in the sidebar dimmed the whole window behind the card with the rest of it.
 - *Colors of groups* in the settings turns the colors of pinned groups off. They are on, and stay saved while this is off. *Mark of groups* makes their mark a square, as it was, or an upright rectangle.
+- Keys are drawn as caps everywhere in the window: in menus, lines of hints, empty pages and the settings, as they were in Search Everywhere. Menus say which keys do the same, and keys pressed one after the other have *then* between them.
 
 ## 0.2.7 (2026-12-26)
 

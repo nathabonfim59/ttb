@@ -1,0 +1,205 @@
+/// Keys as people see them: each one is a small cap of its own, with what it does beside it. A
+/// terminal has the same words without the caps.
+namespace ttb.client
+
+/// What typing `\r` or `^S` is called, as in the settings: `enter`, `ctrl-s`, `shift-y`.
+fn key_spelled(typed: str) -> str {
+    match typed {
+        "\r" => return "enter",
+        "\x1b" => return "esc",
+        "\t" => return "tab",
+        " " => return "space",
+        _ => {},
+    }
+    if typed.len() != 1 { return typed.clone() }
+    let c: u8 = typed.byte(0)
+    if c < 27 { return "ctrl-${std.text.from_scalar(c.to_u32() + 96)}" }
+    if c >= 'A' && c <= 'Z' { return "shift-${std.text.ascii_lower_str(typed)}" }
+    typed.clone()
+}
+
+/// The caps of `ctrl-shift-w`, or of keys pressed one after the other, `ctrl-b x`. Between those stands
+/// an empty text.
+fn caps_of(keys: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in keys.split(" ") {
+        if one == "" { continue }
+        if !out.is_empty() { out.push("") }
+        let rest: str = one.clone()
+        loop {
+            let at: u64 = rest.find("-") catch { NotFound { .. } => break }
+            if at == 0 || at + 1 >= rest.len() { break }
+            out.push(capital(rest[0..at]))
+            rest = rest[at + 1..rest.len()].clone()
+        }
+        out.push(capital(rest))
+    }
+    out
+}
+
+fn capital(s: str) -> str {
+    if s == "" { return "" }
+    let n: u64 = s.floor_char_boundary(1)
+    "${std.text.ascii_upper_str(s[0..n].clone())}${s[n..s.len()]}"
+}
+
+/// Keys as text, such as `Ctrl B then X`.
+fn Ui.keys_text(u: Ui, keys: str) -> str {
+    let out: Vec<str> = []
+    for k in caps_of(keys) { out.push(if k == "" { u.say("then").clone() } else { k.clone() }) }
+    std.text.join(out, " ")
+}
+
+/// Keys as caps that end before a column; answers where they begin.
+fn Ui.put_keys(mut u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, end: u64, keys: str, attr: u16) -> u64 {
+    let from: u64 = put_end(mut rows, row, end, u.keys_text(keys), 0, attr)
+    tag(mut rows, row, from, end, TAG_KEY)
+    u.mark_then(mut rows, row, from, keys, ttb.vt.DIM)
+    from
+}
+
+/// The word between two keys isn't one: it is told apart by an attribute. Answers where the keys end.
+fn Ui.mark_then(u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, from: u64, keys: str, attr: u16) -> u64 {
+    let c: u64 = from
+    for k in caps_of(keys) {
+        let n: u64 = breadth(if k == "" { u.say("then") } else { k })
+        if k == "" { for i in c..std.num.min(c + n, rows[row].cells.len()) { rows[row].cells[i].attr |= attr } }
+        c += n + 1
+    }
+    c
+}
+
+/// How many columns keys take with what they do. Caps are wider than their letters.
+fn Ui.hint_long(u: Ui, keys: str, what: str) -> u64 { breadth(u.keys_text(keys)) + 1 + breadth(what) + caps_of(keys).len() }
+
+/// Keys with what they do, as one thing to click when `does` isn't empty. Answers where it ends.
+fn Ui.put_hint(mut u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, at: u64, keys: str, what: str, does: str, over: bool) -> u64 {
+    let end: u64 = at + u.hint_long(keys, what)
+    put(mut rows, row, at, end - at, "${u.keys_text(keys)} $what", 0, ttb.vt.BOLD)
+    tag(mut rows, row, at, end, TAG_HINT)
+    u.mark_then(mut rows, row, at, keys, ttb.vt.DIM)
+    let word: u64 = at + breadth(u.keys_text(keys))
+    for c in word..std.num.min(end, rows[row].cells.len()) { rows[row].cells[c].attr = ttb.vt.DIM }
+    if does != "" { u.buttons.push(Button { row, from: at, to: end, keys: does.clone(), name: what.clone(), over }) }
+    end
+}
+
+/// A line of hints as caps; false when they don't fit, and nothing is drawn then. What goes without
+/// saying is left out first.
+fn Ui.cap_hints(mut u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, x: u64, width: u64, text: str, over: bool) -> bool {
+    // What is typed, what it does, how the keys are called.
+    let all: Vec<(str, str, str)> = []
+    for h in hints_in(u.words.hints(text)) {
+        if h.0 == "\r" && !over { continue }
+        if h.0 != "" { all.push((h.0.clone(), capital(h.1), key_spelled(h.0))) } else if h.1.starts_with("←→ ") { all.push(("", capital(h.1["←→ ".len()..h.1.len()]), "← →")) } else { all.push(("", h.1.clone(), "")) }
+    }
+    let fits: bool = false
+    for part in [false, true] {
+        if part { all.retain { h => h.0 != "" && h.0 != "\t" } }
+        let long: u64 = 0
+        for h in all { long += if h.2 == "" || u.is_main(h.0, over) { breadth(h.1) + 4 } else { u.hint_long(h.2, h.1) + 1 } }
+        if long <= width + 1 {
+            fits = true
+            break
+        }
+    }
+    if !fits { return false }
+    let c: u64 = x
+    for h in all {
+        if h.2 == "" { c += put(mut rows, row, c, x + width - c, h.1, 0, ttb.vt.DIM) + 2 } else if u.is_main(h.0, over) {
+            let n: u64 = breadth(h.1) + 3
+            put(mut rows, row, c, n, " ${h.1} ", 0, 0)
+            tag(mut rows, row, c, c + n, TAG_MAIN)
+            u.buttons.push(Button { row, from: c, to: c + n, keys: h.0.clone(), name: h.1.clone(), over })
+            c += n + 1
+        } else if h.2 == "← →" { c = u.put_arrows(mut rows, row, c, h.1) + 1 } else { c = u.put_hint(mut rows, row, c, h.2, h.1, h.0, over) + 1 }
+    }
+    true
+}
+
+/// Both arrows, which are no one key to press.
+fn Ui.put_arrows(mut u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, at: u64, what: str) -> u64 {
+    let end: u64 = at + 6 + breadth(what)
+    put(mut rows, row, at, end - at, "← →", 0, ttb.vt.BOLD)
+    put(mut rows, row, at + 4, end - at - 4, what, 0, ttb.vt.DIM)
+    tag(mut rows, row, at, end, TAG_HINT)
+    end
+}
+
+/// Whether a key does what a box was opened for.
+fn Ui.is_main(u: Ui, typed: str, over: bool) -> bool {
+    over && (typed == "\r" && (u.finder.mode == "form" || !u.finder.draft.is_empty()) || typed == "\x13" && u.finder.about != "")
+}
+
+// What entries of menus do when their name isn't that of an action, and the letters of the panel.
+const MENU_ACTIONS: str = "GroupTabName RenameTab GroupMove GroupMove GroupTabClose CloseTab GroupCopy CopyWorkingDirectory GroupUnread MarkTabUnread HibernateTab HibernateTab"
+const PANEL_LETTERS: str = "ScmStage s ScmUnstage s ScmAskDiscard x ScmStageAll a ScmCommit c ScmPush p ScmDiffStaged enter ScmDiffChanged enter ScmDiffNew enter OpenPath enter GoToFile / ToggleHiddenFiles ."
+const EDITOR_KEYS: str = "DocumentFind ctrl-f DocumentReplace ctrl-r DocumentLine ctrl-g DocumentSymbols ctrl-t"
+
+fn second_of(table: str, first: str) -> str {
+    let all: Vec<str> = table.split(" ")
+    let i: u64 = 0
+    while i + 1 < all.len() {
+        if all[i] == first { return all[i + 1].clone() }
+        i += 2
+    }
+    ""
+}
+
+/// The keys that do the same as an entry of a menu, "" for none. Those of a tab work on the one in front.
+fn Ui.menu_keys(u: Ui, now: Map<str, str>, act: str, arg: str) -> str {
+    let name: str = act.clone()
+    let same: str = second_of(MENU_ACTIONS, act)
+    if act == "TabThen" || same != "" {
+        let f: Vec<str> = arg.split(" ")
+        if act == "TabThen" && f.len() == 2 { name = f[1].clone() } else { name = same }
+        if act != "GroupCopy" && f[0] != "${u.current()}" { return "" }
+    }
+    let best: str = ""
+    for k in now.keys_view() { if (now.lookup(k) ?? "") == name && (best == "" || k.len() < best.len() || k.len() == best.len() && k < best) { best = k.clone() } }
+    if best != "" { return best }
+    if u.panel.focus { return second_of(PANEL_LETTERS, act) }
+    if u.doc.focus { second_of(EDITOR_KEYS, act) } else { "" }
+}
+
+test "keys are named one by one" {
+    assert caps_of("ctrl-shift-w") == ["Ctrl", "Shift", "W"] && caps_of("ctrl--") == ["Ctrl", "-"] && caps_of("-") == ["-"] && caps_of("f3") == ["F3"]
+    assert caps_of("ctrl-b x") == ["Ctrl", "B", "", "X"]
+    assert key_spelled("\x13") == "ctrl-s" && key_spelled("\r") == "enter" && key_spelled("s") == "s" && key_spelled("Y") == "shift-y"
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    assert u.keys_text("ctrl-b x") == "Ctrl B then X"
+    u.words = words("pt-BR")
+    assert u.keys_text("ctrl-b x") != "Ctrl B then X"
+}
+
+test "hints are caps in a window, and can be clicked as before" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 100)
+    assert u.cap_hints(mut rows, 1, 2, 60, "Enter open  / find  m more  . hidden files", false)
+    // Enter goes without saying in a list. The key is loud, what it does isn't.
+    assert u.buttons.len() == 3 && u.button_at(1, 2) == "/" && u.buttons[1].keys == "m" && u.buttons[1].name == "More"
+    assert rows[1].cells[2].bg == TAG_HINT && rows[1].cells[2].attr == ttb.vt.BOLD && rows[1].cells[4].attr == ttb.vt.DIM
+    // Without room they are left to be drawn another way.
+    u.buttons.clear()
+    assert !u.cap_hints(mut rows, 2, 2, 12, "/ find  m more  . hidden files", false) && u.buttons.is_empty()
+    // In a form what it was opened for stays a button, and it says how to go on.
+    u.finder = Finder { open: true, mode: "form" }
+    assert u.cap_hints(mut rows, 3, 2, 80, "Tab next  ←→ choose  Enter go  Esc cancel", true)
+    assert u.buttons.len() == 3 && u.buttons[0].keys == "\t" && u.buttons[1].keys == "\r" && u.buttons[2].keys == "\x1b"
+    assert rows[3].cells[u.buttons[1].from].bg == TAG_MAIN
+}
+
+test "entries of menus have their keys" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    let now: Map<str, str> = bindings(.Null, false)
+    assert u.menu_keys(now, "FindInTerminal", "") == (if std.os.macos() { "cmd-f" } else { "ctrl-shift-f" })
+    assert u.menu_keys(now, "KeepOpen", "") == "" && u.menu_keys(now, "ScmStage", "a.txt") == ""
+    u.panel.focus = true
+    assert u.menu_keys(now, "ScmStage", "a.txt") == "s"
+    // A split of another tab isn't what the key does.
+    assert u.menu_keys(now, "TabThen", "${u.current()} SplitRight") != "" && u.menu_keys(now, "TabThen", "${u.current() + 1} SplitRight") == ""
+}

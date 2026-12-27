@@ -370,7 +370,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     while kinds.len() < h { kinds.push(LINE_ROW) }
     if foot != "" && h > 3 {
         kinds[h - 1] = LINE_FOOT
-        u.hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), 0, 0, false)
+        if u.panel.tab == 3 || !u.cap_hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), false) { u.hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), 0, 0, false) }
         // What one came for, what loses work, and what the row picked has no use for.
         let can: Vec<str> = u.foot_can()
         if u.panel.tab == 3 { for b in mut u.buttons { if b.row == h - 1 {
@@ -509,6 +509,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         let used: u64 = put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 2 + more), clipped(drawn, w.saturating_sub(pad + 2 + more)), color, if row.act == "history" { attr | ttb.vt.BOLD } else { attr })
         if icon != 0 && used > 2 { rows[r + 2].cells[x + pad + 2].fg = 0 }
         for c in row.hit..row.hit + row.hits { if c < used { rows[r + 2].cells[x + pad + c].attr |= ttb.vt.BOLD } }
+        if row.hint != "" && x + pad + used + 3 < end { let _ = u.cap_hints(mut rows, r + 2, x + pad + used + 2, end - (x + pad + used + 2), row.hint, false) }
         if row.detail != "" { put_end(mut rows, r + 2, end, elided(row.detail, more), if u.panel.tab == 1 { row.color } else { 0 }, attr | ttb.vt.DIM) }
     }
 }
@@ -606,7 +607,7 @@ fn Ui.box_place(u: Ui) -> (u64, u64, u64, u64) {
     let cell: u64 = std.num.max(u.px(ROW_HIGH), 1)
     if f.mode == "pick" && f.beside is .Some(at) {
         let most: u64 = std.num.max(breadth(u.say(f.title)) + 6, breadth(u.say("Type to search")) + 10)
-        for x in f.all { most = std.num.max(most, breadth(if x.also != "" { x.also } else { u.say(x.label) }) + (if x.detail == "" { 8 } else { breadth(x.detail) + 11 })) }
+        for x in f.all { most = std.num.max(most, breadth(if x.also != "" { x.also } else { u.say(x.label) }) + (if x.cap != "" { breadth(u.keys_text(x.cap)) + caps_of(x.cap).len() + 9 } else if x.detail == "" { 8 } else { breadth(x.detail) + 11 })) }
         wide = std.num.min(std.num.max(most, 26), wide)
         let tall: u64 = std.num.max((high + cell - 1) / cell, rows)
         return (std.num.min(at.0 + 1, (u.rows - 1).saturating_sub(tall)), std.num.min(at.1, u.cols - wide), rows, wide)
@@ -629,16 +630,6 @@ fn Ui.box_row(u: Ui, row: u64, col: u64) -> Option<(bool, u64)> {
     let all: Vec<(u8, u64)> = u.box_shown()
     if row < at || row - at >= all.len() || all[row - at].0 == LINE_GAP || all[row - at].0 == LINE_HEAD { return .None }
     .Some((false, all[row - at].1))
-}
-
-/// `ctrl-shift-w` as its keys, each shown as one, ending before a column.
-fn put_keys(mut rows: Vec<ttb.vt.Row>, row: u64, end: u64, keys: str, attr: u16) -> u64 {
-    let said: Vec<str> = []
-    for k in keys.split("-") { said.push(if k == "" { "-" } else { "${std.text.ascii_upper_str(k[0..k.floor_char_boundary(1)].clone())}${k[k.floor_char_boundary(1)..k.len()]}" }) }
-    let text: str = std.text.join(said, " ")
-    let from: u64 = put_end(mut rows, row, end, text, 0, attr)
-    tag(mut rows, row, from, end, TAG_KEY)
-    from
 }
 
 fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
@@ -766,15 +757,15 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
                 let k: u64 = all.len()
                 while k > 0 {
                     k -= 1
-                    stop = put_keys(mut rows, at, stop, all[k], attr).saturating_sub(2)
+                    stop = u.put_keys(mut rows, at, stop, all[k], attr).saturating_sub(2)
                 }
             }
         } else if f.mode == "" && it.tab == 1 {
             let all: Vec<str> = detail.split("  ")
-            if all.len() > 1 { stop = put_keys(mut rows, at, end, all[1], attr) }
+            if all.len() > 1 { stop = u.put_keys(mut rows, at, end, all[1], attr) }
             detail = if f.tab == 1 { all[0].clone() } else { "" }
             if detail != "" && c + breadth(label) + breadth(detail) + 4 < stop { put(mut rows, at, c + breadth(label) + 1, breadth(detail), detail, 0, attr | ttb.vt.DIM) }
-        } else if detail != "" {
+        } else if it.cap != "" { stop = u.put_keys(mut rows, at, end, it.cap, attr) } else if detail != "" {
             detail = homely(detail, u.home).replace(" ${u.home}/", " ~/").replace("  ", " · ")
             let long: u64 = std.num.min(breadth(detail), (end - c).saturating_sub(std.num.min(breadth(label), (end - c) / 2) + 2))
             stop = put_end(mut rows, at, end, elided(detail, long), 0, attr | ttb.vt.DIM)

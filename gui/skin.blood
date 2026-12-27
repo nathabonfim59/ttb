@@ -151,6 +151,22 @@ fn Picture.edged(mut p: Picture, x: i64, y: i64, w: u64, h: u64, r: f64, line: u
     if w > line * 2 && h > line * 2 { p.round(x + line.to_i64(), y + line.to_i64(), w - line * 2, h - line * 2, (r - line.to_f64()).max(0.0), fill, 255) }
 }
 
+/// How wide a key is with these letters.
+fn cap_wide(mut f: Face, text: Vec<u32>, a: Place) -> f64 { (f.long(text, 0) + ttb.client.KEY_PAD * 2.0 * a.unit).max(ttb.client.KEY_HIGH * a.unit).round() }
+
+/// One key as a cap: a faint surface with an edge that is thicker below.
+fn Picture.cap(mut p: Picture, mut f: Face, text: Vec<u32>, x: f64, mid: i64, a: Place, on: bool, t: ttb.client.Theme) {
+    let look: Tint = tint(t)
+    let (wide, high, line) = (cap_wide(mut f, text, a), a.px(ttb.client.KEY_HIGH), a.px(1.0))
+    let low: u64 = a.px(ttb.client.KEY_LOW)
+    let (left, top) = (x.round().to_i64(), mid - (high / 2).to_i64())
+    p.round(left, top, wide.to_u64(), high, ttb.client.CORNER_KEY * a.unit, if on { mixed(look.edge, t.front, 12) } else { look.edge }, 255)
+    p.round(left + line.to_i64(), top + line.to_i64(), wide.to_u64() - line * 2, high - line - low, ttb.client.CORNER_KEY * a.unit - line.to_f64(), if on { look.held } else { look.faint }, 255)
+    let pen: f64 = x.round() + (wide - f.long(text, 0)) / 2.0
+    let base: i64 = mid + (f.size * 0.36).round().to_i64() - (low / 2).to_i64()
+    let _ = p.word(mut f, text, pen, base, t.front, 0)
+}
+
 /// The sheet that the terminals and files lie on: what is left around it is frame, its corners are
 /// round and it has a fine edge.
 fn Picture.sheet(mut p: Picture, x: u64, y: u64, w: u64, h: u64, r: f64, line: u64, t: ttb.client.Theme, alone: bool) {
@@ -203,13 +219,13 @@ fn mark_at(r: ttb.vt.Row, end: u64, cw: u64, a: Place) -> f64 {
     let x: f64 = (PAD + end * cw).to_f64() - cw.to_f64() / 2.0
     if end + 1 >= r.cells.len() || r.cells[end + 1].ch != 0x2502 { return x }
     let edge: u64 = PAD + (end + 1) * cw - std.num.min(a.px(ttb.client.ROW_INSET), cw)
-    x.min(edge.to_f64() - (ttb.client.KEY_GAP + ttb.client.LETTER_SIZE / 2.0) * a.unit)
+    x.min(edge.to_f64() - (ttb.client.LETTER_GAP + ttb.client.LETTER_SIZE / 2.0) * a.unit)
 }
 
 /// Whether a cell belongs to something that has its own box in every state.
 fn draws_itself(c: ttb.vt.Cell) -> bool {
     match c.bg {
-        ttb.client.TAG_BUTTON | ttb.client.TAG_MAIN | ttb.client.TAG_BAD | ttb.client.TAG_FEW => true,
+        ttb.client.TAG_BUTTON | ttb.client.TAG_MAIN | ttb.client.TAG_BAD | ttb.client.TAG_FEW | ttb.client.TAG_HINT => true,
         // A tab that is cut off fades instead.
         ttb.client.TAG_TAB => c.attr & ttb.vt.DIM == 0,
         _ => false,
@@ -443,7 +459,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
     c = from
     while c < to {
         let what: u32 = r.cells[c].bg
-        if what >> 24 != 3 || (what >= ttb.client.TAG_FILE && what != ttb.client.TAG_BAD) || what == ttb.client.TAG_END || what == ttb.client.TAG_QUIET || what == ttb.client.TAG_OVER || what == ttb.client.TAG_FIELD || what == ttb.client.TAG_PICKED {
+        if what >> 24 != 3 || (what >= ttb.client.TAG_FILE && what != ttb.client.TAG_BAD && what != ttb.client.TAG_HINT) || what == ttb.client.TAG_END || what == ttb.client.TAG_QUIET || what == ttb.client.TAG_OVER || what == ttb.client.TAG_FIELD || what == ttb.client.TAG_PICKED {
             c += 1
             continue
         }
@@ -459,10 +475,16 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         let fill: u32 = if on { look.edge } else { look.held }
         let right: f64 = (PAD + end * cw).to_f64()
         let words: Vec<Vec<u32>> = [[]]
+        // How each of them is marked.
+        let marks: Vec<u16> = [0]
         for k in c..end {
             let one: u32 = r.cells[k].base()
-            if one <= 32 { if !words[words.len() - 1].is_empty() { words.push([]) } } else if r.cells[k].width != 0 {
+            if one <= 32 { if !words[words.len() - 1].is_empty() {
+                words.push([])
+                marks.push(0)
+            } } else if r.cells[k].width != 0 {
                 let n: u64 = words.len() - 1
+                marks[n] = r.cells[k].attr
                 words[n].push(one)
             }
         }
@@ -471,17 +493,39 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         match what {
             ttb.client.TAG_KEY => {
                 // They end where the row does, however wide they are.
-                let high: u64 = a.px(ttb.client.KEY_HIGH)
                 let x: f64 = right
                 let i: u64 = words.len()
                 while i > 0 {
                     i -= 1
-                    let w: f64 = ui[1].long(words[i], 0)
-                    let wide: f64 = (w + ttb.client.KEY_PAD * 2.0 * a.unit).max(high.to_f64())
-                    x -= wide
-                    p.edged(x.round().to_i64(), at - (high / 2).to_i64(), wide.round().to_u64(), high, ttb.client.CORNER_KEY * a.unit, line, if on { look.held } else { look.faint }, if on { mixed(look.edge, t.front, 12) } else { look.edge })
-                    p.word(mut ui[1], words[i], x + (wide - w) / 2.0, small, t.front, 0)
+                    // The word between two keys has no cap.
+                    if marks[i] & ttb.vt.DIM != 0 {
+                        x -= ui[1].long(words[i], 0)
+                        p.word(mut ui[1], words[i], x, small, look.muted, 0)
+                    } else {
+                        x -= cap_wide(mut ui[1], words[i], a)
+                        p.cap(mut ui[1], words[i], x, at, a, on, t)
+                    }
                     x -= ttb.client.KEY_GAP * a.unit
+                }
+            },
+            ttb.client.TAG_HINT => {
+                let gap: f64 = ui[1].wide(32, 0)
+                let wide: f64 = 0.0
+                for i in 0..words.len() { wide += if marks[i] & ttb.vt.DIM != 0 { ui[1].long(words[i], 0) + gap } else { cap_wide(mut ui[1], words[i], a) + (if i + 1 < words.len() && marks[i + 1] & ttb.vt.DIM == 0 { ttb.client.KEY_GAP } else { ttb.client.KEY_WORD }) * a.unit } }
+                wide -= gap
+                let x: f64 = (PAD + c * cw).to_f64()
+                let drawn: ttb.client.Look = ttb.client.look_of(t, back, ttb.client.TAG_WORD, now, false)
+                let lit: bool = now & (ttb.client.STATE_OVER | ttb.client.STATE_DOWN) != 0
+                if lit {
+                    let high: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), ch)
+                    let room: f64 = ttb.client.KEY_GAP * a.unit
+                    p.round((x - room).round().to_i64(), at - (high / 2).to_i64(), (wide + room * 2.0 + ttb.client.KEY_GAP * a.unit).round().to_u64(), high, ttb.client.CORNER_ROW * a.unit, drawn.fill, 255)
+                }
+                for i in 0..words.len() {
+                    if marks[i] & ttb.vt.DIM != 0 { x += p.word(mut ui[1], words[i], x, small, if lit { drawn.text } else { look.muted }, 0) + gap } else {
+                        p.cap(mut ui[1], words[i], x, at, a, false, t)
+                        x += cap_wide(mut ui[1], words[i], a) + (if i + 1 < words.len() && marks[i + 1] & ttb.vt.DIM == 0 { ttb.client.KEY_GAP } else { ttb.client.KEY_WORD }) * a.unit
+                    }
                 }
             },
             ttb.client.TAG_BUTTON | ttb.client.TAG_MAIN | ttb.client.TAG_BAD => {
@@ -582,7 +626,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             ttb.client.TAG_LETTER => {
                 let side: u64 = a.px(ttb.client.LETTER_SIZE)
                 let x: f64 = mark_at(r, end, cw, a)
-                p.round((x - side.to_f64() / 2.0).round().to_i64(), at - (side / 2).to_i64(), side, side, ttb.client.CORNER_KEY * a.unit, fill, 255)
+                p.round((x - side.to_f64() / 2.0).round().to_i64(), at - (side / 2).to_i64(), side, side, ttb.client.CORNER_LETTER * a.unit, fill, 255)
                 if !words.is_empty() {
                     let w: f64 = ui[1].long(words[0], 1)
                     p.word(mut ui[1], words[0], x - w / 2.0, small, t.front, 1)

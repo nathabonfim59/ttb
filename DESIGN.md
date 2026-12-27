@@ -80,7 +80,7 @@ once, without a fade.
 ## Corners
 
 What lies inside something round is less round by its distance from the edge: a box or card has 8, a row or button in it
-4, what slides in a switch 2, a key 3. Only dots are circles.
+4, what slides in a switch 2, a key 4. Only dots are circles.
 
 ## Controls
 
@@ -107,6 +107,10 @@ the status bar. Pressed lasts while the button is down and the pointer is still 
 | Plain | a faint surface with an edge | everything else |
 | Quiet | no box; the pointer brings one | headers, signs, words in a list |
 | Loss | red text, more red under the pointer | what can't be undone: *Discard*, *Delete*, *Close anyway* |
+
+Each key is a small cap of its own, 20 px high with a thicker lower edge, and what it does stands beside it: in menus at
+the end of the row, in lines of hints, on empty pages and in the settings, where a dash says there is none. Keys pressed
+one after the other have *then* between them. A terminal shows the letters alone.
 
 What the keys are on has a ring of 2 px a little off from it, and only after a key was used. It never looks like the
 pointer. What would do nothing now is dimmer and doesn't answer.
