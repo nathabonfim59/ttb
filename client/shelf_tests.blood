@@ -141,3 +141,45 @@ test "the panel's tabs move to the one in use, and its buttons to the others" {
         assert !u.wheel_panel(false) && u.panel_tabs().len() == 5
     }
 }
+
+test "the names of open files keep the one in front in view, with buttons for the others" {
+    for painted_too in [true, false] {
+        let u: Ui = painted()
+        u.conf.painted = painted_too
+        let open: Vec<str> = ["checkout.ts", "payments.ts", "store.ts", "a-name-that-is-far-longer-than-all-of-the-others-are.ts", "b.ts", "router.ts", "last.ts"]
+        for i in 1..open.len() { u.files.push(text_doc("file", open[i], open[i], "x")) }
+        u.doc = text_doc("file", open[0], open[0], "x")
+        for w in 20..110u64 {
+            let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+            for i in 0..open.len() {
+                while u.doc.path != open[i] { u.step_doc(true) }
+                assert u.draw_files(mut rows, 5, w) <= w
+                let end: u64 = 0
+                for c in u.doc_chips {
+                    assert c.0 >= end && c.1 > c.0 && c.1 <= 5 + w
+                    end = c.1
+                }
+                if i != 3 {
+                    let s: Shelf = shelf(u.files_wide(), 1, u.files_room, u.files_from)
+                    assert s.whole(u.files_wide(), i)
+                }
+            }
+        }
+        // Turned to the start they stay there, until another file is in front.
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+        let _ = u.draw_files(mut rows, 5, 50)
+        assert u.doc_chips[0].2 == BACK_TAB
+        for _ in 0..7 { u.turn_files(true) }
+        rows = ttb.vt.blank_rows(u.rows, u.cols)
+        let _ = u.draw_files(mut rows, 5, 50)
+        assert rows[0].text().contains("checkout.ts") && !rows[0].text().contains("last.ts") && u.doc_chips[u.doc_chips.len() - 1].2 == NEXT_TAB
+        assert u.wheel_files(false) && u.files_from == 1
+        u.show_doc(4)
+        rows = ttb.vt.blank_rows(u.rows, u.cols)
+        let _ = u.draw_files(mut rows, 5, 50)
+        assert rows[0].text().contains("b.ts")
+        // With room for all there is nothing to turn.
+        let _ = u.draw_files(mut rows, 5, 1000)
+        assert !u.wheel_files(true)
+    }
+}

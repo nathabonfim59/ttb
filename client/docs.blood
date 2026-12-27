@@ -70,36 +70,73 @@ fn Ui.step_doc(mut u: Ui, on: bool) {
     u.show_doc(if on { if at < n { at } else { 0 } } else { if at > 0 { at - 1 } else { n - 1 } })
 }
 
+/// How wide the names of the open files are with a space on each side, in the room they had last.
+fn Ui.files_wide(u: Ui) -> Vec<u64> {
+    let out: Vec<u64> = []
+    // A name longer than the row loses its middle.
+    let most: u64 = std.num.max(u.files_room.saturating_sub((ARROW_COLS + 1) * 2), 5)
+    for x in u.doc_order() { out.push(std.num.min(breadth(x.1) + 2 + (if x.0.is_none() { u.bold_more(x.1) } else { 0 }), most)) }
+    out
+}
+
+/// Bold letters are wider than their cells.
+fn Ui.bold_more(u: Ui, name: str) -> u64 { if u.paints() { breadth(name) / 4 + 1 } else { 0 } }
+
+/// Shows the name of the file in front, unless the names were turned away from it.
+fn Ui.reveal_file(mut u: Ui) {
+    if u.files_left == Option.Some(u.doc.path.clone()) { return }
+    u.files_left = .None
+    u.files_from = shelf_show(u.files_wide(), 1, u.files_room, u.files_from, std.num.min(u.file_at, u.files.len()))
+}
+
+fn Ui.turn_files(mut u: Ui, back: bool) {
+    u.files_from = shelf_turn(u.files_wide(), 1, u.files_room, u.files_from, back)
+    u.files_left = .Some(u.doc.path.clone())
+}
+
+/// A turn of the wheel over the names of the open files; false when all of them show.
+fn Ui.wheel_files(mut u: Ui, up: bool) -> bool {
+    if u.files.is_empty() { return false }
+    let most: u64 = shelf_most(u.files_wide(), 1, u.files_room)
+    if most == 0 { return false }
+    let at: u64 = std.num.min(u.files_from, most)
+    u.files_from = if up { at.saturating_sub(1) } else { std.num.min(at + 1, most) }
+    u.files_left = .Some(u.doc.path.clone())
+    true
+}
+
 /// Draws the names of the open files; answers the columns that took.
 fn Ui.draw_files(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) -> u64 {
     u.doc_chips.clear()
     if u.files.is_empty() { return 0 }
+    // The space before the first name is left of where a title begins.
+    let left: u64 = x - 1
+    u.files_room = std.num.min(std.num.max(w * 3 / 4, 20), w) + 1
+    u.reveal_file()
     let all: Vec<(Option<u64>, str)> = u.doc_order()
-    let here: u64 = 0
-    for i in 0..all.len() { if all[i].0.is_none() { here = i } }
-    // The one in front always shows, with as many before it as fit.
-    let room: u64 = std.num.max(w * 3 / 5, 12)
-    let from: u64 = here
-    let used: u64 = breadth(all[here].1) + 3 + (if u.paints() { breadth(all[here].1) / 4 + 1 } else { 0 })
-    while from > 0 && used + breadth(all[from - 1].1) + 3 <= room {
-        from -= 1
-        used += breadth(all[from].1) + 3
-    }
-    let c: u64 = 0
-    if from > 0 { c += put(mut rows, 0, x, w, "‹ ", 0, ttb.vt.DIM) }
-    for i in from..all.len() {
-        if i > here && c + breadth(all[i].1) + 5 > room {
-            c += put(mut rows, 0, x + c, w - c, "+${all.len() - i} ", 0, ttb.vt.DIM)
-            break
+    let wide: Vec<u64> = u.files_wide()
+    let s: Shelf = shelf(wide, 1, u.files_room, u.files_from)
+    let end: u64 = 0
+    for t in s.row(left, u.files_room) {
+        end = t.2 - left
+        if t.0 == BACK_TAB || t.0 == NEXT_TAB {
+            u.draw_arrow(mut rows, t.1, t.0 == BACK_TAB)
+            u.doc_chips.push((t.1, t.2, t.0))
+            continue
         }
-        let n: u64 = put(mut rows, 0, x + c, w - c, all[i].1, if i == here { ACCENT } else { 0 }, if i == here { ttb.vt.BOLD } else { ttb.vt.DIM })
-        // Bold letters are wider than their cells.
-        if i == here && u.paints() { c += std.num.min(breadth(all[i].1) / 4 + 1, w.saturating_sub(c + n)) }
-        if all[i].0 is .Some(k) { u.doc_chips.push((x + c, x + c + n, k)) }
-        c += n
-        c += put(mut rows, 0, x + c, w.saturating_sub(c), " │ ", 0, ttb.vt.DIM)
+        let front: bool = all[t.0].0.is_none()
+        let cut: bool = t.2 - t.1 < wide[t.0]
+        let room: u64 = wide[t.0].saturating_sub(2 + (if front { u.bold_more(all[t.0].1) } else { 0 }))
+        put(mut rows, 0, t.1 + 1, (t.2 - t.1).saturating_sub(if cut { 1 } else { 2 }), elided(all[t.0].1, room), if front { ACCENT } else { 0 }, if front { ttb.vt.BOLD } else { ttb.vt.DIM })
+        if cut && !front && u.paints() {
+            // It fades toward the button.
+            rows[0].cells[t.1].attr = ttb.vt.DIM
+            tag(mut rows, 0, t.1, t.2, TAG_TAB)
+        }
+        if all[t.0].0 is .Some(k) { u.doc_chips.push((t.1, t.2, k)) }
+        if !cut && t.2 < left + u.files_room { put(mut rows, 0, t.2, 1, "│", 0, ttb.vt.DIM) }
     }
-    c
+    if s.next { u.files_room - 1 } else { std.num.min(end, w) }
 }
 
 /// How the file in front is written: its indents, its encoding and its line ends.

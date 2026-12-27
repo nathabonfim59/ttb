@@ -4,6 +4,7 @@
 
 - The sidebar moves to the tab in front whenever that is another one. A new tab below the end of a long list was opened out of sight.
 - The tabs of the panel, and those on top, have a button at each end that hides some of them, and the one that is cut off there fades. A click on it or the wheel moves the row, and the tab in use always comes into view. In the panel this replaces the three dots and their menu.
+- The names of open files have the same buttons in place of `‹` and `+2`, which only said that there are more.
 
 ## 0.2.7 (2026-12-26)
 
