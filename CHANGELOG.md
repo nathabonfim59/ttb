@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The window stays quick when much goes on. It writes only the rows that changed to the screen's memory (Wayland), paints nothing while it can't be seen, and doesn't wait for the sidebar, the open file or a diff to be read again, which held up the keys for as long as the way to another machine and back.
+- A window gets only the output of the terminals that it shows. What a hidden one prints costs nothing here, and when its tab is opened only the rest of it is fetched.
+- Going to another tab on another machine takes one question instead of two for each terminal, and only the last 200 rows come at once; the rest of the scrollback follows.
+- After a flood of output from another machine the window goes on with the last screen instead of showing all that was on its way, so that Ctrl-C takes hold sooner.
+- The counts of changed lines in the sidebar are made by the server, once for each folder however many windows there are, and less often where git takes long.
+- What happens in another workspace doesn't make the windows of this one read everything again.
+- The link to another machine is compressed.
+- The switcher asks each machine for its workspaces every 30 seconds at most, instead of 10.
 - Ctrl-Enter in *Switch Workspace…* opens the workspace or tab picked in a new window, also on another machine, and so it does on one that Search Everywhere found. The key can be changed: the action is *Open the Workspace Picked in Another Window*.
 
 ## 0.3.0 (2026-12-28)

@@ -1,0 +1,24 @@
+namespace ttb.server
+
+fn a_conn(kind: str, shows: Option<Vec<u64>>) -> Conn { Conn { id: 1, fd: -1, io: ttb.sys.lines(1000), ws: 1, kind: kind.clone(), shows: shows.clone() } }
+
+test "a client gets the output of what it shows, and is left behind when it doesn't keep up" {
+    let old: Conn = a_conn("window", .None)
+    old.io.put("x".repeat(WAITS_NEAR + 1))
+    assert old.wants(5) && old.behind.is_empty()
+    let c: Conn = a_conn("window on box", .Some([5, 6]))
+    assert c.wants(5) && !c.wants(7)
+    c.io.put("x".repeat(WAITS_FAR + 1))
+    assert !c.wants(5) && !c.wants(5) && c.behind.len() == 1
+    // It is told once it took all, and only once.
+    catch_up(mut c)
+    assert !c.behind[0].1
+    c.io = ttb.sys.lines(1000)
+    catch_up(mut c)
+    assert c.io.pending() && c.behind[0].1
+    let n: u64 = c.io.unsent()
+    catch_up(mut c)
+    assert c.io.unsent() == n
+    // Until it asked for that pane nothing of it is sent; others are.
+    assert !c.wants(5) && c.wants(6)
+}

@@ -1,0 +1,156 @@
+/// Programs that the server runs for its clients and for the sidebar. It goes on meanwhile, so a slow git holds up
+/// no terminal.
+namespace ttb.server
+
+const JOB_LIMIT: u64 = 5000
+/// So many run at once for the counts of the sidebar. What a client asks for doesn't wait.
+const COUNTERS: u64 = 2
+/// How long the changes of a folder count as known: after something was printed there, and otherwise.
+const COUNT_SOON: u64 = 2000
+const COUNT_LATE: u64 = 15000
+
+struct Job {
+    child: ttb.sys.Child
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    err: std.bytes.Bytes = std.bytes.Bytes.new()
+    out_open: bool = true
+    err_open: bool = true
+    from: u64
+    until: u64
+    /// Whose question it answers and which one, or the folder it counts in.
+    conn: u64 = 0
+    ask: u64 = 0
+    dir: str = ""
+}
+
+/// The lines that changed in a folder, as last counted.
+struct Count {
+    dir: str
+    said: str = ""
+    /// When that was, and until when it isn't worth asking again.
+    at: u64 = 0
+    rests: u64 = 0
+    running: bool = false
+    /// Somebody wants to know, and when that was last.
+    due: bool = false
+    asked: u64 = 0
+}
+
+fn begin(argv: Vec<str>, cwd: str) -> ttb.sys.Child needs { ttb.sys.Sys, std.sys.Env, std.sys.Fs } fails { ttb.sys.SysError } {
+    let more: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"]
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !more.any({ m => m.starts_with("$k=") }) { env.push("$k=$v") } }
+    for m in more { env.push(m.clone()) }
+    ttb.sys.spawn(ttb.sys.Spawn { argv: argv.clone(), env, cwd: cwd.clone() })?
+}
+
+/// Starts what `exec` asks for; false when that can't be, and then the usual way says why.
+fn start_job(mut d: Daemon, conn: u64, ask: u64, v: std.json.Value) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = texts(v, "argv")
+    if argv.is_empty() { return false }
+    if argv[0] == "@self" { argv[0] = ttb.client.own_program() }
+    let child: ttb.sys.Child = begin(argv, home_path(text(v, "cwd"))) catch { ttb.sys.SysError { .. } => return false }
+    let now: u64 = std.sys.Clock.now()
+    d.jobs.push(Job { child, from: now, until: now + JOB_LIMIT * MS, conn: d.conns[conn].id, ask })
+    true
+}
+
+fn Job.listen(j: Job, mut fds: Vec<ttb.sys.PollFd>) {
+    if j.out_open { fds.push(ttb.sys.PollFd { fd: j.child.stdout, events: ttb.sys.POLLIN, revents: 0 }) }
+    if j.err_open { fds.push(ttb.sys.PollFd { fd: j.child.stderr, events: ttb.sys.POLLIN, revents: 0 }) }
+}
+
+/// Reads what came; true once it is over, with its exit code as `finish` has it.
+fn Job.over(mut j: Job, now: u64) -> Option<i32> needs { ttb.sys.Sys } {
+    if j.out_open { for _ in 0..16 { match ttb.sys.read_some(j.child.stdout, mut j.out, 65536) {
+        .Data(_) => {},
+        .Empty => break,
+        .Closed => {
+            j.out_open = false
+            break
+        },
+    } } }
+    if j.err_open && ttb.sys.read_some(j.child.stderr, mut j.err, 65536) is .Closed { j.err_open = false }
+    if now >= j.until {
+        let _ = j.child.kill_group()
+        ttb.sys.end_child(j.child.pid)
+        return .Some(124)
+    }
+    if j.out_open || j.err_open { return .None }
+    match j.child.try_wait() {
+        .Running => .None,
+        .Code(c) => .Some(c),
+        .Signal(s) => .Some(128 + s),
+    }
+}
+
+fn pump_jobs(mut d: Daemon) needs { ttb.sys.Sys, std.sys.Host } {
+    let now: u64 = std.sys.Clock.now()
+    let i: u64 = 0
+    while i < d.jobs.len() {
+        let .Some(code) = d.jobs[i].over(now) else {
+            i += 1
+            continue
+        }
+        let j: Job = d.jobs.remove(i) catch { _ => return }
+        j.child.close_pipes()
+        let out: str = std.text.from_utf8_lossy(j.out.view_of())
+        if j.dir == "" {
+            let line: str = "{\"id\":${j.ask},\"result\":{\"code\":$code,\"out\":${std.json.encode(out)},\"err\":${std.json.encode(std.text.from_utf8_lossy(j.err.view_of()))}}}"
+            for c in mut d.conns { if c.id == j.conn { c.io.put(line) } }
+            continue
+        }
+        let news: bool = false
+        for c in mut d.counts { if c.dir == j.dir {
+            let said: str = ttb.client.counts_of(out)
+            // One that couldn't be counted keeps what it had.
+            if code == 0 || code == 128 {
+                news = said != c.said
+                c.said = said
+            }
+            c.running = false
+            c.at = now
+            // A folder that takes long to look through is looked at less often.
+            c.rests = now + std.num.max(COUNT_SOON * MS, (now - j.from) * 10)
+        } }
+        if news { broadcast(mut d, "{\"event\":\"counts\"}") }
+    }
+    count(mut d, now)
+}
+
+/// Whether something printed in a folder since `at`.
+fn Daemon.stirred(d: Daemon, dir: str, at: u64) -> bool { d.panes.any({ p => p.fed_at > at && p.cwd == dir }) }
+
+/// Counts in the folders that somebody asked about, a few at a time.
+fn count(mut d: Daemon, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
+    let running: u64 = 0
+    for c in d.counts { if c.running { running += 1 } }
+    for i in 0..d.counts.len() {
+        if running >= COUNTERS { return }
+        if !d.counts[i].due || d.counts[i].running || now < d.counts[i].rests { continue }
+        let dir: str = d.counts[i].dir.clone()
+        d.counts[i].due = false
+        let child: ttb.sys.Child = begin(["git", "diff", "--shortstat", "HEAD"], dir) catch { ttb.sys.SysError { .. } => {
+            d.counts[i].rests = now + 60000 * MS
+            continue
+        } }
+        d.counts[i].running = true
+        d.jobs.push(Job { child, from: now, until: now + 4 * JOB_LIMIT * MS, dir })
+        running += 1
+    }
+}
+
+/// What changed in a folder as far as is known. When that may have changed it is counted again, and `counts` is told.
+fn Daemon.counts_in(mut d: Daemon, dir: str) -> str needs { std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    // Folders nobody asks about any more are forgotten.
+    d.counts.retain { c => c.running || c.dir == dir || now < c.asked + 600000 * MS }
+    for i in 0..d.counts.len() { if d.counts[i].dir == dir {
+        d.counts[i].asked = now
+        let at: u64 = d.counts[i].at
+        if d.counts[i].running || now > at + COUNT_LATE * MS || d.stirred(dir, at) { d.counts[i].due = true }
+        return d.counts[i].said.clone()
+    } }
+    d.counts.push(Count { dir: dir.clone(), due: true, asked: now })
+    ""
+}

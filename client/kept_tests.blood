@@ -1,0 +1,67 @@
+namespace ttb.client
+
+test "a copy takes each byte once and notices what is missing" {
+    let v: View = View { id: 1, term: ttb.vt.Term.keeping(2, 20, 10), at: 100 }
+    // The next ones, some it has already, and all of them.
+    assert v.follows(110, 10) == Option.Some(0)
+    assert v.follows(110, 15) == Option.Some(5)
+    assert v.follows(100, 10).is_none() && v.live
+    assert v.follows(60, 10).is_none() && v.live
+    // Something before these is missing.
+    assert v.follows(121, 20).is_none() && !v.live
+    // Then nothing is taken until it is brought up to date.
+    assert v.follows(110, 10).is_none()
+}
+
+test "a reading waits for what it asked last time, and not for a new question" {
+    provide { std.sys.Host } {
+        let l: Link = Link { fd: -1, io: ttb.sys.lines(1000) }
+        assert l.soon("side")
+        assert l.known("ws.view", "{}").is_none() && l.known("agent.handled", "{}").is_none()
+        assert !l.has("exec", "{1}")
+        l.over()
+        // Both that change nothing are asked, once.
+        assert !l.soon("side") && l.asked("side") && !l.soon("side")
+        assert l.ahead.awaited.len() == 2
+        let (a, b) = (l.ahead.awaited[0].0, l.ahead.awaited[1].0)
+        assert !l.ahead.takes(std.json.Value.parse("{\"event\":\"title\"}") ?? .Null)
+        assert l.ahead.takes(std.json.Value.parse("{\"id\":$b,\"result\":2}") ?? .Null)
+        assert !l.soon("side")
+        assert l.ahead.takes(std.json.Value.parse("{\"id\":$a,\"result\":1}") ?? .Null)
+        assert l.soon("side")
+        assert l.has("exec", "{1}") && !l.has("exec", "{2}")
+        assert l.known("ws.view", "{}") is .Some(v) && ttb.server.num(v, "result") == Option.Some(1)
+        // Each answer is good for one time.
+        assert l.known("ws.view", "{}").is_none()
+        l.over()
+        assert !l.asked("side") && l.ahead.here.is_empty()
+    }
+}
+
+test "a refusal is told, an answer nobody waits for is not" {
+    let a: Ahead = Ahead { posted: [7, 8] }
+    assert a.takes(std.json.Value.parse("{\"id\":7,\"result\":true}") ?? .Null) && a.refused == ""
+    assert a.takes(std.json.Value.parse("{\"id\":8,\"error\":\"no pane %3\"}") ?? .Null) && a.refused == "no pane %3"
+    assert !a.takes(std.json.Value.parse("{\"id\":8,\"result\":true}") ?? .Null)
+}
+
+test "what was asked before a change is asked again, and an answer nobody came for isn't used" {
+    provide { std.sys.Host } {
+        let l: Link = Link { fd: -1, io: ttb.sys.lines(1000) }
+        assert l.soon("diff") && l.known("exec", "{1}").is_none()
+        l.over()
+        assert !l.soon("diff")
+        let was: u64 = l.ahead.awaited[0].0
+        l.ahead.outdated()
+        assert l.asked("diff") && !l.soon("diff")
+        // The answer from before is dropped, the one from after is used.
+        assert l.ahead.takes(std.json.Value.parse("{\"id\":$was,\"result\":1}") ?? .Null) && !l.soon("diff")
+        assert l.ahead.takes(std.json.Value.parse("{\"id\":${was + 1},\"result\":2}") ?? .Null) && l.soon("diff")
+        assert l.known("exec", "{1}") is .Some(v) && ttb.server.num(v, "result") == Option.Some(2)
+        l.over()
+        assert !l.soon("diff")
+        assert l.ahead.takes(std.json.Value.parse("{\"id\":${was + 2},\"result\":3}") ?? .Null)
+        l.ahead.wanted.insert("diff", std.sys.Clock.now() - (LEFT + 1) * MS)
+        assert !l.soon("diff") && l.ahead.here.is_empty()
+    }
+}

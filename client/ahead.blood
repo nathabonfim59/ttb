@@ -1,0 +1,148 @@
+/// Asking ahead. What the window reads again by itself, such as the sidebar, takes several questions, and waiting
+/// for each answer would hold up the keys for as long as the way to the other machine and back, each time. So
+/// what was asked last time is sent at once, the window goes on, and the reading is done when the answers are
+/// here. A question that is new is still waited for, and is known the next time.
+namespace ttb.client
+
+/// After that long the answers aren't waited for any more.
+const PATIENCE: u64 = 10000
+/// Answers that nobody came for in that time are too old to use.
+const LEFT: u64 = 3000
+
+struct Ahead {
+    /// What each reading asked last time.
+    plans: Map<str, Vec<(str, str)>> = Map.new()
+    /// Readings whose questions are out, and since when.
+    out: Map<str, u64> = Map.new()
+    /// When each was last wanted.
+    wanted: Map<str, u64> = Map.new()
+    /// Those that have to be asked again, because something changed since.
+    old: Vec<str> = []
+    /// The answers awaited: number, reading and question.
+    awaited: Vec<(u64, str, str)> = []
+    here: Vec<(str, str, std.json.Value)> = []
+    /// The reading going on, and what it asks.
+    now: str = ""
+    asks: Vec<(str, str)> = []
+    /// Requests whose answer only matters when it is a refusal.
+    posted: Vec<u64> = []
+    refused: str = ""
+    /// How long the last question took to be answered.
+    trip: u64 = 0
+    first: u64 = 0
+    first_at: u64 = 0
+    came: bool = false
+}
+
+/// Whether asking this changes nothing, so that it can be asked ahead.
+fn only_reads(method: str) -> bool {
+    match method {
+        "ws.view" | "ws.list" | "agent.list" | "pane.list" | "pane.state" | "pane.procs" | "ran.list" | "sessions" | "ports" | "file.list" | "file.stat" | "file.near" | "exec" => true,
+        _ => false,
+    }
+}
+
+fn asked_as(method: str, params: str) -> str { "$method $params" }
+
+/// Takes an answer that was asked for ahead, or that nobody waits for.
+fn Ahead.takes(mut a: Ahead, v: std.json.Value) -> bool {
+    if a.posted.is_empty() && a.awaited.is_empty() { return false }
+    let .Some(id) = ttb.server.num(v, "id") else { return false }
+    if a.first == id { a.came = true }
+    if a.posted.contains(id) {
+        a.posted.retain { x => x != id }
+        a.refused = ttb.server.text(v, "error")
+        return true
+    }
+    for i in 0..a.awaited.len() { if a.awaited[i].0 == id {
+        let (_, who, what) = a.awaited.remove(i) catch { _ => return false }
+        // One that was given up has nobody to read it.
+        if a.out.contains(who) { a.here.push((who, what, v.clone())) }
+        return true
+    } }
+    false
+}
+
+/// Something is about to be changed: what was asked before that is asked again.
+fn Ahead.outdated(mut a: Ahead) {
+    for x in mut a.awaited { x.1 = "" }
+    a.here.clear()
+    a.old = a.out.keys_view().to_vec()
+}
+
+/// Whether the questions of a reading are out.
+pub fn Link.asked(l: Link, name: str) -> bool { l.ahead.out.contains(name) }
+
+/// Whether a reading can be done now without waiting. If not its questions are sent, so that it soon can. After
+/// a yes it has to be done, and `over` be said.
+pub fn Link.soon(mut l: Link, name: str) -> bool needs { std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    if l.ahead.came {
+        l.ahead.trip = now - l.ahead.first_at
+        l.ahead.came = false
+    }
+    if now > (l.ahead.wanted.lookup(name) ?? now) + LEFT * MS {
+        for x in mut l.ahead.awaited { if x.1 == name { x.1 = "" } }
+        l.ahead.here.retain { x => x.0 != name }
+        let _ = l.ahead.out.remove(name)
+    }
+    l.ahead.wanted.insert(name.clone(), now)
+    if l.ahead.old.contains(name) {
+        l.ahead.old.retain { x => x != name }
+        let _ = l.ahead.out.remove(name)
+    }
+    if l.ahead.out.lookup(name) is .Some(since) {
+        if l.ahead.awaited.any({ x => x.1 == name }) && now < since + PATIENCE * MS { return false }
+    } else if l.ahead.plans.lookup(name) is .Some(plan) && !plan.is_empty() {
+        for (method, params) in plan {
+            let id: u64 = l.put(method, params)
+            if !l.ahead.awaited.any({ x => x.0 == l.ahead.first }) {
+                l.ahead.first = id
+                l.ahead.first_at = now
+            }
+            l.ahead.awaited.push((id, name.clone(), asked_as(method, params)))
+        }
+        l.ahead.out.insert(name.clone(), now)
+        return false
+    }
+    l.ahead.now = name.clone()
+    l.ahead.asks = []
+    true
+}
+
+/// The answer to a question that was asked ahead, and notes the question for the next time.
+fn Link.known(mut l: Link, method: str, params: str) -> Option<std.json.Value> {
+    if !only_reads(method) { return .None }
+    let what: str = asked_as(method, params)
+    if !l.ahead.asks.any({ x => x.0 == method && x.1 == params }) { l.ahead.asks.push((method.clone(), params.clone())) }
+    for i in 0..l.ahead.here.len() { if l.ahead.here[i].0 == l.ahead.now && l.ahead.here[i].1 == what {
+        let (_, _, v) = l.ahead.here.remove(i) catch { _ => return .None }
+        return .Some(v)
+    } }
+    .None
+}
+
+/// The same without taking it, also noted.
+fn Link.has(mut l: Link, method: str, params: str) -> bool {
+    if l.ahead.now == "" { return false }
+    if !l.ahead.asks.any({ x => x.0 == method && x.1 == params }) { l.ahead.asks.push((method.clone(), params.clone())) }
+    let what: str = asked_as(method, params)
+    l.ahead.here.any({ x => x.0 == l.ahead.now && x.1 == what })
+}
+
+/// The reading that `soon` allowed is done.
+pub fn Link.over(mut l: Link) {
+    let name: str = std.mem.replace(mut l.ahead.now, "")
+    l.ahead.plans.insert(name.clone(), std.mem.replace(mut l.ahead.asks, []))
+    let _ = l.ahead.out.remove(name)
+    l.ahead.here.retain { x => x.0 != name }
+}
+
+/// Tells the server something without waiting; whether it knew what to do with it doesn't matter.
+fn Link.mention(mut l: Link, method: str, params: str) needs { std.sys.Clock } {
+    let id: u64 = l.put(method, params)
+    l.ahead.awaited.push((id, "", ""))
+}
+
+/// How long a question and its answer are on the way, 0 when that isn't known yet.
+fn Link.trip(l: Link) -> u64 { l.ahead.trip }

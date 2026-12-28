@@ -1,0 +1,123 @@
+/// The client's copies of terminals. A copy stays as long as its terminal is the same one at the same size, also
+/// while another tab is in front, and gets only what it lacks when it shows again.
+namespace ttb.client
+
+/// So many terminals that don't show are kept.
+const KEPT_VIEWS: u64 = 16
+/// Rows above the screen that come first from another machine or in a flood; the rest follows once nothing has
+/// happened for a while.
+const FIRST_ROWS: u64 = 200
+const CALM: u64 = 1000
+
+/// How many of these bytes, which end at `end`, the copy has already. None when it can't use them: it has them all,
+/// or something before them is missing, and then it isn't live any more.
+fn View.follows(mut w: View, end: u64, n: u64) -> Option<u64> {
+    if !w.live || end <= w.at { return .None }
+    let from: u64 = end.saturating_sub(n)
+    if from > w.at {
+        w.live = false
+        return .None
+    }
+    .Some(w.at - from)
+}
+
+/// Takes the numbers of the terminals from what the server said about the workspace.
+fn Ui.marked(mut u: Ui) {
+    u.marks_now = Map.new()
+    u.numbered = u.space.get_view("marks").is_some()
+    for m in list_in(u.space, "marks") { if m.at_view(0) is .Some(id) && m.at_view(1) is .Some(made) { u.marks_now.insert(id.as_u64() ?? 0, made.as_u64() ?? 0) } }
+}
+
+/// Shows a copy of each of these panes, and asks the server at once for all that the copies lack.
+fn Ui.bring_views(mut u: Ui, mut l: Link, rects: Vec<ttb.server.Rect>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let (seen, marked) = (u.seen_now(), u.selection)
+    u.selection = .None
+    let flooded: bool = std.mem.replace(mut u.lacks, false)
+    let ids: Vec<u64> = []
+    for r in rects { ids.push(r.pane) }
+    // From here on output comes for these alone. What of it comes before the answers below is in them too, and
+    // is known by its place.
+    if ids != u.told_panes {
+        l.post("panes.show", "{\"panes\":${std.json.encode(ids)}}")?
+        u.told_panes = ids.clone()
+    }
+    let had: Vec<View> = std.mem.replace(mut u.views, [])
+    had.append_move(std.mem.replace(mut u.kept_views, []))
+    let asks: Vec<str> = []
+    let whose: Vec<ttb.server.Rect> = []
+    for r in rects {
+        let last: u64 = u.conf.scrollback
+        let has: str = ""
+        for i in 0..had.len() {
+            let v: view View = had[i]
+            if v.id != r.pane || v.term.rows != r.rows || v.term.cols != r.cols || u.marks_now.lookup(r.pane) != Option.Some(v.made) { continue }
+            let one: View = had.remove(i) catch { _ => break }
+            if !one.live { has = ",\"made\":${one.made},\"at\":${one.at}" }
+            let live: bool = one.live
+            u.views.push(move one)
+            if live { has = "live" }
+            break
+        }
+        if has == "live" { continue }
+        if (l.far || flooded) && last > FIRST_ROWS { last = FIRST_ROWS }
+        asks.push("{\"pane\":${r.pane},\"rows\":${r.rows},\"cols\":${r.cols},\"last\":$last$has}")
+        whose.push(r)
+    }
+    // Only those of panes that are still there, and none twice.
+    while !had.is_empty() && u.kept_views.len() < KEPT_VIEWS {
+        let one: View = had.remove(0) catch { _ => break }
+        if !u.marks_now.contains(one.id) || ids.contains(one.id) { continue }
+        one.live = false
+        u.kept_views.push(move one)
+    }
+    if !asks.is_empty() {
+        let got: Vec<Option<std.json.Value>> = l.calls("pane.sync", asks)?
+        for i in 0..got.len() { if got[i] is .Some(a) { u.take_copy(whose[i], a) } else { u.views.retain { v => v.id != whose[i].pane } } }
+    }
+    u.rects = rects.clone()
+    u.seen_again(seen, marked)
+}
+
+/// Takes in what `pane.sync` answered.
+fn Ui.take_copy(mut u: Ui, r: ttb.server.Rect, a: std.json.Value) needs { std.sys.Host } {
+    let made: u64 = ttb.server.num(a, "made") ?? 0
+    let at: u64 = ttb.server.num(a, "at") ?? 0
+    u.marks_now.insert(r.pane, made)
+    if a.get_view("data").is_some() {
+        let rest: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(a, "data")), .Standard) catch { std.Malformed { .. } => [] }
+        for v in mut u.views { if v.id == r.pane {
+            v.term.feed(rest)
+            v.at = at
+            v.live = true
+            v.term.replies.clear()
+            v.term.events.clear()
+        } }
+        return
+    }
+    let term: ttb.vt.Term = ttb.vt.Term.keeping(r.rows, r.cols, u.conf.scrollback)
+    term.feed_str(ttb.server.text(a, "text"))
+    term.replies.clear()
+    term.events.clear()
+    u.views.retain { v => v.id != r.pane }
+    u.views.push(View { id: r.pane, term, made, at, short: ttb.server.flag(a, "short"), heard: std.sys.Clock.now() })
+}
+
+/// Gets the rest of a scrollback once neither the program nor the user does anything, or at once when somebody
+/// reads in it.
+fn Ui.fill_out(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let now: u64 = std.sys.Clock.now()
+    for r in u.rects.clone() {
+        if !u.views.any({ v => v.id == r.pane && v.short && (v.back() || u.find.open || now > std.num.max(v.heard, u.keyed_at) + CALM * MS) }) { continue }
+        for v in mut u.views { if v.id == r.pane { v.short = false } }
+        let (seen, marked) = (u.seen_now(), u.selection)
+        let a: std.json.Value = l.call("pane.sync", "{\"pane\":${r.pane},\"rows\":${r.rows},\"cols\":${r.cols}}") catch { e => {
+            u.survive(e)?
+            continue
+        } }
+        u.take_copy(r, a)
+        u.selection = .None
+        u.seen_again(seen, marked)
+        u.stale = true
+        return
+    }
+}

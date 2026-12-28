@@ -81,7 +81,7 @@ pub fn agent_color(name: str) -> u32 {
 
 /// A tab, or in the list of agents one row for each agent in it.
 fn tab_rows(t: std.json.Value, agents: bool, mut out: Vec<SideRow>) {
-    let row: SideRow = SideRow { tab: ttb.server.num(t, "id") ?? 0, label: ttb.server.text(t, "label"), branch: ttb.server.text(t, "branch"), cwd: ttb.server.text(t, "cwd"), status: ttb.server.text(t, "status"), group: ttb.server.num(t, "group") ?? 0, agent: ttb.server.text(t, "agent"), asleep: ttb.server.flag(t, "asleep"), host: ttb.server.text(t, "repo").starts_with("ssh:") }
+    let row: SideRow = SideRow { tab: ttb.server.num(t, "id") ?? 0, label: ttb.server.text(t, "label"), branch: ttb.server.text(t, "branch"), cwd: ttb.server.text(t, "cwd"), status: ttb.server.text(t, "status"), counts: ttb.server.text(t, "counts"), group: ttb.server.num(t, "group") ?? 0, agent: ttb.server.text(t, "agent"), asleep: ttb.server.flag(t, "asleep"), host: ttb.server.text(t, "repo").starts_with("ssh:") }
     if !agents {
         out.push(row)
         return
@@ -260,7 +260,8 @@ fn Ui.hides(u: Ui, tab: u64) -> bool {
 
 /// Brings the sidebar up to date when something happened, at most twice a second.
 pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    if u.room != u.doc_room() || u.laid != u.pane_area() { arrange(mut u, mut l)? }
+    if u.room != u.doc_room() || u.laid != u.pane_area() || u.lacks { arrange(mut u, mut l)? }
+    u.fill_out(mut l)?
     u.flash = std.sys.Clock.now() < u.flash_until
     u.paler = u.works() && std.sys.Clock.now() / (600 * MS) % 2 == 1
     u.fade_bar(std.sys.Clock.now())
@@ -297,7 +298,7 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails
         let all: Vec<str> = ["${u.theme.back}", "${u.theme.front}", "${u.theme.cursor}"]
         for c in u.theme.ansi { if all.len() < 19 { all.push("$c") } }
         // An older server on another machine doesn't know this.
-        let _ = l.call("theme.show", "{\"colors\":${std.json.encode(all)}}") catch { Fail { .. } => .Null }
+        l.mention("theme.show", "{\"colors\":${std.json.encode(all)}}")
     }
     if u.lent && !u.covered() {
         u.lent = false
@@ -329,15 +330,34 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails
     if u.seek.due != 0 && std.sys.Clock.now() >= u.seek.due { u.find_in_files(mut l) }
     if u.hub.due != 0 && std.sys.Clock.now() >= u.hub.due { u.hub_look() }
     u.watch_ports(mut l)?
-    if u.past_stale && u.conf.prompt_editor { u.read_past(mut l)? }
+    if u.past_stale && u.conf.prompt_editor && l.soon("past") {
+        u.read_past(mut l) catch { e => {
+            l.over()
+            fail e
+        } }
+        l.over()
+    }
     let now: u64 = std.sys.Clock.now()
     // Ages go on by themselves.
     if (u.inbox.open && now > u.side_at + 5000 * MS) || (u.panel.open && u.panel.tab == 0 && !u.panel.focus && now > u.side_at + 3000 * MS) { u.side_stale = true }
-    if !u.side_stale || now - u.side_at < 500 * MS { return }
-    u.side_stale = false
-    u.side_at = now
+    if !l.asked("side") {
+        if !u.side_stale || now - u.side_at < 500 * MS { return }
+        // What happens from here on may not be in the answers.
+        u.side_stale = false
+        u.side_at = now
+    }
+    if !l.soon("side") { return }
+    u.side_again(mut l) catch { e => {
+        l.over()
+        fail e
+    } }
+    l.over()
+}
+
+/// What the sidebar, the list of agents and the panel show, read again.
+fn Ui.side_again(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.panel.open && (!u.panel.focus || u.writes_commit()) { u.fill_panel(mut l)? }
-    let seen_now: std.json.Value = l.call("ws.view", "{\"ws\":\"${u.ws}\"}") catch { Fail { .. } => return }
+    let seen_now: std.json.Value = l.call("ws.view", "{\"ws\":\"${u.ws}\",\"counts\":true}") catch { Fail { .. } => return }
     u.side = side_rows(seen_now, u.side_agents, u.conf.auto_groups)
     let all: Vec<SideRow> = []
     for t in list_in(seen_now, "tabs") { tab_rows(t, false, mut all) }
@@ -350,7 +370,8 @@ pub fn Ui.tick(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails
         u.mark_handled(mut l, e.pane)?
         break
     } } }
-    // One question per folder.
+    if ttb.server.flag(seen_now, "counted") { return }
+    // A server from before doesn't count: one question per folder.
     let seen: Map<str, str> = Map.new()
     for i in 0..u.side.len() {
         let x: SideRow = u.side[i].clone()

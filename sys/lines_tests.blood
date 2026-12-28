@@ -31,3 +31,52 @@ test "big lines arrive whole through a slow reader" {
         close(p.b)
     }
 }
+
+test "many lines in one read come out whole, in order, with what follows them" {
+    let l: Lines = lines(1000)
+    for i in 0..50u64 { l.in_buf.push_str("line $i\n\n") }
+    l.in_buf.push_str("not yet")
+    for i in 0..50u64 { assert l.next() is .Some(x) && (std.text.from_utf8(x) ?? "") == "line $i" }
+    assert l.next().is_none() && l.next().is_none()
+    // What was handed out is gone.
+    assert l.in_buf.len() < 100
+    l.in_buf.push_str(", now\nand")
+    assert l.next() is .Some(x) && (std.text.from_utf8(x) ?? "") == "not yet, now"
+    assert l.next().is_none()
+    l.ended = true
+    assert l.next() is .Some(x) && (std.text.from_utf8(x) ?? "") == "and"
+    assert l.next().is_none()
+}
+
+test "what a slow reader hasn't taken stays in order while more is put" {
+    provide { Sys, std.sys.Host } {
+        let p: FdPair = pipe_pair() ?? FdPair { a: -1, b: -1 }
+        set_nonblocking(p.a)
+        set_nonblocking(p.b)
+        let (out, inp) = (lines(16777216), lines(16777216))
+        let got: u64 = 0
+        for i in 0..3000u64 {
+            out.put("$i ${"x".repeat(200)}")
+            assert out.flush(p.b)
+            // It reads less than comes, until the end.
+            if i % 3 == 0 { let _ = read_some(p.a, mut inp.in_buf, 100) }
+            while inp.next() is .Some(x) {
+                assert (std.text.from_utf8(x) ?? "").starts_with("$got ")
+                got += 1
+            }
+        }
+        assert out.unsent() > 100000
+        for _ in 0..3000 {
+            assert out.flush(p.b)
+            inp.fill(p.a)
+            while inp.next() is .Some(x) {
+                assert (std.text.from_utf8(x) ?? "").starts_with("$got ")
+                got += 1
+            }
+            if got == 3000 { break }
+        }
+        assert got == 3000 && !out.pending() && out.unsent() == 0
+        close(p.a)
+        close(p.b)
+    }
+}
