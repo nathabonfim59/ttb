@@ -1,0 +1,109 @@
+/// The pictures a Wayland window shares with the compositor. A few of them are used in turn: one that came back
+/// gets only the rows that changed since it was last written.
+namespace ttb.gui
+
+/// With more out at once nobody looks.
+const SHEETS: u64 = 3
+
+struct Sheet {
+    id: u32
+    fd: i32
+    w: u64
+    h: u64
+    alpha: bool
+    /// The compositor may still read it.
+    busy: bool = false
+    /// The rows that are old in it, from the first to the last; none when `from` isn't less.
+    from: u64
+    to: u64
+}
+
+/// Notes that these rows changed.
+fn Sheet.ages(mut s: Sheet, from: u64, to: u64) {
+    if from >= to { return }
+    if s.from >= s.to {
+        s.from = from
+        s.to = to
+    } else {
+        s.from = std.num.min(s.from, from)
+        s.to = std.num.max(s.to, to)
+    }
+}
+
+/// The one to write next: free, and of those the one with the fewest old rows.
+fn free_sheet(all: Vec<Sheet>) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..all.len() {
+        if all[i].busy { continue }
+        if best is .Some(b) && all[b].to.saturating_sub(all[b].from) <= all[i].to.saturating_sub(all[i].from) { continue }
+        best = .Some(i)
+    }
+    best
+}
+
+/// The compositor is done with a picture; false when it isn't one of these.
+fn Window.sheet_back(mut w: Window, id: u32) -> bool {
+    for s in mut w.sheets { if s.id == id {
+        s.busy = false
+        return true
+    } }
+    false
+}
+
+/// Whether a picture can be shown now. `whole` is one that has to come, such as at another size.
+fn Window.may_show(w: Window, whole: bool) -> bool {
+    if w.surface == 0 { return true }
+    if w.beat != 0 && !whole { return false }
+    w.sheets.len() < SHEETS || w.sheets.any({ s => !s.busy })
+}
+
+fn Window.drop_sheet(mut w: Window, i: u64) needs { ttb.sys.Sys } {
+    let s: Sheet = w.sheets.remove(i) catch { _ => return }
+    w.conn.send(s.id, 0, args())
+    ttb.sys.close(s.fd)
+}
+
+fn Window.show_sheet(mut w: Window, p: Picture, scale: u64, from: u64, to: u64) needs { ttb.sys.Sys } fails { ttb.client.Fail } {
+    let alpha: bool = p.alpha < 255
+    // One of another size is no use. The compositor keeps what it shows, also after the buffer is gone.
+    let i: u64 = 0
+    while i < w.sheets.len() {
+        let old: bool = w.sheets[i].w != p.w || w.sheets[i].h != p.h || w.sheets[i].alpha != alpha
+        if old && !w.sheets[i].busy { w.drop_sheet(i) } else { i += 1 }
+    }
+    for s in mut w.sheets { s.ages(from, to) }
+    let at: Option<u64> = free_sheet(w.sheets)
+    if at is .None {
+        at = .Some(w.sheets.len())
+        let s: Sheet = w.new_sheet(p, alpha)?
+        w.sheets.push(move s)
+    }
+    let .Some(k) = at else { return }
+    let (id, fd, top, end) = (w.sheets[k].id, w.sheets[k].fd, w.sheets[k].from, std.num.min(w.sheets[k].to, p.h))
+    let line: u64 = p.w * 4
+    if top < end { ttb.sys.pwrite_all(fd, p.px.view_of()[top * line..end * line], top * line) catch { e => fail ttb.client.Fail { msg: e.text() } } }
+    w.sheets[k].from = 0
+    w.sheets[k].to = 0
+    w.sheets[k].busy = true
+    w.conn.send(w.surface, 8, args().i32(scale.to_i32()))
+    w.conn.send(w.surface, 1, args().u32(id).i32(0).i32(0))
+    w.conn.send(w.surface, 9, args().i32(0).i32(from.to_i32()).i32(p.w.to_i32()).i32((to - from).to_i32()))
+    w.beat = w.conn.new_id()
+    w.conn.send(w.surface, 3, args().u32(w.beat))
+    w.conn.send(w.surface, 6, args())
+}
+
+/// All of its rows are old.
+fn Window.new_sheet(mut w: Window, p: Picture, alpha: bool) -> Sheet needs { ttb.sys.Sys } fails { ttb.client.Fail } {
+    let size: u64 = p.px.len()
+    let fd: i32 = ttb.sys.memfd("ttb", size) catch { e => fail ttb.client.Fail { msg: e.text() } }
+    let pool: u32 = w.conn.new_id()
+    w.conn.send_fd(w.shm, 0, args().u32(pool).i32(size.to_i32()), fd) catch { e => {
+        ttb.sys.close(fd)
+        fail e
+    } }
+    let id: u32 = w.conn.new_id()
+    w.conn.send(pool, 0, args().u32(id).i32(0).i32(p.w.to_i32()).i32(p.h.to_i32()).i32((p.w * 4).to_i32()).u32(if alpha { 0 } else { 1 }))
+    w.conn.send(pool, 1, args())
+    Sheet { id, fd, w: p.w, h: p.h, alpha, from: 0, to: p.h }
+}

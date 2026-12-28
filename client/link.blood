@@ -36,6 +36,7 @@ pub struct Link {
     seq: u64 = 0
     /// Events that arrived while an answer was awaited.
     pub events: Vec<std.json.Value> = []
+    ahead: Ahead = Ahead {}
 }
 
 /// What a shell on another machine starts: this program there, or the one from before while only that is there.
@@ -105,7 +106,7 @@ fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb.sy
     let env: Vec<str> = asking(host, ask)
     if in_wsl(host) != "" { return wsl_link(host)? }
     for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB_ASK") { env.push("$k=$v") } }
-    let argv: Vec<str> = ["ssh", "-T", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes"]
+    let argv: Vec<str> = ["ssh", "-T", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes", "-C"]
     if keys_only { argv.push("-oBatchMode=yes") }
     let to: Vec<str> = ssh_args(host)
     // Another window of ours may be signed in there already.
@@ -154,6 +155,7 @@ fn Link.drop(mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     // A killed ssh leaves its socket behind.
     if l.control_ours { std.sys.Fs.remove(l.control) catch { std.sys.IoError { .. } => {} } }
     l.events.clear()
+    l.ahead = Ahead {}
 }
 
 /// Whether the server of this computer is still there after it hung up, as another version of itself;
@@ -165,6 +167,7 @@ pub fn Link.renewed(mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     l.fd = n.fd
     l.io = ttb.sys.lines(MAX_LINE)
     l.events.clear()
+    l.ahead = Ahead {}
     true
 }
 
@@ -236,6 +239,9 @@ pub fn Link.showing(l: Link, ws: str, windowed: bool, claim: str) -> str needs {
 /// Takes up the workspace where it was, on a connection that works again. Whoever took it over meanwhile keeps it.
 pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.space = l.call("attach", l.showing(u.ws, u.windowed, if u.guest() { "keep" } else { "free" }))?
+    u.marked()
+    u.told_panes = []
+    for v in mut u.views { v.live = false }
     u.note = "Connected again"
     u.began = Map.new()
     u.forward_again(l)
@@ -244,18 +250,48 @@ pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
 
 /// Asks one thing and waits for the answer. `params` is JSON.
 pub fn Link.call(mut l: Link, method: str, params: str) -> std.json.Value needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if l.ahead.now != "" { if l.known(method, params) is .Some(v) { return answer_in(v)? } }
+    let id: u64 = l.put(method, params)
+    l.answer(id)?
+}
+
+/// Sends a request without waiting; its number.
+fn Link.put(mut l: Link, method: str, params: str) -> u64 {
     l.seq += 1
-    let id: u64 = l.seq
-    l.io.put("{\"id\":$id,\"method\":\"$method\",\"params\":$params}")
+    l.io.put("{\"id\":${l.seq},\"method\":\"$method\",\"params\":$params}")
+    l.seq
+}
+
+/// Asks for something nobody waits for, such as keys for a program. If it goes wrong that comes as an event.
+pub fn Link.post(mut l: Link, method: str, params: str) needs { ttb.sys.Sys } fails { Fail } {
+    let id: u64 = l.put(method, params)
+    l.ahead.posted.push(id)
+    if !l.io.flush(if l.out >= 0 { l.out } else { l.fd }) { fail l.lost() }
+}
+
+/// Asks several things at once and waits for all, which over a slow link takes no longer than one.
+pub fn Link.calls(mut l: Link, method: str, all: Vec<str>) -> Vec<Option<std.json.Value>> needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let ids: Vec<u64> = []
+    for p in all { ids.push(l.put(method, p)) }
+    let out: Vec<Option<std.json.Value>> = []
+    for id in ids { out.push(try { Option.Some(l.answer(id)?) } catch { Fail { msg, code, lost } => {
+        if lost { fail Fail { msg, code, lost } }
+        .None
+    } }) }
+    out
+}
+
+fn answer_in(v: std.json.Value) -> std.json.Value fails { Fail } {
+    let e: str = ttb.server.text(v, "error")
+    if e != "" { fail Fail { msg: e } }
+    if v.get_view("result") is .Some(r) { r.to_owned() } else { .Null }
+}
+
+fn Link.answer(mut l: Link, id: u64) -> std.json.Value needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let end: u64 = std.sys.Clock.now() + 30000 * MS
     while std.sys.Clock.now() < end {
         let .Some(v) = l.next(200)? else { continue }
-        if ttb.server.num(v, "id") is .Some(got) && got == id {
-            let e: str = ttb.server.text(v, "error")
-            if e != "" { fail Fail { msg: e } }
-            if v.get_view("result") is .Some(r) { return r.to_owned() }
-            return .Null
-        }
+        if ttb.server.num(v, "id") == Option.Some(id) { return answer_in(v)? }
         l.events.push(v)
     }
     fail Fail { msg: "the server didn't answer in time" }
@@ -266,12 +302,21 @@ pub fn Link.next(mut l: Link, ms: i32) -> Option<std.json.Value> needs { ttb.sys
     let fd: i32 = l.fd
     let out: i32 = if l.out >= 0 { l.out } else { fd }
     if !l.io.flush(out) { fail l.lost() }
-    if l.io.next() is .Some(line) { return parse(line) }
+    if l.incoming() is .Some(v) { return .Some(v) }
     if l.io.ended { fail l.lost() }
     if l.out >= 0 && l.io.pending() { let _ = ttb.sys.wait_one(out, ttb.sys.POLLOUT, ms) }
     let _ = ttb.sys.wait_one(fd, if l.out < 0 && l.io.pending() { ttb.sys.POLLIN | ttb.sys.POLLOUT } else { ttb.sys.POLLIN }, ms)
     l.io.fill(fd)
-    if l.io.next() is .Some(line) { return parse(line) }
+    l.incoming()
+}
+
+/// The next message that is here and isn't an answer kept for later.
+fn Link.incoming(mut l: Link) -> Option<std.json.Value> {
+    while l.io.next() is .Some(line) {
+        let .Some(v) = parse(line) else { continue }
+        if !l.ahead.takes(v) { return .Some(v) }
+        if l.ahead.refused != "" { return parse(std.bytes.of_str("{\"event\":\"refused\",\"msg\":${std.json.encode(std.mem.replace(mut l.ahead.refused, ""))}}")) }
+    }
     .None
 }
 

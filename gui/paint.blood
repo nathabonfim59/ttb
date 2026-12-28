@@ -256,22 +256,29 @@ pub fn Picture.fill(mut p: Picture, x: u64, y: u64, w: u64, h: u64, color: u32) 
     let b: u8 = ((color & 255) * a / 255).to_u8()
     let g: u8 = (((color >> 8) & 255) * a / 255).to_u8()
     let r: u8 = (((color >> 16) & 255) * a / 255).to_u8()
+    let (left, right, top, end) = (std.num.min(x, p.w), std.num.min(x + w, p.w), std.num.min(y, p.h), std.num.min(y + h, p.h))
+    if left >= right || top >= end { return }
+    let n: u64 = (right - left) * 4
     if color == p.back && !p.floor.is_empty() {
-        for row in std.num.min(y, p.h)..std.num.min(y + h, p.h) {
-            for i in (row * p.w + std.num.min(x, p.w)) * 4..(row * p.w + std.num.min(x + w, p.w)) * 4 { p.px[i] = p.floor[i] }
+        for row in top..end {
+            let i: u64 = (row * p.w + left) * 4
+            std.buf.copy_from_slice(mut p.px.items, i, p.floor.view_of(), i, n)
         }
         return
     }
-    for row in std.num.min(y, p.h)..std.num.min(y + h, p.h) {
-        let i: u64 = (row * p.w + std.num.min(x, p.w)) * 4
-        for _ in std.num.min(x, p.w)..std.num.min(x + w, p.w) {
-            p.px[i] = b
-            p.px[i + 1] = g
-            p.px[i + 2] = r
-            p.px[i + 3] = a.to_u8()
-            i += 4
-        }
+    // One pixel, then twice as many each time, then whole rows.
+    let first: u64 = (top * p.w + left) * 4
+    p.px[first] = b
+    p.px[first + 1] = g
+    p.px[first + 2] = r
+    p.px[first + 3] = a.to_u8()
+    let done: u64 = 4
+    while done < n {
+        let more: u64 = std.num.min(done, n - done)
+        std.buf.copy_within(mut p.px.items, first + done, first, more)
+        done += more
     }
+    for row in top + 1..end { std.buf.copy_within(mut p.px.items, (row * p.w + left) * 4, first, n) }
 }
 
 fn blend(new: u32, old: u8, cover: u32) -> u8 { ((new * cover + old.to_u32() * (255 - cover) + 127) / 255).to_u8() }
@@ -403,12 +410,20 @@ fn Picture.underline(mut p: Picture, style: u16, x: u64, y: i64, w: u64, line: u
 /// Draws one row of cells at pixel row `y`; `cursor` is the column it stands on.
 pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb.vt.Row, x0: u64, y: i64, cursor: Option<u64>, shape: str, t: ttb.client.Theme) {
     let block: Option<u64> = if shape == "block" { cursor } else { .None }
+    // Cells beside each other with one background are one block.
+    let (from, end, last): (u64, u64, u32) = (0, 0, 0)
     for i in 0..r.cells.len() {
         let c: ttb.vt.Cell = r.cells[i]
         if c.width == 0 || c.ch == ttb.client.SEE { continue }
         let (_, back) = look(t, c, block == Option.Some(i))
-        p.block(x0 + i * f.cell_w, y, f.cell_w * c.width.to_u64(), f.cell_h, back)
+        if i != end || back != last {
+            if end > from { p.block(x0 + from * f.cell_w, y, f.cell_w * (end - from), f.cell_h, last) }
+            from = i
+            last = back
+        }
+        end = i + c.width.to_u64()
     }
+    if end > from { p.block(x0 + from * f.cell_w, y, f.cell_w * (end - from), f.cell_h, last) }
     let made: Vec<Option<Vec<u64>>> = f.features(r, block)
     let base: i64 = y + f.base.to_i64()
     // Glyphs come after every background, because some reach into the next cell.

@@ -1,0 +1,39 @@
+namespace ttb.gui
+
+fn a_sheet(id: u32, busy: bool) -> Sheet { Sheet { id, fd: -1, w: 4, h: 100, alpha: false, busy, from: 0, to: 0 } }
+
+test "a picture that was away gets every row that changed meanwhile" {
+    let s: Sheet = a_sheet(1, true)
+    s.ages(5, 5)
+    assert s.from >= s.to
+    s.ages(40, 50)
+    assert s.from == 40 && s.to == 50
+    s.ages(10, 12)
+    s.ages(30, 30)
+    assert s.from == 10 && s.to == 50
+    s.ages(90, 100)
+    assert s.from == 10 && s.to == 100
+}
+
+test "one that the compositor still reads is never written" {
+    let all: Vec<Sheet> = [a_sheet(1, true), a_sheet(2, false), a_sheet(3, false)]
+    all[1].ages(0, 100)
+    all[2].ages(10, 20)
+    assert free_sheet(all) == Option.Some(2)
+    all[2].busy = true
+    assert free_sheet(all) == Option.Some(1)
+    all[1].busy = true
+    assert free_sheet(all).is_none()
+}
+
+test "a block fills its pixels and no others" {
+    for size in [(1u64, 1u64), (3, 1), (7, 5), (16, 4), (40, 40)] {
+        let p: Picture = picture(20, 10, 0x102030)
+        p.fill(4, 2, size.0, size.1, 0xaabbcc)
+        for y in 0..10u64 { for x in 0..20u64 {
+            let i: u64 = (y * 20 + x) * 4
+            let inside: bool = x >= 4 && x < 4 + size.0 && y >= 2 && y < 2 + size.1
+            assert p.px[i] == (if inside { 0xcc } else { 0x30 }) && p.px[i + 1] == (if inside { 0xbb } else { 0x20 }) && p.px[i + 2] == (if inside { 0xaa } else { 0x10 }) && p.px[i + 3] == 255
+        } }
+    }
+}

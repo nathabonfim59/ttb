@@ -84,7 +84,7 @@ fn wake(mut d: Daemon, t: Tab) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host
     if up.is_empty() { return }
     d.sleepers.retain { s => !ids.contains(s.id) }
     for s in up { if !reopen(mut d, s.id, s.ws, [], s.cwd, s.rows, s.cols, s.resume) { take_out(mut d, s.id) } }
-    broadcast(mut d, "{\"event\":\"layout\"}")
+    relaid(mut d, 0)
 }
 
 /// Wakes the tab in front wherever somebody looks.
@@ -144,7 +144,7 @@ fn sleep_request(mut d: Daemon, method: str, v: std.json.Value) -> str needs { t
             c.io.put("{\"event\":\"detached\"}")
         }
         for t in all { put_to_sleep(mut d, t, true)? }
-        broadcast(mut d, "{\"event\":\"layout\"}")
+        relaid(mut d, 0)
         return "{\"stopped\":$id,\"tabs\":${all.len()}}"
     }
     let tab: u64 = num(v, "tab") ?? 0
@@ -158,26 +158,24 @@ fn sleep_request(mut d: Daemon, method: str, v: std.json.Value) -> str needs { t
         if d.spaces[i].active == tab && next == 0 && watched { fail Fail { msg: "this is the only tab awake" } }
         put_to_sleep(mut d, t, force)?
         if d.spaces[i].active == tab && next != 0 { d.spaces[i].active = next }
-        broadcast(mut d, "{\"event\":\"layout\"}")
+        relaid(mut d, 0)
         return "{\"tab\":$tab,\"asleep\":true}"
     } }
     fail Fail { msg: "no tab @$tab" }
 }
 
 /// Shows a text in a pane as if its program had printed it.
-fn tell(mut d: Daemon, i: u64, s: str) {
+fn tell(mut d: Daemon, i: u64, s: str) needs { std.sys.Clock } {
     d.panes[i].term.feed_str(s)
     d.panes[i].dirty = true
-    let (id, ws) = (d.panes[i].id, d.panes[i].ws)
-    let line: str = "{\"event\":\"output\",\"pane\":$id,\"data\":\"${std.enc.base64_str(std.bytes.of_str(s), .Standard)}\"}"
-    for c in mut d.conns { if c.pane == id || (c.ws != 0 && c.ws == ws) { c.io.put(line) } }
+    pass_output(mut d, i, std.bytes.of_str(s))
 }
 
 /// Whether what a pane was opened for is `ssh`, also behind `env NAME=value`.
 pub fn over_ssh(argv: Vec<str>) -> bool { remote(without_env(argv)) != "" }
 
 /// `ssh` ends with 255 when the connection fails; the pane then stays and offers another go.
-fn lost(mut d: Daemon, id: u64) -> bool {
+fn lost(mut d: Daemon, id: u64) -> bool needs { std.sys.Clock } {
     for i in 0..d.panes.len() {
         if d.panes[i].id != id || d.panes[i].ws == 0 || d.panes[i].exit != Option.Some(255) || !over_ssh(d.panes[i].argv) { continue }
         d.panes[i].lost = true
@@ -207,7 +205,7 @@ fn again(mut d: Daemon, id: u64) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Ho
         take_out(mut d, id)
         fail Fail { msg: "couldn't start it again" }
     }
-    broadcast(mut d, "{\"event\":\"layout\"}")
+    relaid(mut d, 0)
 }
 
 /// Keys for a pane that lost its connection.

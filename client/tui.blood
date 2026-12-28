@@ -10,6 +10,15 @@ struct View {
     scroll: u64 = 0
     /// Pixels scrolled back on top of that, less than a row.
     part: u64 = 0
+    /// The server's number for this terminal and how much of what was printed it has, where the server says so.
+    made: u64 = 0
+    at: u64 = 0
+    /// It gets all that is printed. One that doesn't is brought up to date when it shows again.
+    live: bool = true
+    /// Its scrollback isn't whole yet.
+    short: bool = false
+    /// When something last came for it.
+    heard: u64 = 0
 }
 
 fn View.back(v: View) -> bool { v.scroll > 0 || v.part > 0 }
@@ -58,6 +67,16 @@ struct Ui {
     space: std.json.Value
     rects: Vec<ttb.server.Rect> = []
     views: Vec<View> = []
+    /// Terminals that showed before, the last one first, and the panes the server was told about.
+    kept_views: Vec<View> = []
+    told_panes: Vec<u64> = []
+    /// The number of each terminal here; none from a server that has no numbers.
+    marks_now: Map<u64, u64> = Map.new()
+    numbered: bool = false
+    /// Something shown lacks output.
+    lacks: bool = false
+    /// When keys last came.
+    keyed_at: u64 = 0
     active: u64 = 0
     prefix: bool = false
     /// Rows as last drawn, so only what changed is sent.
@@ -406,7 +425,9 @@ pub fn ui(space: std.json.Value, rows: u64, cols: u64) -> Ui needs { std.sys.Hos
     let words: Words = words(conf.language)
     let panel: Panel = Panel { open: conf.panel_open }
     for i in 0..5 { if std.text.ascii_lower_str(PANELS[i]) == conf.panel_tab && (i != HUB_TAB || conf.github) { panel.tab = i } }
-    Ui { ws: "${ttb.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words, panel, many_colors: more_colors(std.sys.Env.var("COLORTERM") ?? ""), home: std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? "" }
+    let u: Ui = Ui { ws: "${ttb.server.num(space, "id") ?? 0}", rows, cols, space: space.clone(), conf, theme, inbox: Inbox { open: inbox }, words, panel, many_colors: more_colors(std.sys.Env.var("COLORTERM") ?? ""), home: std.sys.Env.var(if std.os.windows() { "USERPROFILE" } else { "HOME" }) ?? "" }
+    u.marked()
+    u
 }
 
 fn node_of(v: std.json.Value) -> ttb.server.Node {
@@ -548,6 +569,7 @@ fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } f
         if lost { fail Fail { msg, code, lost } }
         return false
     } }
+    u.marked()
     let count: u64 = if u.space.get_view("tabs") is .Some(t) { t.len() } else { 0 }
     if count == 0 { return false }
     arrange(mut u, mut l)?
@@ -597,16 +619,22 @@ fn arrange_here(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     u.selection = .None
     for r in rects { for v in mut u.views { if v.id == r.pane && (v.term.rows != r.rows || v.term.cols != r.cols) {
         v.term.resize(r.rows, r.cols)
+        // The terminal itself has its old size yet, so this isn't a copy of it any more.
+        v.made = 0
         v.term.replies.clear()
         v.term.events.clear()
     } } }
     u.rects = rects
 }
 
-/// The same, with a fresh copy of each pane.
+/// The same, with every pane as it is on the server now.
 fn arrange(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let rects: Vec<ttb.server.Rect> = lay_out(mut u)
     u.side_stale = true
+    if u.numbered {
+        u.bring_views(mut l, rects)?
+        return
+    }
     let (seen, marked) = (u.seen_now(), u.selection)
     u.views.clear()
     u.selection = .None
@@ -630,11 +658,21 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
     let kind: str = ttb.server.text(v, "event")
     if kind == "output" {
         let id: u64 = ttb.server.num(v, "pane") ?? 0
+        if !u.views.any({ w => w.id == id }) { return false }
         let bytes: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(v, "data")), .Standard) catch { std.Malformed { .. } => [] }
         let told: Vec<str> = []
         let (went, was, left, cleared): (u64, u64, u64, bool) = (0, 0, 0, false)
         for w in mut u.views {
             if w.id != id { continue }
+            if ttb.server.num(v, "at") is .Some(end) {
+                let .Some(skip) = w.follows(end, bytes.len()) else {
+                    u.lacks = u.lacks || !w.live
+                    continue
+                }
+                if skip > 0 { bytes = bytes.slice(skip, bytes.len()) }
+                w.at = end
+                w.heard = std.sys.Clock.now()
+            }
             let old: u64 = w.term.old()
             let gone: u64 = w.term.gone()
             w.term.feed(bytes)
@@ -659,13 +697,20 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
         for x in told { u.take(id, x) }
     }
     if kind == "agent" && ttb.server.text(v, "status") == "waiting" { u.step_aside(ttb.server.num(v, "pane") ?? 0) }
+    if kind == "behind" {
+        for w in mut u.views { if Option.Some(w.id) == ttb.server.num(v, "pane") { w.live = false } }
+        u.lacks = true
+    }
+    if kind == "refused" { u.note = ttb.server.text(v, "msg") }
     u.notice(kind, v)
-    if kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" || kind == "handled" { u.side_stale = true }
-    if kind == "command_end" { u.past_stale = true }
+    // What happens in other workspaces changes nothing here.
+    let ours: bool = ttb.server.num(v, "ws") is .None || "${ttb.server.num(v, "ws") ?? 0}" == u.ws
+    if ours && (kind == "command_end" || kind == "agent" || kind == "title" || kind == "exit" || kind == "handled" || kind == "counts") { u.side_stale = true }
+    if ours && kind == "command_end" { u.past_stale = true }
     if kind == "detached" { u.gone = true }
     if kind == "exit" { u.move_ended(ttb.server.num(v, "pane") ?? 0, ttb.server.num(v, "code") ?? 1) }
     if kind == "raise" { u.to_front = true }
-    kind == "layout" || kind == "detached"
+    (ours && kind == "layout") || kind == "detached"
 }
 
 /// Keeps what is worth telling: an agent that waits or is done, a long command that ended, or
@@ -764,11 +809,12 @@ pub fn Ui.text_size(u: Ui) -> f64 { std.f64.clamp(u.conf.font_size + u.zoomed_by
 
 fn send_keys(u: Ui, mut l: Link, bytes: [u8]) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if bytes.len() == 0 { return }
-    let _ = l.call("pane.send", "{\"pane\":${u.active},\"data\":\"${std.enc.base64_str(bytes, .Standard)}\"}")?
+    l.post("pane.send", "{\"pane\":${u.active},\"data\":\"${std.enc.base64_str(bytes, .Standard)}\"}")?
 }
 
 /// False when the user leaves.
 fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    u.keyed_at = std.sys.Clock.now()
     // A tab that is dragged goes back.
     if bytes.len() == 1 && bytes[0] == 27 && u.drags_tab() {
         u.tab_held = .None

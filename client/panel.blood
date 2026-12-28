@@ -86,10 +86,14 @@ fn Ui.keep_panel(u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
 
 /// Runs a short command where the shells are.
 fn Ui.run(u: Ui, mut l: Link, argv: Vec<str>, cwd: str) -> ttb.sys.Done needs { ttb.sys.Sys, std.sys.Host } {
-    if !l.far { return ttb.sys.finish(argv, cwd, ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"], 20000) }
-    let r: std.json.Value = l.call("exec", "{\"argv\":${std.json.encode(argv)},\"cwd\":${std.json.encode(cwd)}}") catch { Fail { msg, .. } => return ttb.sys.Done { code: 127, out: "", err: msg.clone() } }
+    // Outside of a reading it can be something that changes what readings see.
+    if l.ahead.now == "" { l.ahead.outdated() }
+    if !l.far && !l.has("exec", exec_of(argv, cwd)) { return ttb.sys.finish(argv, cwd, ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"], 20000) }
+    let r: std.json.Value = l.call("exec", exec_of(argv, cwd)) catch { Fail { msg, .. } => return ttb.sys.Done { code: 127, out: "", err: msg.clone() } }
     ttb.sys.Done { code: (ttb.server.num(r, "code") ?? 1).to_i32(), out: ttb.server.text(r, "out"), err: ttb.server.text(r, "err") }
 }
+
+fn exec_of(argv: Vec<str>, cwd: str) -> str { "{\"argv\":${std.json.encode(argv)},\"cwd\":${std.json.encode(cwd)}}" }
 
 pub struct Change {
     /// "merge", "staged", "changed" or "new".
@@ -211,9 +215,12 @@ fn Ui.info_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) ne
     if hub.0 != "" { rows.push(PanelRow { about: "GitHub", label: hub.0.clone(), depth: 1, act: "link", arg: hub.1.clone() }) }
     if st.get_view("remote") is .Some(x) && !x.is_null() { rows.push(PanelRow { about: "SSH", label: ttb.server.text(x, "target"), depth: 1, act: "info-copy", arg: ttb.server.text(x, "target") }) }
     if l.far {
-        let from: u64 = std.sys.Clock.now()
-        let _ = l.call("status", "{}")?
-        rows.push(PanelRow { about: u.say("Distance"), label: "${(std.sys.Clock.now() - from + MS / 2) / MS} ms", depth: 1 })
+        if l.trip() == 0 {
+            let from: u64 = std.sys.Clock.now()
+            let _ = l.call("status", "{}")?
+            l.ahead.trip = std.sys.Clock.now() - from
+        }
+        rows.push(PanelRow { about: u.say("Distance"), label: "${(l.trip() + MS / 2) / MS} ms", depth: 1 })
     }
     if st.get_view("agent") is .Some(a) && !a.is_null() { rows.push(PanelRow { about: u.say("Agent"), label: "${ttb.server.text(a, "agent")}: ${ttb.server.text(a, "status")}", detail: ttb.server.text(a, "message"), depth: 1 }) }
     rows.push(header("Processes"))

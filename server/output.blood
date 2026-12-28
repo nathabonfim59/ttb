@@ -1,0 +1,100 @@
+/// What panes print, on its way to the clients. Every byte has a place in what its terminal printed, so a client
+/// knows what it has already, notices when something is missing, and gets only that when it asks.
+namespace ttb.server
+
+/// How much of what was printed last is kept for a client that shows a pane again.
+const LATE: u64 = 131072
+/// Bytes in one message, so that a slow link shows something several times a second.
+const PIECE: u64 = 32768
+/// What may wait for a client before it is left behind, on another machine and on this one.
+const WAITS_FAR: u64 = 262144
+const WAITS_NEAR: u64 = 4194304
+
+/// A number no other terminal had, also not one of the server before this.
+fn Daemon.mark(mut d: Daemon) -> u64 needs { std.sys.Clock } {
+    d.marks = std.num.max(d.marks + 1, (std.sys.Clock.wall().ns / 1000).to_u64())
+    d.marks
+}
+
+fn Daemon.sized(mut d: Daemon, at: u64, rows: u64, cols: u64) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Clock } {
+    if rows == d.panes[at].term.rows && cols == d.panes[at].term.cols { return }
+    d.panes[at].term.resize(rows, cols)
+    d.panes[at].made = d.mark()
+    if !d.panes[at].lost { d.panes[at].pty.resize(win_size(rows, cols)) }
+}
+
+fn Pane.keep(mut p: Pane, b: [u8]) {
+    p.fed += b.len()
+    p.late.push_bytes(b[b.len() - std.num.min(b.len(), LATE)..b.len()])
+    // Not at each time: what stays has to be moved.
+    if p.late.len() > 2 * LATE { p.late.consume(p.late.len() - LATE) }
+}
+
+/// The bytes after the first `at`, when all of them are still here.
+fn Pane.since(p: Pane, at: u64) -> Option<[u8]> {
+    if at > p.fed || p.fed - at > p.late.len() { return .None }
+    .Some(p.late.view_of()[p.late.len() - (p.fed - at)..p.late.len()])
+}
+
+/// Sends what a pane printed to those who show it.
+fn pass_output(mut d: Daemon, i: u64, b: [u8]) needs { std.sys.Clock } {
+    let from: u64 = d.panes[i].fed
+    d.panes[i].keep(b)
+    d.panes[i].fed_at = std.sys.Clock.now()
+    let (id, ws) = (d.panes[i].id, d.panes[i].ws)
+    let lines: Vec<str> = []
+    for c in mut d.conns {
+        if c.pane != id && (c.ws == 0 || c.ws != ws || !c.wants(id)) { continue }
+        if lines.is_empty() {
+            let at: u64 = 0
+            while at < b.len() {
+                let end: u64 = std.num.min(at + PIECE, b.len())
+                lines.push("{\"event\":\"output\",\"pane\":$id,\"at\":${from + end},\"data\":\"${std.enc.base64_str(b[at..end], .Standard)}\"}")
+                at = end
+            }
+        }
+        for l in lines { c.io.put(l) }
+    }
+}
+
+/// Whether a client is sent the output of a pane now. One that can say what it shows can also ask for what it
+/// missed; the others get everything.
+fn Conn.wants(mut c: Conn, pane: u64) -> bool {
+    let .Some(all) = c.shows else { return true }
+    if !all.contains(pane) || c.behind.any({ b => b.0 == pane }) { return false }
+    if c.io.unsent() < (if c.kind.contains(" on ") { WAITS_FAR } else { WAITS_NEAR }) { return true }
+    c.behind.push((pane, false))
+    false
+}
+
+/// Tells a client that took everything which panes it has to ask for.
+fn catch_up(mut c: Conn) {
+    if c.behind.is_empty() || c.io.pending() { return }
+    for b in mut c.behind {
+        if b.1 { continue }
+        c.io.put("{\"event\":\"behind\",\"pane\":${b.0}}")
+        b.1 = true
+    }
+}
+
+/// `pane.sync`: gives a pane its size and answers with what a client lacks of it. That is `data` after the bytes
+/// it has (`made` and `at`), or everything as `text`; with `last` no more than so many rows above the screen.
+fn sync(mut d: Daemon, conn: u64, v: std.json.Value) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } {
+    let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+    let (rows, cols) = size_of(v)
+    d.sized(at, rows, cols)
+    let id: u64 = d.panes[at].id
+    d.conns[conn].behind.retain { b => b.0 != id }
+    let head: str = "{\"pane\":$id,\"made\":${d.panes[at].made},\"at\":${d.panes[at].fed}"
+    if num(v, "made") == Option.Some(d.panes[at].made) && num(v, "at") is .Some(has) && d.panes[at].since(has) is .Some(b) { return "$head,\"data\":\"${std.enc.base64_str(b, .Standard)}\"}" }
+    let t: view ttb.vt.Term = d.panes[at].term
+    let last: u64 = num(v, "last") ?? t.old()
+    "$head,\"short\":${last < t.old()},\"text\":${std.json.encode(t.replay_part(last))}}"
+}
+
+/// The number of each terminal of a workspace.
+fn marks_json(d: Daemon, ws: u64) -> str {
+    let all: Vec<str> = []
+    for p in d.panes { if p.ws == ws { all.push("[${p.id},${p.made}]") } }
+    "[${std.text.join(all, ",")}]"
+}

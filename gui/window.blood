@@ -27,7 +27,10 @@ struct Window {
     surface: u32 = 0
     frame: u32 = 0
     top: u32 = 0
-    buffers: Set<u32>
+    /// The pictures shared with the compositor.
+    sheets: Vec<Sheet> = []
+    /// Tells when the compositor wants the next picture; 0 when it does already.
+    beat: u32 = 0
     keys: Keyboard
     held: Option<u32> = .None
     again: u64 = 0
@@ -118,10 +121,7 @@ fn Window.scale(w: Window) -> u64 {
 fn Window.event(mut w: Window, mut m: Msg, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
     if w.clip.event(mut w.conn, mut m, w.surface) { return }
     if w.ime.event(mut w.conn, mut m, mut w.typed) { return }
-    if w.buffers.contains(m.obj) {
-        w.conn.send(m.obj, 0, args())
-        let _ = w.buffers.remove(m.obj)
-    } else if w.bar.buffers.contains(m.obj) {
+    if m.obj == w.beat && w.beat != 0 { w.beat = 0 } else if w.sheet_back(m.obj) {} else if w.bar.buffers.contains(m.obj) {
         w.conn.send(m.obj, 0, args())
         let id: u32 = m.obj
         w.bar.buffers.retain { b => b != id }
@@ -664,20 +664,7 @@ fn Window.present(mut w: Window, p: Picture, scale: u64, from: u64, to: u64) nee
         w.x11[0].present(mut w.conn, p, from, to)?
         return
     }
-    let size: u64 = p.px.len()
-    let fd: i32 = ttb.sys.memfd("ttb", size) catch { e => fail ttb.client.Fail { msg: e.text() } }
-    defer ttb.sys.close(fd)
-    ttb.sys.pwrite_all(fd, p.px, 0) catch { e => fail ttb.client.Fail { msg: e.text() } }
-    let pool: u32 = w.conn.new_id()
-    w.conn.send_fd(w.shm, 0, args().u32(pool).i32(size.to_i32()), fd)?
-    let buffer: u32 = w.conn.new_id()
-    w.conn.send(pool, 0, args().u32(buffer).i32(0).i32(p.w.to_i32()).i32(p.h.to_i32()).i32((p.w * 4).to_i32()).u32(if p.alpha < 255 { 0 } else { 1 }))
-    w.conn.send(pool, 1, args())
-    w.conn.send(w.surface, 8, args().i32(scale.to_i32()))
-    w.conn.send(w.surface, 1, args().u32(buffer).i32(0).i32(0))
-    w.conn.send(w.surface, 9, args().i32(0).i32(from.to_i32()).i32(p.w.to_i32()).i32((to - from).to_i32()))
-    w.conn.send(w.surface, 6, args())
-    let _ = w.buffers.insert(buffer)
+    w.show_sheet(p, scale, from, to)?
 }
 
 fn Window.open_wayland(mut w: Window, startup: str) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
@@ -705,7 +692,7 @@ pub fn run(mut l: ttb.client.Link, ws: str, shown: str, then: str) needs { ttb.s
     if fonts.is_empty() { fail ttb.client.Fail { msg: "no TrueType monospace font found (set TTB_FONT to one)" } }
     let language: str = std.sys.Env.var("LC_ALL") ?? std.sys.Env.var("LC_CTYPE") ?? std.sys.Env.var("LANG") ?? ""
     let wayland: bool = std.sys.Env.var_non_empty("WAYLAND_DISPLAY").is_some() || std.sys.Env.var_non_empty("DISPLAY").is_none()
-    let w: Window = Window { conn: over(-1), desk: desk(conf.tray), voice: voice(), outputs: Map.new(), buffers: Set.new(), keys: keyboard(language.starts_with("pt")), bound: ttb.client.bindings(conf.keys, conf.group_keys) }
+    let w: Window = Window { conn: over(-1), desk: desk(conf.tray), voice: voice(), outputs: Map.new(), keys: keyboard(language.starts_with("pt")), bound: ttb.client.bindings(conf.keys, conf.group_keys) }
     if conf.keep_size && saved_size() is .Some(s) {
         w.w = s.0
         w.h = s.1
@@ -902,8 +889,9 @@ fn Canvas.both(mut cv: Canvas, mut u: ttb.client.Ui, mut f: Face, mut g: Face, m
 
 /// Draws the rows that changed.
 fn Window.paint(mut w: Window, mut u: ttb.client.Ui, mut f: Face, mut cv: Canvas) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
-    // A compositor that has not given buffers back is not showing us; wait for it.
-    if w.buffers.len() < 3 {
+    // A compositor that has not shown the last picture isn't showing us; wait for it. A window of another size is
+    // painted at once, as that is what it waits for.
+    if w.may_show(cv.low.shown.is_empty()) {
         let (rows, cursor) = ttb.client.compose(mut u)
         let g: Vec<Face> = std.mem.replace(mut cv.around, [])
         let whole: bool = cv.low.shown.is_empty()
@@ -1176,8 +1164,10 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             w.tell(n, v)
         }
         if std.mem.replace(mut u.to_front, false) { w.raise()? }
-        if w.desk.wants_agents(now) {
+        // Asked ahead: another machine may take a while.
+        if (l.asked("tray") || w.desk.wants_agents(now)) && l.soon("tray") {
             let r: std.json.Value = l.call("agent.list", "{}") catch { ttb.client.Fail { .. } => .Null }
+            l.over()
             w.desk.agents_are(r, u.conf.notify)
             if w.on_mac() { w.mac[0].show_item(w.desk) } else if w.on_win() { w.show_tray() }
         }

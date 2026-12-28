@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The window stays quick when much goes on. It writes only the rows that changed to the screen's memory (Wayland), paints nothing while it can't be seen, and doesn't wait for the sidebar, the open file or a diff to be read again, which held up the keys for as long as the way to another machine and back.
+- A window gets only the output of the terminals that it shows. What a hidden one prints costs nothing here, and when its tab is opened only the rest of it is fetched.
+- Going to another tab on another machine takes one question instead of two for each terminal, and only the last 200 rows come at once; the rest of the scrollback follows.
+- After a flood of output from another machine the window goes on with the last screen instead of showing all that was on its way, so that Ctrl-C takes hold sooner.
+- The counts of changed lines in the sidebar are made by the server, once for each folder however many windows there are, and less often where git takes long.
+- What happens in another workspace doesn't make the windows of this one read everything again.
+- The link to another machine is compressed.
+- The switcher asks each machine for its workspaces every 30 seconds at most, instead of 10.
+
 ## 0.3.0 (2026-12-28)
 
 - Diffs are drawn, instead of showing git's text: a header for each file with its name and counts, the line numbers of both sides, highlighted code, a tint for changed lines and a stronger one for the words that changed. Lines that didn't change fold, and a click or Enter opens them. Each change has *Stage* and *Discard* (or *Unstage*), also as `s` and `x`, and `n` and `p` go from one to the next. New, renamed, deleted, binary and very large files say what they are, and copying gives the code alone.
