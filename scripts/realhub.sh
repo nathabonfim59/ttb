@@ -14,7 +14,8 @@ git init -q -b main . 2>/dev/null; git remote add origin "https://github.com/$re
 pre G; n=$(api 'issues?state=open&sort=updated&direction=desc&per_page=20' '[.[]|select(.pull_request|not)][0].number'); check "its newest issue is listed" "$(seen "#$n ")" found
 key p; n=$(api 'pulls?state=open&sort=updated&direction=desc&per_page=5' '.[0].number'); check "and its newest pull request" "$(seen "#$n ")" found
 check "how pull requests are doing, which takes a login" "$(seen '(✓|●|✗)[0-9]')" found
-key --key down; key --enter; check "one opens, with whether it can be merged" "$(seen 'Can be merged|onflict|an.t be merged|locked|ehind')" found
+# The list says "conflicts" as well, so only what the page itself says counts.
+key --key down; key --enter; check "one opens, with whether it can be merged" "$(seen 'Can be merged|Has conflicts|an.t be merged yet|Behind the branch|A draft')" found
 pre G; key o; n=$(api 'pulls?state=closed&sort=updated&direction=desc&per_page=5' '.[0].number'); check "closed ones" "$(seen "#$n ")" found
 key o; sleep 1; git remote set-url origin "https://github.com/$repo-that-is-not-there"; key r; check "a repository one can't see is said, with every account tried" "$(seen 'ot Found|ot found|an.t see|no such|Retry')" found
 if [ "$bad" != 0 ]; then screen; fi
