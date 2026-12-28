@@ -16,6 +16,7 @@
 | ペインを拡大 | `z` | Ctrl-Shift-Enter |
 | ペインの大きさを変更 | `H` `J` `K` `L`、または Ctrl と矢印 | |
 | ワークスペースを切り替え（[別のマシン](remote-workspaces.md#workspaces-over-there)も可）。Alt-1～Alt-9 で番号から選ぶ | `w` | Ctrl-Shift-O |
+| その一覧で、選んだワークスペースを新しいウィンドウで開く | | Ctrl-Enter |
 | スクロールバック内を検索 | `/` | Ctrl-Shift-F |
 | パネル：ファイル、変更 | `e`、`g` | Ctrl-Shift-E、Ctrl-Shift-G |
 | パネル：情報、検索、GitHub | `i`、`f`、`G` | |

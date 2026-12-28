@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Ctrl-Enter in *Switch Workspace…* opens the workspace or tab picked in a new window, also on another machine, and so it does on one that Search Everywhere found. The key can be changed: the action is *Open the Workspace Picked in Another Window*.
+
 ## 0.3.0 (2026-12-28)
 
 - Diffs are drawn, instead of showing git's text: a header for each file with its name and counts, the line numbers of both sides, highlighted code, a tint for changed lines and a stronger one for the words that changed. Lines that didn't change fold, and a click or Enter opens them. Each change has *Stage* and *Discard* (or *Unstage*), also as `s` and `x`, and `n` and `p` go from one to the next. New, renamed, deleted, binary and very large files say what they are, and copying gives the code alone.
