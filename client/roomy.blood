@@ -268,7 +268,10 @@ fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
     let own: bool = u.panel.tab == 3
     if own { for k in u.commit_lines() { if out.len() < count { out.push((k, NOWHERE)) } } }
     if !u.paints() {
-        for i in u.panel.top..std.num.min(u.panel.top + count - std.num.min(out.len(), count), u.panel.rows.len()) { out.push((LINE_ROW, i)) }
+        let end: u64 = std.num.min(u.panel.top + count - std.num.min(out.len(), count), u.panel.rows.len())
+        let held: Vec<u64> = if u.panel.tab == 1 { u.tree_held() } else { [] }
+        for i in held { out.push((LINE_ROW, i)) }
+        for i in u.panel.top + held.len()..end { out.push((LINE_ROW, i)) }
         return out
     }
     let foot: bool = u.panel_foot() != ""
@@ -278,7 +281,12 @@ fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
     let room: u64 = (if u.panel.tab == 1 || own { u.tree_room() } else { u.high_from(2) }).saturating_sub(if foot { u.px(line_high(LINE_FOOT)) } else { 0 })
     let high: u64 = 0
     for k in out { high += u.px(line_high(k.0)) }
-    for i in u.panel.top..u.panel.rows.len() {
+    let held: Vec<u64> = if u.panel.tab == 1 { u.tree_held() } else { [] }
+    for i in held {
+        high += u.px(TREE_HIGH)
+        out.push((LINE_TREE, i))
+    }
+    for i in u.panel.top + held.len()..u.panel.rows.len() {
         let x: view PanelRow = u.panel.rows[i]
         let some: Vec<u8> = []
         let hub: bool = u.panel.tab == 4
@@ -411,6 +419,7 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     u.split_lane()
     let near: (u64, u64, u64) = if u.panel.tab == 1 { u.panel.near_line(u.panel.top + all.len()) } else { (NOWHERE, 0, 0) }
     let end: u64 = u.panel_end() - 2
+    let held: u64 = if u.panel.tab == 1 { u.tree_held().len() } else { 0 }
     let over: Option<u64> = if u.panel_on is .Some(line) && !u.finder.open { u.panel_row(line) } else { .None }
     for line in 0..all.len() {
         let (kind, i) = all[line]
@@ -431,6 +440,8 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         if row.act == "hub-find" { attr = 0 }
         if u.panel.tab == 1 {
             u.draw_tree_row(mut rows, r + 2, u.row_of_line(line + 1), x, w, i, on, attr, near)
+            // Below the last of those that stay there is a line.
+            if line + 1 == held { rows[r + 2].cells[x + 1].bg = TAG_LEDGE }
             continue
         }
         if u.panel.tab == 3 && kind == LINE_TREE && row.act != "" {

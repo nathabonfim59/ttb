@@ -1,0 +1,122 @@
+namespace ttb.client
+
+fn ui_in_parts(painted: bool) -> Ui {
+    let u: Ui = text_page(some_code(), painted)
+    u.cols = 200
+    u.conf.sidebar = true
+    u.conf.tabs_top = false
+    u.fill = .Some(false)
+    u.panel.open = true
+    u.panel.focus = false
+    u.doc.focus = false
+    u.side = [SideRow { tab: 0, label: "one", key: "a" }, SideRow { tab: 5, label: "first" }, SideRow { tab: 6, label: "second" }, SideRow { tab: 0, label: "two", key: "b" }, SideRow { tab: 7, label: "third" }]
+    u
+}
+
+test "f6 goes around the parts there are, and back" {
+    let u: Ui = ui_in_parts(true)
+    let went: Vec<u8> = []
+    for _ in 0..4 {
+        u.next_part(true)
+        went.push(u.part().0)
+        assert u.ringed() == u.part().0 && u.touch.keyed
+    }
+    assert went == [PART_FILE, PART_PANEL, PART_SIDE, PART_TERMINALS]
+    for _ in 0..4 {
+        u.next_part(false)
+        went = went.slice(0, went.len() - 1)
+        if !went.is_empty() { assert u.part().0 == went[went.len() - 1] }
+    }
+    // Two halves are two parts, and what is closed is none.
+    u.split_doc()
+    u.panel.open = false
+    went = []
+    let right: Vec<bool> = []
+    let _ = u.part()
+    for _ in 0..4 {
+        u.next_part(true)
+        went.push(u.part().0)
+        right.push(u.part().1)
+    }
+    assert went.len() == 4 && u.parts() == [(PART_SIDE, false), (PART_TERMINALS, false), (PART_FILE, false), (PART_FILE, true)]
+    let halves: u64 = 0
+    for i in 0..4 { if went[i] == PART_FILE { halves += if right[i] { 10 } else { 1 } } }
+    assert halves == 11
+    // Over the whole window it hides the terminals.
+    u.fill = .Some(true)
+    assert !u.parts().contains((PART_TERMINALS, false))
+}
+
+test "the keys are elsewhere while they are in the sidebar" {
+    let u: Ui = ui_in_parts(true)
+    assert !u.covered() && !u.takes_parts()
+    u.next_part(false)
+    assert u.steers() && u.covered() && u.takes_parts() && u.part().0 == PART_SIDE
+    u.finder.open = true
+    assert !u.takes_parts() && u.ringed() == PART_NONE
+    u.finder.open = false
+    // A press of the pointer takes them away, and so does the panel.
+    u.hold(5, 100, true)
+    assert !u.steers() && u.ringed() == PART_NONE
+    u.steer.on = true
+    u.panel.focus = true
+    assert !u.steers()
+}
+
+test "the row picked in the sidebar stays picked when the list changes" {
+    for painted in [true, false] {
+        let u: Ui = ui_in_parts(painted)
+        u.steer.on = true
+        u.steer_to(2)
+        assert u.steered() == 2
+        u.side.insert(0, SideRow { tab: 0, label: "new", key: "n" }) catch { _ => {} }
+        assert u.steered() == 3
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+        u.draw_side(mut rows)
+        u.draw_steer(mut rows)
+        let marked: Vec<str> = []
+        for r in rows { if r.cells[0].bg == TAG_KEYED || r.cells[0].ch == 0x203a { marked.push(r.text()) } }
+        assert marked.len() == 1 && marked[0].contains("second")
+        // One that went leaves its place to the next.
+        u.side.retain { x => x.tab != 6 }
+        assert u.steered() < u.side.len()
+        u.side = []
+        assert !u.steers()
+    }
+}
+
+test "f6 is known after ctrl-b, and as it is typed" {
+    let at: u64 = 0
+    assert prefixed_action(std.bytes.of_str("\x1b[17~x"), mut at) == "NextPart" && at == 5
+    at = 0
+    assert prefixed_action(std.bytes.of_str("\x1b[17;2~"), mut at) == "PrevPart" && at == 7
+    assert part_key(std.bytes.of_str("\x1b[18~")).is_none() && part_key([]).is_none()
+    assert part_key_in(std.bytes.of_str("ab\x1b[17~c")) == .Some(2) && part_key_in(std.bytes.of_str("\x1b[17~")).is_none() && part_key_in(std.bytes.of_str("ab")).is_none()
+    assert part_key_in(std.bytes.of_str("\x1b[200~a\x1b[17~\x1b[201~")).is_none() && part_key_in(std.bytes.of_str("a\x1b[200~\x1b[17~")).is_none() && part_key_in([]).is_none()
+    assert bindings(.Null, false).lookup("f6") == .Some("NextPart") && bindings(.Null, false).lookup("shift-f6") == .Some("PrevPart")
+}
+
+test "the message of a commit is left and found again as it was" {
+    for painted in [true, false] {
+        let u: Ui = commit_window(painted)
+        u.conf.sidebar = true
+        u.side = [SideRow { tab: 5, label: "first" }]
+        u.write_message()
+        u.commits[0].text.put_in("one\ntwo words")
+        u.commits[0].text.set_caret(Caret { row: 1, col: 3, mark: .Some((0, 1)) })
+        for on in [true, false] {
+            let n: u64 = u.parts().len()
+            assert n > 1 && u.part().0 == PART_PANEL && u.writes_commit()
+            for i in 0..n {
+                u.next_part(on)
+                assert u.writes_commit() == (i + 1 == n) && u.ringed() == u.part().0
+                let _ = commit_drawn(mut u)
+            }
+            assert u.commits[0].said() == "one\ntwo words" && u.commits[0].text.row == 1 && u.commits[0].text.col == 3 && u.commits[0].text.mark == .Some((0, 1))
+        }
+        // The list of files is found again too.
+        u.panel.writing = false
+        for _ in 0..u.parts().len() { u.next_part(true) }
+        assert u.part().0 == PART_PANEL && !u.writes_commit()
+    }
+}

@@ -38,6 +38,10 @@
 - The open diff of a changed file goes along when more or less of that file is staged, with the same line in view, and closes when nothing is left of the changes.
 - Fixed: names of changed files with `*`, `[`, a colon in front, quotes or a new line in them are taken as they are, so nothing else is staged or discarded with them.
 - Fixed: Ctrl-Enter pressed quickly while the window was busy counted as Enter.
+- The folders that the first row of *Files* is in stay at the top while it scrolls, and a click on one goes to it. In a file the functions and classes around the first line do the same, at most three. Each has a setting.
+- An open file has a bar at its right edge that shows where you are, with marks for what was found, for changes, as beside the line numbers, and for problems of a language server. Each kind has a place of its own, and in a terminal a sign, so that they can be told apart without colors.
+- F6 and Shift-F6 move the keys between the sidebar, the terminal, the open file with each of its halves, and the panel, and a ring shows where they are. The sidebar can be used with the keyboard that way. Programs in a terminal and Neovim still get F6. It went only between the two halves of a file before.
+- The methods of classes in JavaScript, TypeScript, Java, C# and C++ are among the names of a file.
 
 ## 0.2.7 (2026-12-26)
 

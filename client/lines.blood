@@ -166,6 +166,7 @@ fn Doc.replace_rows(mut d: Doc, a: u64, b: u64, by: Vec<str>) {
     for i in b + 1..d.lines.len() { out.push(d.lines[i].clone()) }
     if out.is_empty() { out.push("") }
     d.lines = out
+    d.edits += 1
     d.dirty = d.lines != d.saved
 }
 
@@ -459,6 +460,27 @@ pub fn Doc.count_of(d: Doc, want: str) -> (u64, u64) {
 const BEFORE_NAMES: Vec<str> = ["pub", "priv", "public", "private", "protected", "internal", "export", "default", "async", "static", "abstract", "final", "unsafe", "override", "virtual", "inline", "extern", "const", "sealed", "partial", "open", "data", "local", "declare", "linear", "pub(crate)", "pub(super)"]
 const NAMERS: Vec<str> = ["fn", "func", "function", "def", "class", "struct", "enum", "trait", "impl", "interface", "type", "module", "namespace", "mod", "union", "object", "protocol", "extension", "record", "macro_rules!", "test", "sub", "fun", "defmodule", "defp", "table", "service", "message", "effect"]
 
+const NOT_METHODS: Vec<str> = ["if", "for", "while", "switch", "return", "else", "do", "catch", "case", "function", "with", "synchronized", "using", "lock", "fixed", "foreach", "new", "await", "throw", "constexpr"]
+
+/// Whether a line inside of a class begins a method: words, brackets that end on it, and a brace at the end. A call
+/// that is given a function ends with a brace too, but has an arrow or a word for that in it.
+fn is_method(t: str) -> bool {
+    if !t.ends_with("{") || t.contains("=>") || t.contains("function") || !named(std.text.decode_char(t, 0).c) && !t.starts_with("#") && !t.starts_with("~") { return false }
+    let k: u64 = t.find("(") catch { NotFound { .. } => return false }
+    let head: str = t[0..k].clone()
+    if head == "" || head.ends_with(" ") || head.contains("=") || head.contains(".") || head.contains("\"") || head.contains("'") { return false }
+    let (open, end) = (0u64, k)
+    let at: u64 = 0
+    for c in t.chars() {
+        if c == '(' { open += 1 } else if c == ')' && open > 0 {
+            open -= 1
+            if open == 0 && end == k { end = at }
+        }
+        at += std.text.from_scalar(c).len()
+    }
+    end > k && open == 0 && !head.split(" ").any({ w => NOT_METHODS.contains(w) })
+}
+
 /// The names a file gives to things: the line of each, how deep it is, and the text of it.
 pub fn names_in(path: str, lines: Vec<str>) -> Vec<(u64, u64, str)> {
     let out: Vec<(u64, u64, str)> = []
@@ -467,6 +489,7 @@ pub fn names_in(path: str, lines: Vec<str>) -> Vec<(u64, u64, str)> {
     let prose: bool = end == "md" || end == "markdown"
     let c_like: bool = " c h cc cpp hpp cxx m java cs ".contains(" $end ")
     let shell: bool = " sh bash zsh ".contains(" $end ")
+    let classes: bool = " js jsx mjs cjs ts tsx mts cts vue svelte java cs cc cpp hpp cxx ".contains(" $end ")
     let fenced: bool = false
     for i in 0..lines.len() {
         let l: view str = lines[i]
@@ -495,7 +518,7 @@ pub fn names_in(path: str, lines: Vec<str>) -> Vec<(u64, u64, str)> {
             continue
         }
         // `const f = (…) =>`, `name() {` in a shell, and `type name(…) {` at the edge in C.
-        if (t.starts_with("const ") || t.starts_with("export const ") || t.starts_with("let ")) && (t.contains("=> ") || t.ends_with("=>") || t.contains("= function")) { out.push((i, deep, short)) } else if shell && t.contains("() {") { out.push((i, deep, short)) } else if c_like && (n == 0 || end == "java" || end == "cs") && n <= 4 && t.contains("(") && !t.ends_with(";") && !t.contains("=") && named(std.text.decode_char(t, 0).c) && !["if", "for", "while", "switch", "return", "else", "do", "catch", "case"].any({ x => t.starts_with("$x ") || t.starts_with("$x(") }) { out.push((i, deep, short)) }
+        if (t.starts_with("const ") || t.starts_with("export const ") || t.starts_with("let ")) && (t.contains("=> ") || t.ends_with("=>") || t.contains("= function")) { out.push((i, deep, short)) } else if shell && t.contains("() {") { out.push((i, deep, short)) } else if classes && n > 0 && is_method(t) { out.push((i, deep, short)) } else if c_like && (n == 0 || end == "java" || end == "cs") && n <= 4 && t.contains("(") && !t.ends_with(";") && !t.contains("=") && named(std.text.decode_char(t, 0).c) && !["if", "for", "while", "switch", "return", "else", "do", "catch", "case"].any({ x => t.starts_with("$x ") || t.starts_with("$x(") }) { out.push((i, deep, short)) }
     }
     out
 }

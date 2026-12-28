@@ -1,0 +1,248 @@
+/// The bar beside a file: how much of it shows and where, and marks for what was found, what changed since the
+/// last commit and what is wrong. A click goes there.
+namespace ttb.client
+
+/// What a mark is for. The first ones are painted first.
+pub const MARK_NEW: u8 = 0
+pub const MARK_CHANGED: u8 = 1
+pub const MARK_GONE: u8 = 2
+pub const MARK_HIT: u8 = 3
+pub const MARK_WARNS: u8 = 4
+pub const MARK_WRONG: u8 = 5
+
+/// From so many lines on, looking for the matches again waits until the typing pauses.
+const LONG_FILE: u64 = 5000
+const PAUSE: u64 = 300 * MS
+
+/// A mark, in pixels of the bar or in rows of a terminal, and the first line it is for.
+@derive(Copy, Eq)
+pub struct BarMark {
+    pub kind: u8
+    pub at: u64
+    pub high: u64
+    pub line: u64
+}
+
+/// What the bar of a file marks. The lines are found once for each change of the text, and the places once
+/// for each change of those.
+struct Marks {
+    /// What was found last, and how it was looked for.
+    want: str = ""
+    ways: Ways = Ways {}
+    /// The lines that have it, and what they were found for.
+    hits: Vec<u64> = []
+    hits_of: str = ""
+    hits_ways: Ways = Ways {}
+    hits_at: u64 = NOWHERE
+    /// The change that was seen last, and when.
+    seen: u64 = NOWHERE
+    seen_at: u64 = 0
+    /// Counts the times any of this was another.
+    turn: u64 = 0
+    /// The places, and what they were worked out for: the turn, the changes since the commit, the lines there
+    /// are, how high the bar is, and what is wrong where.
+    places: Vec<BarMark> = []
+    placed: Option<(u64, u64, u64, u64)> = .None
+    faults: Vec<(u64, u64)> = []
+}
+
+/// The bar of a text, for the one who paints it.
+@derive(Eq)
+pub struct FileBar {
+    /// Where it ends, in cells of the text; 0 for the edge of the page.
+    pub end: u64
+    /// The thumb.
+    pub at: u64
+    pub high: u64
+    pub held: bool
+    pub marks: Vec<BarMark>
+}
+
+/// Puts the marks of a kind for lines, which are in order, into the list. What touches the one before is one with it.
+fn lay_marks(mut out: Vec<BarMark>, kind: u8, spans: Vec<(u64, u64)>, lines: u64, high: u64, least: u64) {
+    if lines == 0 || high == 0 { return }
+    let first: u64 = out.len()
+    let least: u64 = std.num.clamp(least, 1, high)
+    for s in spans {
+        let at: u64 = std.num.min(std.num.min(s.0, lines) * high / lines, high - least)
+        let end: u64 = std.num.clamp((s.0 + s.1) * high / lines, at + least, high)
+        if out.len() > first {
+            let k: u64 = out.len() - 1
+            if at <= out[k].at + out[k].high {
+                out[k].high = std.num.max(out[k].high, end - out[k].at)
+                continue
+            }
+        }
+        out.push(BarMark { kind, at, high: end - at, line: std.num.min(s.0, lines - 1) })
+    }
+}
+
+/// Looks for the lines with what was found, when the text or that is another. A long file is looked through
+/// only once nobody types.
+fn Doc.learn_hits(mut d: Doc, now: u64) {
+    if d.kind != "file" { return }
+    if d.marks.seen != d.edits {
+        d.marks.seen = d.edits
+        d.marks.seen_at = now
+    }
+    let same: bool = d.marks.hits_of == d.marks.want && d.marks.hits_ways == d.marks.ways
+    if same && (d.marks.want == "" || d.marks.hits_at == d.edits) { return }
+    if same && d.lines.len() > LONG_FILE && now < d.marks.seen_at + PAUSE { return }
+    d.marks.hits_of = d.marks.want.clone()
+    d.marks.hits_ways = d.marks.ways
+    d.marks.hits_at = d.edits
+    let out: Vec<u64> = []
+    if d.marks.want != "" { if sought(d.marks.want, d.marks.ways) is .Ok(s) { for i in 0..d.lines.len() { if !s.all(d.lines[i]).is_empty() { out.push(i) } } } }
+    if out != d.marks.hits {
+        d.marks.hits = out
+        d.marks.turn += 1
+    }
+}
+
+/// Does that for the files that show; called before every picture.
+fn Ui.tend_marks(mut u: Ui, now: u64) {
+    if !u.doc.open { return }
+    u.doc.learn_hits(now)
+    if u.side() is .Some(s) && u.side_file(s) is .Some(i) && i < u.files.len() { u.files[i].learn_hits(now) }
+}
+
+/// How long until matches are looked for again; `ms` when none are waited for.
+fn Ui.marks_nap(u: Ui, ms: u64, now: u64) -> u64 {
+    let m: view Marks = u.doc.marks
+    if !u.doc.open || m.want == "" || m.hits_at == u.doc.edits || u.doc.lines.len() <= LONG_FILE { return ms }
+    std.num.min(ms, (m.seen_at + PAUSE).saturating_sub(now) / MS + 1)
+}
+
+/// The columns it takes from a text.
+fn Ui.bar_cols(u: Ui) -> u64 { if u.magnified() && u.glass is .Some(g) { (u.px(BAR_ROOM) + g.2 - 1) / std.num.max(g.2, 1) } else { 1 } }
+
+/// How high it is: in pixels, or in rows of a terminal.
+fn Ui.bar_high(u: Ui) -> u64 { if u.magnified() && u.glass is .Some(g) { u.rows.saturating_sub(2) * g.1 + u.slack } else { u.rows.saturating_sub(2) } }
+
+/// The least height of a mark.
+fn Ui.mark_least(u: Ui, n: f64) -> u64 { if u.magnified() { u.px(n) } else { 1 } }
+
+/// Works the places out again when something of what they are made of is another.
+fn Ui.place_marks(mut u: Ui, high: u64) {
+    if u.conf.marks_changes { u.doc.compare() }
+    let faults: Vec<(u64, u64)> = []
+    if u.conf.tongues && u.faults.lookup(u.doc.path) is .Some(all) { for f in all { faults.push((f.row, f.weight)) } }
+    let lines: u64 = std.num.max(u.doc.lines.len(), u.doc_tall())
+    let changed: u64 = if u.conf.marks_changes && u.doc.base.is_some() { u.doc.compared_at ?? NOWHERE } else { NOWHERE }
+    let now: (u64, u64, u64, u64) = (u.doc.marks.turn, changed, lines, high)
+    if u.doc.marks.placed == .Some(now) && u.doc.marks.faults == faults { return }
+    let out: Vec<BarMark> = []
+    if changed != NOWHERE { for kind in [MARK_NEW, MARK_CHANGED, MARK_GONE] {
+        let spans: Vec<(u64, u64)> = []
+        for h in u.doc.hunks { if (if h.now_n == 0 { MARK_GONE } else if h.was_n == 0 { MARK_NEW } else { MARK_CHANGED }) == kind { spans.push((h.now, h.now_n)) } }
+        lay_marks(mut out, kind, spans, lines, high, u.mark_least(MARK_CHANGE.2))
+    } }
+    let hits: Vec<(u64, u64)> = []
+    for i in u.doc.marks.hits { hits.push((i, 0)) }
+    lay_marks(mut out, MARK_HIT, hits, lines, high, u.mark_least(MARK_FOUND.2))
+    for kind in [MARK_WARNS, MARK_WRONG] {
+        let rows: Vec<u64> = []
+        for f in faults { if (f.1 == 1) == (kind == MARK_WRONG) && f.1 < 3 { rows.push(f.0) } }
+        rows.sort()
+        let spans: Vec<(u64, u64)> = []
+        for r in rows { spans.push((r, 0)) }
+        lay_marks(mut out, kind, spans, lines, high, u.mark_least(MARK_FAULT.2))
+    }
+    u.doc.marks.places = out
+    u.doc.marks.faults = faults
+    u.doc.marks.placed = .Some(now)
+}
+
+/// The thumb: where it begins and how high it is. Nothing when all of the file shows.
+pub fn file_thumb(lines: u64, top: u64, shown: u64, high: u64, least: u64) -> (u64, u64) {
+    if lines <= shown || high == 0 { return (0, 0) }
+    let len: u64 = std.num.clamp(shown * high / lines, std.num.min(least, high), high)
+    (std.num.min(top, lines - shown) * (high - len) / (lines - shown), len)
+}
+
+/// Draws the bar of the text that is drawn, in the last columns of its `w`.
+fn Ui.draw_file_bar(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) {
+    let high: u64 = u.bar_high()
+    if w < 20 || high == 0 { return }
+    u.place_marks(high)
+    let fine: bool = u.magnified()
+    let (at, len) = file_thumb(u.doc.lines.len(), u.doc.top, h, high, if fine { u.px(THUMB_HIGH) } else { 1 })
+    let marks: Vec<BarMark> = u.doc.marks.places.clone()
+    let held: bool = u.file_bar && u.doc.focus
+    if fine {
+        u.bars.push(FileBar { end: if x + w >= u.doc_box().1 { 0 } else { x + w }, at, high: len, held, marks })
+        return
+    }
+    let c: u64 = x + w - 1
+    for r in at..at + len { rows[r + 1].cells[c] = ttb.vt.Cell { ch: 0x2590, fg: if held { ACCENT } else { ttb.vt.PALETTE + 8 } } }
+    for m in marks { for r in m.at..std.num.min(m.at + m.high, h) {
+        let (sign, color): (u32, u32) = match m.kind {
+            MARK_NEW => (0x258e, 2),
+            MARK_CHANGED => (0x258e, 4),
+            MARK_GONE => (0x2594, 1),
+            MARK_HIT => (0x2501, 6),
+            MARK_WARNS => ('!', 3),
+            _ => (0x2717, 1),
+        }
+        rows[r + 1].cells[c] = ttb.vt.Cell { ch: sign, fg: ttb.vt.PALETTE + color, bg: if r >= at && r < at + len { ttb.vt.PALETTE + 8 } else { 0 } }
+    } }
+}
+
+/// How far down the bar of the file a place of the screen is, when it is on one.
+fn Ui.on_file_bar(u: Ui, row: u64, col: u64) -> Option<u64> {
+    if !u.doc.open || u.doc.kind != "file" || u.nv_shows() || row == 0 || row + 1 >= u.rows || col < u.doc_place().0 || col > u.doc_place().0 + u.doc_place().1 || (col == u.doc_place().0 + u.doc_place().1 && !(u.magnified() && u.panel_width() > 0)) { return .None }
+    let (x, w) = u.doc_box()
+    let there: u64 = u.doc_spot(row, col).1
+    // Which half it is in, and the columns after that.
+    let end: u64 = if u.side().is_some() && there < x + w / 2 { x + w / 2 - 1 } else { x + w }
+    if there + u.bar_cols() < end || (end < x + w && there >= end) { return .None }
+    .Some(u.bar_place(row, col))
+}
+
+fn Ui.bar_place(u: Ui, row: u64, col: u64) -> u64 {
+    let far: u64 = if u.magnified() && u.glass is .Some(g) { (u.finger ?? (col * g.0, row * g.1)).1.saturating_sub(g.1) } else { std.num.max(row, 1) - 1 }
+    std.num.min(far, u.bar_high().saturating_sub(1))
+}
+
+/// A press on the bar: goes to the mark there, or to the line that far down.
+fn Ui.press_file_bar(mut u: Ui, row: u64, col: u64) -> bool {
+    let .Some(at) = u.on_file_bar(row, col) else { return false }
+    u.close_offers()
+    u.reach(u.doc_spot(row, col).1)
+    u.file_bar = true
+    let near: u64 = if u.magnified() { u.px(MARK_NEAR) } else { 0 }
+    let best: Option<(u64, u64)> = .None
+    for m in u.doc.marks.places {
+        let off: u64 = if at < m.at { m.at - at } else if at >= m.at + m.high { at - m.at - m.high + 1 } else { 0 }
+        // Of a long one the line that far down in it.
+        let line: u64 = if off == 0 { std.num.max(m.line, u.bar_line(at)) } else { m.line }
+        // Many that are close together are one mark; then it is the nearest of them.
+        if m.kind == MARK_HIT && off == 0 { line = nearest(u.doc.marks.hits, u.bar_line(at)) ?? m.line }
+        if off <= near { if best is .Some(b) { if off < b.0 { best = .Some((off, line)) } } else { best = .Some((off, line)) } }
+    }
+    u.go_down(if best is .Some(b) { b.1 } else { u.bar_line(at) })
+    true
+}
+
+/// Of numbers in order the one closest to another.
+fn nearest(all: Vec<u64>, to: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for x in all {
+        let off: u64 = if x < to { to - x } else { x - to }
+        if best is .Some(b) && off >= (if b < to { to - b } else { b - to }) { break }
+        best = .Some(x)
+    }
+    best
+}
+
+fn Ui.bar_line(u: Ui, at: u64) -> u64 { std.num.min(at * std.num.max(u.doc.lines.len(), u.doc_tall()) / std.num.max(u.bar_high(), 1), u.doc.lines.len() - 1) }
+
+/// Shows a line in the middle, with the cursor in it.
+fn Ui.go_down(mut u: Ui, line: u64) {
+    u.doc.more.clear()
+    u.doc.typing = false
+    u.doc.set_caret(Caret { row: line, col: 0, mark: .None })
+    u.doc.top = std.num.min(line.saturating_sub(u.doc_tall() / 2), u.doc.lines.len().saturating_sub(u.doc_tall()))
+}
+
+fn Ui.pull_file_bar(mut u: Ui, row: u64, col: u64) { u.go_down(u.bar_line(u.bar_place(row, col))) }

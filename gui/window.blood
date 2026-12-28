@@ -44,6 +44,8 @@ struct Window {
     chiefly: bool = false
     /// The pane in front waits for a line at a prompt.
     at_line: bool = false
+    /// F6 goes to another part of the window, instead of to a program.
+    parts: bool = false
     /// Keys are to become a shortcut, and those pressed since.
     recording: bool = false
     recorded: Vec<str> = []
@@ -527,6 +529,8 @@ fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
         what = w.bound.lookup(keys) ?? ""
         // Only a prompt has lines to break; elsewhere the key is the program's.
         if what == "InsertNewline" && !w.at_line { what = "" }
+        // Another key that was given to these is always ours.
+        if (keys == "f6" && what == "NextPart" || keys == "shift-f6" && what == "PrevPart") && !w.parts { what = "" }
         if what == "" && w.begins(keys) {
             w.begun = keys
             w.begun_typed.push(w.keys.bytes(code, w.cursor_keys))
@@ -1113,6 +1117,7 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             w.at_line = u.at_line()
             w.fancy = !v.term.e.kitty_flags().is_empty() && !u.covered()
         } }
+        w.parts = u.takes_parts()
         // Neovim tells more keys apart than old terminals could.
         w.vim = u.nv_typing()
         if w.vim && u.nvim.keys.is_empty() {
@@ -1124,7 +1129,7 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
         w.recording = u.recording()
         if w.on_mac() {
             w.mac[0].meta = u.conf.option_alt
-            w.mac[0].inner = u.finder.open || u.find.open || (u.doc.open && u.doc.focus) || u.panel.focus
+            w.mac[0].inner = u.finder.open || u.find.open || (u.doc.open && u.doc.focus) || u.panel.focus || u.steers()
         }
         w.pump(now)?
         for k in std.mem.replace(mut w.recorded, []) { if u.recording() { u.record(k) } }

@@ -479,6 +479,10 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
         return
     }
     if u.panel_row(row) is .Some(at) {
+        if button == 0 && u.on_held(row) {
+            u.go_to_held(at)
+            return
+        }
         u.panel.at = at
         if u.beside_button(row, col + u.cols - u.panel_width()) { return }
         if u.panel.tab == 3 && button == 0 && u.panel.rows[at].box != BOX_NONE && u.on_box(col) {
@@ -585,12 +589,14 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
     // What stands above the list of changed files stays there.
     let pinned: u64 = std.num.min(u.commit_lines().len(), h.saturating_sub(2))
     let caret: Option<(u64, u64)> = if pinned > 0 { u.draw_commit(mut rows, x) } else { .None }
-    let room: u64 = h.saturating_sub(2 + pinned)
+    let room: u64 = h.saturating_sub(2)
     if u.panel.tab == 1 { u.settle_top() } else if u.panel.tab == 3 { u.show_picked() } else if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
     if u.panel.tab != 1 && u.panel.tab != 3 && room > 0 && u.panel.at >= u.panel.top + room { u.panel.top = u.panel.at - room + 1 }
-    for k in 0..room {
-        let (r, i): (u64, u64) = (pinned + k, u.panel.top + k)
-        if i >= u.panel.rows.len() { break }
+    let held: u64 = if u.panel.tab == 1 { u.tree_held().len() } else { 0 }
+    let shown: Vec<(u8, u64)> = u.panel_lines()
+    for r in pinned..room {
+        if r >= shown.len() { break }
+        let i: u64 = shown[r].1
         let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field) && !(u.panel.tab == 3 && u.panel.writing)
         if i == u.carry.over { on = true }
         // In the tree the row picked stays marked, though fainter, when the keys are elsewhere.
@@ -621,6 +627,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
             rows[r + 2].cells[x + pad + c].bg = ttb.vt.PALETTE + 3
         } }
         if u.panel.rows[i].detail != "" && pad + used + 4 < w { put(mut rows, r + 2, x + pad + used + 1, w - pad - used - 3, u.panel.rows[i].detail, 0, if on { attr } else { ttb.vt.DIM }) }
+        if r + 1 == held { for k in x..u.panel_end() { rows[r + 2].cells[k].attr |= ttb.vt.UNDERLINE } }
     }
     if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.panel_end() - 1))) }
     if u.panel.tab == 4 { u.hub.caret } else if u.panel.tab == 1 { u.panel.tree.caret } else { caret }

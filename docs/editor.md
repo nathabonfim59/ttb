@@ -39,9 +39,16 @@ Typing, deleting and pasting happen at all of them. Escape leaves one.
 A mark beside the number is green for new lines, blue for changed ones and red where lines are gone, compared with what
 is staged in git. F7 and Shift-F7 go from one to the next. A click on a mark shows what was there and can put it back.
 
+The functions and classes that the first line is in stay at the top, at most three; a click on one goes there.
+*Functions and classes stay at the top of a file* in the settings turns that off.
+
+The bar at the right edge shows where in the file you are, and marks: what Find found in the middle, changes on its left,
+problems on its right. In a terminal they are signs instead: `━` is found, `▎` new or changed, `▔` gone, `!` and `✗` a
+problem. A click goes to the mark or the place there. Ctrl-F with nothing in it takes the marks of a search away.
+
 ## Two files side by side
 
-Ctrl-\ shows the same file twice, side by side; open another file and each half has its own. F6 or a click goes to the
+Ctrl-\ shows the same file twice, side by side; open another file and each half has its own. F6, Shift-F6 or a click goes to the
 other half, the wheel scrolls the one below the pointer, Escape closes the half you are in and leaves its file open.
 
 ## Language servers

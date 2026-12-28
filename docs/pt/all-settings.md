@@ -85,6 +85,7 @@ O que começa em um painel novo só está no arquivo:
 | `files_show_hidden` | `false` | arquivos cujos nomes começam com ponto, em Arquivos e Busca |
 | `files_follow_open` | `true` | Arquivos abre as pastas acima do arquivo da frente e o mostra |
 | `files_join_folders` | `true` | pastas com uma única pasta dividem a linha com ela, como `src/checkout` |
+| `files_sticky_folders` | `true` | as pastas que contêm a primeira linha ficam no topo de *Arquivos* ao rolar, no máximo cinco |
 
 ## Agentes
 {: #agents}
@@ -111,6 +112,7 @@ O que começa em um painel novo só está no arquivo:
 | `editor_markdown_preview` | `false` | abre Markdown formatado |
 | `editor_previews` | `true` | um clique na árvore ou na busca só mostra o arquivo: o próximo toma o lugar dele, até que dois cliques, uma mudança ou *Manter aberto* o mantenham |
 | `editor_git_gutter` | `true` | marca linhas que diferem do git |
+| `editor_sticky_names` | `true` | as funções e classes que contêm a primeira linha ficam no topo do arquivo, no máximo três |
 | `editor_neovim` | `false` | edita arquivos com o Neovim instalado aqui, 0.10 ou mais novo, com os modos dele e a sua configuração; veja [Neovim](neovim.md) |
 | `diff_view` | `"split"` | ou `unified` |
 | `scm_tree_view` | `false` | arquivos alterados sob suas pastas |

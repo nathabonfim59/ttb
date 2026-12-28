@@ -16,8 +16,9 @@ When the pane is in `ssh`, Files shows [the other machine](remote-files.md).
   nothing that is there is ever replaced.
 - Folders that hold only one folder share a row, such as `src/checkout`; what you do there is done to the last of them.
 - The tree shows where the file in front is, unless you work in the tree.
+- The folders that the first row is in stay at the top while the list scrolls. A click on one goes to it.
 
-The last two can be turned off in the settings, under *Sidebar and panel*.
+The last three can be turned off in the settings, under *Sidebar and panel*.
 
 Each tab has its own open files, which come back after a restart, and fills or docks them by itself (*Document: Fill
 Window or Dock*).

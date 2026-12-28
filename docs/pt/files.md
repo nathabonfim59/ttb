@@ -18,8 +18,9 @@ Quando o painel está em `ssh`, a página Arquivos mostra [a outra máquina](rem
   estava, e nada do que já existe é substituído.
 - Pastas com uma única pasta dividem a linha com ela, como `src/checkout`; o que você faz ali vale para a última delas.
 - A árvore mostra onde está o arquivo da frente, a não ser que você esteja trabalhando na árvore.
+- As pastas que contêm a primeira linha ficam no topo enquanto a lista rola. Um clique em uma delas vai até ela.
 
-Os dois últimos podem ser desligados nas configurações, na parte da barra lateral e do painel.
+Os três últimos podem ser desligados nas configurações, na parte da barra lateral e do painel.
 
 Cada aba tem seus próprios arquivos abertos, que voltam depois de um reinício, e os põe ao lado ou sobre a janela
 inteira por conta própria (*Documento: preencher a janela ou ao lado*).

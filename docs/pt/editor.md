@@ -47,10 +47,17 @@ Uma marca ao lado do número é verde para linhas novas, azul para alteradas e v
 com o que está preparado no git. F7 e Shift-F7 vão de uma à outra. Um clique em uma marca mostra o que havia ali e pode
 trazê-lo de volta.
 
+As funções e classes que contêm a primeira linha ficam no topo, no máximo três; um clique em uma delas vai até ela.
+*Funções e classes ficam no topo do arquivo* nas configurações desliga isso.
+
+A barra na borda direita mostra em que parte do arquivo você está, e tem marcas: o que a busca achou no meio, as mudanças
+à esquerda e os problemas à direita. Em um terminal são sinais: `━` achado, `▎` novo ou mudado, `▔` removido, `!` e `✗`
+um problema. Um clique vai até a marca ou até aquele lugar. Ctrl-F sem nada escrito tira as marcas da busca.
+
 ## Dois arquivos lado a lado
 {: #two-files-side-by-side}
 
-Ctrl-\ mostra o mesmo arquivo duas vezes, lado a lado; abra outro arquivo e cada metade tem o seu. F6 ou um clique vai
+Ctrl-\ mostra o mesmo arquivo duas vezes, lado a lado; abra outro arquivo e cada metade tem o seu. F6, Shift-F6 ou um clique vai
 para a outra metade, a roda rola a que está sob o ponteiro, Escape fecha a metade em que você está e deixa o arquivo
 dela aberto.
 

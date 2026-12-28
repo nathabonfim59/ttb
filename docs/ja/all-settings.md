@@ -84,6 +84,7 @@
 | `files_show_hidden` | `false` | 「ファイル」と「検索」での、名前がドットで始まるファイル |
 | `files_follow_open` | `true` | 「ファイル」が、前にあるファイルの上のフォルダーを開いて表示する |
 | `files_join_folders` | `true` | フォルダーが一つだけのフォルダーを、`src/checkout` のように一行にまとめる |
+| `files_sticky_folders` | `true` | 「ファイル」をスクロールしても、最初の行が入っているフォルダーが上に残る。五つまで |
 
 ## エージェント
 {: #agents}
@@ -110,6 +111,7 @@
 | `editor_markdown_preview` | `false` | Markdown を整形して開く |
 | `editor_previews` | `true` | ツリーや検索での 1 回のクリックはプレビューだけで、次のファイルと入れ替わる。ダブルクリック、編集、「開いたままにする」で残る |
 | `editor_git_gutter` | `true` | git と違う行に印を付ける |
+| `editor_sticky_names` | `true` | 最初の行が入っている関数やクラスがファイルの上に残る。三つまで |
 | `editor_neovim` | `false` | ここにインストールされた Neovim（0.10 以降）で、そのモードと自分の設定のままファイルを編集する。[Neovim](neovim.md) を参照 |
 | `diff_view` | `"split"` | または `unified` |
 | `scm_tree_view` | `false` | 変更したファイルをフォルダーの下にまとめる |

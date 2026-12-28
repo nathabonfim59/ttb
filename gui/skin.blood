@@ -17,6 +17,10 @@ struct Skin {
     /// The text of a document that has cells of its own, and its cursor.
     deep: Vec<ttb.vt.Row> = []
     deep_cursor: Option<(u64, u64)> = .None
+    /// The part of the window with a ring around it.
+    ring: u8 = 0
+    /// The bars beside it.
+    bars: Vec<ttb.client.FileBar> = []
     /// The shape of the cursor there.
     shape: str = ""
     /// The card at a sign, where it is painted with its shadow (x, y, wide, high) and what is under that.
@@ -191,6 +195,20 @@ fn Picture.sheet(mut p: Picture, x: u64, y: u64, w: u64, h: u64, r: f64, line: u
         if d < 0.0 - thick - 0.5 { continue }
         let color: u32 = if d > 0.0 - thick / 2.0 { mixed(look.line, look.side, ((d + 0.5).max(0.0).min(1.0) * 100.0).to_u32()) } else { mixed(t.back, look.line, ((d + thick + 0.5).max(0.0).min(1.0) * 100.0).to_u32()) }
         for at in [(x + i, y + j), (x + w - 1 - i, y + j), (x + i, y + h - 1 - j), (x + w - 1 - i, y + h - 1 - j)] { p.fill(at.0, at.1, 1, 1, color) }
+    } }
+}
+
+/// Only the edge of a box, over what is there.
+fn Picture.hoop(mut p: Picture, x: u64, y: u64, w: u64, h: u64, r: f64, thick: u64, color: u32) {
+    let n: u64 = std.num.max(r.ceil().to_u64(), thick)
+    if w <= n * 2 || h <= n * 2 { return }
+    for e in [(x + n, y, w - n * 2, thick), (x + n, y + h - thick, w - n * 2, thick), (x, y + n, thick, h - n * 2), (x + w - thick, y + n, thick, h - n * 2)] { p.fill(e.0, e.1, e.2, e.3, color) }
+    for j in 0..n { for i in 0..n {
+        let d: f64 = beyond(i.to_f64() + 0.5, j.to_f64() + 0.5, 0.0, 0.0, n.to_f64() * 4.0, n.to_f64() * 4.0, r)
+        // How much of the pixel is between the edge and its inner side.
+        let cover: f64 = (0.5 - d).max(0.0).min(1.0) - (0.5 - d - thick.to_f64()).max(0.0).min(1.0)
+        if cover <= 0.0 { continue }
+        for at in [(x + i, y + j), (x + w - 1 - i, y + j), (x + i, y + h - 1 - j), (x + w - 1 - i, y + h - 1 - j)] { p.dot(at.0.to_i64(), at.1.to_i64(), color, (cover * 255.0).to_u32()) }
     } }
 }
 
@@ -465,6 +483,8 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         let x: u64 = PAD + k * cw + a.px(ttb.client.ICON_SIZE / 2.0) - line / 2
         p.block(x, y.to_i64(), line, ch, if r.cells[k].bg == ttb.client.TAG_GUIDE { look.edge } else { mixed(t.back, look.tone, ttb.client.TINT_FOCUS) })
     } }
+    // Below the folders that stay at the top of the tree.
+    for k in from..to { if r.cells[k].bg == ttb.client.TAG_LEDGE { p.block(PAD + from * cw, (y + ch).to_i64() - line.to_i64(), (to - from) * cw, line, ledge_color(t)) } }
     // What has no box of its own gets one from the pointer.
     c = from
     while c < to {
@@ -1245,7 +1265,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     if beneath.len() != rows.len() { beneath = rows.clone() }
     let ttb.client.Under { rows: below, cursor: at } = move under
     let first: bool = s.shown.len() != rows.len() || cv.low.shown.is_empty()
-    let moved: bool = first || cards != s.cards || (s.lanes.any({ x => x.over }) && s.lanes != u.lanes)
+    let moved: bool = first || cards != s.cards || u.ringed() != s.ring || (s.lanes.any({ x => x.over }) && s.lanes != u.lanes)
     // The text of a document in its own size is painted after what is around it.
     let deep: Vec<ttb.vt.Row> = if glass.is_empty() { [] } else { std.mem.replace(mut u.glass_rows, []) }
     let (doc_x, doc_w) = u.doc_place()
@@ -1258,7 +1278,8 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     let shape: str = u.page_cursor()
     let turned_shape: bool = shape != s.shape
     s.shape = shape.clone()
-    let anew: bool = deep.len() != s.deep.len() || deep_cursor != s.deep_cursor || (turned_shape && deep_cursor.is_some())
+    let bars: Vec<ttb.client.FileBar> = std.mem.replace(mut u.bars, [])
+    let anew: bool = bars != s.bars || deep.len() != s.deep.len() || deep_cursor != s.deep_cursor || (turned_shape && deep_cursor.is_some())
     if !anew { for i in 0..deep.len() { if deep[i].cells != s.deep[i].cells { anew = true } } }
     if deep.is_empty() != s.deep.is_empty() || (anew && !cards.is_empty()) { moved = true }
     let turned: Vec<bool> = []
@@ -1341,7 +1362,8 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
         if moved || anew {
             let (x, top) = (PAD + doc_x * cw, PAD + ch)
             let end: u64 = PAD + (u.rows - 1) * ch + u.slack
-            let wide: u64 = if doc_x + doc_w >= rows[0].cells.len() { cv.p.w - x } else { doc_w * cw }
+            // Beside the panel it goes on up to the line there.
+            let wide: u64 = if doc_x + doc_w >= rows[0].cells.len() { cv.p.w - x } else if o.panel > 0 { (doc_w + 1) * cw - std.num.max(u.px(1.0), 1) } else { doc_w * cw }
             cv.p.fill(x, top, wide, end - top, u.theme.back)
             cv.p.clip_top = top
             cv.p.clip_end = end
@@ -1357,12 +1379,17 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
                 let y: i64 = (top + u.above + r * zh).to_i64()
                 let here: Option<u64> = if deep_cursor is .Some(c) && c.0 == r { .Some(c.1) } else { .None }
                 let knobs: Vec<(u64, u64)> = take_knobs(mut line)
-                if u.draws_diff() { cv.p.to_edges(line, x, wide, u.inset, zw, y, zh) }
+                if u.draws_diff() || u.ledges.any({ k => k.1 == 0 && k.2 >= doc_box_cols(deep) && r <= k.0 }) { cv.p.to_edges(line, x, wide, u.inset, zw, y, zh) }
                 cv.p.row(mut glass[0], line, x + u.inset, y, here, shape, u.theme)
                 for k in knobs { cv.p.knob(mut s.text, deep[r].cells.slice(k.0, k.1), x + u.inset + k.0 * zw, y, (k.1 - k.0) * zw, zh, u.unit, u.theme) }
                 for k in bars { cv.p.block(x + u.inset + k * zw + zw / 2, y, std.num.max(u.px(1.0), 1), zh, tint(u.theme).edge) }
                 cv.p.pieces(glass[0], mut u, line, x + inside, y)
             }
+            // The sheet that all of it lies on has its edge a little before that of the window.
+            let edge: u64 = if u.conf.framed { std.num.min(x + wide, cv.p.w - PAD - std.num.max(u.px(1.0), 1)) } else { x + wide }
+            // Below the names that stay above a text.
+            for k in u.ledges { cv.p.block(if k.1 == 0 { x } else { x + inside + k.1 * zw }, (top + u.above + (k.0 + 1) * zh).to_i64(), if k.2 >= doc_box_cols(deep) { (x + wide).saturating_sub(if k.1 == 0 { x } else { x + inside + k.1 * zw }) } else { (k.2 - k.1) * zw }, std.num.max(u.px(1.0), 1), ledge_color(u.theme)) }
+            for b in bars { cv.p.file_bar(b, if b.end == 0 { edge } else { x + inside + b.end * zw }, top, u) }
             cv.p.clip_top = 0
             cv.p.clip_end = 1000000
             done.0 = std.num.min(done.0, top)
@@ -1371,6 +1398,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     }
     s.deep = deep
     s.deep_cursor = deep_cursor
+    s.bars = bars
     {
         let x: u64 = PAD + o.side * cw
         let end: u64 = if o.panel > 0 { PAD + rows[0].cells.len().saturating_sub(o.panel) * cw } else { cv.p.w.saturating_sub(PAD) }
@@ -1387,7 +1415,19 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
             if o.panel > 0 { cv.p.fill(end.saturating_sub(line), 0, line, foot, color) }
         }
         // Between the panel and the signs of its views.
-        if u.rail() > 0 { cv.p.fill(cv.p.w.saturating_sub(u.px(ttb.client.RAIL_WIDE)), 0, line, foot, tint(u.theme).line) }
+        let edge: u64 = if u.rail() > 0 { cv.p.w.saturating_sub(u.px(ttb.client.RAIL_WIDE)) } else { cv.p.w }
+        if u.rail() > 0 { cv.p.fill(edge, 0, line, foot, tint(u.theme).line) }
+        let split: u64 = if u.doc.open { std.num.max(PAD + doc_x * cw, x) } else { end }
+        let round: f64 = if u.conf.framed { ttb.client.CORNER_BOX * u.unit } else { 0.0 }
+        s.ring = u.ringed()
+        let around: (u64, u64, u64, f64) = match s.ring {
+            ttb.client.PART_SIDE => (0, x, 0, 0.0),
+            ttb.client.PART_TERMINALS => (x, split, top, round),
+            ttb.client.PART_FILE => (split, end, top, round),
+            ttb.client.PART_PANEL => (end, edge, 0, 0.0),
+            _ => (0, 0, 0, 0.0),
+        }
+        if around.1 > around.0 { cv.p.hoop(around.0, around.2, around.1 - around.0, foot.saturating_sub(around.2), around.3, u.px(ttb.client.RING), tint(u.theme).focus) }
     }
     if o.strip && u.files_bar && !rows.is_empty() {
         // Below the tabs on top the sheet has a line; the file in front is open to its page there too.
@@ -1504,6 +1544,29 @@ fn Picture.rail_sign(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64
     let at: i64 = x + box.to_i64() + a.px(1.0).to_i64() - wide.to_i64()
     p.round(at, y, wide, high, high.to_f64() / 2.0, fill, 255)
     let _ = p.word(mut ui[1], many, at.to_f64() + (wide.to_f64() - long) / 2.0, y + (high / 2).to_i64() + (ui[1].size * 0.36).round().to_i64(), text, 1)
+}
+
+fn doc_box_cols(deep: Vec<ttb.vt.Row>) -> u64 { if deep.is_empty() { 0 } else { deep[0].cells.len() } }
+
+fn ledge_color(t: ttb.client.Theme) -> u32 { mixed(t.back, tint(t).tone, ttb.client.TINT_LEDGE) }
+
+/// The bar beside a file, up to the column `end` and from the row `top` on: the thumb, then the marks, each kind
+/// in a place and a shape of its own.
+fn Picture.file_bar(mut p: Picture, b: ttb.client.FileBar, end: u64, top: u64, u: ttb.client.Ui) {
+    let t: ttb.client.Theme = u.theme.clone()
+    let x: u64 = end.saturating_sub(u.px(ttb.client.BAR_ROOM))
+    if b.high > 0 { p.block(x, (top + b.at).to_i64(), end - x, b.high, mixed(t.back, tint(t).tone, if b.held { ttb.client.TINT_THUMB_HELD } else { ttb.client.TINT_THUMB })) }
+    for m in b.marks {
+        let (color, spot): (u32, (f64, f64, f64)) = match m.kind {
+            ttb.client.MARK_NEW => (2, ttb.client.MARK_CHANGE),
+            ttb.client.MARK_CHANGED => (4, ttb.client.MARK_CHANGE),
+            ttb.client.MARK_GONE => (1, ttb.client.MARK_CHANGE),
+            ttb.client.MARK_HIT => (6, ttb.client.MARK_FOUND),
+            ttb.client.MARK_WARNS => (3, ttb.client.MARK_FAULT),
+            _ => (1, ttb.client.MARK_FAULT),
+        }
+        p.block(x + u.px(spot.0), (top + m.at).to_i64(), u.px(spot.1), m.high, ttb.client.clear_on(rgb_of(t, ttb.vt.PALETTE + color, t.front), t.back, t.front, 3.0))
+    }
 }
 
 /// Takes the surface of a row on to both sides of the page, past its first and last cell.

@@ -47,6 +47,8 @@ struct Tree {
     /// The file in front when that was last looked at.
     front: str = ""
     naming: Naming = Naming {}
+    /// The folders at the top that the rows below them are in.
+    held: Held = Held {}
     caret: Option<(u64, u64)> = .None
 }
 
@@ -179,6 +181,8 @@ fn Ui.tree_again(mut u: Ui, mut l: Link, anew: bool) needs { ttb.sys.Sys, std.sy
     let rows: Vec<PanelRow> = []
     u.file_rows(mut l, root, 0, mut rows)
     let there: bool = u.panel.tree.shown == at
+    // Folded, one that stayed at the top has to come into view.
+    if there && at < top && u.tree_held().contains(at) { there = false; u.panel.tree.shown = NOWHERE }
     let (new_at, new_top): (Option<u64>, Option<u64>) = (.None, .None)
     let named: Option<u64> = .None
     for i in 0..rows.len() {
@@ -211,15 +215,21 @@ fn Ui.tree_fit(u: Ui) -> u64 {
 fn Ui.settle_top(mut u: Ui) {
     let fit: u64 = u.tree_fit()
     let at: u64 = u.panel.at
+    let moved: bool = false
     if at != u.panel.tree.shown {
         // Below a name there is room for what is wrong with it.
         let last: u64 = at + (if u.panel.tree.naming.on && fit > 1 { 1 } else { 0 })
         let far: bool = at + fit < u.panel.top || at > u.panel.top + fit * 2
-        if far { u.panel.top = at.saturating_sub(fit / 2) } else if at < u.panel.top { u.panel.top = at } else if last >= u.panel.top + fit { u.panel.top = last + 1 - fit }
+        // One that stays at the top is in view.
+        let held: bool = !far && at < u.panel.top && u.held_from(u.panel.top).contains(at)
+        if far { u.panel.top = at.saturating_sub(fit / 2) } else if at < u.panel.top && !held { u.panel.top = at } else if last >= u.panel.top + fit { u.panel.top = last + 1 - fit }
         u.panel.tree.shown = at
+        moved = true
     }
     let spare: u64 = if u.panel.tree.naming.on { 1 } else { 0 }
     u.panel.top = std.num.min(u.panel.top, (u.panel.rows.len() + spare).saturating_sub(fit))
+    if moved { u.clear_of_held() }
+    u.find_held()
 }
 
 /// The wheel moves the list and leaves the row that is picked.

@@ -37,6 +37,7 @@
 | 新建工作区 | | Ctrl-Shift-N |
 | 显示或隐藏侧边栏、面板 | `b`、无 | Ctrl-Shift-B、Ctrl-Shift-J |
 | 在打开的文件和终端之间切换 | `E` | Ctrl-Shift-. |
+| 窗口的下一个、上一个区域 | F6、Shift-F6 | F6、Shift-F6 |
 | 打开的文件、问题 | | Ctrl-Shift-A、Ctrl-Shift-M |
 | 向上、向下滚动 | `[`、`]` | Shift-PageUp、Shift-PageDown |
 | 清除回滚内容 | | Ctrl-Shift-K |
@@ -44,6 +45,8 @@
 | 新建智能体标签页 | | Ctrl-Alt-Shift-A |
 | 全屏 | | F11 |
 | 字号 | | Ctrl-+、Ctrl-\-、Ctrl-0 |
+
+F6 依次转到侧边栏、终端、打开的文件（分成两半时逐个转到）和面板，跳过已关闭的部分，并用一个框显示键盘所在的位置。在侧边栏中，上下键选择一行，Enter 打开，左右键折叠或展开分组，Esc 返回。终端中运行的程序会自己收到 F6，Neovim 也是；这时可在终端客户端中按 Ctrl-B F6，或为“转到下一个区域”设置另一个按键。在 ttb 无法识别的提示符下，F6 也归 shell。
 
 没有按键的行也可以设一个：见下文。Mac 上的按键[有所不同](macos.md#keys)。
 

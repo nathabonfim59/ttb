@@ -1,0 +1,192 @@
+/// The parts of the window, and going from one to the next with a key: the sidebar, the terminals, the file that
+/// is open, each of its halves, and the panel. What is closed is passed over. A ring shows where the keys went,
+/// until something else is done.
+namespace ttb.client
+
+pub const PART_NONE: u8 = 0
+pub const PART_SIDE: u8 = 1
+pub const PART_TERMINALS: u8 = 2
+pub const PART_FILE: u8 = 3
+pub const PART_PANEL: u8 = 4
+
+/// F6 and Shift-F6, as a terminal sends them.
+const NEXT_PART: str = "\x1b[17~"
+const PREV_PART: str = "\x1b[17;2~"
+
+/// The keys while they are in the sidebar, and the row they are on.
+struct Steer {
+    on: bool = false
+    at: u64 = 0
+    /// What that row was, since the list can change below it.
+    tab: u64 = 0
+    pane: u64 = 0
+    key: str = ""
+    /// The part with a ring around it.
+    ring: u8 = 0
+}
+
+/// Whether the keys are in the sidebar.
+pub fn Ui.steers(u: Ui) -> bool { u.steer.on && !u.panel.focus && !u.inbox.open && u.side_width() > 0 && !u.side.is_empty() }
+
+/// The part with a ring around it, for the window.
+pub fn Ui.ringed(u: Ui) -> u8 { if u.finder.open || u.find.open { PART_NONE } else { u.steer.ring } }
+
+/// The parts there are, from left to right, and whether it is the right half of a file.
+fn Ui.parts(u: Ui) -> Vec<(u8, bool)> {
+    let out: Vec<(u8, bool)> = []
+    if u.inbox.open { return out }
+    if u.side_width() > 0 && !u.side.is_empty() { out.push((PART_SIDE, false)) }
+    if !u.doc.open || u.doc_room() > 0 { out.push((PART_TERMINALS, false)) }
+    if u.doc.open {
+        out.push((PART_FILE, false))
+        if u.side().is_some() { out.push((PART_FILE, true)) }
+    }
+    if u.panel_width() > 0 { out.push((PART_PANEL, false)) }
+    out
+}
+
+/// The part that has the keys.
+fn Ui.part(u: Ui) -> (u8, bool) {
+    if u.steers() { return (PART_SIDE, false) }
+    if u.panel.focus && u.panel_width() > 0 { return (PART_PANEL, false) }
+    if u.doc.open && (u.doc.focus || u.doc_room() == 0) { return (PART_FILE, u.right_half()) }
+    (PART_TERMINALS, false)
+}
+
+/// Whether the half with the keys is the right one.
+fn Ui.right_half(u: Ui) -> bool { if u.side() is .Some(s) { s.right } else { false } }
+
+/// Whether F6 is ours in the window: a program that runs in a terminal gets it, and so does Neovim. That leaves
+/// the parts that are drawn here, and a prompt that waits for a command.
+pub fn Ui.takes_parts(u: Ui) -> bool {
+    if u.finder.open || u.find.open || u.inbox.open || !u.switching.is_empty() || u.nv_typing() { return false }
+    u.covered() || u.at_line()
+}
+
+/// Moves the keys to the part after this one, or before it.
+fn Ui.next_part(mut u: Ui, on: bool) {
+    let all: Vec<(u8, bool)> = u.parts()
+    if all.is_empty() { return }
+    let here: (u8, bool) = u.part()
+    let at: u64 = 0
+    for i in 0..all.len() { if all[i] == here { at = i } }
+    let to: (u8, bool) = all[(at + (if on { 1 } else { all.len() - 1 })) % all.len()]
+    u.steer.on = to.0 == PART_SIDE
+    u.panel.focus = to.0 == PART_PANEL
+    match to.0 {
+        PART_SIDE => u.steer_front(),
+        PART_TERMINALS => u.doc.focus = false,
+        PART_FILE => {
+            u.doc.focus = true
+            if u.right_half() != to.1 { u.other_half() }
+        },
+        _ => {},
+    }
+    u.touch.keyed = true
+    u.steer.ring = to.0
+}
+
+/// F6 or Shift-F6 at the start of these bytes: whether it goes on, and how long it is.
+fn part_key(b: [u8]) -> Option<(bool, u64)> {
+    if ttb.server.starts(b, NEXT_PART) { return .Some((true, NEXT_PART.len())) }
+    if ttb.server.starts(b, PREV_PART) { return .Some((false, PREV_PART.len())) }
+    .None
+}
+
+/// Where one of them is, after other keys. In a paste there are none.
+fn part_key_in(b: [u8]) -> Option<u64> {
+    for i in 0..b.len() {
+        if b[i] != 27 { continue }
+        if ttb.server.starts(b[i..b.len()], "\x1b[200~") { return .None }
+        if i > 0 && b[i - 1] != 27 && part_key(b[i..b.len()]).is_some() { return .Some(i) }
+    }
+    .None
+}
+
+/// Begins at the tab in front.
+fn Ui.steer_front(mut u: Ui) {
+    let front: (u64, u64) = u.side_front()
+    let at: u64 = 0
+    for i in 0..u.side.len() { if u.side[i].tab == front.0 && u.side[i].pane == front.1 { at = i } }
+    u.steer_to(at)
+}
+
+/// Picks a row and brings it into view.
+fn Ui.steer_to(mut u: Ui, at: u64) {
+    if at >= u.side.len() { return }
+    let x: SideRow = u.side[at].clone()
+    u.steer.at = at
+    u.steer.tab = x.tab
+    u.steer.pane = x.pane
+    u.steer.key = x.key
+    let all: Vec<(u8, u64)> = u.side_lines()
+    for k in 0..all.len() {
+        if all[k].1 != at || (all[k].0 != LINE_ROW && all[k].0 != LINE_HEAD) { continue }
+        u.side_top = std.num.max(std.num.min(u.side_top, k), u.side_least(all, k + 1))
+        // It stays there, though the tab in front is elsewhere.
+        u.side_left = .Some(u.side_front())
+        return
+    }
+}
+
+/// The row that is picked, where it is now.
+fn Ui.steered(u: Ui) -> u64 {
+    let s: Steer = u.steer.clone()
+    for i in 0..u.side.len() { if u.side[i].tab == s.tab && u.side[i].pane == s.pane && u.side[i].key == s.key && (s.tab != 0 || s.key != "") { return i } }
+    std.num.min(s.at, u.side.len().saturating_sub(1))
+}
+
+fn Ui.steer_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = 0
+    while i < b.len() && u.steers() {
+        let at: u64 = u.steered()
+        let x: SideRow = u.side[at].clone()
+        match next_key(b, mut i) {
+            .Escape => u.steer.on = false,
+            .Up => u.steer_to(at.saturating_sub(1)),
+            .Down => u.steer_to(std.num.min(at + 1, u.side.len() - 1)),
+            // As in a tree: to the left a group folds, or its name is picked; to the right it opens.
+            .Left => if x.key != "" && x.tab == 0 { if !x.folded { u.fold_row(mut l, x)? } } else {
+                let up: u64 = at
+                while up > 0 && (u.side[up].tab != 0 || u.side[up].add) { up -= 1 }
+                u.steer_to(up)
+            },
+            .Right => if x.folded { u.fold_row(mut l, x)? },
+            .Enter => if x.tab != 0 {
+                u.steer.on = false
+                u.go(mut l, x.tab)?
+                if x.pane != 0 {
+                    let _ = l.call("pane.focus", "{\"pane\":${x.pane}}")?
+                    u.zoom = true
+                }
+            } else if x.add {
+                u.steer.on = false
+                u.tab_in(mut l, x)?
+            } else if x.key != "" { u.fold_row(mut l, x)? },
+            _ => {},
+        }
+    }
+}
+
+fn Ui.fold_row(mut u: Ui, mut l: Link, x: SideRow) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let _ = l.call("group.fold", "{\"ws\":\"${u.ws}\",\"key\":${std.json.encode(x.key)}}")?
+    u.side_stale = true
+}
+
+/// Marks the row that the keys are on: a ring around it, and in a terminal a sign before it.
+fn Ui.draw_steer(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    if !u.steers() { return }
+    let at: u64 = u.steered()
+    let all: Vec<(u8, u64)> = u.side_lines()
+    let w: u64 = u.side_width()
+    for k in u.side_top..all.len() {
+        let r: u64 = k - u.side_top
+        if r + 1 + (if u.conf.agent_switch { 1 } else { 0 }) >= u.rows { return }
+        if all[k].1 != at || (all[k].0 != LINE_ROW && all[k].0 != LINE_HEAD) { continue }
+        if u.paints() {
+            for c in 0..w - 1 { rows[r].cells[c].attr |= ttb.vt.INVERSE }
+            rows[r].cells[0].bg = TAG_KEYED
+        } else { put(mut rows, r, 0, 1, "›", ACCENT, ttb.vt.BOLD) }
+        return
+    }
+}

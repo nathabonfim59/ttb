@@ -48,6 +48,7 @@ type 'G"+yy'; sleep 0.5; check "what is copied here others get" "$(timeout 3 xcl
 printf 'second\n:w' | xclip -selection clipboard; type 'Go'; press ctrl+shift+v; press Escape ctrl+s; file "pasting while typing" a.txt "line 2
 second
 :w"
+type ':nnoremap <F6> Gof6 came<Esc>'; press Return; press F6; press ctrl+s; file "f6 is for Neovim" a.txt "f6 came"
 # A block, with a key that pastes elsewhere.
 type ':e b.txt'; press Return; press g g 0 ctrl+v j j; shot block; type 'Ix'; press Escape ctrl+s; file "a block takes text on every line" b.txt "xaaa
 xbbb
