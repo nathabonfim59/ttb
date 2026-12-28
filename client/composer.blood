@@ -201,77 +201,94 @@ pub fn Ui.write_in(mut u: Ui, text: str) {
     u.finder.draft[0].insert(text)
 }
 
+/// What a key did to a text of several lines: nothing, put something in, took a word away, or anything else.
+const TEXT_NOT: u8 = 0
+const TEXT_PUT: u8 = 1
+const TEXT_CUT: u8 = 2
+const TEXT_DONE: u8 = 3
+
+/// Takes a key for a text of several lines: pasting, a new line, back and on again, copying, cutting, words,
+/// selecting, and the keys that go to an end. Letters, Enter and the arrows are left to who asks.
+fn Ui.text_key(mut u: Ui, mut d: Doc, b: [u8], mut i: u64) -> u8 {
+    if ttb.server.starts(b[i..b.len()], "\x1b[200~") {
+        let text: str = std.text.from_utf8_lossy(b[i + 6..b.len()])
+        let end: u64 = text.find("\x1b[201~") catch { NotFound { .. } => text.len() }
+        d.put_in(text[0..end])
+        i += 6 + end + 6
+        return TEXT_PUT
+    }
+    // Ctrl-J, Alt-Enter, and Shift-Enter where the terminal tells it: a new line.
+    let line: u64 = if b[i] == 10 { 1 } else if ttb.server.starts(b[i..b.len()], "\x1b\r") { 2 } else if ttb.server.starts(b[i..b.len()], "\x1b[13;2u") { 7 } else { 0 }
+    if line > 0 {
+        d.put_in("\n")
+        i += line
+        return TEXT_PUT
+    }
+    if b[i] == 26 || b[i] == 25 {
+        if b[i] == 26 { d.undo() } else { d.redo() }
+        i += 1
+        return TEXT_DONE
+    }
+    if b[i] == 3 || b[i] == 24 {
+        let s: str = d.marked_text()
+        if s != "" { u.to_copy = s.clone() }
+        if b[i] == 24 && s != "" {
+            d.keep(false)
+            let _ = d.drop_marked()
+        }
+        i += 1
+        return TEXT_DONE
+    }
+    if d.word_away(b, mut i) { return TEXT_CUT }
+    // Moving by words and selecting are the editor's.
+    let none: Doc = Doc {}
+    let mine: Doc = std.mem.replace(mut d, move none)
+    let theirs: Doc = std.mem.replace(mut u.doc, move mine)
+    let picked: bool = u.doc_select(b, mut i)
+    d = std.mem.replace(mut u.doc, move theirs)
+    if picked { return TEXT_DONE }
+    let long: str = special(b, mut i)
+    if long == "" { return TEXT_NOT }
+    match long {
+        "home" => d.col = 0,
+        "end" => d.col = d.lines[d.row].len(),
+        "delete" => {
+            d.keep(false)
+            if !d.drop_marked() {
+                let was: (u64, u64) = (d.row, d.col)
+                d.along(true)
+                if was != (d.row, d.col) { d.back() }
+            }
+        },
+        _ => d.move_by(long == "pagedown", 5),
+    }
+    d.mark = .None
+    TEXT_DONE
+}
+
+/// Puts text where the cursor is, in place of what is selected.
+fn Doc.put_in(mut d: Doc, text: str) {
+    d.keep(false)
+    let _ = d.drop_marked()
+    d.insert(text)
+}
+
 fn Ui.write_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let i: u64 = 0
     // Leaving can lead to another box, which has no text.
     while i < b.len() && u.finder.open && u.finder.mode == "write" {
-        if ttb.server.starts(b[i..b.len()], "\x1b[200~") {
-            let text: str = std.text.from_utf8_lossy(b[i + 6..b.len()])
-            let end: u64 = text.find("\x1b[201~") catch { NotFound { .. } => text.len() }
-            u.write_in(text[0..end])
-            u.finder.hits.clear()
-            i += 6 + end + 6
-            continue
-        }
-        // Ctrl-J, Alt-Enter, and Shift-Enter where the terminal tells it: a new line.
-        let line: u64 = if b[i] == 10 { 1 } else if ttb.server.starts(b[i..b.len()], "\x1b\r") { 2 } else if ttb.server.starts(b[i..b.len()], "\x1b[13;2u") { 7 } else { 0 }
-        if line > 0 {
-            u.write_in("\n")
-            u.finder.hits.clear()
-            i += line
-            continue
-        }
         // Everyone can read a comment, so Enter alone doesn't send it.
         if b[i] == 19 && u.finder.about != "" {
             if u.finder.about.starts_with(SETTINGS_OF) { u.keep_server_settings() } else { u.send_comment() }
             i += 1
             continue
         }
-        if b[i] == 26 || b[i] == 25 {
-            if b[i] == 26 { u.finder.draft[0].undo() } else { u.finder.draft[0].redo() }
-            i += 1
-            continue
-        }
-        if b[i] == 3 || b[i] == 24 {
-            let s: str = u.finder.draft[0].marked_text()
-            if s != "" { u.to_copy = s.clone() }
-            if b[i] == 24 && s != "" {
-                u.finder.draft[0].keep(false)
-                let _ = u.finder.draft[0].drop_marked()
-            }
-            i += 1
-            continue
-        }
-        if u.finder.draft[0].word_away(b, mut i) {
-            u.offer(mut l)
-            continue
-        }
-        // Moving by words and selecting are the editor's.
-        let mine: Doc = u.finder.draft.pop() catch { _ => return }
-        let theirs: Doc = std.mem.replace(mut u.doc, move mine)
-        let picked: bool = u.doc_select(b, mut i)
-        let back: Doc = std.mem.replace(mut u.doc, move theirs)
-        u.finder.draft.push(move back)
-        if picked { continue }
-        let long: str = special(b, mut i)
-        if long != "" {
-            let end: u64 = u.finder.draft[0].lines[u.finder.draft[0].row].len()
-            match long {
-                "home" => u.finder.draft[0].col = 0,
-                "end" => u.finder.draft[0].col = end,
-                "delete" => {
-                    u.finder.draft[0].keep(false)
-                    if !u.finder.draft[0].drop_marked() {
-                        let was: (u64, u64) = (u.finder.draft[0].row, u.finder.draft[0].col)
-                        u.finder.draft[0].along(true)
-                        if was != (u.finder.draft[0].row, u.finder.draft[0].col) { u.finder.draft[0].back() }
-                    }
-                },
-                _ => u.finder.draft[0].move_by(long == "pagedown", 5),
-            }
-            u.finder.draft[0].mark = .None
-            continue
-        }
+        let d: Doc = u.finder.draft.pop() catch { _ => return }
+        let did: u8 = u.text_key(mut d, b, mut i)
+        u.finder.draft.push(move d)
+        if did == TEXT_PUT { u.finder.hits.clear() }
+        if did == TEXT_CUT { u.offer(mut l) }
+        if did != TEXT_NOT { continue }
         let k: Key = next_key(b, mut i)
         let n: u64 = u.finder.hits.len()
         if n > 0 {

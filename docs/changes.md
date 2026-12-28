@@ -1,21 +1,35 @@
 # Changes and history
 
-Ctrl-Shift-G, or Ctrl-B `g`, shows what git says about the repository of the pane, in groups: conflicts, staged,
-changed, and new files.
+Ctrl-Shift-G, or Ctrl-B `g`, shows what git says about the repository of the pane, in groups: conflicts, changed files
+and new files. Above them is the message of the next commit.
 
-![The Changes page: one staged file, two changed ones and one that git does not know.](assets/manual/changes-light.webp "The Changes page. M is changed, ? is new to git.")
+![The Changes page: the message, the button and the changed files with their boxes.](assets/manual/changes-light.webp "The Changes page. M is changed, ? is new to git.")
 
 ## From a change to a commit
 
-1. Go to a file. Enter shows what changed in it.
-2. `s` stages it, and `s` on a staged file takes that back. `a` stages everything.
-3. `c` asks for a message and commits what is staged.
-4. `p` pushes.
+1. Click a file, or go to it and press Enter, to see what changed in it. With a diff open, the arrows show that of the
+   next file.
+2. Tick the files that belong to the commit, with a click on their box or `s`. The box of a folder or a heading stands
+   for all files below it, and `a` stages everything.
+3. `c` or a click goes to the message. Enter makes a new line, and Escape goes back to the files.
+4. Ctrl-Enter (Cmd-Enter on macOS) or the button commits what is ticked. In a terminal it is Ctrl-S.
+5. `p` pushes.
 
-*Commit and Push…*, *Commit (Amend)…*, *Stash All*, *Pull*, *Switch Branch…* and *Create Branch…* are in Search
+A box with a dash means that only a part of the file is staged: some of its changes, or it was changed again after it was
+staged. A click stages the rest, and another one takes all of it back.
+
+The button says how many files go into the commit. When it can't be pressed, resting the pointer on it says why. Nothing
+is staged that you didn't tick. The arrow beside it, or `C`, has the other ways: *Commit and Push…*, *Commit and Sync…*,
+*Commit All…* and *Commit (Amend)…*, which brings back the last message to be changed.
+
+Each repository keeps its own message while ttb runs, also when you go elsewhere or the commit fails. It goes away only
+when git has made the commit. What git or a hook said is below the button; a click on it, or `w`, shows all of it.
+
+The same, and *Stash All*, *Pull*, *Switch Branch…* and *Create Branch…* are in Search
 Everywhere. If git refuses something, its own words are in the status line.
 
-With panes in several repositories, the first row switches between them.
+With panes in several repositories, the first row switches between them. A click on the branch beside the title changes
+the branch.
 
 `x` discards a change after you type yes.
 
@@ -52,8 +66,8 @@ is one until there is room again. A click on the `+5 −1` of a tab in the sideb
 
 ## Many files
 
-`/` shows only files with some text in their path, and `t` puts the files under their folders, where `s` on a folder
-stages all of it.
+`/` shows only files with some text in their path, and `t` puts the files under their folders, where the box of a
+folder, or `s` on it, stages all of it.
 
 ## History
 

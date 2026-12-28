@@ -1,4 +1,4 @@
-/// Diffs whose files fold and that keep up with the work, and the Changes page as a tree or filtered.
+/// Diffs whose files fold and that keep up with the work.
 namespace ttb.client
 
 /// More lines than this in one diff, and the files after it are folded.
@@ -75,48 +75,4 @@ fn Ui.watch_diff(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     }
     u.doc.row = best
     u.doc.top = std.num.min((top + best).saturating_sub(row), best)
-}
-
-/// Changed files under their folders; a folder with only one folder in it is written with that. What
-/// is folded names the group and the folder.
-fn under_folders(files: Vec<Change>, from: str, depth: u64, folded: Vec<str>, color: u32, mut rows: Vec<PanelRow>) {
-    let done: Vec<str> = []
-    for f in files {
-        let rest: str = f.path[from.len()..f.path.len()].clone()
-        let at: u64 = rest.find("/") catch { NotFound { .. } => continue }
-        let dir: str = "$from${rest[0..at + 1]}"
-        if done.contains(dir) { continue }
-        done.push(dir.clone())
-        let inside: Vec<Change> = []
-        for g in files { if g.path.starts_with(dir) { inside.push(g.clone()) } }
-        // Down to where it parts.
-        loop {
-            let first: str = inside[0].path[dir.len()..inside[0].path.len()].clone()
-            let cut: u64 = first.find("/") catch { NotFound { .. } => break }
-            let next: str = "$dir${first[0..cut + 1]}"
-            if inside.any({ g => !g.path.starts_with(next) }) { break }
-            dir = next
-        }
-        let key: str = "${f.group}\t$dir"
-        let shut: bool = folded.contains(key)
-        rows.push(PanelRow { label: "${if shut { "▸" } else { "▾" }} ${dir[from.len()..dir.len() - 1]}", detail: "${inside.len()}", depth, act: "change-folder", arg: key })
-        if !shut { under_folders(inside, dir, depth + 1, folded, color, mut rows) }
-    }
-    for f in files {
-        let rest: str = f.path[from.len()..f.path.len()].clone()
-        if !rest.contains("/") { rows.push(PanelRow { label: "${f.mark} $rest", color, depth, act: f.group.clone(), arg: f.path.clone() }) }
-    }
-}
-
-test "changes as a tree" {
-    let files: Vec<Change> = []
-    for p in ["src/a/b/one.rs", "src/a/b/two.rs", "src/main.rs", "top.txt", "docs/x/y.md"] { files.push(Change { group: "changed", mark: "M", path: p.clone() }) }
-    let rows: Vec<PanelRow> = []
-    under_folders(files, "", 1, [], 3, mut rows)
-    let said: Vec<str> = []
-    for r in rows { said.push("${r.depth}${r.label}") }
-    assert std.text.join(said, "|") == "1▾ src|2▾ a/b|3M one.rs|3M two.rs|2M main.rs|1▾ docs/x|2M y.md|1M top.txt"
-    rows.clear()
-    under_folders(files, "", 1, ["changed\tsrc/"], 3, mut rows)
-    assert rows.len() == 4 && rows[0].label == "▸ src" && rows[0].detail == "3" && rows[0].arg == "changed\tsrc/"
 }

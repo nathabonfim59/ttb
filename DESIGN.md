@@ -93,6 +93,9 @@ What lies inside something round is less round by its distance from the edge: a 
 | Something to do | a button with a verb; in the header of a file a small muted word without a surface, in that of the panel a sign with a tooltip; words stay where something is saved, committed or lost |
 | Files that are open | tabs: the one in front is part of the page, one that is only previewed is slanted; a line of 1 px between two in the back, one of 2 px in the accent where a dragged one lands |
 | What the status bar says | each in a place of its own, so that a problem's text beside its count moves nothing; a notice goes after 8 seconds, but waits while the pointer is on it or the window is in the back |
+| Choosing files for a commit | a box of 15 px before the name: empty, ticked, or a dash for a part; those of folders and headings stand for all below them. The word for what a click does is on its card |
+| A text of several lines | a field with an edge that grows from 3 rows to 10; Enter makes a new line and Ctrl-Enter sends it, with a button below that says what will happen |
+| Something that failed | what was said, in red below the button that was pressed, 3 lines of it and a line that opens the rest; what was typed stays |
 | Something that loads | nothing for 800 ms, then *Loading…* |
 | Views of the panel | a strip of 42 px on the right edge with a sign for each in a box of 32 px; the one shown is lit, a number is a pill in its corner |
 | The rest of a word that is typed | a menu right under the word, in the font of the text; nothing is marked at first |
@@ -121,7 +124,8 @@ next one at once. It is 6 px below its sign, or above it where there is no room,
 window. A press or a key puts it away.
 
 What the keys are on has a ring of 2 px a little off from it, and only after a key was used. It never looks like the
-pointer. What would do nothing now is dimmer and doesn't answer.
+pointer. What would do nothing now is dimmer and doesn't answer; a main button has no
+accent then, and its card says why.
 
 Only what asks for an answer dims the window. A menu, a notice or a card at the pointer doesn't.
 

@@ -1,0 +1,550 @@
+/// The message of the next commit, written in the panel above the changed files, and the button that makes
+/// the commit. Each repository has a draft of its own, which stays until git says that the commit is made.
+namespace ttb.client
+
+/// What a repository's next commit will be.
+pub struct Draft {
+    /// The computer and the folder of the repository.
+    key: str
+    text: Doc
+    /// "" for what is staged, "push" and "sync" for more after it, "all" and "amend".
+    kind: str = ""
+    /// The message of the last commit, put in to be changed.
+    old: str = ""
+    /// Why git didn't make the commit, in its own words.
+    fault: str = ""
+}
+
+/// A commit that git is at: hooks may take their time.
+struct Committing {
+    key: str
+    root: str
+    text: str
+    kind: str
+    child: ttb.sys.Child
+    out: std.bytes.Bytes
+    /// When git itself was done; what its hooks left running may keep the pipes open.
+    ended: Option<(i32, u64)> = .None
+}
+
+/// So many rows of what git said show below the field.
+const SAID_MOST: u64 = 3
+/// The most rows the field grows to.
+const WRITE_MOST: u64 = 10
+
+fn Ui.draft_key(u: Ui) -> str { "${u.host}\n${u.panel.repo}" }
+
+fn Ui.draft_at(u: Ui) -> Option<u64> {
+    if u.panel.tab != 3 || u.panel.repo == "" { return .None }
+    let key: str = u.draft_key()
+    for i in 0..u.commits.len() { if u.commits[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// Makes sure that the repository has one.
+fn Ui.need_draft(mut u: Ui) {
+    if u.panel.tab == 3 && u.panel.repo != "" && u.draft_at().is_none() { u.commits.push(Draft { key: u.draft_key(), text: text_doc("file", "", "", "") }) }
+}
+
+/// Whether the keys go to the message.
+pub fn Ui.writes_commit(u: Ui) -> bool { u.panel.focus && u.panel.writing && u.panel_width() > 0 && u.draft_at().is_some() }
+
+/// Whether the panel with it has the keys, in the message or the list below.
+pub fn Ui.commits_here(u: Ui) -> bool { u.panel.focus && u.panel_width() > 0 && u.draft_at().is_some() }
+
+fn Draft.said(d: Draft) -> str { std.text.join(d.text.lines, "\n") }
+
+/// The characters before the cursor.
+fn Draft.caret(d: Draft) -> u64 {
+    let n: u64 = std.text.char_count(d.text.lines[d.text.row][0..d.text.col])
+    for i in 0..d.text.row { n += std.text.char_count(d.text.lines[i]) + 1 }
+    n
+}
+
+fn Draft.is_empty(d: Draft) -> bool { !d.text.lines.any({ x => x.trim() != "" }) }
+
+/// The rows of a text of several lines: the line, and its first and last byte there.
+fn Doc.laid(d: Doc, room: u64) -> Vec<(u64, u64, u64)> {
+    let all: Vec<(u64, u64, u64)> = []
+    for i in 0..d.lines.len() {
+        let ps: Vec<u64> = pieces(d.lines[i], room)
+        for j in 0..ps.len() { all.push((i, ps[j], if j + 1 < ps.len() { ps[j + 1] } else { d.lines[i].len() })) }
+    }
+    all
+}
+
+/// The first column of the message, and how many there are for it.
+fn Ui.write_place(u: Ui) -> (u64, u64) {
+    let x: u64 = u.cols - u.panel_width() + 1
+    (x + 3, u.panel_end().saturating_sub(x + 6))
+}
+
+/// How many rows of the message show: as many as it has, within limits.
+fn Ui.write_rows(u: Ui, d: Draft) -> u64 {
+    let n: u64 = d.text.laid(u.write_place().1).len()
+    if !u.paints() { return std.num.clamp(n, 1, std.num.clamp(u.rows / 4, 1, WRITE_MOST)) }
+    std.num.clamp(n, 3, std.num.clamp(u.tree_room() / 3 / std.num.max(u.px(TEXT_HIGH), 1), 3, WRITE_MOST))
+}
+
+/// What stands below the button: what git said, or what amending means.
+fn Ui.said_rows(u: Ui, d: Draft) -> Vec<str> {
+    let out: Vec<str> = []
+    let room: u64 = u.write_place().1
+    let text: str = if d.fault != "" { u.words.exact(d.fault) } else if d.kind == "amend" { u.say("Replaces the last commit. Whoever has that one has to reconcile").clone() } else { return out }
+    let all: Vec<str> = []
+    for l in text.lines() { if l.trim() != "" {
+        let line: str = trimmed_end(l.replace("\t", "    "))
+        let ps: Vec<u64> = pieces(line, std.num.max(room, 8))
+        for j in 0..ps.len() { all.push(line[ps[j]..(if j + 1 < ps.len() { ps[j + 1] } else { line.len() })].clone()) }
+    } }
+    let most: u64 = if u.rows < 16 { 1 } else { SAID_MOST }
+    for i in 0..std.num.min(all.len(), most) { out.push(all[i].clone()) }
+    if all.len() > most { out.push(u.say("Read all {} lines").replace("{}", "${all.len()}")) }
+    out
+}
+
+/// The rows above the list, which don't scroll: the message, the button, and what git said.
+fn Ui.commit_lines(u: Ui) -> Vec<u8> {
+    let .Some(k) = u.draft_at() else { return [] }
+    let d: view Draft = u.commits[k]
+    let n: u64 = u.write_rows(d)
+    let out: Vec<u8> = []
+    for i in 0..n { out.push(if !u.paints() { LINE_WRITE } else if i == 0 { LINE_WRITE_TOP } else if i + 1 == n { LINE_WRITE_END } else { LINE_WRITE }) }
+    out.push(LINE_DEED)
+    for _ in u.said_rows(d) { out.push(LINE_SAID) }
+    if u.paints() { out.push(LINE_GAP) }
+    out
+}
+
+/// What the button says, and why it can't be pressed or "".
+fn Ui.commit_deed(u: Ui, d: Draft) -> (str, str) {
+    let (some, all) = (u.panel.staged, u.panel.stands.len())
+    let torn: bool = u.panel.torn
+    let many: str = "${if d.kind == "all" { all } else { some }}"
+    // A merge can end as it was before, with nothing staged.
+    let bare: bool = some == 0 && u.panel.doing != "merge"
+    let label: str = match d.kind {
+        "all" => u.say("Commit all {} files").replace("{}", many),
+        "amend" => u.say("Amend the last commit").clone(),
+        "push" if some > 0 => u.say("Commit {} files and push").replace("{}", many),
+        "sync" if some > 0 => u.say("Commit {} files and sync").replace("{}", many),
+        "push" => u.say("Commit and push").clone(),
+        "sync" => u.say("Commit and sync").clone(),
+        _ => if some == 0 { u.say("Commit").clone() } else if some == 1 { u.say("Commit 1 file").clone() } else { u.say("Commit {} files").replace("{}", many) },
+    }
+    if u.committing.any({ c => c.key == d.key }) { return (u.say("Committing…").clone(), "Git is still at it") }
+    if torn { return (label, "Some files are still in conflict") }
+    if d.kind == "all" && all == 0 { return (label, "Nothing changed") }
+    if d.kind != "all" && d.kind != "amend" && bare { return (label, "Nothing is staged. Tick the files that belong to the commit") }
+    if d.is_empty() { return (label, "The commit has no message yet") }
+    (label, "")
+}
+
+/// Gives the keys to the message. Escape gives them back to who had them.
+fn Ui.write_message(mut u: Ui) {
+    u.need_draft()
+    if u.draft_at().is_none() { return }
+    if !u.panel.writing || !u.panel.focus { u.panel.lent = u.panel.focus }
+    u.panel.focus = true
+    u.panel.writing = true
+}
+
+/// The actions that commit without saying what: they show the message and note what is to be done with it.
+/// With a message there already, those that say more than "Commit" do it at once, except amending.
+fn Ui.commit_as(mut u: Ui, mut l: Link, kind: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !(u.panel.open && u.panel.tab == 3) { u.show_panel(mut l, 3)? } else { u.fill_panel(mut l)? }
+    if u.panel.repo == "" {
+        u.note = "not in a git repository"
+        return
+    }
+    if u.panel_width() == 0 {
+        u.note = "the window is too narrow for the panel"
+        return
+    }
+    u.write_message()
+    let .Some(k) = u.draft_at() else { return }
+    if kind == "" { return }
+    u.leave_amend(k)
+    u.commits[k].kind = if kind == "plain" { "" } else { kind.clone() }
+    if kind == "plain" { return }
+    if kind == "amend" {
+        let old: ttb.sys.Done = u.run(mut l, ["git", "log", "-1", "--format=%B"], u.panel.repo)
+        if old.code != 0 {
+            u.commits[k].kind = ""
+            u.note = "there is no commit yet"
+            return
+        }
+        if u.commits[k].is_empty() {
+            u.commits[k].old = old.out.trim()
+            u.commits[k].text.put_in(old.out.trim())
+        }
+        return
+    }
+    if !u.commits[k].is_empty() { u.commit_now(mut l)? }
+}
+
+/// The message of the last commit goes again when it wasn't changed.
+fn Ui.leave_amend(mut u: Ui, k: u64) {
+    if u.commits[k].kind != "amend" { return }
+    if u.commits[k].old != "" && u.commits[k].said() == u.commits[k].old { u.commits[k].text.empty() }
+    u.commits[k].old = ""
+}
+
+/// Takes all of the text away; it can be brought back.
+fn Doc.empty(mut d: Doc) {
+    d.keep(false)
+    d.lines = [""]
+    d.row = 0
+    d.col = 0
+    d.top = 0
+    d.mark = .None
+}
+
+/// Which files a commit would have, to see whether that is still what is on the screen.
+fn put_forward(all: Vec<Stand>, every: bool) -> str {
+    let out: str = ""
+    for s in all { if every || s.box != BOX_EMPTY { out.push("${if every { "" } else { s.index }}${s.path}\0") } }
+    out
+}
+
+/// Makes the commit, if it can be made and what would go into it is what the page shows.
+fn Ui.commit_now(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let .Some(k) = u.draft_at() else { return }
+    let kind: str = u.commits[k].kind.clone()
+    let (_, why) = u.commit_deed(u.commits[k])
+    if why != "" {
+        u.note = why
+        if u.commits[k].is_empty() { u.write_message() }
+        return
+    }
+    let was: str = put_forward(u.panel.stands, kind == "all")
+    let st: ttb.sys.Done = u.run(mut l, status_line(), u.panel.repo)
+    if st.code == 0 && put_forward(stands_in(st.out), kind == "all") != was {
+        u.fill_panel(mut l)?
+        u.commits[k].fault = "What is staged was changed by something else. Look at it, then commit again"
+        return
+    }
+    if kind == "all" {
+        // What is on the page, not what may have come since.
+        let names: Vec<str> = []
+        for s in u.panel.stands { if s.box != BOX_FULL { names.push(s.path.clone()) } }
+        if !u.git_names(mut l, ["add", "-A"], names, "")? {
+            u.commits[k].fault = u.note.clone()
+            return
+        }
+    }
+    let text: str = u.commits[k].said()
+    let argv: Vec<str> = ["git", "commit"]
+    if kind == "amend" { argv.push("--amend") }
+    for a in ["-m", text.clone()] { argv.push(a.clone()) }
+    u.commits[k].fault = ""
+    let c: Committing = Committing { key: u.draft_key(), root: u.panel.repo.clone(), text, kind, child: ttb.sys.Child {}, out: std.bytes.Bytes.new() }
+    if l.far {
+        let r: ttb.sys.Done = u.run(mut l, argv, c.root)
+        u.committed(mut l, c, r.code, "${r.out}\n${r.err}")?
+        return
+    }
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat"]
+    for (a, b) in std.sys.Env.vars() { if a != "GIT_TERMINAL_PROMPT" && a != "GIT_PAGER" { env.push("$a=$b") } }
+    c.child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: c.root.clone() }) catch { e => {
+        u.commits[k].fault = "git: ${e.text()}"
+        return
+    } }
+    u.committing.push(move c)
+}
+
+/// Hears from commits that git is at.
+fn Ui.watch_commits(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = 0
+    while i < u.committing.len() {
+        let now: u64 = std.sys.Clock.now()
+        let one: bool = ttb.sys.read_some(u.committing[i].child.stdout, mut u.committing[i].out, 65536) is .Closed
+        let two: bool = ttb.sys.read_some(u.committing[i].child.stderr, mut u.committing[i].out, 65536) is .Closed
+        if u.committing[i].ended.is_none() { match u.committing[i].child.try_wait() {
+            .Code(n) => u.committing[i].ended = .Some((n, now)),
+            .Signal(n) => u.committing[i].ended = .Some((128 + n, now)),
+            .Running => {},
+        } }
+        let done: bool = if u.committing[i].ended is .Some(e) { (one && two) || now > e.1 + 500 * MS } else { false }
+        if !done {
+            i += 1
+            continue
+        }
+        let c: Committing = u.committing.remove(i) catch { _ => return }
+        c.child.close_pipes()
+        u.committed(mut l, c, (c.ended ?? (1, 0)).0, std.text.from_utf8_lossy(c.out.view_of()))?
+    }
+}
+
+/// What git said without the colors that hooks like.
+pub fn uncolored(s: str) -> str {
+    let out: str = ""
+    let state: u8 = 0
+    for c in s.replace("\r\n", "\n").chars() {
+        if state == 1 {
+            state = if c == '[' { 2 } else { 0 }
+            continue
+        }
+        if state == 2 {
+            if c >= 64 && c < 127 { state = 0 }
+            continue
+        }
+        if c == 27 { state = 1 } else if c == 13 { out.push("\n") } else if c >= 32 && c != 127 || c == 10 || c == 9 { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+/// Git is done with a commit. Only now, and only if it was made, the message goes, unless it was changed meanwhile.
+fn Ui.committed(mut u: Ui, mut l: Link, c: Committing, code: i32, said: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    for d in mut u.commits { if d.key == c.key {
+        if code == 0 {
+            if d.said() == c.text { d.text.empty() }
+            if d.kind == c.kind { d.kind = "" }
+            d.old = ""
+            d.fault = ""
+        } else {
+            let text: str = uncolored(said).trim()
+            d.fault = if text == "" { "Git didn't say why" } else { text }
+        }
+    } }
+    u.note = if code != 0 { "The commit wasn't made; the message is kept" } else if c.kind == "amend" { "replaced the last commit" } else { "committed" }
+    u.side_stale = true
+    let note: str = u.note.clone()
+    if u.panel.open && u.panel.tab == 3 { u.fill_panel(mut l)? }
+    u.note = note
+    if code == 0 && (c.kind == "push" || c.kind == "sync") { u.send_off(mut l, c.root, if c.kind == "push" { "ScmPush" } else { "ScmSync" })? }
+}
+
+/// All that git said about a commit, as a page to read.
+fn Ui.read_said(mut u: Ui) {
+    let .Some(k) = u.draft_at() else { return }
+    if u.commits[k].fault == "" {
+        u.note = "git had nothing to say"
+        return
+    }
+    let text: str = u.words.exact(u.commits[k].fault)
+    u.put_by_doc()
+    u.doc = text_doc("text", u.say("What Git Said"), "", text)
+    u.doc.focus = true
+    u.panel.focus = false
+}
+
+/// The other ways to commit.
+fn Ui.commit_kinds(mut u: Ui) {
+    let .Some(k) = u.draft_at() else { return }
+    let all: Vec<(str, str, str)> = []
+    if u.commits[k].kind != "" { all.push(("Only Commit", "ScmCommitPlain", "")) }
+    for x in [("Commit and Push…", "ScmCommitPush"), ("Commit and Sync…", "ScmCommitSync"), ("Commit All…", "ScmCommitAll"), ("Commit (Amend)…", "ScmCommitAmend")] { all.push((x.0.clone(), x.1.clone(), "")) }
+    if u.commits[k].fault != "" { all.push(("What Git Said", "ScmCommitSaid", "")) }
+    u.menu("Commit", all)
+}
+
+/// How many bytes of the keys mean "commit", 0 when they don't: Ctrl-Enter where that can be told, Alt-Enter,
+/// and Ctrl-S, as it sends a comment.
+fn commits_by(b: [u8]) -> u64 {
+    if b.len() > 0 && b[0] == 19 { return 1 }
+    for k in ["\x1b\r", "\x1b[13;5u", "\x1b[27;5;13~"] { if ttb.server.starts(b, k) { return k.len() } }
+    0
+}
+
+/// A key for the message.
+fn Ui.commit_types(mut u: Ui, mut l: Link, b: [u8], mut i: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let .Some(k) = u.draft_at() else {
+        i = b.len()
+        return
+    }
+    let go: u64 = commits_by(b[i..b.len()])
+    if go > 0 {
+        i += go
+        u.commit_now(mut l)?
+        return
+    }
+    let none: Doc = Doc {}
+    let d: Doc = std.mem.replace(mut u.commits[k].text, move none)
+    if u.text_key(mut d, b, mut i) == TEXT_NOT {
+        let key: Key = next_key(b, mut i)
+        let some: bool = d.ends().is_some()
+        let room: u64 = d.room
+        match key {
+            .Escape => if !some {
+                u.panel.writing = false
+                u.panel.focus = u.panel.lent
+            },
+            // On to the list below it.
+            .Tab | .BackTab => u.panel.writing = false,
+            .Enter => d.put_in("\n"),
+            .Up => d.step(false, room),
+            .Down => d.step(true, room),
+            .Left => d.along(false),
+            .Right => d.along(true),
+            .Clear => d.empty(),
+            .Backspace => {
+                d.keep(false)
+                if !d.drop_marked() { d.back() }
+            },
+            .Text(s) => if some { d.put_in(s) } else {
+                d.keep(true)
+                d.insert(s)
+            },
+            _ => {},
+        }
+        if !(key is .Text || key is .Backspace) { d.mark = .None }
+    }
+    u.commits[k].text = move d
+}
+
+/// Selects all of the message, or begins a new line in it, as the actions of these names do elsewhere.
+fn Ui.commit_edit(mut u: Ui, name: str) {
+    let .Some(k) = u.draft_at() else { return }
+    if name == "SelectAll" {
+        u.commits[k].text.mark = .Some((0, 0))
+        u.commits[k].text.row = u.commits[k].text.lines.len() - 1
+        u.commits[k].text.col = u.commits[k].text.lines[u.commits[k].text.row].len()
+    } else { u.commits[k].text.put_in("\n") }
+}
+
+/// The place in the message under the pointer, as line and byte.
+fn Ui.write_spot(u: Ui, k: u64, line: u64, row: u64, col: u64) -> (u64, u64) {
+    let (x, room) = u.write_place()
+    let all: Vec<(u64, u64, u64)> = u.commits[k].text.laid(room)
+    let p: (u64, u64, u64) = all[std.num.min(u.commits[k].text.top + line, all.len() - 1)]
+    let cell: u64 = col
+    // Letters of the window are as wide as they are, so there the nearest one counts.
+    if u.paints() && u.finger is .Some(f) {
+        let y: u64 = u.place_of(row, x).1
+        let best: i64 = std.i64.MAX
+        for t in u.texts { if t.0 == y { for c in t.1 {
+            let off: i64 = (c.1 - f.0.to_i64()).abs()
+            if off < best {
+                best = off
+                cell = c.0
+            }
+        } } }
+    }
+    let at: u64 = byte_at(u.commits[k].text.lines[p.0], p.1, cell.saturating_sub(x))
+    // The end of a row that goes on is before its last letter.
+    if at >= p.2 && p.2 < u.commits[k].text.lines[p.0].len() { at = u.commits[k].text.lines[p.0].floor_char_boundary(p.2 - 1) }
+    (p.0, std.num.min(at, p.2))
+}
+
+/// A press above the list; false when it was elsewhere. Columns are those of the screen.
+fn Ui.commit_click(mut u: Ui, button: u32, row: u64, col: u64, had: bool) -> bool {
+    let .Some(line) = u.line_of_row(row) else { return false }
+    let all: Vec<u8> = u.commit_lines()
+    if line >= all.len() { return false }
+    let .Some(k) = u.draft_at() else { return false }
+    match all[line] {
+        LINE_WRITE | LINE_WRITE_TOP | LINE_WRITE_END => {
+            let at: (u64, u64) = u.write_spot(k, line, row, col)
+            if !u.panel.writing || !had { u.panel.lent = had }
+            u.panel.writing = true
+            u.commits[k].text.set_caret(Caret { row: at.0, col: at.1, mark: .None })
+            if button == 0 {
+                u.write_held = true
+                if u.touch.clicks > 1 { u.commits[k].text.mark_word(u.touch.clicks > 2) }
+            }
+        },
+        LINE_SAID => if u.commits[k].fault != "" { u.read_said() },
+        _ => {},
+    }
+    true
+}
+
+/// The pointer moved after that, with the button still down.
+fn Ui.commit_drag(mut u: Ui, row: u64, col: u64) {
+    let .Some(k) = u.draft_at() else { return }
+    let line: u64 = std.num.min(u.line_of_row(row) ?? 0, u.write_rows(u.commits[k]) - 1)
+    let at: (u64, u64) = u.write_spot(k, line, u.row_of_line(line), col)
+    let mark: (u64, u64) = u.commits[k].text.mark ?? (u.commits[k].text.row, u.commits[k].text.col)
+    u.commits[k].text.set_caret(Caret { row: at.0, col: at.1, mark: .Some(mark) })
+}
+
+/// Draws what stands above the list; answers where the cursor is when the keys go there.
+fn Ui.draw_commit(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64) -> Option<(u64, u64)> {
+    let .Some(k) = u.draft_at() else { return .None }
+    let painted: bool = u.paints()
+    let keyed: bool = u.writes_commit() && !u.finder.open
+    let (from, room) = u.write_place()
+    let end: u64 = u.panel_end() - 1
+    let show: u64 = u.write_rows(u.commits[k])
+    u.commits[k].text.room = room
+    let d: Doc = u.commits[k].text.clone()
+    let all: Vec<(u64, u64, u64)> = d.laid(room)
+    let here: u64 = 0
+    for i in 0..all.len() { if all[i].0 == d.row && all[i].1 <= d.col { here = i } }
+    let top: u64 = std.num.min(d.top, all.len().saturating_sub(show))
+    if here < top { top = here }
+    if here >= top + show { top = here + 1 - show }
+    u.commits[k].text.top = top
+    let marked: Vec<(u64, u64, u64, u64)> = d.all_ends()
+    let empty: bool = d.lines.len() == 1 && d.lines[0] == ""
+    for r in 0..show {
+        let y: u64 = u.row_of_line(r)
+        if y >= rows.len() { return .None }
+        if painted { tag(mut rows, y, x + 1, end, if keyed { TAG_WRITE_ON } else { TAG_WRITE }) } else if r == 0 { put(mut rows, y, x + 1, 1, "›", if keyed { ACCENT } else { 0 }, 0) }
+        if empty && r == 0 { put(mut rows, y, from, room, clipped(u.say("Commit message"), room), 0, ttb.vt.DIM) }
+        if top + r >= all.len() { continue }
+        let p: (u64, u64, u64) = all[top + r]
+        let line: view str = d.lines[p.0]
+        put(mut rows, y, from, room, line[p.1..p.2].clone().replace("\t", "    "), 0, 0)
+        if marked.is_empty() { continue }
+        let c: u64 = from
+        let at: u64 = p.1
+        for ch in line[p.1..p.2].chars() {
+            let n: u64 = if ch == 9 { 4 } else { ttb.vt.char_width(ch).to_u64() }
+            if held_in(marked, p.0, at) { for i in c..std.num.min(c + n, from + room) { if painted { rows[y].cells[i].bg = TAG_PICKED } else { rows[y].cells[i].attr |= ttb.vt.INVERSE } } }
+            c += n
+            at += std.text.from_scalar(ch).len()
+        }
+    }
+    let y: u64 = u.row_of_line(show)
+    if y < rows.len() { u.draw_deeds(mut rows, y, x, end, k) }
+    let said: Vec<str> = u.said_rows(u.commits[k])
+    let bad: bool = u.commits[k].fault != ""
+    for r in 0..said.len() {
+        let y: u64 = u.row_of_line(show + 1 + r)
+        if y >= rows.len() { break }
+        let more: bool = r > 0 && r + 1 == said.len() && said.len() > (if u.rows < 16 { 1 } else { SAID_MOST })
+        let c: u64 = if painted { x + 2 } else { x + 1 }
+        let n: u64 = put(mut rows, y, c, end.saturating_sub(c), said[r], if bad && !more { ttb.vt.PALETTE + 1 } else { 0 }, if bad && !more { 0 } else { ttb.vt.DIM })
+        if painted && bad && !more { tag(mut rows, y, c, c + n, TAG_LOSS) }
+        if more { u.hot(y, c, c + n) }
+    }
+    if !keyed { return .None }
+    let (line, start, _) = all[here]
+    .Some((u.row_of_line(here - top), std.num.min(from + columns(d.lines[line][start..d.lines[line].len()], d.col - start), from + room)))
+}
+
+/// The button that commits, the one that pushes, and the one with the other ways.
+fn Ui.draw_deeds(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, end: u64, k: u64) {
+    let (label, why) = u.commit_deed(u.commits[k])
+    if !u.paints() {
+        let n: u64 = put(mut rows, y, x + 1, end.saturating_sub(x + 8), " $label ", 0, if why == "" { ttb.vt.INVERSE } else { ttb.vt.DIM })
+        if why == "" { u.buttons.push(Button { row: y, from: x + 1, to: x + 1 + n, keys: "\x13", name: label }) } else if x + n + 16 < end { put(mut rows, y, x + 2 + n, end - (x + n + 9), clipped(u.say(why), end - (x + n + 9)), 0, ttb.vt.DIM) }
+        let more: str = "C …"
+        let from: u64 = end - breadth(more)
+        put(mut rows, y, from, breadth(more), more, 0, ttb.vt.DIM)
+        u.buttons.push(Button { row: y, from, to: end, keys: "C", name: u.say("Other Ways to Commit").clone() })
+        return
+    }
+    let stop: u64 = end
+    put(mut rows, y, stop - 3, 3, " ${std.text.from_scalar(SIGN_DOWN)} ", 0, 0)
+    tag(mut rows, y, stop - 3, stop, TAG_BUTTON)
+    u.buttons.push(Button { row: y, from: stop - 3, to: stop, keys: "C", name: u.say("Other Ways to Commit").clone(), sign: true })
+    stop -= 4
+    let push: str = if u.panel.upstream { "${u.say("Push")}${if u.panel.ahead > 0 { " ↑${u.panel.ahead}" } else { "" }}" } else { u.say("Publish").clone() }
+    let n: u64 = breadth(push) + 3
+    // It gives way to what the main button has to say; `p` pushes all the same.
+    if x + std.num.max(20, breadth(label) + 5) + n < stop {
+        put(mut rows, y, stop - n, n, " $push ", 0, 0)
+        tag(mut rows, y, stop - n, stop, TAG_BUTTON)
+        let idle: bool = u.panel.upstream && u.panel.ahead == 0
+        u.buttons.push(Button { row: y, from: stop - n, to: stop, keys: "p", name: u.say(if u.panel.upstream { "Push" } else { "Publish Branch" }).clone(), sign: true, off: idle, why: if idle { u.say("There is nothing to push").clone() } else { "" } })
+        stop -= n + 1
+    }
+    let from: u64 = x + 1
+    put(mut rows, y, from, stop - from, " ${clipped(label, stop.saturating_sub(from + 2))} ", 0, 0)
+    // What does nothing now doesn't call.
+    tag(mut rows, y, from, stop, if why == "" { TAG_MAIN } else { TAG_BUTTON })
+    u.buttons.push(Button { row: y, from, to: stop, keys: "\x1b\r", name: label, sign: true, off: why != "", why: u.say(why).clone() })
+}

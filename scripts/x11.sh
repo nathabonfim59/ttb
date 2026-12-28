@@ -81,6 +81,14 @@ xdotool mousemove --window "$id" $((WIDE - 200)) $((HEIGHT - 71)); sleep 0.2; xd
 check "a name that is taken isn't given" "$(ls "$dir/low" | wc -l) $(cat "$dir/low/f100")" "81 100"; xdotool key ctrl+a; xdotool type 'named here'; xdotool key Return; sleep 0.6
 low=$(cat "$dir/low/named here" 2>&1); check "the lowest row of the tree is the one that is pressed" "$([ "$low" -gt 115 ] && [ "$low" -lt 130 ] && [ ! -e "$dir/low/f$low" ] && echo so || echo "$low")" so
 xdotool key ctrl+shift+e; sleep 0.5; [ "$(kept visible)" = false ] || press $((WIDE - 21)) $((HEIGHT - 14)); xdotool mousemove --window "$id" 600 300; xdotool click 1; "$t" send $p "cd $dir; clear" --enter; sleep 0.5
+# The boxes of the changed files, and the message above them: a double click takes a word, Ctrl-Enter commits.
+mkdir "$dir/box"; git init -q -b main "$dir/box"; for i in 1 2 3; do echo $i > "$dir/box/f$i"; done; in_box() { git -C "$dir/box" -c user.name=S -c user.email=s@x "$@"; }; in_box config user.name S; in_box config user.email s@x
+"$t" send $p "cd $dir/box; clear" --enter; sleep 0.8; xdotool key ctrl+shift+g; sleep 0.9; xdotool mousemove --window "$id" $((WIDE - 200)) 155; sleep 0.3; import -window "$id" "$pics/boxes.png"
+press $((WIDE - 334)) 257; check "a press on a box stages that file" "$(in_box diff --cached --name-only)" f2; press $((WIDE - 334)) 257; check "and unstages it" "[$(in_box diff --cached --name-only)]" "[]"
+press $((WIDE - 334)) 203; check "that of a heading takes all" "$(in_box diff --cached --name-only | tr '\n' ' ')" "f1 f2 f3 "; press $((WIDE - 334)) 231
+press $((WIDE - 200)) 90; xdotool type 'two wrong'; sleep 0.2; xdotool mousemove --window "$id" $((WIDE - 284)) 73; sleep 0.1; xdotool click --repeat 2 --delay 60 1; sleep 0.3; xdotool type files; sleep 0.2; xdotool key ctrl+Return; sleep 1
+check "ctrl-enter commits what is written and ticked" "$(in_box log -1 --format=%s) $(in_box show --format= --name-only HEAD | tr '\n' ' ')" "two files f2 f3 "; import -window "$id" "$pics/boxed.png"
+xdotool key ctrl+shift+g; sleep 0.4; [ "$(kept visible)" = false ] || press $((WIDE - 21)) $((HEIGHT - 14)); xdotool mousemove --window "$id" 600 300; xdotool click 1; "$t" send $p "cd $dir; clear" --enter; sleep 0.5
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3
 check "pasting" "$(screen)" 'from-outside é'
 xdotool type 'clear; cat > got'; xdotool key Return; sleep 0.2

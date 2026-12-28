@@ -1,0 +1,296 @@
+/// The files of the Changes page: one row for each, however much of it is staged, with a box that is empty,
+/// ticked, or has a dash when only a part of the file is staged. What a box does is told to git by the names
+/// of the files that were seen, never as "all of it", so nothing is staged that wasn't on the screen.
+namespace ttb.client
+
+pub const BOX_NONE: u8 = 0
+pub const BOX_EMPTY: u8 = 1
+pub const BOX_PART: u8 = 2
+pub const BOX_FULL: u8 = 3
+
+/// So many bytes of names go to git at once.
+const NAMES_MOST: u64 = 100000
+
+/// A changed file as `git status` tells it.
+pub struct Stand {
+    /// "merge", "changed", or "new" for one that the last commit doesn't have, staged or not.
+    pub group: str
+    pub path: str
+    /// The name it had, when it was renamed.
+    pub was: str = ""
+    /// What happened to it since the last commit, and since it was staged; a space for nothing.
+    pub index: str = " "
+    pub tree: str = " "
+    /// The one letter for both.
+    pub mark: str
+    pub box: u8
+}
+
+/// Reads `git status --porcelain -z`, with one entry for each file.
+pub fn stands_in(out: str) -> Vec<Stand> {
+    let all: Vec<Stand> = []
+    let new: Vec<Stand> = []
+    let parts: Vec<str> = out.split("\0")
+    let i: u64 = 0
+    while i < parts.len() {
+        let p: view str = parts[i]
+        i += 1
+        if p.len() < 4 { continue }
+        let x: str = p[0..1].clone()
+        let y: str = p[1..2].clone()
+        let path: str = p[3..p.len()].clone()
+        // A repository inside of this one that git doesn't know ends with a slash.
+        if path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+        // The old name follows on its own.
+        let was: str = ""
+        if x == "R" || x == "C" || y == "R" || y == "C" {
+            if i < parts.len() && (x == "R" || y == "R") { was = parts[i].clone() }
+            i += 1
+        }
+        if x == "!" { continue }
+        if x == "U" || y == "U" || (x == y && (x == "A" || x == "D")) {
+            all.push(Stand { group: "merge", path, mark: "!", box: BOX_EMPTY })
+            continue
+        }
+        if x == "?" {
+            new.push(Stand { group: "new", path, tree: y, mark: "?", box: BOX_EMPTY })
+            continue
+        }
+        let box: u8 = if x == " " { BOX_EMPTY } else if y == " " { BOX_FULL } else { BOX_PART }
+        // New, renamed and gone say more than changed.
+        let mark: str = if y == "D" || y == "A" { y.clone() } else if x == " " { y.clone() } else { x.clone() }
+        let s: Stand = Stand { group: if x == "A" || y == "A" { "new" } else { "changed" }, path, was, index: x, tree: y, mark, box }
+        if s.group == "new" { new.push(s) } else { all.push(s) }
+    }
+    // Staged or not, a new file stays where it is.
+    new.sort_by { a, b => if a.path < b.path { .Less } else if a.path == b.path { .Equal } else { .Greater } }
+    for s in new { all.push(s.clone()) }
+    all
+}
+
+/// The box for several files together.
+fn box_of(all: Vec<Stand>, some: Vec<u64>) -> u8 {
+    if some.is_empty() { return BOX_NONE }
+    let (full, none) = (0u64, 0u64)
+    for k in some { if all[k].box == BOX_FULL { full += 1 } else if all[k].box == BOX_EMPTY { none += 1 } }
+    if full == some.len() { BOX_FULL } else if none == some.len() { BOX_EMPTY } else { BOX_PART }
+}
+
+/// How a box looks in a terminal.
+fn box_text(box: u8) -> str {
+    match box {
+        BOX_EMPTY => "[ ] ",
+        BOX_PART => "[-] ",
+        BOX_FULL => "[x] ",
+        _ => "",
+    }
+}
+
+/// What a click on a box does, in words.
+fn box_says(box: u8) -> str {
+    match box {
+        BOX_FULL => "Unstage",
+        BOX_PART => "Stage the Rest",
+        _ => "Stage",
+    }
+}
+
+/// A name in one line, whatever is in it.
+fn path_shown(s: str) -> str {
+    let odd: bool = false
+    for b in std.bytes.of_str(s) { if b < 32 || b == 127 { odd = true } }
+    if !odd { return s.clone() }
+    let out: str = ""
+    for c in s.chars() { if c == 10 { out.push("\\n") } else if c == 9 { out.push("\\t") } else if c < 32 || c == 127 { out.push("?") } else { out.push(std.text.from_scalar(c)) } }
+    out
+}
+
+/// `group` and what stands behind the first tab.
+fn halves(arg: str) -> (str, str) {
+    let at: u64 = arg.find("\t") catch { NotFound { .. } => return (arg.clone(), "") }
+    (arg[0..at].clone(), arg[at + 1..arg.len()].clone())
+}
+
+/// The entry of a path, when git told of it.
+fn Panel.stand(p: Panel, path: str) -> Option<Stand> {
+    for i in 0..p.stands.len() { if p.stands[i].path == path { return .Some(p.stands[i].clone()) } }
+    .None
+}
+
+/// The files that a row of the Changes page stands for: one, those of a folder, or those of a group. Of these
+/// only the ones that show with the filter.
+fn Panel.meant(p: Panel, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if i >= p.rows.len() { return out }
+    let r: view PanelRow = p.rows[i]
+    if r.act == "change" {
+        if r.nr < p.stands.len() { out.push(r.nr) }
+        return out
+    }
+    if r.act != "group" && r.act != "change-folder" { return out }
+    let (group, dir) = halves(r.arg)
+    let want: str = std.text.ascii_lower_str(p.only)
+    for k in 0..p.stands.len() { if p.stands[k].group == group && p.stands[k].path.starts_with(dir) && p.stands[k].shows(want) { out.push(k) } }
+    out
+}
+
+fn Stand.shows(s: Stand, want: str) -> bool { want == "" || std.text.ascii_lower_str(s.path).contains(want) }
+
+/// Takes what git told, and counts once what every drawing asks for: the files with something staged, and whether
+/// some are in conflict.
+fn Panel.take_stands(mut p: Panel, move all: Vec<Stand>) {
+    p.staged = 0
+    p.torn = false
+    for i in 0..all.len() {
+        if all[i].group == "merge" { p.torn = true } else if all[i].box != BOX_EMPTY { p.staged += 1 }
+    }
+    p.stands = all
+}
+
+/// Names as arguments, in as many parts as it takes.
+fn in_parts(names: Vec<str>, most: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let now: Vec<str> = []
+    let n: u64 = 0
+    for x in names {
+        if n + x.len() + 8 > most && !now.is_empty() {
+            out.push(std.mem.replace(mut now, []))
+            n = 0
+        }
+        n += x.len() + 8
+        now.push(x.clone())
+    }
+    if !now.is_empty() { out.push(now) }
+    out
+}
+
+/// Gives names to a git command as they are, not as patterns.
+fn by_name(argv: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["--literal-pathspecs"]
+    for a in argv { out.push(a.clone()) }
+    out
+}
+
+/// The same command for many files; answers whether all of it worked.
+fn Ui.git_names(mut u: Ui, mut l: Link, argv: Vec<str>, names: Vec<str>, done: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let all: Vec<Vec<str>> = in_parts(names, if std.os.windows() { 24000 } else { NAMES_MOST })
+    for i in 0..all.len() {
+        let line: Vec<str> = by_name(argv)
+        line.push("--")
+        for x in all[i] { line.push(x.clone()) }
+        if i + 1 == all.len() { return u.git(mut l, line, done)? }
+        let whole: Vec<str> = ["git"]
+        for x in line { whole.push(x.clone()) }
+        let r: ttb.sys.Done = u.run(mut l, whole, u.panel.repo)
+        if r.code != 0 {
+            u.side_stale = true
+            u.fill_panel(mut l)?
+            u.note = "git: ${(if r.err.trim() == "" { r.out.trim() } else { r.err.trim() }).replace("\n", " ")}"
+            return false
+        }
+    }
+    true
+}
+
+/// Does what a click on the box of a row does: stages what isn't staged of it, or, when all of it is, takes
+/// that back.
+fn Ui.tick_row(mut u: Ui, mut l: Link, i: u64, sure: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let some: Vec<u64> = u.panel.meant(i)
+    let box: u8 = box_of(u.panel.stands, some)
+    if box == BOX_NONE { return }
+    let names: Vec<str> = []
+    if box == BOX_FULL {
+        for k in some {
+            names.push(u.panel.stands[k].path.clone())
+            // A name that was given up belongs to the one that came in its place.
+            if u.panel.stands[k].was != "" { names.push(u.panel.stands[k].was.clone()) }
+        }
+        let _ = u.git_names(mut l, ["reset", "-q"], names, "unstaged")?
+        return
+    }
+    let torn: Vec<str> = []
+    for k in some { if u.panel.stands[k].box != BOX_FULL {
+        names.push(u.panel.stands[k].path.clone())
+        if u.panel.stands[k].group == "merge" { torn.push(u.panel.stands[k].path.clone()) }
+    } }
+    if !torn.is_empty() && !sure {
+        // To git, staging says that the conflict is dealt with.
+        let argv: Vec<str> = ["sh", "-c", "grep -l '^<<<<<<< ' -- \"$$@\" 2>/dev/null; :", "sh"]
+        for x in torn { if argv.len() < 1000 { argv.push(x.clone()) } }
+        let left: Vec<str> = u.run(mut l, argv, u.panel.repo).out.lines()
+        if !left.is_empty() {
+            u.menu("${path_shown(left[0])} still has marks of the conflict in it", [("Keep It in Conflict", "KeepOpen", ""), ("Mark as Resolved", "ScmTick", halves_of(u.panel.rows[i]))])
+            return
+        }
+    }
+    let alone: Option<Stand> = if some.len() == 1 { .Some(u.panel.stands[some[0]].clone()) } else { .None }
+    if !u.git_names(mut l, ["add", "-A"], names, "staged")? { return }
+    // Of a repository inside of this one only its commit can be staged.
+    if alone is .Some(was) && u.panel.stand(was.path) is .Some(now) && now.box != BOX_FULL && now.index == was.index && now.tree == was.tree {
+        let line: Vec<str> = ["git", "--literal-pathspecs", "ls-files", "-s", "--", was.path.clone()]
+        if u.run(mut l, line, u.panel.repo).out.starts_with("160000") { u.note = "${last_part(was.path)} is a repository of its own: commit inside it first" }
+    }
+}
+
+/// How a row is found again: what it is and what it is about.
+fn halves_of(r: PanelRow) -> str { "${r.act}\t${r.arg}" }
+
+/// The same for a row that is named as `halves_of` does.
+fn Ui.tick_named(mut u: Ui, mut l: Link, name: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    for i in 0..u.panel.rows.len() { if halves_of(u.panel.rows[i]) == name {
+        u.tick_row(mut l, i, true)?
+        return
+    } }
+}
+
+/// The rows for the changed files, below a heading for each group.
+fn Ui.stand_rows(u: Ui, mut rows: Vec<PanelRow>) {
+    let all: view Vec<Stand> = u.panel.stands
+    let want: str = std.text.ascii_lower_str(u.panel.only)
+    for g in [("merge", "Merge Changes"), ("changed", "Changes"), ("new", "New Files")] {
+        let mine: Vec<u64> = []
+        for k in 0..all.len() { if all[k].group == g.0 && all[k].shows(want) { mine.push(k) } }
+        if mine.is_empty() { continue }
+        rows.push(PanelRow { label: g.1.clone(), detail: "${mine.len()}", color: ACCENT, act: "group", arg: g.0.clone(), box: box_of(all, mine) })
+        if u.conf.change_tree { under_folders(all, mine, 0, 0, u.panel.shut, mut rows) } else { for k in mine { rows.push(change_row(all[k], k, 0, 0)) } }
+    }
+}
+
+/// The row of one file, below the folder that takes up so many bytes of its path.
+fn change_row(s: Stand, k: u64, from: u64, depth: u64) -> PanelRow {
+    PanelRow { label: "${s.mark} ${path_shown(s.path[from..s.path.len()].clone())}", color: mark_color(s.mark), depth, act: "change", arg: s.path.clone(), box: s.box, nr: k }
+}
+
+/// Changed files under their folders; a folder with only one folder in it is written with that. What
+/// is folded names the group and the folder.
+fn under_folders(all: Vec<Stand>, files: Vec<u64>, from: u64, depth: u64, folded: Vec<str>, mut rows: Vec<PanelRow>) {
+    let dirs: Vec<str> = []
+    let inside: Vec<Vec<u64>> = []
+    let place: Map<str, u64> = Map.new()
+    for k in files {
+        let path: view str = all[k].path
+        let at: u64 = path.find_from("/", from) catch { NotFound { .. } => continue }
+        let dir: str = path[0..at + 1].clone()
+        if place.lookup(dir) is .Some(n) { inside[n].push(k) } else {
+            place.insert(dir.clone(), dirs.len())
+            dirs.push(dir)
+            inside.push([k])
+        }
+    }
+    for n in 0..dirs.len() {
+        let dir: str = dirs[n].clone()
+        // Down to where it parts.
+        loop {
+            let first: view str = all[inside[n][0]].path
+            let cut: u64 = first.find_from("/", dir.len()) catch { NotFound { .. } => break }
+            let next: str = first[0..cut + 1].clone()
+            if inside[n].any({ k => !all[k].path.starts_with(next) }) { break }
+            dir = next
+        }
+        let key: str = "${all[inside[n][0]].group}\t$dir"
+        let shut: bool = folded.contains(key)
+        rows.push(PanelRow { label: "${if shut { "▸" } else { "▾" }} ${path_shown(dir[from..dir.len() - 1].clone())}", detail: "${inside[n].len()}", depth, act: "change-folder", arg: key, box: box_of(all, inside[n]) })
+        if !shut { under_folders(all, inside[n], dir.len(), depth + 1, folded, mut rows) }
+    }
+    for k in files { if (try all[k].path.find_from("/", from)).is_err() { rows.push(change_row(all[k], k, from, depth)) } }
+}

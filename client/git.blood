@@ -9,6 +9,9 @@ struct History {
     count: u64 = 300
 }
 
+/// What asks git for the changed files.
+fn status_line() -> Vec<str> { ["git", "status", "--porcelain", "-z", "--untracked-files=all"] }
+
 const STATES: str = "cd \"$$(git rev-parse --git-dir)\" 2>/dev/null || exit 0; for f in rebase-apply/applying rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do [ -e \"$$f\" ] && echo \"$$f\" && exit 0; done"
 
 /// What git is in the middle of, from the file it leaves: its command and how to say it.
@@ -41,49 +44,41 @@ fn Ui.change_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) 
         if u.panel.cwd != "" { rows.push(PanelRow { label: "Initialize repository", color: ACCENT, act: "git", arg: "ScmInit" }) }
         return
     }
-    let st: ttb.sys.Done = u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo)
+    let st: ttb.sys.Done = u.run(mut l, status_line(), u.panel.repo)
     if st.code != 0 {
         rows.push(PanelRow { label: st.err.trim(), color: ttb.vt.PALETTE + 1 })
         return
     }
-    u.panel.many = changes(st.out).len()
+    u.panel.take_stands(stands_in(st.out))
+    let every: u64 = u.panel.stands.len()
+    u.panel.many = every
     let repos: Vec<str> = u.repos_here(mut l)
     if repos.len() > 1 { rows.push(PanelRow { label: last_part(u.panel.repo), detail: u.say("Switch Repository"), color: ACCENT, act: "git", arg: "ScmSwitchRepository" }) }
     let ahead: ttb.sys.Done = u.run(mut l, ["git", "rev-list", "--left-right", "--count", "@{upstream}...HEAD"], u.panel.repo)
     let n: Vec<str> = ahead.out.trim().split("\t")
     let there: bool = ahead.code == 0 && n.len() == 2
-    rows.push(PanelRow { label: "$branch${if there { "  ↓${n[0]} ↑${n[1]}" } else { "" }}", color: ACCENT, act: "git", arg: "ScmCheckoutBranch" })
-    if !there { rows.push(PanelRow { label: "Publish Branch", color: ACCENT, act: "git", arg: "ScmPush" }) }
+    u.panel.upstream = there
+    u.panel.behind = if there { std.num.parse_u64(n[0]) ?? 0 } else { 0 }
+    u.panel.ahead = if there { std.num.parse_u64(n[1]) ?? 0 } else { 0 }
+    // In the window the header has the branch, and the button beside the one that commits publishes it.
+    if !u.paints() {
+        rows.push(PanelRow { label: "$branch${if there { "  ↓${n[0]} ↑${n[1]}" } else { "" }}", color: ACCENT, act: "git", arg: "ScmCheckoutBranch" })
+        if !there { rows.push(PanelRow { label: "Publish Branch", color: ACCENT, act: "git", arg: "ScmPush" }) }
+    }
     let (verb, doing) = midway(u.run(mut l, ["sh", "-c", STATES], u.panel.repo).out)
+    u.panel.doing = verb.clone()
     if verb != "" {
         rows.push(PanelRow { label: u.say(doing), color: ttb.vt.PALETTE + 3 })
         if verb != "bisect" { rows.push(PanelRow { label: "Continue", depth: 1, act: "git", arg: "ScmContinue $verb" }) }
         rows.push(PanelRow { label: "Abort", depth: 1, act: "git", arg: "ScmAbort $verb" })
     }
-    let all: Vec<Change> = changes(st.out)
-    let every: u64 = all.len()
     if u.panel.only != "" {
         let want: str = std.text.ascii_lower_str(u.panel.only)
-        all.retain { c => std.text.ascii_lower_str(c.path).contains(want) }
-        rows.push(PanelRow { label: "/ ${u.panel.only}", detail: "${all.len()}/$every  ✕", color: ACCENT, act: "unfilter" })
+        let some: u64 = 0
+        for i in 0..every { if u.panel.stands[i].shows(want) { some += 1 } }
+        rows.push(PanelRow { label: "/ ${u.panel.only}", detail: "$some/$every  ✕", color: ACCENT, act: "unfilter" })
     }
-    for g in [("merge", "Merge Changes"), ("staged", "Staged Changes"), ("changed", "Changes"), ("new", "Untracked")] {
-        let count: u64 = 0
-        for c in all { if c.group == g.0 { count += 1 } }
-        if count == 0 { continue }
-        rows.push(PanelRow { label: g.1.clone(), detail: "$count", color: ACCENT, act: "group", arg: g.0.clone() })
-        for c in all {
-            if c.group != g.0 { continue }
-            if u.conf.change_tree { continue }
-            let k: u32 = group_color(c.group)
-            rows.push(PanelRow { label: "${c.mark} ${c.path}", color: ttb.vt.PALETTE + k, act: g.0.clone(), arg: c.path.clone() })
-        }
-        if u.conf.change_tree {
-            let mine: Vec<Change> = []
-            for c in all { if c.group == g.0 { mine.push(c.clone()) } }
-            under_folders(mine, "", 0, u.panel.shut, ttb.vt.PALETTE + group_color(g.0), mut rows)
-        }
-    }
+    u.stand_rows(mut rows)
     if every == 0 { rows.push(PanelRow { label: "Nothing changed" }) }
     rows.push(PanelRow { label: "${if u.conf.graph { "▾" } else { "▸" }} ${u.say("History")}", color: ACCENT, act: "history" })
     if !u.conf.graph { return }
@@ -92,23 +87,65 @@ fn Ui.change_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) 
     rows.push(PanelRow { label: "More…", act: "git", arg: "ScmToggleGraph" })
 }
 
-fn group_color(group: str) -> u32 { match group { "merge" => 1, "staged" => 2, "changed" => 3, _ => 6 } }
+/// Reads the page again. The row picked stays picked and what is at the top stays there, whatever came or went above.
+fn Ui.changes_again(mut u: Ui, mut l: Link, branch: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let (at, top) = (u.panel.at, u.panel.top)
+    let picked: (str, str) = if at < u.panel.rows.len() { (u.panel.rows[at].act.clone(), u.panel.rows[at].arg.clone()) } else { ("", "") }
+    let first: (str, str) = if top > 0 && top < u.panel.rows.len() { (u.panel.rows[top].act.clone(), u.panel.rows[top].arg.clone()) } else { ("", "") }
+    let there: bool = u.panel.tree.shown == at
+    u.panel.take_stands([])
+    let rows: Vec<PanelRow> = []
+    u.change_rows(mut l, branch, mut rows)
+    let (new_at, new_top): (Option<u64>, Option<u64>) = (.None, .None)
+    for i in 0..rows.len() {
+        let x: view PanelRow = rows[i]
+        if x.act == "" { continue }
+        if new_at.is_none() && x.act == picked.0 && x.arg == picked.1 { new_at = .Some(i) }
+        if new_top.is_none() && x.act == first.0 && x.arg == first.1 { new_top = .Some(i) }
+    }
+    u.panel.at = std.num.min(new_at ?? at, rows.len().saturating_sub(1))
+    u.panel.top = std.num.min(new_top ?? top, rows.len().saturating_sub(1))
+    if there { u.panel.tree.shown = u.panel.at }
+    u.panel.rows = rows
+    u.need_draft()
+}
 
 /// What can be done with a row of the Changes page.
 fn Ui.change_menu(mut u: Ui, act: str, arg: str) {
     match act {
-        "merge" => u.menu(arg, [("Open", "ScmOpen", arg.clone()), ("Take Ours", "ScmTake", "ours $arg"), ("Take Theirs", "ScmTake", "theirs $arg"), ("Mark as Resolved", "ScmStage", arg.clone())]),
-        "staged" => u.menu(arg, [("Open Changes", "ScmDiffStaged", arg.clone()), ("Unstage Changes", "ScmUnstage", arg.clone()), ("Open", "ScmOpen", arg.clone())]),
-        "changed" => u.menu(arg, [("Open Changes", "ScmDiffChanged", arg.clone()), ("Stage Changes", "ScmStage", arg.clone()), ("Discard Changes…", "ScmAskDiscard", "changed\t$arg"), ("Open", "ScmOpen", arg.clone())]),
-        "new" => u.menu(arg, [("Open", "ScmOpen", arg.clone()), ("Open Changes", "ScmDiffNew", arg.clone()), ("Stage Changes", "ScmStage", arg.clone()), ("Delete…", "ScmAskDiscard", "new\t$arg")]),
-        "group" => if arg == "staged" { u.menu("Staged Changes", [("Open All Changes", "ScmDiffAll", "staged"), ("Commit…", "ScmCommit", ""), ("Commit and Push…", "ScmCommitPush", ""), ("Unstage All", "ScmUnstageAll", "")]) } else { u.menu("Changes", [("Open All Changes", "ScmDiffAll", ""), ("Stage All Changes", "ScmStageAll", ""), ("Commit All…", "ScmCommitAll", ""), ("Stash All", "ScmStash", ""), ("Discard All Changes…", "ScmDiscardAll", "")]) },
-        "commit" => if arg != "" { u.commit_menu(arg) },
-        "change-folder" => {
-            let f: Vec<str> = arg.split("\t")
-            if f.len() == 2 { u.menu(f[1], if f[0] == "staged" { [("Unstage Changes", "ScmUnstage", f[1].clone())] } else { [("Stage Changes", "ScmStage", f[1].clone())] }) }
+        "change" => {
+            let .Some(s) = u.panel.stand(arg) else { return }
+            let title: str = path_shown(arg)
+            if s.group == "merge" {
+                u.menu(title, [("Open", "ScmOpen", arg.clone()), ("Take Ours", "ScmTake", "ours $arg"), ("Take Theirs", "ScmTake", "theirs $arg"), ("Mark as Resolved", "ScmTick", "change\t$arg")])
+                return
+            }
+            let all: Vec<(str, str, str)> = [("Open Changes", "ScmDiffFile", arg.clone())]
+            if s.box != BOX_FULL { all.push((if s.box == BOX_PART { "Stage the Rest" } else { "Stage Changes" }, "ScmStage", arg.clone())) }
+            if s.box != BOX_EMPTY { all.push(("Unstage Changes", "ScmUnstage", arg.clone())) }
+            if s.tree != "D" && !(s.index == "D" && s.tree == " ") { all.push(("Open", "ScmOpen", arg.clone())) }
+            if s.box == BOX_EMPTY && s.mark == "?" { all.push(("Delete…", "ScmAskDiscard", "new\t$arg")) } else if s.tree != " " { all.push(("Discard Changes…", "ScmAskDiscard", "changed\t$arg")) }
+            u.menu(title, all)
         },
-        _ => {},
+        "group" | "change-folder" => {
+            let box: u8 = BOX_NONE
+            for r in u.panel.rows { if r.act == act && r.arg == arg { box = r.box } }
+            let name: str = "$act\t$arg"
+            let all: Vec<(str, str, str)> = if act == "group" { [("Open All Changes", "ScmDiffAll", "")] } else { [] }
+            if box != BOX_FULL { all.push((if box == BOX_PART { "Stage the Rest" } else { "Stage Changes" }, "ScmTick", name)) } else { all.push(("Unstage Changes", "ScmTick", name)) }
+            if act == "group" { for x in [("Commit All…", "ScmCommitAll"), ("Stash All", "ScmStash"), ("Discard All Changes…", "ScmDiscardAll")] { all.push((x.0.clone(), x.1.clone(), "")) } }
+            u.menu(if act == "group" { match arg { "merge" => "Merge Changes", "new" => "New Files", _ => "Changes" } } else { path_shown(halves(arg).1) }, all)
+        },
+        "commit" => if arg != "" { u.commit_menu(arg) },
+        _ => u.page_menu(),
     }
+}
+
+/// What can be done with all of the page.
+fn Ui.page_menu(mut u: Ui) {
+    let all: Vec<(str, str, str)> = []
+    for x in [("Open All Changes", "ScmDiffAll"), ("Stage All Changes", "ScmStageAll"), ("Unstage All", "ScmUnstageAll"), ("Stash All", "ScmStash"), ("Switch Branch…", "ScmCheckoutBranch"), ("Fetch", "ScmFetch"), ("Pull", "ScmPull"), ("Changes as a Tree", "ScmToggleTree"), ("Commit History", "ScmToggleGraph"), ("Discard All Changes…", "ScmDiscardAll")] { all.push((x.0.clone(), x.1.clone(), "")) }
+    u.menu("Changes", all)
 }
 
 fn Ui.commit_menu(mut u: Ui, sha: str) {
@@ -164,15 +201,20 @@ fn Ui.repos_here(u: Ui, mut l: Link) -> Vec<str> needs { ttb.sys.Sys, std.sys.Ho
 }
 
 /// These may ask for a password or take a while, so they run where that can be seen.
-fn Ui.git_tab(mut u: Ui, mut l: Link, line: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(u.panel.repo)},\"type\":${std.json.encode(line)}}")?
+fn Ui.git_tab(mut u: Ui, mut l: Link, root: str, line: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(root)},\"type\":${std.json.encode(line)}}")?
 }
 
-/// Takes a message for a commit; answers whether there was one to use.
-fn Ui.message(mut u: Ui, title: str, name: str, arg: str) -> bool {
-    if arg != "" { return true }
-    u.ask(title, name)
-    false
+/// Pushes, pulls or fetches in a tab in that repository.
+fn Ui.send_off(mut u: Ui, mut l: Link, root: str, name: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let on: bool = u.run(mut l, ["git", "rev-parse", "--abbrev-ref", "@{upstream}"], root).code == 0
+    u.git_tab(mut l, root, match name {
+        "ScmPull" => "git pull",
+        "ScmFetch" => "git fetch --all --prune",
+        // A branch nobody else has yet is published under its own name.
+        "ScmPush" => if on { "git push" } else { "git push -u origin HEAD" },
+        _ => if on { "git pull && git push" } else { "git push -u origin HEAD" },
+    })?
 }
 
 /// The git actions; false when `name` isn't one.
@@ -181,11 +223,17 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
     match name {
         "ScmStageAll" => { let _ = u.git(mut l, ["add", "-A"], "staged everything")? },
         "ScmUnstageAll" => { let _ = u.git(mut l, ["reset", "-q"], "unstaged everything")? },
-        "ScmStage" => { let _ = u.git(mut l, ["add", "-A", "--", arg.clone()], "staged")? },
-        "ScmUnstage" => { let _ = u.git(mut l, ["reset", "-q", "--", arg.clone()], "unstaged")? },
+        "ScmStage" => { let _ = u.git_names(mut l, ["add", "-A"], [arg.clone()], "staged")? },
+        "ScmUnstage" => {
+            let names: Vec<str> = [arg.clone()]
+            // A name that was given up belongs to the one that came in its place.
+            if u.panel.stand(arg) is .Some(s) && s.was != "" { names.push(s.was.clone()) }
+            let _ = u.git_names(mut l, ["reset", "-q"], names, "unstaged")?
+        },
+        "ScmTick" => u.tick_named(mut l, arg)?,
         "ScmTake" => {
             let path: str = arg[words[0].len() + 1..arg.len()].clone()
-            if u.git(mut l, ["checkout", "--${words[0]}", "--", path.clone()], "")? { let _ = u.git(mut l, ["add", "--", path], "took ${words[0]}")? }
+            if u.git_names(mut l, ["checkout", "--${words[0]}"], [path.clone()], "")? { let _ = u.git_names(mut l, ["add"], [path], "took ${words[0]}")? }
         },
         "ScmRefresh" => u.fill_panel(mut l)?,
         "ScmSwitchRepository" => if arg == "" {
@@ -204,15 +252,13 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
             u.find_repo(mut l)?
             u.fill_panel(mut l)?
         },
-        "ScmCommit" => if u.message("Commit message", name, arg) { let _ = u.git(mut l, ["commit", "-m", arg.clone()], "committed")? },
-        "ScmCommitAll" => if u.message("Commit message", name, arg) && u.git(mut l, ["add", "-A"], "")? { let _ = u.git(mut l, ["commit", "-m", arg.clone()], "committed")? },
-        "ScmCommitPush" | "ScmCommitSync" => if u.message("Commit message", name, arg) && u.git(mut l, ["commit", "-m", arg.clone()], "committed")? { let _ = u.scm(mut l, if name == "ScmCommitPush" { "ScmPush" } else { "ScmSync" }, "")? },
-        "ScmCommitAmend" => if arg == "" {
-            u.find_repo(mut l)?
-            let old: ttb.sys.Done = u.run(mut l, ["git", "log", "-1", "--format=%s"], u.panel.repo)
-            u.ask("Message, replacing the last commit. Whoever has that commit has to reconcile", name)
-            u.finder.query = old.out.trim()
-        } else { let _ = u.git(mut l, ["commit", "--amend", "-m", arg.clone()], "replaced the last commit")? },
+        "ScmCommit" => if arg == "" { u.commit_as(mut l, "")? } else { let _ = u.git(mut l, ["commit", "-m", arg.clone()], "committed")? },
+        "ScmCommitPlain" => u.commit_as(mut l, "plain")?,
+        "ScmCommitAll" => u.commit_as(mut l, "all")?,
+        "ScmCommitPush" => u.commit_as(mut l, "push")?,
+        "ScmCommitSync" => u.commit_as(mut l, "sync")?,
+        "ScmCommitAmend" => u.commit_as(mut l, "amend")?,
+        "ScmCommitSaid" => u.read_said(),
         "ScmStash" => { let _ = u.git(mut l, ["stash", "push", "--include-untracked"], "put the changes aside")? },
         "ScmStashPop" => { let _ = u.git(mut l, ["stash", "pop"], "brought the changes back")? },
         "ScmContinue" => { let _ = u.git(mut l, ["-c", "core.editor=true", arg.clone(), "--continue"], "done")? },
@@ -256,14 +302,8 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
         },
         "ScmPush" | "ScmPull" | "ScmFetch" | "ScmSync" => {
             u.find_repo(mut l)?
-            let on: bool = u.run(mut l, ["git", "rev-parse", "--abbrev-ref", "@{upstream}"], u.panel.repo).code == 0
-            u.git_tab(mut l, match name {
-                "ScmPull" => "git pull",
-                "ScmFetch" => "git fetch --all --prune",
-                // A branch nobody else has yet is published under its own name.
-                "ScmPush" => if on { "git push" } else { "git push -u origin HEAD" },
-                _ => if on { "git pull && git push" } else { "git push -u origin HEAD" },
-            })?
+            let root: str = u.panel.repo.clone()
+            u.send_off(mut l, root, name)?
         },
         "ScmToggleGraph" => if u.doc.open && u.doc.kind == "log" { u.close_doc() } else {
             u.history = History {}
@@ -277,6 +317,7 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
             u.panel.only = arg.clone()
             u.panel.at = 0
             if u.panel.open && u.panel.tab == 3 { u.panel.focus = true } else { u.show_panel(mut l, 3)? }
+            u.panel.writing = false
             u.fill_panel(mut l)?
         },
         "ScmToggleTree" => {
@@ -290,34 +331,19 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
             let at: str = u.root()
             u.diff_all(mut l, at, arg)?
         },
-        "ScmDiffNew" => {
-            let argv: Vec<str> = diff_line("diff", ["--no-index", "--", "/dev/null", arg.clone()])
-            let r: ttb.sys.Done = u.run(mut l, argv, u.panel.repo)
-            if r.out == "" { u.note = "git: ${r.err.trim()}" } else {
-                u.open_diff(arg, r.out)
-                u.keep_up(mut l, argv, u.panel.repo.clone(), "new")
-            }
-        },
-        "ScmDiffStaged" | "ScmDiffChanged" => {
-            let argv: Vec<str> = diff_line("diff", if name == "ScmDiffStaged" { ["--cached", "--", arg.clone()] } else { ["--", arg.clone()] })
-            let r: ttb.sys.Done = u.run(mut l, argv, u.panel.repo)
-            if r.code == 0 {
-                u.open_diff(arg, r.out)
-                u.keep_up(mut l, argv, u.panel.repo.clone(), if name == "ScmDiffStaged" { "staged" } else { "changed" })
-            } else { u.note = "git: ${r.err.trim()}" }
-            u.panel.focus = false
-        },
+        "ScmDiffFile" => u.diff_file(mut l, arg)?,
         "ScmAskDiscard" => {
-            let f: Vec<str> = arg.split("\t")
-            if f.len() == 2 {
-                u.ask("${if f[0] == "new" { "Delete" } else { "Discard the changes to" }} ${f[1]}? Type yes", "ScmDiscard")
+            let f: (str, str) = halves(arg)
+            if f.1 != "" {
+                u.ask("${if f.0 == "new" { "Delete" } else { "Discard the changes to" }} ${path_shown(f.1)}? Type yes", "ScmDiscard")
                 u.finder.extra = "\t$arg"
             }
         },
         // The path comes after the answer.
         "ScmDiscard" => {
-            let f: Vec<str> = arg.split("\t")
-            if f.len() != 3 || std.text.ascii_lower_str(f[0]) != "yes" { u.note = "nothing was discarded" } else if f[1] == "new" { let _ = u.git(mut l, ["clean", "-f", "-q", "--", f[2].clone()], "deleted ${f[2]}")? } else { let _ = u.git(mut l, ["restore", "--", f[2].clone()], "discarded the changes to ${f[2]}")? }
+            let (said, rest) = halves(arg)
+            let (how, path) = halves(rest)
+            if path == "" || std.text.ascii_lower_str(said) != "yes" { u.note = "nothing was discarded" } else if how == "new" { let _ = u.git_names(mut l, ["clean", "-f", "-q"], [path.clone()], "deleted ${path_shown(path)}")? } else { let _ = u.git_names(mut l, ["restore"], [path.clone()], "discarded the changes to ${path_shown(path)}")? }
         },
         "ScmDiscardAll" => match arg {
             "" => u.menu("Discard every change that isn't staged? This can't be undone", [("Keep them", "KeepOpen", ""), ("Discard changes to known files", "ScmDiscardAll", "known"), ("Discard them and delete untracked files", "ScmDiscardAll", "every")]),
@@ -328,6 +354,43 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
         _ => return u.hunk_act(mut l, name, arg)?,
     }
     true
+}
+
+/// Shows what changed in one file: what is staged of it, what isn't, or, when only a part is staged, all of it with
+/// the buttons that stage and unstage each change.
+fn Ui.diff_file(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let .Some(s) = u.panel.stand(path) else { return }
+    if s.group == "merge" {
+        let _ = u.scm(mut l, "ScmOpen", path)?
+        return
+    }
+    let sort: str = if s.mark == "?" { "new" } else if s.box == BOX_FULL { "staged" } else if s.box == BOX_EMPTY { "changed" } else { "all" }
+    let more: Vec<str> = match sort {
+        "new" => ["--no-index"],
+        "staged" => ["--cached"],
+        "all" => [u.last_commit(mut l)],
+        _ => [],
+    }
+    more.push("--")
+    if sort == "new" { more.push("/dev/null") } else if s.was != "" { more.push(s.was.clone()) }
+    more.push(path.clone())
+    let argv: Vec<str> = diff_line("diff", more)
+    let _ = try argv.insert(1, "--literal-pathspecs")
+    let root: str = u.panel.repo.clone()
+    let r: ttb.sys.Done = u.run(mut l, argv, root)
+    // Without an index git answers 1 when there is a difference.
+    if r.code != 0 && !(sort == "new" && r.out != "") {
+        u.note = "git: ${r.err.trim()}"
+        return
+    }
+    u.open_diff(path_shown(path), r.out)
+    u.keep_up(mut l, argv, root, sort)
+}
+
+/// What a diff against the last commit names: before the first one, the empty tree.
+fn Ui.last_commit(u: Ui, mut l: Link) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    if u.run(mut l, ["git", "rev-parse", "-q", "--verify", "HEAD"], u.panel.repo).code == 0 { return "HEAD" }
+    u.run(mut l, ["git", "hash-object", "-t", "tree", "/dev/null"], u.panel.repo).out.trim()
 }
 
 fn Ui.show_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {

@@ -1,0 +1,116 @@
+namespace ttb.client
+
+fn commit_window(painted: bool) -> Ui {
+    let u: Ui = Ui { ws: "1", rows: 24, cols: 130, space: .Null, theme: built_in()[0].clone() }
+    if painted {
+        u.windowed = true
+        u.conf.painted = true
+        u.unit = 1.0
+        u.sizes = .Some((8, 32, 8, 17))
+        u.rows = 50
+    }
+    u.panel.open = true
+    u.panel.tab = 3
+    u.panel.repo = "/p"
+    u.panel.focus = true
+    stand_there(mut u, " M a.txt\0 M b c.txt\0?? new\0")
+    u.need_draft()
+    u
+}
+
+fn stand_there(mut u: Ui, out: str) {
+    u.panel.take_stands(stands_in(out))
+    let rows: Vec<PanelRow> = []
+    u.stand_rows(mut rows)
+    u.panel.rows = rows
+}
+
+fn commit_drawn(mut u: Ui) -> Vec<ttb.vt.Row> {
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+    u.lanes.clear()
+    u.buttons.clear()
+    let _ = u.draw_panel(mut rows)
+    rows
+}
+
+test "the button says what it does and why it can't" {
+    let u: Ui = commit_window(false)
+    assert u.commit_deed(u.commits[0]).1.starts_with("Nothing is staged")
+    stand_there(mut u, "M  a.txt\0 M b\0")
+    assert u.commit_deed(u.commits[0]) == ("Commit 1 file", "The commit has no message yet")
+    u.commits[0].text.put_in("  \n ")
+    assert u.commit_deed(u.commits[0]).1 != ""
+    u.commits[0].text.put_in("why")
+    assert u.commit_deed(u.commits[0]) == ("Commit 1 file", "")
+    u.commits[0].kind = "all"
+    assert u.commit_deed(u.commits[0]) == ("Commit all 2 files", "")
+    u.commits[0].kind = ""
+    stand_there(mut u, "UU a.txt\0M  b\0")
+    assert u.commit_deed(u.commits[0]).1 == "Some files are still in conflict"
+}
+
+test "each repository has its own message" {
+    let u: Ui = commit_window(false)
+    u.commits[0].text.put_in("for p")
+    u.panel.repo = "/q"
+    u.need_draft()
+    assert u.commits.len() == 2 && u.commits[u.draft_at() ?? 9].is_empty()
+    u.commits[u.draft_at() ?? 9].text.put_in("for q")
+    // The same folder on another computer is another repository.
+    u.panel.repo = "/p"
+    u.host = "far"
+    assert u.draft_at().is_none()
+    u.host = ""
+    u.need_draft()
+    assert u.commits.len() == 2 && u.commits[u.draft_at() ?? 9].said() == "for p"
+}
+
+test "the field grows to a limit and keeps the cursor in it" {
+    for painted in [false, true] {
+        let u: Ui = commit_window(painted)
+        let least: u64 = u.write_rows(u.commits[0])
+        assert least == if painted { 3 } else { 1 }
+        for i in 0..40 { u.commits[0].text.put_in("line $i\n") }
+        u.panel.writing = true
+        let rows: Vec<ttb.vt.Row> = commit_drawn(mut u)
+        let most: u64 = u.write_rows(u.commits[0])
+        assert most > least && most <= WRITE_MOST && u.commits[0].text.top == 41 - most
+        // The files are below it, and a row is found where it is.
+        let n: u64 = u.commit_lines().len()
+        assert u.panel_row(u.row_of_line(0)).is_none() && u.panel_row(u.row_of_line(n)) == .Some(0)
+        assert rows[u.row_of_line(n)].text().contains("Changes")
+        // Terminals never get the marks of the window.
+        if !painted { for r in rows { for c in r.cells { assert c.bg >> 24 != 3 } } }
+    }
+}
+
+test "a press in the message puts the cursor there" {
+    let u: Ui = commit_window(false)
+    u.commits[0].text.put_in("one\ntwo words")
+    let _ = commit_drawn(mut u)
+    let x: u64 = u.write_place().0
+    assert u.commit_click(0, u.row_of_line(1), x + 4, true) && u.panel.writing
+    assert u.commits[0].text.row == 1 && u.commits[0].text.col == 4
+    u.commit_drag(u.row_of_line(0), x)
+    assert u.commits[0].text.marked_text() == "one\ntwo "
+    // Below it are the files.
+    assert !u.commit_click(0, u.row_of_line(u.commit_lines().len()), x, true)
+}
+
+test "a terminal shows the boxes as text" {
+    let u: Ui = commit_window(false)
+    stand_there(mut u, "M  a.txt\0MM b\0 M c\0")
+    let rows: Vec<ttb.vt.Row> = commit_drawn(mut u)
+    let n: u64 = u.commit_lines().len()
+    let said: Vec<str> = []
+    for i in 0..4 { said.push(rows[u.row_of_line(n + i)].text()) }
+    assert said[0].contains("[-] Changes") && said[1].contains("[x] M a.txt") && said[2].contains("[-] M b") && said[3].contains("[ ] M c")
+}
+
+test "what git said loses its colors and keeps its lines" {
+    assert uncolored("\x1b[31mbad\x1b[0m\r\nmore\x07") == "bad\nmore" && uncolored("10%\r100%") == "10%\n100%"
+}
+
+test "the keys that commit" {
+    assert commits_by([19]) == 1 && commits_by([27, 13]) == 2 && commits_by(std.bytes.of_str("\x1b[13;5u")) == 7 && commits_by([13]) == 0 && commits_by([10]) == 0 && commits_by([]) == 0
+}
