@@ -11,6 +11,7 @@
 - The link to another machine is compressed.
 - The switcher asks each machine for its workspaces every 30 seconds at most, instead of 10.
 - Ctrl-Enter in *Switch Workspace…* opens the workspace or tab picked in a new window, also on another machine, and so it does on one that Search Everywhere found. The key can be changed: the action is *Open the Workspace Picked in Another Window*.
+- Fixed: in the switcher the machine that was picked had larger text than the others, at the edge of a box that was too high.
 
 ## 0.3.0 (2026-12-28)
 
