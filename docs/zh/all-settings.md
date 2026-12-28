@@ -84,6 +84,7 @@
 | `files_show_hidden` | `false` | 在“文件”和“搜索”中包含名称以点开头的文件 |
 | `files_follow_open` | `true` | “文件”页展开最前面的文件的上层文件夹并显示它 |
 | `files_join_folders` | `true` | 只含一个文件夹的文件夹合并为一行，例如 `src/checkout` |
+| `files_sticky_folders` | `true` | 滚动“文件”时，第一行所在的文件夹留在顶部，最多五个 |
 
 ## 智能体
 {: #agents}
@@ -110,6 +111,7 @@
 | `editor_markdown_preview` | `false` | 以渲染方式打开 Markdown |
 | `editor_previews` | `true` | 在文件树或搜索中单击只预览文件：下一个会取代它，直到双击、修改或“保持打开” |
 | `editor_git_gutter` | `true` | 标记与 git 中不同的行 |
+| `editor_sticky_names` | `true` | 第一行所在的函数和类留在文件顶部，最多三个 |
 | `editor_neovim` | `false` | 用本机安装的 Neovim（0.10 或更高版本）编辑文件，带有它的模式和你的配置；见 [Neovim](neovim.md) |
 | `diff_view` | `"split"` | 或 `unified` |
 | `scm_tree_view` | `false` | 把更改的文件放在各自的文件夹下 |

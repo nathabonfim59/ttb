@@ -17,7 +17,7 @@ see() { for _ in $(seq ${RING:+1}50); do out=$(near capture $p); [[ "$out" == *"
 if [ "${RING:-}" = kwallet ]; then
   mkdir "$dir/kde"; printf '[Wallet]\nEnabled=true\nFirst Use=false\n[org.freedesktop.secrets]\napiEnabled=true\n' > "$dir/kde/kwalletrc"
   Xvfb -displayfd 3 -screen 0 900x600x24 -nolisten tcp 3>"$dir/number" >/dev/null 2>&1 & ring=$!
-  for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done; screen=:$(cat "$dir/number")
+  for _ in $(seq 250); do [ -s "$dir/number" ] && break; sleep 0.1; done; screen=:$(cat "$dir/number")
   DISPLAY=$screen openbox >/dev/null 2>&1 & ring="$ring $!"
   DISPLAY=$screen QT_QPA_PLATFORM=xcb XDG_CONFIG_HOME="$dir/kde" XDG_DATA_HOME="$dir/kde" KDE_FULL_SESSION=true kwalletd5 >"$dir/wallet.log" 2>&1 & ring="$ring $!"
   # Whoever sits there: a wallet of the plain kind, without a password, and yes, really.

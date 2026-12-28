@@ -17,7 +17,7 @@ bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $
 key=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
 export XAUTHORITY="$dir/auth"; touch "$XAUTHORITY"; xauth -q add :99 . "$key" 2>/dev/null
 Xvfb -displayfd 3 -screen 0 1100x700x24 -auth "$XAUTHORITY" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
-for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
+for _ in $(seq 250); do [ -s "$dir/number" ] && break; sleep 0.1; done; [ -s "$dir/number" ] || { echo "FAIL no X server: $(cat "$dir/x.log" 2>/dev/null)"; exit 1; }
 n=$(cat "$dir/number"); export DISPLAY=:$n; xauth -q add ":$n" . "$key"
 openbox >"$dir/wm.log" 2>&1 & wm=$!; sleep 0.5
 cd "$dir/repo"; git init -q; printf 'one two\nthree\n' > a.txt; printf 'aaa\nbbb\nccc\n' > b.txt
@@ -48,6 +48,7 @@ type 'G"+yy'; sleep 0.5; check "what is copied here others get" "$(timeout 3 xcl
 printf 'second\n:w' | xclip -selection clipboard; type 'Go'; press ctrl+shift+v; press Escape ctrl+s; file "pasting while typing" a.txt "line 2
 second
 :w"
+type ':nnoremap <F6> Gof6 came<Esc>'; press Return; press F6; press ctrl+s; file "f6 is for Neovim" a.txt "f6 came"
 # A block, with a key that pastes elsewhere.
 type ':e b.txt'; press Return; press g g 0 ctrl+v j j; shot block; type 'Ix'; press Escape ctrl+s; file "a block takes text on every line" b.txt "xaaa
 xbbb

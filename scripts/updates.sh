@@ -54,7 +54,7 @@ check "through a proxy" "$(TTB_UPDATE_URL=http://updates.invalid "$t" update --s
 echo '{"auto_download_updates": false}' > "$dir/conf/config.json"; rm -rf "$dir/state/update"
 # In the window.
 Xvfb -displayfd 3 -screen 0 1100x700x24 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
-for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done; export DISPLAY=:$(cat "$dir/number")
+for _ in $(seq 250); do [ -s "$dir/number" ] && break; sleep 0.1; done; export DISPLAY=:$(cat "$dir/number")
 do_it() { xdotool key ctrl+shift+p; sleep 0.3; xdotool type --delay 15 "$1"; sleep 0.2; xdotool key Return; sleep 0.3; }
 windows() { pgrep -f "^$dir/.* window" | wc -l; }
 release 99.0.0 latest "" "echo no >&2; exit 1"

@@ -1,0 +1,203 @@
+namespace ttb.client
+
+fn deep_tree() -> Ui {
+    let u: Ui = tree_window()
+    u.panel.rows = []
+    for a in 0..3 {
+        u.panel.rows.push(PanelRow { label: "▾ d$a", act: "folder", arg: "/p/d$a" })
+        for b in 0..3 {
+            u.panel.rows.push(PanelRow { label: "▾ e$b", depth: 1, act: "folder", arg: "/p/d$a/e$b" })
+            for c in 0..20 { u.panel.rows.push(PanelRow { label: "f$c", depth: 2, act: "file", arg: "/p/d$a/e$b/f$c" }) }
+        }
+    }
+    u
+}
+
+test "as many rows stay as the first one below them is deep" {
+    assert held_count([0, 1, 1], 5) == 0 && held_count([1, 1, 2, 2], 5) == 1 && held_count([1, 2, 2], 5) == 2
+    // Where a folder ends the deepest goes first.
+    assert held_count([2, 2, 0, 0], 5) == 1 || held_count([2, 2, 0, 0], 5) == 2
+    assert held_count([1, 0, 0], 5) == 0 && held_count([2, 1, 1], 5) == 1 && held_count([7, 7, 7, 7], 2) == 2 && held_count([], 5) == 0 && held_count([3], 5) == 0
+}
+
+test "the folders above the first row stay, and every place counts them" {
+    for painted in [true, false] {
+        let u: Ui = deep_tree()
+        if !painted {
+            u.conf.painted = false
+            u.windowed = false
+        }
+        let _ = tree_drawn(mut u)
+        assert u.tree_held() == []
+        u.wheel_tree(false, 30)
+        let rows: Vec<ttb.vt.Row> = tree_drawn(mut u)
+        assert u.panel.top == 30 && u.tree_held() == [0, 22]
+        assert rows[2].text().contains("d0") && rows[3].text().contains("e1") && rows[4].text().contains(u.panel.rows[32].arg.split("/")[4])
+        assert u.panel_row(2) == .Some(0) && u.panel_row(3) == .Some(22) && u.panel_row(4) == .Some(32) && u.on_held(2) && u.on_held(3) && !u.on_held(4)
+        // A line is below the last of them, and only there.
+        let x: u64 = u.cols - u.panel_width() + 2
+        for r in 2..6 { if painted { assert (rows[r].cells[x].bg == TAG_LEDGE) == (r == 3) } else { assert (rows[r].cells[x].attr & ttb.vt.UNDERLINE != 0) == (r == 3) && rows[r].cells[x].bg < TAG_KEY } }
+        // It is the same number of rows with them and without.
+        let n: u64 = u.panel_lines().len()
+        u.conf.tree_holds = false
+        let _ = tree_drawn(mut u)
+        assert u.panel_lines().len() == n && u.panel_row(2) == .Some(30) && !u.on_held(2)
+    }
+}
+
+test "wherever the list is, no row shows twice and every one is below its folders" {
+    let u: Ui = deep_tree()
+    for top in 0..u.panel.rows.len() {
+        u.panel.top = top
+        let held: Vec<u64> = u.held_from(top)
+        assert held.len() <= u.held_most()
+        let first: u64 = top + held.len()
+        if first >= u.panel.rows.len() { continue }
+        let over: Vec<u64> = folders_over(u.panel.rows, first)
+        assert held.len() <= over.len() && over.slice(0, held.len()) == held
+        for i in held { assert i < first }
+    }
+}
+
+test "the row picked is never below those that stay" {
+    let u: Ui = deep_tree()
+    let _ = tree_drawn(mut u)
+    for up in [false, true] { for _ in 0..u.panel.rows.len() {
+        u.panel.at = if up { u.panel.at.saturating_sub(1) } else { std.num.min(u.panel.at + 1, u.panel.rows.len() - 1) }
+        let _ = tree_drawn(mut u)
+        assert u.panel_lines().any({ x => x.1 == u.panel.at })
+    } }
+    assert u.panel.at == 0 && u.panel.top == 0
+}
+
+test "going to one that stays puts it where it was, and folding it keeps it in view" {
+    let u: Ui = deep_tree()
+    let _ = tree_drawn(mut u)
+    u.wheel_tree(false, 30)
+    let _ = tree_drawn(mut u)
+    u.go_to_held(22)
+    let _ = tree_drawn(mut u)
+    assert u.panel.at == 22 && u.panel_row(3) == .Some(22) && !u.on_held(3) && u.panel_row(4) == .Some(23)
+    // Six deep are more than stay.
+    u.panel.rows = []
+    for d in 0..8 { u.panel.rows.push(PanelRow { label: "▾ g$d", depth: d, act: "folder", arg: "/g$d" }) }
+    for c in 0..60 { u.panel.rows.push(PanelRow { label: "f$c", depth: 8, act: "file", arg: "/f$c" }) }
+    u.panel.top = 30
+    assert u.tree_held() == [0, 1, 2, 3, 4]
+    u.rows = 9
+    assert u.tree_held().len() == u.tree_fit() / 3 && u.tree_held().len() < 5
+}
+
+test "a name goes up to its end, whatever is in it" {
+    let ts: Vec<str> = ["export class Basket {", "  lines = []", "", "  async add(line: Line, n = 1): Promise<void> {", "    if (line) {", "      call(() => {", "      })", "    }", "", "    done()", "  }", "", "  get size() {", "    return 1", "  }", "}", "", "const x = 1", "describe('all', () => {", "  it('works', () => {", "    y()", "  })", "})"]
+    let names: Vec<(u64, u64, str)> = names_in("a.ts", ts)
+    let said: Vec<str> = []
+    for n in names { said.push(short_name(n.2)) }
+    assert said == ["Basket", "add", "size"]
+    assert name_spans(names, ts, false) == [(0, 15), (3, 10), (12, 14)]
+    let py: Vec<str> = ["class A(B):", "    def f(", "        self,", "    ):", "        x = 1", "# a note", "        return x", "", "    y = 2", "", "z = 3"]
+    assert name_spans(names_in("a.py", py), py, false) == [(0, 8), (1, 6)]
+    let c: Vec<str> = ["static int", "int main(int n)", "{", "#ifdef X", "    f();", "#endif", "}", "", "int g(void) {", "}"]
+    assert name_spans(names_in("a.c", c), c, false) == [(1, 6), (8, 9)]
+    let rs: Vec<str> = ["fn long(", "    a: u8,", ") -> u8 {", "    a", "}", "struct One;", "let y = 1;"]
+    assert name_spans(names_in("a.rs", rs), rs, false) == [(0, 4), (5, 5)]
+    let md: Vec<str> = ["# One", "a", "## Two", "b", "## Three", "c", "# Four", "d"]
+    assert name_spans(names_in("a.md", md), md, true) == [(0, 5), (2, 3), (4, 5), (6, 7)]
+}
+
+test "methods have names, calls don't" {
+    for x in ["add(a: number) {", "private async total(): Promise<number> {", "#secret(a = f(1)) {", "public static void main(String[] a) {", "~Thing() {", "std::string name() const override {"] { assert is_method(x) }
+    for x in ["if (a) {", "} else if (b) {", "for (const x of y) {", "it('works', () => {", "call(function () {", "while (a()) {", "a.b(c) {", "x = f(a) {", "f(a);", "catch (e) {", "return new A() {", "switch (x) {", "(a) {"] { assert !is_method(x) }
+    assert short_name("private async total(): Promise<number> {") == "total" && short_name("int main(void)") == "main" && short_name("const f = (a) => {") == "f"
+}
+
+fn text_page(text: str, painted: bool) -> Ui {
+    let u: Ui = tree_window()
+    u.panel.open = false
+    if painted { u.glass = .Some((8, 32, 8, 20)) } else {
+        u.conf.painted = false
+        u.windowed = false
+        u.sizes = .None
+    }
+    u.doc = text_doc("file", "a.rs", "/p/a.rs", text)
+    u.fill = .Some(true)
+    u
+}
+
+fn page_rows(mut u: Ui) -> Vec<ttb.vt.Row> {
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+    u.glass_rows.clear()
+    u.bars.clear()
+    u.ledges.clear()
+    let _ = u.draw_doc(mut rows)
+    if u.glass_rows.is_empty() { rows.slice(1, rows.len()) } else { u.glass_rows.clone() }
+}
+
+fn some_code() -> str {
+    let s: str = "impl Shape for Disc {\n"
+    for f in 0..4 {
+        s.push("    fn part$f() {\n")
+        for k in 0..40 { s.push("        line$f.$k();${if k % 7 == 0 { " // and on, and on, and on, and on, and on, and on, and on, and on, and on, and on, and on, and on, and on, and on, and on" } else { "" }}\n") }
+        s.push("    }\n\n")
+    }
+    s.push("}\n")
+    s
+}
+
+test "the names around the first line stay, and the cursor is never below them" {
+    for painted in [true, false] { for wraps in [false, true] {
+        let u: Ui = text_page(some_code(), painted)
+        u.conf.wrap = wraps
+        let _ = page_rows(mut u)
+        assert u.names_held(u.doc_tall()) == []
+        for up in [false, true] { for _ in 0..u.doc.lines.len() {
+            u.doc.move_by(!up, 1)
+            let rows: Vec<ttb.vt.Row> = page_rows(mut u)
+            let held: Vec<u64> = u.names_held(u.doc_tall())
+            assert held.len() <= 3 && u.rows_above() >= held.len() && u.rows_above() < u.doc_tall()
+            for k in 0..held.len() { assert rows[k].text().contains(u.doc.lines[held[k]].trim()) && rows[k].text().trim().starts_with("${held[k] + 1} ") }
+        } }
+        assert u.doc.row == 0 && u.doc.top == 0
+        u.doc.set_caret(Caret { row: 80, col: 0, mark: .None })
+        let _ = page_rows(mut u)
+        assert u.names_held(u.doc_tall()).len() == 2 && u.name_at(2) == .Some(44) && u.name_at(3).is_none() && u.name_at(0).is_none()
+        if painted { assert u.ledges.len() == 1 && u.ledges[0].0 == 1 }
+        u.go_to_name(44)
+        let rows: Vec<ttb.vt.Row> = page_rows(mut u)
+        assert u.doc.row == 44 && u.names_held(u.doc_tall()) == [0] && rows[1].text().contains("fn part1")
+        u.conf.names_hold = false
+        assert u.names_held(u.doc_tall()) == []
+    } }
+}
+
+test "rows are found where they are on both pages, and only files have folders that stay" {
+    for painted in [true, false] { for tab in [1u64, 3] { for top in [0u64, 3, 9] {
+        let u: Ui = commit_window(painted)
+        let out: str = ""
+        for i in 0..60 { out.push(" M src/deep/f$i.txt\0") }
+        stand_there(mut u, out)
+        u.panel.tab = tab
+        // Folders one in another, which on the page of files stay.
+        u.panel.rows = [PanelRow { label: "▾ src", act: "folder", arg: "/p/src", depth: 0 }, PanelRow { label: "▾ deep", act: "folder", arg: "/p/src/deep", depth: 1 }]
+        for i in 0..200 { u.panel.rows.push(PanelRow { label: "f$i.txt", act: "file", arg: "/p/src/deep/f$i.txt", depth: 2 }) }
+        u.panel.at = top + 5
+        u.panel.tree.shown = u.panel.at
+        u.panel.top = top
+        let rows: Vec<ttb.vt.Row> = commit_drawn(mut u)
+        assert u.panel.top == top
+        let held: u64 = if tab == 1 { u.tree_held().len() } else { 0 }
+        if top > 0 { assert held == if tab == 1 { 2 } else { 0 } }
+        let above: u64 = if tab == 3 { u.commit_lines().len() } else { 0 }
+        assert (above > 0) == (tab == 3)
+        let all: Vec<(u8, u64)> = u.panel_lines()
+        for k in 0..all.len() {
+            let r: u64 = u.row_of_line(k)
+            assert u.line_of_row(r) == .Some(k) && u.on_held(r) == (k < held)
+            if k < above { assert u.panel_row(r).is_none() } else {
+                let i: u64 = if k < held { k } else { top + k - above }
+                assert all[k].1 == i && u.panel_row(r) == .Some(i)
+                if r < rows.len() { assert rows[r].text().contains(u.panel.rows[i].label.replace("▾ ", "")) }
+            }
+        }
+    } } }
+}

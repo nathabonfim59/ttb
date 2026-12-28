@@ -35,9 +35,15 @@
 - The message of a commit is written in the *Changes* page, in a field of several lines above the files, and no box opens for it. Enter makes a new line, Ctrl-Enter commits (Cmd-Enter on macOS, Ctrl-S in a terminal), and Escape goes back to the files. Each repository keeps its own message until git has made the commit, also when a hook refuses it, and what git said is below the button and can be read in full.
 - The button says how many files go into the commit, and why it can't be pressed. Its menu has *Commit and Push…*, *Commit and Sync…*, *Commit All…* and *Commit (Amend)…*. A slow hook no longer stops the window or is ended after 20 seconds, and a commit that git is at is finished when ttb is closed.
 - Each changed file is one row with a box: empty, ticked, or with a dash when only a part of it is staged. A click stages or unstages it, and folders and headings have one for all files below them. The rows are as those of *Files*, a click shows the diff, and with a diff open the arrows go from one to the next.
+- The menus of buttons in the panel open at their button, also with the key.
 - The open diff of a changed file goes along when more or less of that file is staged, with the same line in view, and closes when nothing is left of the changes.
 - Fixed: names of changed files with `*`, `[`, a colon in front, quotes or a new line in them are taken as they are, so nothing else is staged or discarded with them.
 - Fixed: Ctrl-Enter pressed quickly while the window was busy counted as Enter.
+- The folders that the first row of *Files* is in stay at the top while it scrolls, and a click on one goes to it. In a file the functions and classes around the first line do the same, at most three. Each has a setting.
+- An open file has a bar at its right edge that shows where you are, with marks for what was found, for changes, as beside the line numbers, and for problems of a language server. Each kind has a place of its own, and in a terminal a sign, so that they can be told apart without colors.
+- F6 and Shift-F6 move the keys between the sidebar, the terminal, the open file with each of its halves, and the panel, and a ring shows where they are. The sidebar can be used with the keyboard that way. Programs in a terminal and Neovim still get F6. It went only between the two halves of a file before.
+- The methods of classes in JavaScript, TypeScript, Java, C# and C++ are among the names of a file.
+- Fixed: with several cursors in a file, deleting or joining lines and then adding another cursor could end ttb.
 
 ## 0.2.7 (2026-12-26)
 

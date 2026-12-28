@@ -107,14 +107,19 @@ pub struct Doc {
     /// The other cursors.
     more: Vec<Caret> = []
     manner: Manner = Manner {}
-    /// The file as git has it, when that was asked, the text it was compared with, and what differs.
+    /// The file as git has it, when that was asked, and what differs.
     base: Option<Vec<str>> = .None
     base_at: u64 = 0
-    compared: Vec<str> = []
     hunks: Vec<Hunk> = []
-    /// The names in it, and the lines they were read from.
+    /// Counts the changes of the text, and at which of them it was last compared and its names were read.
+    edits: u64 = 0
+    compared_at: Option<u64> = .None
+    named_at: Option<u64> = .None
+    /// The names in it, and up to which line each goes.
     names: Vec<(u64, u64, str)> = []
-    named: Vec<str> = []
+    spans: Vec<(u64, u64)> = []
+    /// What the bar beside it marks.
+    marks: Marks = Marks {}
 }
 
 struct Shot {
@@ -127,6 +132,7 @@ fn Doc.shot(d: Doc) -> Shot { Shot { lines: d.lines.clone(), row: d.row, col: d.
 
 /// Call before a change, so it can be undone.
 pub fn Doc.keep(mut d: Doc, typing: bool) {
+    d.edits += 1
     d.preview = false
     if typing && d.typing { return }
     d.typing = typing
@@ -136,6 +142,7 @@ pub fn Doc.keep(mut d: Doc, typing: bool) {
 }
 
 fn Doc.take(mut d: Doc, s: Shot) {
+    d.edits += 1
     d.lines = s.lines.clone()
     d.row = s.row
     d.col = s.col
@@ -199,6 +206,7 @@ pub fn Doc.text(d: Doc) -> str {
 }
 
 pub fn Doc.insert(mut d: Doc, s: str) {
+    d.edits += 1
     let l: str = d.lines[d.row].clone()
     let rest: str = l[d.col..l.len()].clone()
     let parts: Vec<str> = s.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -211,6 +219,7 @@ pub fn Doc.insert(mut d: Doc, s: str) {
 }
 
 pub fn Doc.back(mut d: Doc) {
+    d.edits += 1
     if d.col > 0 {
         let l: str = d.lines[d.row].clone()
         let at: u64 = l.floor_char_boundary(d.col - 1)
@@ -269,21 +278,28 @@ fn tone_color(t: syntax.Tone) -> u32 {
 
 /// The colors of the lines `from..from + count` of a file, one for each character. Lines above
 /// are read as well, because a comment may have begun there.
-pub fn Doc.tones(d: Doc, from: u64, count: u64) -> Vec<Vec<u32>> {
+pub fn Doc.tones(d: Doc, from: u64, count: u64) -> Vec<Vec<u32>> { d.tones_and(from, count, []).0 }
+
+/// The same, and those of a few lines above them, which are read on the way.
+fn Doc.tones_and(d: Doc, from: u64, count: u64, above: Vec<u64>) -> (Vec<Vec<u32>>, Vec<Vec<u32>>) {
     let out: Vec<Vec<u32>> = []
+    let more: Vec<Vec<u32>> = []
     let name: Vec<str> = ttb.server.leaf(d.path).split(".")
     let lang: syntax.Lang = syntax.lang_from_name(name[name.len() - 1])
     let to: u64 = std.num.min(from + count, d.lines.len())
     if lang == syntax.Lang.Plain {
         for i in from..to { out.push(colored(d.lines[i], "file")) }
-        return out
+        for i in above { more.push(colored(d.lines[i], "file")) }
+        return (out, more)
     }
     let x: syntax.Lexer = syntax.start(name[name.len() - 1])
     for i in 0..to {
         let row: Vec<u32> = toned(mut x, d.lines[i])
+        // The outermost comes first, as they do in the text.
+        if more.len() < above.len() && above[more.len()] == i { more.push(row.clone()) }
         if i >= from { out.push(row) }
     }
-    out
+    (out, more)
 }
 
 /// The colors of the next line.
@@ -476,20 +492,27 @@ fn Ui.draw_text(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) ->
     if u.doc.row >= u.doc.top + h { u.doc.top = u.doc.row - h + 1 }
     let gutter: u64 = if edit { std.num.max("${u.doc.lines.len()}".len(), 3) + 1 } else { 1 }
     let at: u64 = columns(u.doc.lines[u.doc.row], u.doc.col)
-    let room: u64 = std.num.max(w.saturating_sub(gutter + 1), 1)
+    let room: u64 = std.num.max(w.saturating_sub(gutter + (if edit { u.bar_cols() } else { 1 })), 1)
     if at < u.doc.left { u.doc.left = at }
     if at >= u.doc.left + room { u.doc.left = at - room + 1 }
     u.doc.gutter = gutter
     u.doc.room = room
     u.doc.map.clear()
     if edit && u.conf.wrap {
-        let there: (u64, u64) = u.draw_wrapped(mut rows, x, h, gutter, room)
+        u.settle_wrapped(h, room)
+        u.clear_of_names(h)
+        let held: Vec<u64> = u.names_held(h)
+        let there: (u64, u64) = u.draw_wrapped(mut rows, x, h, gutter, room, held)
         u.draw_changed(mut rows, x, h, gutter)
         u.draw_faults(mut rows, x, h, gutter, room)
         u.draw_carets(mut rows, x, h, gutter, room)
+        u.draw_names(mut rows, x, w, held, std.mem.replace(mut u.held_tones, []))
+        u.draw_file_bar(mut rows, x, w, h)
         return there
     }
-    let tones: Vec<Vec<u32>> = if edit { u.doc.tones(u.doc.top, h) } else { [] }
+    if edit { u.clear_of_names(h) }
+    let held: Vec<u64> = u.names_held(h)
+    let (tones, held_tones): (Vec<Vec<u32>>, Vec<Vec<u32>>) = if edit { u.doc.tones_and(u.doc.top, h, held) } else { ([], []) }
     let marked: Vec<(u64, u64, u64, u64)> = u.doc.all_ends()
     for r in 0..h {
         let i: u64 = u.doc.top + r
@@ -533,6 +556,8 @@ fn Ui.draw_text(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) ->
     u.draw_changed(mut rows, x, h, gutter)
     u.draw_faults(mut rows, x, h, gutter, room)
     u.draw_carets(mut rows, x, h, gutter, room)
+    u.draw_names(mut rows, x, w, held, held_tones)
+    if edit { u.draw_file_bar(mut rows, x, w, h) }
     (u.doc.row - u.doc.top + 1, x + gutter + at - u.doc.left)
 }
 

@@ -1,0 +1,259 @@
+/// What stays at the top of a list or a text while it scrolls: the folders that the first row of the tree is
+/// in, and the names around the first line of a file.
+namespace ttb.client
+
+/// The most folders that stay, and the most lines of a file; and how many times as high as them the list is
+/// at least.
+const HELD_FOLDERS: u64 = 5
+const HELD_NAMES: u64 = 3
+const HELD_SHARE: u64 = 3
+/// The most lines of a file whose names are known.
+const NAMED_LINES: u64 = 20000
+
+/// How many rows at the top are for what stays, when the row `i` places further down is in `deep[i]` of them.
+/// They cover as many rows of the list, so this is the first place whose row is in no more than are above it.
+/// Where a folder ends there may be none that fits; then the deepest makes room for the rows after it.
+pub fn held_count(deep: Vec<u64>, most: u64) -> u64 {
+    for k in 0..most + 1 {
+        if k >= deep.len() { return 0 }
+        let n: u64 = std.num.min(deep[k], most)
+        if n == k { return k }
+        if n < k { return k - 1 }
+    }
+    most
+}
+
+/// The open folders that a row of the tree is in, the outermost first.
+fn folders_over(rows: Vec<PanelRow>, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if i >= rows.len() { return out }
+    let deep: u64 = rows[i].depth
+    let k: u64 = i
+    while deep > 0 && k > 0 {
+        k -= 1
+        let r: view PanelRow = rows[k]
+        if r.depth < deep {
+            deep = r.depth
+            if r.act == "folder" { out.push(k) }
+        }
+    }
+    out.reverse()
+    out
+}
+
+/// The most folders that stay now.
+fn Ui.held_most(u: Ui) -> u64 { if u.conf.tree_holds && u.panel.tab == 1 { std.num.min(HELD_FOLDERS, u.tree_fit() / HELD_SHARE) } else { 0 } }
+
+/// The folders that stay at the top when the list begins with the row `top`.
+fn Ui.held_from(u: Ui, top: u64) -> Vec<u64> {
+    let most: u64 = u.held_most()
+    let n: u64 = u.panel.rows.len()
+    if most == 0 || top == 0 || top >= n { return [] }
+    // One walk up is enough: the rows after the first begin where it is.
+    let over: Vec<u64> = folders_over(u.panel.rows, top)
+    let deep: Vec<u64> = []
+    let ways: Vec<Vec<u64>> = []
+    for i in top..std.num.min(top + most + 1, n) {
+        if i > top {
+            let d: u64 = u.panel.rows[i].depth
+            if u.panel.rows[i - 1].act == "folder" && u.panel.rows[i - 1].depth < d { over.push(i - 1) }
+            while !over.is_empty() && u.panel.rows[over[over.len() - 1]].depth >= d { let _ = over.pop() catch { _ => 0 } }
+        }
+        deep.push(over.len())
+        ways.push(over.clone())
+    }
+    let k: u64 = held_count(deep, most)
+    if k == 0 { return [] }
+    ways[k].slice(0, std.num.min(k, ways[k].len()))
+}
+
+/// The folders that stay at the top now. They are what was found when the list was last drawn, unless it is
+/// another one since.
+fn Ui.tree_held(u: Ui) -> Vec<u64> {
+    let h: view Held = u.panel.tree.held
+    if h.top == u.panel.top && h.of == u.panel.rows.len() && h.most == u.held_most() && !h.rows.any({ i => i >= u.panel.rows.len() || u.panel.rows[i].act != "folder" }) { return h.rows.clone() }
+    u.held_from(u.panel.top)
+}
+
+struct Held {
+    top: u64 = NOWHERE
+    of: u64 = 0
+    most: u64 = 0
+    rows: Vec<u64> = []
+}
+
+fn Ui.find_held(mut u: Ui) { u.panel.tree.held = Held { top: u.panel.top, of: u.panel.rows.len(), most: u.held_most(), rows: u.held_from(u.panel.top) } }
+
+/// Scrolls up when the row picked is below what stays at the top. There it is seen only if it stays itself.
+fn Ui.clear_of_held(mut u: Ui) {
+    let at: u64 = u.panel.at
+    let held: Vec<u64> = u.held_from(u.panel.top)
+    if at < u.panel.top || at >= u.panel.top + held.len() || held.contains(at) { return }
+    u.panel.top = at.saturating_sub(std.num.min(folders_over(u.panel.rows, at).len(), u.held_most()))
+}
+
+/// Goes to a folder that stays at the top: to where it is in the list, which is then in the same place.
+fn Ui.go_to_held(mut u: Ui, at: u64) {
+    u.panel.at = at
+    u.panel.top = at.saturating_sub(std.num.min(folders_over(u.panel.rows, at).len(), u.held_most()))
+    u.panel.tree.shown = at
+    u.find_held()
+}
+
+/// Whether a row of the screen shows a folder that stays, and not its place in the list.
+fn Ui.on_held(u: Ui, row: u64) -> bool { if u.line_of_row(row) is .Some(line) { u.panel.tab == 1 && line < u.tree_held().len() } else { false } }
+
+// In the editor.
+
+/// Up to where each name goes: the line of it and the last one inside. `names` are those of `names_in`.
+/// A line that isn't as deep as a name ends it. Where that is unsure a name ends early rather than late, so
+/// that nothing stays above lines it has nothing to do with.
+pub fn name_spans(names: Vec<(u64, u64, str)>, lines: Vec<str>, prose: bool) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for x in names { out.push((x.0, x.0)) }
+    // Those that are open: which, and how deep.
+    let open: Vec<(u64, u64)> = []
+    if prose {
+        for i in 0..names.len() {
+            while !open.is_empty() && open[open.len() - 1].1 >= names[i].1 { out[(open.pop() catch { _ => break }).0].1 = names[i].0 - 1 }
+            open.push((i, names[i].1))
+        }
+        for o in open { out[o.0].1 = std.num.max(lines.len(), 1) - 1 }
+        return out
+    }
+    let next: u64 = 0
+    // The last line with something on it.
+    let last: u64 = 0
+    for i in 0..lines.len() {
+        let mine: bool = next < names.len() && names[next].0 == i
+        if !mine && open.is_empty() { continue }
+        let l: view str = lines[i]
+        let t: str = l.trim()
+        if t == "" || t.starts_with("#") && !mine { continue }
+        let deep: u64 = inset_of(l)
+        while !open.is_empty() && open[open.len() - 1].1 >= deep {
+            let o: (u64, u64) = open[open.len() - 1]
+            if o.1 == deep && !mine {
+                // What still belongs to its first line: a brace of its own, or the end of what it takes.
+                if t.starts_with("{") || t.starts_with("where") || t.ends_with(":") && !t.contains(" ") { break }
+                if ends_block(t) {
+                    if t.ends_with("{") || t.ends_with(":") || t.ends_with("(") || t.ends_with("=>") || t.ends_with("=") { break }
+                    out[o.0].1 = i
+                    let _ = open.pop() catch { _ => o }
+                    break
+                }
+            }
+            out[o.0].1 = std.num.max(last, names[o.0].0)
+            let _ = open.pop() catch { _ => o }
+        }
+        if mine {
+            open.push((next, deep))
+            next += 1
+        }
+        last = i
+    }
+    for o in open { out[o.0].1 = std.num.max(last, names[o.0].0) }
+    out
+}
+
+/// Whether a line begins with what ends a block.
+fn ends_block(t: str) -> bool { t.starts_with("}") || t.starts_with(")") || t.starts_with("]") || t == "end" || t == "end;" || t == "fi" || t == "done" || t == "esac" }
+
+/// Reads the names of a file again when its text is another. A very long one has none.
+fn Doc.learn_names(mut d: Doc) {
+    if d.named_at == .Some(d.edits) { return }
+    d.named_at = .Some(d.edits)
+    d.names = []
+    d.spans = []
+    if d.kind != "file" || d.lines.len() > NAMED_LINES { return }
+    d.names = names_in(d.path, d.lines)
+    let low: str = std.text.ascii_lower_str(d.path)
+    d.spans = name_spans(d.names, d.lines, low.ends_with(".md") || low.ends_with(".markdown"))
+}
+
+/// The lines of the names that a line is inside of, the outermost first. A name isn't inside of itself.
+fn Doc.names_over(d: Doc, line: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for s in d.spans {
+        if s.0 >= line { break }
+        if s.1 >= line { out.push(s.0) }
+    }
+    out
+}
+
+/// The most lines of names that stay, in a text of `h` rows.
+fn Ui.names_most(u: Ui, h: u64) -> u64 { if u.conf.names_hold && u.doc.kind == "file" && !u.nv_shows() { std.num.min(HELD_NAMES, h / (HELD_SHARE * 2)) } else { 0 } }
+
+/// The lines that stay at the top of the text, over as many of its rows.
+fn Ui.names_held(u: Ui, h: u64) -> Vec<u64> {
+    let most: u64 = u.names_most(h)
+    if most == 0 || u.doc.top == 0 || u.doc.spans.is_empty() { return [] }
+    let deep: Vec<u64> = []
+    let ways: Vec<Vec<u64>> = []
+    let line: u64 = u.doc.top
+    // How many more rows that line has.
+    let more: u64 = 0
+    for k in 0..most + 1 {
+        if k > 0 { if more > 0 { more -= 1 } else { line += 1 } }
+        if line >= u.doc.lines.len() { break }
+        if u.conf.wrap && (k == 0 || ways.len() == k && more == 0) { more = pieces(u.doc.lines[line], u.doc.room).len() - 1 }
+        let over: Vec<u64> = u.doc.names_over(line)
+        deep.push(over.len())
+        ways.push(over)
+    }
+    let k: u64 = held_count(deep, most)
+    if k == 0 || k >= ways.len() { return [] }
+    ways[k].slice(0, std.num.min(k, ways[k].len()))
+}
+
+/// How many rows below the first the cursor is.
+fn Ui.rows_above(u: Ui) -> u64 {
+    if !u.conf.wrap { return u.doc.row.saturating_sub(u.doc.top) }
+    let n: u64 = piece_of(pieces(u.doc.lines[u.doc.row], u.doc.room), u.doc.col)
+    for i in u.doc.top..std.num.min(u.doc.row, u.doc.top + HELD_NAMES + 1) { n += pieces(u.doc.lines[i], u.doc.room).len() }
+    n
+}
+
+/// Scrolls up when the cursor would be below the names that stay.
+fn Ui.clear_of_names(mut u: Ui, h: u64) {
+    u.doc.learn_names()
+    if u.doc.row < u.doc.top || u.doc.row > u.doc.top + HELD_NAMES || u.rows_above() >= u.names_held(h).len() { return }
+    u.doc.top = u.doc.row.saturating_sub(std.num.min(u.doc.names_over(u.doc.row).len(), u.names_most(h)))
+}
+
+/// Draws them over the first rows of the text, each with its number.
+fn Ui.draw_names(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, held: Vec<u64>, tones: Vec<Vec<u32>>) {
+    if held.is_empty() { return }
+    let color: u32 = if u.paints() { ttb.vt.RGB | mixed(u.theme.back, tone_of(u.theme), TINT_STAYS.to_f64() / 100.0) } else { 0 }
+    let end: u64 = x + u.doc.gutter + u.doc.room
+    for k in 0..held.len() {
+        for c in x..x + w { rows[k + 1].cells[c] = ttb.vt.Cell { bg: color } }
+        put(mut rows, k + 1, x, u.doc.gutter, "${held[k] + 1}", 0, ttb.vt.DIM)
+        let c: u64 = x + u.doc.gutter
+        let n: u64 = 0
+        for ch in u.doc.lines[held[k]].chars() {
+            let wide: u64 = if ch == 9 { 4 - (c - x - u.doc.gutter) % 4 } else { ttb.vt.char_width(ch).to_u64() }
+            if c + wide > end { break }
+            if ch >= 32 && !(ch >= 127 && ch < 160) && wide > 0 {
+                rows[k + 1].cells[c] = ttb.vt.Cell { ch, fg: if k < tones.len() && n < tones[k].len() { u.clear_tone(tones[k][n]) } else { 0 }, bg: color, width: wide.to_u8() }
+                if wide == 2 { rows[k + 1].cells[c + 1] = ttb.vt.Cell { ch: 0, width: 0, bg: color } }
+            }
+            c += wide
+            n += 1
+        }
+    }
+    if u.magnified() { u.ledges.push((held.len() - 1, x, x + w)) } else { for c in x..x + w { rows[held.len()].cells[c].attr |= ttb.vt.UNDERLINE } }
+}
+
+/// The line that stays at a row of the text, counted from 1 as `doc_spot` does.
+fn Ui.name_at(u: Ui, row: u64) -> Option<u64> {
+    let held: Vec<u64> = u.names_held(u.doc_tall())
+    if row > 0 && row <= held.len() { .Some(held[row - 1]) } else { .None }
+}
+
+/// Goes to a line that stays at the top. Those it is inside of stay above it.
+fn Ui.go_to_name(mut u: Ui, line: u64) {
+    u.doc.more.clear()
+    u.doc.set_caret(Caret { row: line, col: 0, mark: .None })
+    u.doc.top = line
+}

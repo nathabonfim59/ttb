@@ -273,6 +273,13 @@ struct Ui {
     only_changed: bool = false
     /// The edge of the sidebar, the panel or the document being dragged.
     edge: u8 = 0
+    /// The bars beside the text of files, whose bar is held, and the lines below the names that stay above a
+    /// text: the row they are under, and from which cell to which.
+    pub bars: Vec<FileBar> = []
+    file_bar: bool = false
+    steer: Steer = Steer {}
+    pub ledges: Vec<(u64, u64, u64)> = []
+    held_tones: Vec<Vec<u32>> = []
     /// Selecting in a document with the button down, and where a picture was taken hold of.
     doc_held: bool = false
     look_held: Option<Spot> = .None
@@ -326,6 +333,8 @@ struct Ui {
     foot: Foot = Foot {}
     noted: Noted = Noted {}
     list_at: Option<(u64, u64)> = .None
+    /// The button of the panel that the menu that opened last belongs to.
+    hung: Option<Hung> = .None
     /// Where the title of a picture begins.
     look_x: u64 = 0
     /// Whether they are painted as tabs of the page below.
@@ -732,7 +741,7 @@ pub fn Ui.blinks(u: Ui) -> bool {
 /// "block", "bar" or "underline": what the program asked for, or the setting.
 pub fn Ui.cursor_shape(u: Ui) -> str {
     if u.nv_typing() && u.nv_shows() { return u.nv_cursor().0 }
-    if !u.finder.open && !(u.doc.open && u.doc.focus) && !u.panel.focus {
+    if !u.finder.open && !(u.doc.open && u.doc.focus) && !u.panel.focus && !u.steers() {
         for v in u.views { if v.id == u.active { match v.term.modes().shape {
             0 => if u.conf.at_prompt != "follow" && v.term.input_at().is_some() { return u.conf.at_prompt.clone() },
             1 | 2 => return "block",
@@ -748,7 +757,7 @@ pub fn Ui.cursor_shape(u: Ui) -> str {
 pub fn Ui.page_cursor(u: Ui) -> str { if u.nv_typing() && u.nv_shows() { u.nv_cursor().0 } else { "bar" } }
 
 /// Something other than the shell takes the keys.
-pub fn Ui.covered(u: Ui) -> bool { u.finder.open || u.find.open || u.panel.focus || (u.doc.open && u.doc.focus) }
+pub fn Ui.covered(u: Ui) -> bool { u.finder.open || u.find.open || u.panel.focus || u.steers() || (u.doc.open && u.doc.focus) }
 
 /// The size of the terminals' text.
 pub fn Ui.text_size(u: Ui) -> f64 { std.f64.clamp(u.conf.font_size + u.zoomed_by, 4.0, 256.0) }
@@ -772,6 +781,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb.sys.Sys, std
         u.noted.text = ""
     }
     u.touch.keyed = true
+    u.steer.ring = PART_NONE
     u.hush_tip()
     if !u.switching.is_empty() {
         if bytes.len() > 0 && bytes[0] == 27 { u.switching.clear() }
@@ -786,6 +796,17 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb.sys.Sys, std
     }
     if u.inbox.open && !u.prefix && !(u.prefixed && bytes.len() > 0 && bytes[0] == start) { if u.inbox_keys(mut l, bytes)? { return true } }
     if !u.prefix && !(u.prefixed && bytes.len() > 0 && bytes[0] == start) {
+        // Neither the shell nor a program has them, so F6 is ours.
+        if u.part().0 != PART_TERMINALS && !u.nv_typing() && part_key(bytes) is .Some(k) {
+            u.next_part(k.0)
+            return if k.1 < bytes.len() { on_keys(mut u, mut l, bytes[k.1..bytes.len()])? } else { true }
+        }
+        // What was typed before it, if that came at the same time, is still for the part that had the keys.
+        if u.part().0 != PART_TERMINALS && !u.nv_typing() && part_key_in(bytes) is .Some(n) { return on_keys(mut u, mut l, bytes[0..n])? && on_keys(mut u, mut l, bytes[n..bytes.len()])? }
+        if u.steers() {
+            u.steer_keys(mut l, bytes)?
+            return true
+        }
         if u.panel.focus && u.panel_width() > 0 {
             u.panel_keys(mut l, bytes)?
             return true
@@ -827,7 +848,7 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb.sys.Sys, std
                     send_keys(u, mut l, bytes[i..at])?
                 }
                 if name != "" && !u.act(mut l, name, "")? { return false }
-                if u.finder.open || u.find.open || u.panel.focus || (u.doc.open && u.doc.focus) {
+                if u.covered() {
                     // The rest is for what just opened.
                     return if from < bytes.len() { on_keys(mut u, mut l, bytes[from..bytes.len()])? } else { true }
                 }
@@ -846,6 +867,10 @@ fn on_keys(mut u: Ui, mut l: Link, bytes: [u8]) -> bool needs { ttb.sys.Sys, std
 /// The action of the key after Ctrl-B, "" for none.
 fn prefixed_action(b: [u8], mut i: u64) -> str {
     let c: u8 = b[i]
+    if part_key(b[i..b.len()]) is .Some(k) {
+        i += k.1
+        return if k.0 { "NextPart" } else { "PrevPart" }
+    }
     // Ctrl and an arrow.
     if ttb.server.starts(b[i..b.len()], "\x1b[1;5") && b.len() > i + 5 && b[i + 5] >= 'A' && b[i + 5] <= 'D' {
         i += 6
@@ -957,6 +982,8 @@ pub fn compose(mut u: Ui) -> (Vec<ttb.vt.Row>, Option<(u64, u64)>) {
     u.under.clear()
     u.glass_rows.clear()
     u.glass_cursor = .None
+    u.bars.clear()
+    u.ledges.clear()
     let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
     let cursor: Option<(u64, u64)> = .None
     if u.apart() {
@@ -1073,7 +1100,10 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb.vt.Row>, at: Option<(u64, u64)>) 
     if u.inbox.open {
         u.draw_inbox(mut rows)
         if !u.inbox.reading { cursor = .None }
-    } else { u.draw_side(mut rows) }
+    } else {
+        u.draw_side(mut rows)
+        u.draw_steer(mut rows)
+    }
     if u.guest() {
         u.draw_guest(mut rows)
         cursor = .None
@@ -1088,7 +1118,7 @@ fn Ui.draw_around(mut u: Ui, mut rows: Vec<ttb.vt.Row>, at: Option<(u64, u64)>) 
             if u.doc.focus || u.doc_room() == 0 { cursor = .None }
         } else if u.doc.focus || u.doc_room() == 0 { cursor = .Some(p) }
     }
-    if u.panel.focus && u.panel_width() > 0 { cursor = .None }
+    if u.steers() || (u.panel.focus && u.panel_width() > 0) { cursor = .None }
     if u.draw_panel(mut rows) is .Some(p) { cursor = .Some(p) }
     rows[u.rows - 1] = status_row(mut u)
     u.touch_status()

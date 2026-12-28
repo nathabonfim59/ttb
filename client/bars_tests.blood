@@ -1,0 +1,103 @@
+namespace ttb.client
+
+fn marks_in(u: Ui, kind: u8) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for m in u.doc.marks.places { if m.kind == kind { out.push((m.at, m.line)) } }
+    out
+}
+
+fn marked_page(painted: bool) -> Ui {
+    let text: str = ""
+    for i in 0..400 { text.push(if i == 100 || i == 300 { "a needle here\n" } else { "line $i\n" }) }
+    let u: Ui = text_page(text, painted)
+    let was: Vec<str> = u.doc.lines.clone()
+    was[200] = "other"
+    was.push("gone")
+    was.insert(150, "gone too") catch { _ => {} }
+    u.doc.base = .Some(was)
+    u.doc.marks.want = "Needle"
+    u.conf.tongues = true
+    u.faults.insert("/p/a.rs", [Fault { row: 50, col: 0, end_row: 50, end_col: 2, weight: 1, text: "bad", raw: "" }, Fault { row: 350, col: 0, end_row: 350, end_col: 2, weight: 2, text: "odd", raw: "" }])
+    u.tend_marks(1)
+    let _ = page_rows(mut u)
+    u
+}
+
+test "each kind of mark is where its line is, and has a place or a sign of its own" {
+    let u: Ui = marked_page(true)
+    let high: u64 = u.bar_high()
+    assert high == 18 * 32
+    assert marks_in(u, MARK_HIT) == [(high / 4, 100), (high * 3 / 4, 300)]
+    assert marks_in(u, MARK_CHANGED) == [(high / 2, 200)] && marks_in(u, MARK_WRONG) == [(high / 8, 50)] && marks_in(u, MARK_WARNS) == [(high * 7 / 8, 350)]
+    assert marks_in(u, MARK_GONE).len() == 2 && u.bars.len() == 1 && u.bars[0].end == 0 && u.bars[0].high >= u.px(THUMB_HIGH)
+    // Their places don't touch.
+    assert MARK_CHANGE.0 + MARK_CHANGE.1 < MARK_FOUND.0 && MARK_FOUND.0 + MARK_FOUND.1 < MARK_FAULT.0 && MARK_FAULT.0 + MARK_FAULT.1 <= BAR_ROOM
+    // Without the language servers there are no problems.
+    u.conf.tongues = false
+    let _ = page_rows(mut u)
+    assert marks_in(u, MARK_WRONG) == [] && marks_in(u, MARK_HIT).len() == 2
+    let t: Ui = marked_page(false)
+    let rows: Vec<ttb.vt.Row> = page_rows(mut t)
+    let signs: str = ""
+    for r in rows { if r.cells.len() > 0 {
+        let c: ttb.vt.Cell = r.cells[t.cols - 1].clone()
+        assert c.bg >> 24 != 3
+        if c.ch != 32 && c.ch != 0x2590 { signs.push(std.text.from_scalar(c.ch)) }
+    } }
+    assert signs == "✗━▔▎━!▔"
+}
+
+test "marks are worked out once for each change, and in a long file when the typing pauses" {
+    let u: Ui = marked_page(true)
+    let turn: u64 = u.doc.marks.turn
+    u.tend_marks(2)
+    let _ = page_rows(mut u)
+    assert u.doc.marks.turn == turn
+    u.doc.keep(false)
+    u.doc.insert("needle ")
+    u.tend_marks(3)
+    let _ = page_rows(mut u)
+    assert u.doc.marks.turn == turn + 1 && marks_in(u, MARK_HIT).len() == 3
+    for _ in 0..5000 { u.doc.lines.push("more") }
+    u.doc.keep(false)
+    u.doc.insert("x")
+    u.tend_marks(10)
+    assert u.doc.marks.hits_at != u.doc.edits && u.marks_nap(1000, 10) < 1000
+    u.tend_marks(11 + PAUSE)
+    assert u.doc.marks.hits_at == u.doc.edits && u.marks_nap(1000, 11 + PAUSE) == 1000
+    // What isn't looked for any more has no marks.
+    u.doc.marks.want = ""
+    u.tend_marks(12 + PAUSE)
+    let _ = page_rows(mut u)
+    assert marks_in(u, MARK_HIT) == []
+}
+
+test "a click on the bar goes there, and to a mark that is close" {
+    let u: Ui = marked_page(true)
+    let high: u64 = u.bar_high()
+    let col: u64 = u.cols - 1
+    u.finger = .Some((col * 8 + 4, 32 + high / 4 + 3))
+    assert u.on_file_bar(1 + high / 4 / 32, col).is_some() && u.press_file_bar(1 + high / 4 / 32, col) && u.doc.row == 100 && u.file_bar
+    let _ = page_rows(mut u)
+    assert u.doc.top <= 100 && u.doc.top + u.doc_tall() > 100
+    u.finger = .Some((col * 8 + 4, 32 + high / 3))
+    assert u.press_file_bar(1 + high / 3 / 32, col) && u.doc.row == 133
+    // Dragged past its end it stays at the last line.
+    u.finger = .Some((col * 8 + 4, 5000))
+    u.pull_file_bar(17, col)
+    assert u.doc.row >= 399
+    u.finger = .Some((400, 200))
+    assert u.on_file_bar(6, 50).is_none() && u.on_file_bar(0, col).is_none()
+    let t: Ui = marked_page(false)
+    assert t.on_file_bar(5, t.cols - 1) == .Some(4) && t.on_file_bar(5, t.cols - 2).is_none()
+}
+
+test "a short file has its marks beside their lines, and no thumb" {
+    assert file_thumb(10, 0, 20, 20, 1) == (0, 0) && file_thumb(200, 0, 20, 20, 1) == (0, 2) && file_thumb(200, 180, 20, 20, 1) == (18, 2)
+    let u: Ui = text_page("a\nb\nneedle\nc\n", false)
+    u.doc.marks.want = "needle"
+    u.tend_marks(1)
+    let rows: Vec<ttb.vt.Row> = page_rows(mut u)
+    assert rows[2].cells[u.cols - 1].ch == 0x2501 && rows[1].cells[u.cols - 1].ch == 32
+    assert nearest([3, 9, 20], 13) == .Some(9) && nearest([3, 9, 20], 100) == .Some(20) && nearest([], 4).is_none()
+}

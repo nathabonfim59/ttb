@@ -58,7 +58,7 @@ sed -i 's/let sum = 0/let sum = cart.shipping ?? 0/; s/  return Math.max(sum, 0)
 cd "$b"; git init -q -b main; echo 'package main' > src/main.go; git add -A; git commit -qm "Start"; echo '// retries' >> src/main.go
 export XAUTHORITY="$dir/auth"; touch "$XAUTHORITY"; key=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
 Xvfb -noreset -displayfd 3 -screen 0 "${size}x24" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
-for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
+for _ in $(seq 250); do [ -s "$dir/number" ] && break; sleep 0.1; done; [ -s "$dir/number" ] || { echo "FAIL no X server: $(cat "$dir/x.log" 2>/dev/null)"; exit 1; }
 n=$(cat "$dir/number"); xauth -q add ":$n" . "$key"; export DISPLAY=:$n
 xsetroot -solid '#777777' 2>/dev/null; Z=${Z:-1}; [ "$Z" = 1 ] || xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi: $((96 * Z))"
 "$t" machine add build sam@build.example >/dev/null; cd "$a"; "$t" new "$a" --name shop >/dev/null; "$t" window shop >"$dir/win.log" 2>&1 & win=$!

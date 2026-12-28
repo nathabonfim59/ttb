@@ -39,6 +39,7 @@ Estas também existem:
 | Novo espaço de trabalho | | Ctrl-Shift-N |
 | Mostrar ou esconder a barra lateral, o painel lateral | `b`, nenhuma | Ctrl-Shift-B, Ctrl-Shift-J |
 | Alternar entre o arquivo aberto e o terminal | `E` | Ctrl-Shift-. |
+| Próxima parte da janela, anterior | F6, Shift-F6 | F6, Shift-F6 |
 | Arquivos abertos, problemas | | Ctrl-Shift-A, Ctrl-Shift-M |
 | Rolar para trás, para a frente | `[`, `]` | Shift-PageUp, Shift-PageDown |
 | Limpar o histórico de rolagem | | Ctrl-Shift-K |
@@ -46,6 +47,12 @@ Estas também existem:
 | Nova aba de agente | | Ctrl-Alt-Shift-A |
 | Tela cheia | | F11 |
 | Tamanho da fonte | | Ctrl-+, Ctrl-\-, Ctrl-0 |
+
+F6 vai da barra lateral ao terminal, ao arquivo aberto, a cada metade dele e ao painel, sem parar no que está fechado, e um
+anel mostra onde está o teclado. Na barra lateral, as setas para cima e para baixo escolhem uma linha, Enter a abre, as
+setas para os lados dobram um grupo e Escape volta. Um programa que roda no terminal recebe o F6, e o Neovim também; ali
+serve Ctrl-B F6 no cliente de terminal, ou outra tecla para *Ir para a próxima parte*. Em um prompt que o ttb não
+reconhece, F6 também é do shell.
 
 Uma linha sem tecla pode ganhar uma: veja abaixo. No Mac as teclas são [outras](macos.md#keys).
 

@@ -81,6 +81,7 @@ What starts in a new pane is only in the file:
 | `files_show_hidden` | `false` | files whose names start with a dot, in Files and Search |
 | `files_follow_open` | `true` | Files opens the folders above the file in front and shows it |
 | `files_join_folders` | `true` | folders that hold only one folder share a row, such as `src/checkout` |
+| `files_sticky_folders` | `true` | folders that the first row is in stay at the top of *Files* while it scrolls, at most five |
 
 ## Agents
 
@@ -105,6 +106,7 @@ What starts in a new pane is only in the file:
 | `editor_markdown_preview` | `false` | open Markdown rendered |
 | `editor_previews` | `true` | one click in the tree or a search only previews a file: the next one takes its place, until two clicks, a change or *Keep Open* keep it |
 | `editor_git_gutter` | `true` | mark lines that differ from git |
+| `editor_sticky_names` | `true` | functions and classes that the first line is in stay at the top of a file, at most three |
 | `editor_neovim` | `false` | edit files with the Neovim installed here, 0.10 or newer, with its modes and your configuration; see [Neovim](neovim.md) |
 | `diff_view` | `"split"` | or `unified` |
 | `scm_tree_view` | `false` | changed files under their folders |

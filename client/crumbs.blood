@@ -17,6 +17,14 @@ pub fn short_name(text: str) -> str {
     let at: u64 = words.len()
     for i in 0..words.len() { if NAMERS.contains(words[i]) { at = i } else if at < i { break } }
     let s: str = if at + 1 < words.len() { words[at + 1].clone() } else { words[0].clone() }
+    if at >= words.len() {
+        // A method, or a name that a function is given: what stands before its brackets, or before the `=`.
+        let head: str = text.trim()
+        let k: u64 = head.find("(") catch { NotFound { .. } => head.len() }
+        let e: u64 = head.find(" =") catch { NotFound { .. } => head.len() }
+        for w in head[0..std.num.min(k, e)].clone().split(" ") { if w != "" && !w.starts_with(":") { s = w.replace("*", "") } }
+        if e < k && s.ends_with(":") { s = s[0..s.len() - 1].clone() }
+    }
     if words.contains("impl") && at < words.len() && words[at] == "impl" { return "impl ${std.text.join(words.slice(at + 1, words.len()), " ").replace("{", "").trim()}" }
     for stop in ["(", "<", "{", ":", "="] {
         let k: u64 = s.find(stop) catch { NotFound { .. } => s.len() }
@@ -49,11 +57,8 @@ pub fn names_around(names: Vec<(u64, u64, str)>, lines: Vec<str>, row: u64) -> V
 
 /// ` › Doc › save`, or "".
 fn Doc.crumbs(mut d: Doc) -> str {
-    if d.kind != "file" || d.lines.len() > 20000 { return "" }
-    if d.named != d.lines {
-        d.named = d.lines.clone()
-        d.names = names_in(d.path, d.lines)
-    }
+    if d.kind != "file" { return "" }
+    d.learn_names()
     let s: str = ""
     for x in names_around(d.names, d.lines, d.row) { if x != "" { s.push(" › $x") } }
     s

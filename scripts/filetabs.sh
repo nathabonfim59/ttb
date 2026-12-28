@@ -10,7 +10,7 @@ bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $
 echo '{"document_ratio": 0.8, "sidebar_collapsed": true}' > "$dir/conf/config.json"; cd "$dir/w"; git init -q .; for n in aaaa bbbb cccc dddd; do echo "$n" > $n.txt; done
 export XAUTHORITY="$dir/auth"; touch "$XAUTHORITY"; key=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n'); xauth -q add :99 . "$key" 2>/dev/null
 Xvfb -displayfd 3 -screen 0 1100x700x24 -auth "$XAUTHORITY" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
-for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
+for _ in $(seq 250); do [ -s "$dir/number" ] && break; sleep 0.1; done; [ -s "$dir/number" ] || { echo "FAIL no X server: $(cat "$dir/x.log" 2>/dev/null)"; exit 1; }
 n=$(cat "$dir/number"); export DISPLAY=:$n; xauth -q add ":$n" . "$key"
 "$t" window >"$dir/win.log" 2>&1 & win=$!
 id=; for _ in $(seq 50); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done

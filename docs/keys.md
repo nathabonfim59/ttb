@@ -37,6 +37,7 @@ These are there too:
 | New workspace | | Ctrl-Shift-N |
 | Show or hide the sidebar, the panel | `b`, none | Ctrl-Shift-B, Ctrl-Shift-J |
 | Go between the open file and the terminal | `E` | Ctrl-Shift-. |
+| Next, previous part of the window | F6, Shift-F6 | F6, Shift-F6 |
 | Open files, problems | | Ctrl-Shift-A, Ctrl-Shift-M |
 | Scroll back, forward | `[`, `]` | Shift-PageUp, Shift-PageDown |
 | Clear the scrollback | | Ctrl-Shift-K |
@@ -44,6 +45,11 @@ These are there too:
 | New agent tab | | Ctrl-Alt-Shift-A |
 | Full screen | | F11 |
 | Font size | | Ctrl-+, Ctrl-\-, Ctrl-0 |
+
+F6 goes from the sidebar to the terminal, the open file, each of its halves, and the panel, past what is closed,
+and a ring shows where the keys are. In the sidebar Up and Down pick a row, Enter opens it, Left and Right fold a group
+and Escape goes back. A program that runs in a terminal gets F6 itself, as does Neovim; there, Ctrl-B F6 in a terminal
+client, or another key for *Go to the Next Part*, does it. At a prompt that ttb doesn't know, F6 is the shell's too.
 
 A row without a key can have one: see below. On a Mac the keys are [others](macos.md#keys).
 
