@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 (2026-12-28)
 
 - Files and pictures dropped on a terminal of a workspace on another machine are copied there, and their paths are typed once they have arrived. Before, ttb only said that they are on this computer. Any size goes, folders too, and when the pane is itself in `ssh`, they go on to that machine.
 - A file or folder dragged from *Files* to a terminal is typed as its path, as the machine it is on has it, in a terminal client too. Before, one from another machine was fetched first and gave the path of that copy, and large ones and folders couldn't be dragged. The terminal that would get it is tinted.
