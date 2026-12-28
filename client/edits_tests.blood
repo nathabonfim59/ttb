@@ -1,0 +1,199 @@
+/// What is kept of a text (the changes since git, the names in it) is worked out again when `Doc.edits` says that
+/// the text is another. A change that isn't counted would put lines back in the wrong place, so here every way there
+/// is to change a text is tried in a random order, and what is kept is compared with what a fresh document gives.
+namespace ttb.client
+
+/// The next of a row of numbers that looks random and is the same each time.
+fn dice(mut seed: u64, sides: u64) -> u64 {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    seed / 7 % std.num.max(sides, 1)
+}
+
+const SOME_LINES: Vec<str> = ["fn needle() {", "}", "    let x = 1;  ", "", "impl Disc {", "    fn é() {", "    }", "# Needle", "  ## two\t", "// said", "same", "same"]
+
+fn some_line(mut seed: u64) -> str { SOME_LINES[dice(mut seed, SOME_LINES.len())].clone() }
+
+/// Puts the cursor somewhere, and often selects from somewhere else.
+fn somewhere(mut d: Doc, mut seed: u64) {
+    let spots: Vec<(u64, u64)> = []
+    for _ in 0..2 {
+        let row: u64 = dice(mut seed, d.lines.len())
+        let col: u64 = dice(mut seed, d.lines[row].len() + 1)
+        spots.push((row, d.lines[row].floor_char_boundary(col)))
+    }
+    d.set_caret(Caret { row: spots[0].0, col: spots[0].1, mark: if dice(mut seed, 3) == 0 { .Some(spots[1]) } else { .None } })
+}
+
+/// Whether what a document keeps is what a new one with the same text and base has.
+fn keeps_right(mut d: Doc) -> bool {
+    let new: Doc = Doc { open: true, kind: d.kind.clone(), path: d.path.clone(), lines: d.lines.clone(), base: d.base.clone() }
+    d.compare()
+    d.learn_names()
+    new.compare()
+    new.learn_names()
+    d.hunks == new.hunks && d.names == new.names && d.spans == new.spans
+}
+
+const WAYS_TO_CHANGE: Vec<str> = ["type", "empty", "break", "back", "ahead", "drop", "cursors", "same word", "move", "double", "delete lines", "join", "sort", "trim", "upper", "lower", "comment", "indent", "outdent", "replace next", "replace all", "replace selected", "save", "undo", "redo", "put back", "take text", "neovim", "neovim whole", "neovim ends", "offer", "offer with more", "only put", "only back", "only drop", "only rows", "page again", "other view"]
+
+fn change_somehow(mut u: Ui, how: str, mut seed: u64) {
+    // A page has nothing to change; it goes back to its text.
+    if u.doc.kind == "page" { u.other_view() }
+    somewhere(mut u.doc, mut seed)
+    let more: bool = dice(mut seed, 2) == 0
+    let put: str = some_line(mut seed)
+    match how {
+        "type" => {
+            u.doc.keep(more)
+            u.doc.change_all(.Put(if more { "x" } else { "$put\nneedle" }))
+        },
+        "break" => {
+            u.doc.keep(false)
+            u.doc.change_all(.Break)
+        },
+        "back" => {
+            u.doc.keep(true)
+            u.doc.change_all(.Back)
+        },
+        "ahead" => {
+            u.doc.keep(false)
+            u.doc.change_all(.Ahead)
+        },
+        "drop" => {
+            u.doc.keep(false)
+            u.doc.change_all(.Drop)
+        },
+        "cursors" => {
+            for _ in 0..3 { u.doc.caret_beside(more) }
+            u.doc.keep(false)
+            u.doc.change_all(if more { .Put("é") } else { .Back })
+        },
+        "same word" => {
+            for _ in 0..3 { let _ = u.doc.one_more() }
+            u.doc.keep(false)
+            u.doc.change_all(.Put(put))
+        },
+        "move" => u.doc.shift_rows(more),
+        "double" => u.doc.double_rows(),
+        "delete lines" => u.doc.drop_rows(),
+        "join" => u.doc.join_rows(),
+        "sort" | "trim" | "upper" | "lower" => u.doc.reword(how),
+        "comment" => u.doc.comment(),
+        "indent" => u.doc.indent(true),
+        "outdent" => u.doc.indent(false),
+        "replace next" => { let _ = u.doc.swap_text("needle", put, "next", more) },
+        "replace all" => { let _ = u.doc.swap_text("same", "needle", "all", more) },
+        "replace selected" => { let _ = u.doc.swap_text("e", "same", "selected", more) },
+        "save" => {
+            u.doc.manner.trim = true
+            let _ = u.doc.to_write()
+            u.doc.manner.trim = false
+        },
+        "undo" => for _ in 0..dice(mut seed, 4) + 1 { u.doc.undo() },
+        "redo" => for _ in 0..dice(mut seed, 4) + 1 { u.doc.redo() },
+        "put back" => { let _ = u.doc.revert_change() },
+        "take text" => {
+            let all: Vec<str> = u.doc.lines.clone()
+            all.insert(dice(mut seed, all.len()), put) catch { _ => {} }
+            u.doc.take_text(std.text.join(all, "\n"))
+        },
+        "neovim" => {
+            let a: u64 = dice(mut seed, u.doc.lines.len() + 1)
+            let by: Vec<str> = []
+            for _ in 0..dice(mut seed, 3) { by.push(some_line(mut seed)) }
+            u.doc.nv_take(NvChange { first: a, last: a + dice(mut seed, 3), lines: by, dirty: true })
+        },
+        "neovim whole" => {
+            let all: Vec<str> = []
+            for _ in 0..dice(mut seed, 30) { all.push(some_line(mut seed)) }
+            u.doc.nv_take(NvChange { whole: true, lines: all, dirty: more })
+        },
+        "neovim ends" => {
+            // It can end before it has said what is in the file.
+            if more {
+                u.doc.lines = []
+                u.doc.edits += 1
+                u.doc.compare()
+                u.doc.learn_names()
+            }
+            u.doc.nv_settle()
+        },
+        "offer" => u.take_offer_in(Offer { label: "needle", key: "needle", put: "needle()" }),
+        "offer with more" => u.take_offer_in(Offer { label: "needle", key: "needle", put, more: r#"[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"use needle;\n"}]"# }),
+        // These are parts of the ones above, which count for themselves too.
+        "empty" => u.doc.empty(),
+        "only put" => u.doc.insert(put),
+        "only back" => u.doc.back(),
+        "only drop" => { let _ = u.doc.drop_marked() },
+        "only rows" => u.doc.replace_rows(u.doc.row, u.doc.row, [put]),
+        "page again" => {
+            u.doc.insert("some words that are more than there is room for in a narrow window, so that they go on in the next line")
+            u.other_view()
+            u.doc.compare()
+            u.doc.learn_names()
+            u.cols = if u.cols == 90 { 130 } else { 90 }
+            u.lay_page()
+        },
+        _ => u.other_view(),
+    }
+}
+
+test "another cursor can be added after the lines of the others went" {
+    for down in [true, false] {
+        let d: Doc = text_doc("file", "a", "/p/a.rs", "one long line\nanother long line\nx\n")
+        d.set_caret(Caret { row: 0, col: 13, mark: .None })
+        d.caret_beside(true)
+        d.drop_rows()
+        d.drop_rows()
+        d.caret_beside(down)
+        d.keep(false)
+        d.change_all(.Put("é"))
+        assert d.lines.len() == 1 && d.lines[0].contains("é")
+    }
+}
+
+test "every way to change a text is counted" {
+    let wrong: Vec<str> = []
+    let changed: Set<str> = Set.new()
+    let went_back: u64 = 0
+    for path in ["/p/a.rs", "/p/a.md", "/p/a.ts"] { for start in 1..5 {
+        let seed: u64 = start * 7919
+        let u: Ui = text_page("", true)
+        let first: Vec<str> = []
+        for _ in 0..25 { first.push(some_line(mut seed)) }
+        u.doc = text_doc("file", "a", path, std.text.join(first, "\n"))
+        u.doc.base = .Some(first)
+        assert keeps_right(mut u.doc)
+        for _ in 0..400 {
+            let how: str = WAYS_TO_CHANGE[dice(mut seed, WAYS_TO_CHANGE.len())].clone()
+            let was: Vec<str> = u.doc.lines.clone()
+            change_somehow(mut u, how, mut seed)
+            if u.doc.lines != was {
+                changed.insert(how.clone())
+                if how == "put back" { went_back += 1 }
+            }
+            if !keeps_right(mut u.doc) { wrong.push("$how in $path, $start") }
+            // It doesn't grow without end.
+            if u.doc.lines.len() > 80 && u.doc.kind == "file" { u.doc.nv_take(NvChange { first: 20, last: 70, dirty: true }) }
+        }
+    } }
+    assert wrong == []
+    // Each of them did change something, or this would say nothing.
+    let idle: Vec<str> = []
+    for w in WAYS_TO_CHANGE { if !changed.contains(w) { idle.push(w.clone()) } }
+    assert idle == []
+    assert went_back > 20
+}
+
+test "a diff that goes along is another text" {
+    let u: Ui = text_page("", true)
+    u.doc = text_doc("diff", "a", "", "")
+    for x in [TWO_CHANGES, "", TWO_CHANGES] {
+        let (was, at) = (u.doc.lines.clone(), u.doc.edits)
+        u.take_patch(x)
+        assert u.doc.lines == was || u.doc.edits != at
+    }
+    let at: u64 = u.doc.edits
+    u.turn_diff(true)
+    assert u.doc.edits != at
+}
