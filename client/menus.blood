@@ -110,6 +110,50 @@ pub fn menu_at(at: (u64, u64), rows: u64, wide: u64, room: (u64, u64)) -> (u64, 
     (y, std.num.min(at.1, room.1.saturating_sub(wide)))
 }
 
+/// A button that a menu hangs on: the cell the menu is asked for at, the column after the button, and from where on
+/// its row is in pixels, and how high.
+struct Hung {
+    at: (u64, u64)
+    to: u64
+    top: u64
+    high: u64
+}
+
+/// The button that the open menu hangs on.
+fn Ui.hung_on(u: Ui) -> Option<Hung> { if u.hung is .Some(h) { if u.menu_there() && u.finder.beside == .Some(h.at) { .Some(h.clone()) } else { .None } } else { .None } }
+
+/// The first column of a menu so wide, which would begin at `x`: below a button both end in the same column.
+fn Ui.hung_left(u: Ui, x: u64, wide: u64) -> u64 { if u.hung_on() is .Some(h) { h.to.saturating_sub(wide) } else { x } }
+
+/// The menu that opens now hangs on the button of the panel with that key, whether it was pressed or the key was
+/// typed. Where the button doesn't show the menu is in the middle.
+fn Ui.hang_on(mut u: Ui, key: str) {
+    if u.right_at.is_some() || u.panel_width() == 0 { return }
+    for b in u.buttons {
+        if b.keys != key || b.over || b.off || b.from < u.cols - u.panel_width() { continue }
+        u.right_at = .Some(u.click_cell(b.row, b.from))
+        let (_, top, high, _) = u.place_in(b.row, b.from, false)
+        u.hung = .Some(Hung { at: u.click_cell(b.row, b.from), to: b.to, top, high })
+        u.finder.beside = .None
+        return
+    }
+}
+
+/// The same for a row of the panel that opens a menu: it hangs on the first row that does `act`.
+fn Ui.hang_on_row(mut u: Ui, act: str) {
+    if u.right_at.is_some() || u.panel_width() == 0 { return }
+    let all: Vec<(u8, u64)> = u.panel_lines()
+    for k in 0..all.len() {
+        if all[k].1 >= u.panel.rows.len() || u.panel.rows[all[k].1].act != act { continue }
+        u.right_at = .Some(u.click_cell(u.row_of_line(k), u.cols - u.panel_width() + 2))
+        u.finder.beside = .None
+        return
+    }
+}
+
+/// Whether the menu that is open is about the row picked in the panel, and not that of a button.
+fn Ui.asks_row(u: Ui) -> bool { u.menu_there() && u.hung_on().is_none() && u.finder.beside is .Some(b) && b.1 >= u.cols - u.panel_width() }
+
 /// Moves the menu that was laid last to the row it was asked for at. Its rows are lower than those of the grid, above
 /// all its lines, so it has room in more places than its number of rows says.
 fn Ui.hang_lane(mut u: Ui, row: u64) {
@@ -118,7 +162,9 @@ fn Ui.hang_lane(mut u: Ui, row: u64) {
     if n == 0 { return }
     let ends: u64 = u.lanes[n - 1].tops.len() - 1
     let first: u64 = u.lanes[n - 1].tops[0]
-    let to: u64 = hung_at(row * s.1, s.1, u.lanes[n - 1].tops[ends] - first, u.grid_top(u.rows).saturating_sub(u.px(EDGE_HIGH / 2.0)))
+    // Rows of the panel aren't those of the grid, so for a button there its own place counts.
+    let (top, high): (u64, u64) = if u.hung_on() is .Some(h) { (h.top, h.high) } else { (row * s.1, s.1) }
+    let to: u64 = hung_at(top, high, u.lanes[n - 1].tops[ends] - first, u.grid_top(u.rows).saturating_sub(u.px(EDGE_HIGH / 2.0)))
     for t in mut u.lanes[n - 1].tops { t = t - first + to }
 }
 

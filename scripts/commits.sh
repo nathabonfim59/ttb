@@ -29,7 +29,7 @@ page; key c; key 'Kept whatever comes'; key --key C-s; sleep 0.8; check "a hook 
 key --key escape; key --key escape; pre e; pre e; pre g; check "also when the page was left" "$(screen)" "Kept whatever comes"
 printf '#!/bin/sh\nsleep 2\n' > .git/hooks/pre-commit
 page; key c; key --key C-s; check "a slow hook holds nothing up" "$(screen)" "Committing"; sleep 2.4; rm .git/hooks/pre-commit; check "then it is made" "$(git log -1 --format=%s) $(git show --format= --name-status HEAD | tr '\t\n' '  ')" "Kept whatever comes D gone.txt "
-key --key escape; page; key C; key 'amend' --enter; sleep 0.3; check "amending has the last message" "$(screen)" "Kept whatever comes"; key ' and more'; key --key C-s; sleep 0.6; check "and replaces it" "$(git log --format=%s | head -2 | tr '\n' '|')" "Kept whatever comes and more|more|"
+key --key escape; page; key C; s=$(screen); at() { grep -nF -- "$1" <<<"$s" | head -1 | cut -d: -f1; }; check "the menu of the button hangs below it" "$(($(at 'and Push') - $(at 'C …')))" 2; key 'amend' --enter; sleep 0.3; check "amending has the last message" "$(screen)" "Kept whatever comes"; key ' and more'; key --key C-s; sleep 0.6; check "and replaces it" "$(git log --format=%s | head -2 | tr '\n' '|')" "Kept whatever comes and more|more|"
 echo more >> part.txt; echo star > '*.md'; echo keep > b.md; to '] ? *.md'; key x; key 'yes' --enter; check "a name with a star is deleted alone" "$(ls ./*.md | tr '\n' ' ')" "./b.md "; check "and the rest is left" "$(git diff --name-only)" part.txt; git checkout -q part.txt
 # A repository inside of this one, known by its commit.
 git -c protocol.file.allow=always submodule add -q "$PWD/.git" sub >/dev/null 2>&1; git commit -qam sub; echo dirt >> sub/part.txt
