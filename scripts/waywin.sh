@@ -12,7 +12,7 @@ printf 'PS1="> "\n' > "$dir/.bashrc"; cd "$dir/w"; git init -q .; mkdir -p src/d
 for i in $(seq 1000); do echo "line $i"; done > long.txt; git add -A; git -c user.name=t -c user.email=t@localhost commit -qm one
 export XAUTHORITY="$dir/auth"; touch "$XAUTHORITY"; key=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n'); xauth -q add :99 . "$key" 2>/dev/null
 Xvfb -displayfd 3 -screen 0 1300x700x24 -auth "$XAUTHORITY" 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
-for _ in $(seq 50); do [ -s "$dir/number" ] && break; sleep 0.1; done
+for _ in $(seq 250); do [ -s "$dir/number" ] && break; sleep 0.1; done; [ -s "$dir/number" ] || { echo "FAIL no X server: $(cat "$dir/x.log" 2>/dev/null)"; exit 1; }
 n=$(cat "$dir/number"); export DISPLAY=:$n; xauth -q add ":$n" . "$key"
 "$t" window >"$dir/win.log" 2>&1 & win=$!
 id=; for _ in $(seq 50); do id=$(xdotool search --class ttb 2>/dev/null | tail -1); [ -n "$id" ] && break; sleep 0.1; done
