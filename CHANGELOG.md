@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-28)
 
 - Diffs are drawn, instead of showing git's text: a header for each file with its name and counts, the line numbers of both sides, highlighted code, a tint for changed lines and a stronger one for the words that changed. Lines that didn't change fold, and a click or Enter opens them. Each change has *Stage* and *Discard* (or *Unstage*), also as `s` and `x`, and `n` and `p` go from one to the next. New, renamed, deleted, binary and very large files say what they are, and copying gives the code alone.
 - Language servers are a module now, and off: nothing starts and nothing is looked for until *Language servers* is turned on under *Modules*. Those who have `"editor_lsp": true` in their settings keep them.
