@@ -227,7 +227,12 @@ fn mark_at(r: ttb.vt.Row, end: u64, cw: u64, a: Place) -> f64 {
 }
 
 /// Whether a cell belongs to something that has its own box in every state.
+fn is_write(bg: u32) -> bool { bg == ttb.client.TAG_WRITE || bg == ttb.client.TAG_WRITE_ON || bg == ttb.client.TAG_PICKED }
+
+fn is_box(bg: u32) -> bool { bg == ttb.client.TAG_BOX || bg == ttb.client.TAG_BOX_FULL || bg == ttb.client.TAG_BOX_PART }
+
 fn draws_itself(c: ttb.vt.Cell) -> bool {
+    if is_box(c.bg) || is_write(c.bg) { return true }
     match c.bg {
         ttb.client.TAG_BUTTON | ttb.client.TAG_MAIN | ttb.client.TAG_BAD | ttb.client.TAG_FEW | ttb.client.TAG_HINT => true,
         // A tab that is cut off fades instead.
@@ -358,6 +363,10 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
     let mid: i64 = (y + ch / 2).to_i64() + (if a.kind == ttb.client.LINE_UPPER { half } else if a.kind == ttb.client.LINE_LOWER { 0.0 - half } else { 0.0 }).to_i64()
     let large: bool = a.kind == ttb.client.LINE_FIELD
     let main: u64 = if large { 2 } else { 0 }
+    // The rows of a message have their field's rim above the first and below the last.
+    let written: bool = a.kind == ttb.client.LINE_WRITE || a.kind == ttb.client.LINE_WRITE_TOP || a.kind == ttb.client.LINE_WRITE_END
+    if a.kind == ttb.client.LINE_WRITE_TOP { mid += a.px(ttb.client.WRITE_PAD / 2.0).to_i64() }
+    if a.kind == ttb.client.LINE_WRITE_END { mid -= a.px(ttb.client.WRITE_PAD / 2.0).to_i64() }
     let base: i64 = mid + (ui[main].size * 0.36).round().to_i64()
     let corner: f64 = (if ch > a.px(ttb.client.ROW_HIGH) { ttb.client.CORNER_ITEM } else { ttb.client.CORNER_ROW }) * a.unit
     let inset: u64 = a.px(a.inset)
@@ -525,6 +534,54 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             for k in c..end { lies[k - from] = fill }
         }
         c = std.num.max(end, c + 1)
+    }
+    // The field of a message: each row paints its part of one box.
+    let (first, last) = (to, to)
+    if written {
+        for k in from..to { if is_write(r.cells[k].bg) {
+            if first == to { first = k }
+            last = k + 1
+        } }
+    }
+    if first < last {
+        let far: i64 = a.px(40.0).to_i64()
+        let here: bool = r.cells[first].bg == ttb.client.TAG_WRITE_ON
+        let top: i64 = y.to_i64() - (if a.kind == ttb.client.LINE_WRITE_TOP { 0 } else { far })
+        let end: i64 = (y + ch).to_i64() + (if a.kind == ttb.client.LINE_WRITE_END { 0 } else { far })
+        let (was, till) = (p.clip_top, p.clip_end)
+        p.clip_top = std.num.max(p.clip_top, y)
+        p.clip_end = std.num.min(p.clip_end, y + ch)
+        p.edged(left + (first * cw).to_i64(), top, (last - first) * cw, (end - top).to_u64(), ttb.client.CORNER_ROW * a.unit, if here { a.px(ttb.client.RING) } else { line }, t.back, if here { look.focus } else { mixed(t.back, look.tone, ttb.client.TINT_FIELD) })
+        p.clip_top = was
+        p.clip_end = till
+        for k in first..last { lies[k - from] = t.back }
+    }
+    // The boxes before changed files.
+    for k in from..to {
+        let what: u32 = r.cells[k].bg
+        if !is_box(what) || (k > from && r.cells[k - 1].bg == what) { continue }
+        let end: u64 = k
+        while end < to && r.cells[end].bg == what {
+            done[end - from] = true
+            end += 1
+        }
+        let now: u32 = state[k - from]
+        let side: u64 = a.px(ttb.client.TICK_SIZE)
+        let x: i64 = left + ((k + end) * cw / 2).to_i64() - (side / 2).to_i64()
+        let top: i64 = mid - (side / 2).to_i64()
+        let round: f64 = ttb.client.CORNER_TICK * a.unit
+        let empty: bool = what == ttb.client.TAG_BOX
+        let drawn: ttb.client.Look = ttb.client.look_of(t, if empty { t.back } else { back }, if empty { ttb.client.TAG_WORD } else { ttb.client.TAG_MAIN }, now & ~ttb.client.STATE_RING, false)
+        if now & ttb.client.STATE_RING != 0 { p.halo(x, top, side, side, round, a, look.focus, lies[k - from]) }
+        // Pointed at, its edge is clearer too: the box is small.
+        let edge: u32 = if !empty { drawn.fill } else if now & (ttb.client.STATE_OVER | ttb.client.STATE_DOWN) != 0 { look.focus } else { mixed(t.back, look.tone, ttb.client.TINT_FOCUS) }
+        p.edged(x, top, side, side, round, line, if empty && now & (ttb.client.STATE_OVER | ttb.client.STATE_DOWN) == 0 { t.back } else { drawn.fill }, edge)
+        let half: f64 = side.to_f64() / 2.0
+        if what == ttb.client.TAG_BOX_FULL { p.sign(ttb.client.SIGN_TICK, x.to_f64() + half, top.to_f64() + half, side.to_f64(), ttb.client.TICK_LINE * a.unit, drawn.text) }
+        if what == ttb.client.TAG_BOX_PART {
+            let (long, thick) = (side * 6 / 10, a.px(ttb.client.TICK_LINE))
+            p.round(x + ((side - long) / 2).to_i64(), top + ((side - thick) / 2).to_i64(), long, thick, 0.0, drawn.text, 255)
+        }
     }
     // Keys, buttons, letters and switches. On a card they stand in the middle of both lines of a row.
     let at: i64 = if a.gap > 0 && a.kind == ttb.client.LINE_UPPER { (y + ch).to_i64() } else { mid }
@@ -727,11 +784,27 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
     let which: Vec<u64> = []
     for k in from..to { which.push(if large && r.cells[k].bg != ttb.client.TAG_END { 2 } else if a.kind == ttb.client.LINE_HEAD || a.kind == ttb.client.LINE_LOWER || (r.cells[k].attr & ttb.vt.DIM != 0 && !picked[k - from]) { 1 } else { 0 }) }
     while c < to {
+        // All that is written in a row is one piece, with the spaces as they were typed.
+        if first < last && c < first + 2 {
+            c = first + 2
+            continue
+        }
         let one: ttb.vt.Cell = r.cells[c]
         let at: f64 = (PAD + c * cw).to_f64()
+        let stop: u64 = c
+        if first < last && c < last {
+            for k in c..last { if !plain(r.cells[k]) || r.cells[k].bg == ttb.client.TAG_PICKED { stop = k + 1 } }
+            if cursor is .Some(k) && k > stop && k <= last { stop = k }
+            if stop == c {
+                if cursor == Option.Some(c) { caret = .Some(at.to_i64()) }
+                begins.push((c, at.to_i64() - PAD.to_i64()))
+                c = last
+                continue
+            }
+        }
         // What is chosen, not typed, has no cursor in it.
         if cursor == Option.Some(c) && one.base() != 0x2039 { caret = .Some((if c > from && !plain(r.cells[c - 1]) { pen } else { at }).to_i64()) }
-        if one.width == 0 || done[c - from] || plain(one) && (c == from || plain(r.cells[c - 1]) || c + 1 >= to || plain(r.cells[c + 1])) {
+        if stop == c && (one.width == 0 || done[c - from] || plain(one) && (c == from || plain(r.cells[c - 1]) || c + 1 >= to || plain(r.cells[c + 1]))) {
             c += 1
             continue
         }
@@ -739,7 +812,11 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         let end: u64 = c
         let ends: bool = one.bg == ttb.client.TAG_END
         let wide: f64 = 0.0
-        while end < to && !done[end - from] && (r.cells[end].bg == ttb.client.TAG_END) == ends && !(plain(r.cells[end]) && (end + 1 >= to || plain(r.cells[end + 1]))) {
+        while end < stop {
+            if r.cells[end].width != 0 { wide += ui[which[end - from]].wide(r.cells[end].base(), style_of(r.cells[end])) }
+            end += 1
+        }
+        while stop == c && end < to && !done[end - from] && (r.cells[end].bg == ttb.client.TAG_END) == ends && !(plain(r.cells[end]) && (end + 1 >= to || plain(r.cells[end + 1]))) {
             if r.cells[end].width != 0 { wide += ui[which[end - from]].wide(r.cells[end].base(), style_of(r.cells[end])) }
             end += 1
         }
@@ -750,7 +827,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         // The letter of an agent is wider than its cell.
         if next < to && done[next - from] && r.cells[next].bg == ttb.client.TAG_LETTER { room = room.min(mark_at(r, next + 1, cw, a) - (ttb.client.LETTER_SIZE / 2.0 + ttb.client.ROW_INSET) * a.unit - at) }
         // Much too wide it ends with dots; where something is typed all of it has to be there.
-        let typed: bool = one.attr & ttb.vt.UNDERLINE != 0 || (if cursor is .Some(k) { k >= c && k <= end } else { false })
+        let typed: bool = stop > c || one.attr & ttb.vt.UNDERLINE != 0 || (if cursor is .Some(k) { k >= c && k <= end } else { false })
         let dots: f64 = ui[which[c - from]].wide(0x2026, style_of(one))
         let most: f64 = if wide > room * 1.03 && !ends && !large && !typed && room > dots * 3.0 { at + room - dots } else { 1000000.0 }
         let close: f64 = if wide > room && most == 1000000.0 { room / wide } else { 1.0 }
@@ -831,8 +908,9 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         }
         if cursor == Option.Some(end) { caret = .Some(pen.to_i64()) }
         begins.push((end, pen.to_i64() - PAD.to_i64()))
-        c = end
+        c = if stop > c { last } else { end }
     }
+    if first < last { p.texts.push((y - PAD, begins.clone())) }
     if caret.is_some() { p.letters = move begins }
     if caret is .Some(x) {
         let high: u64 = (ui[main].size * 1.3).to_u64()

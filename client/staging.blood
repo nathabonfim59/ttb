@@ -32,6 +32,16 @@ fn Diff.status(d: Diff, file: u64, block: u64) -> str {
     "staged"
 }
 
+/// The first row of the next change after a row that can be staged; from the top again when there is none.
+fn Diff.next_free(d: Diff, row: u64) -> Option<u64> {
+    let n: u64 = d.rows.len()
+    for k in 1..n + 1 {
+        let i: u64 = (row + k) % n
+        if d.rows[i].first && d.rows[i].block != 0 && d.status(d.rows[i].file, d.rows[i].block) == "free" { return .Some(i) }
+    }
+    .None
+}
+
 fn Diff.is_staged(d: Diff, path: str) -> bool { d.staged.any({ s => s.path == path }) }
 
 /// The buttons of a change, or of a file: what they say and do.
@@ -218,6 +228,15 @@ fn Ui.did_to_diff(mut u: Ui, mut l: Link, r: ttb.sys.Done, done: str) needs { tt
     u.doc.asked_at = 0
     u.doc.mark = .None
     u.watch_diff(mut l)
+    if !u.doc.open || !u.doc.is_diff() { return }
+    if u.doc.about != "" && u.doc.diff.sort == "all" && done == "staged" && r.code == 0 {
+        // It shows what is staged as well, so what was done is still there: on to the next one that isn't.
+        if u.doc.diff.next_free(u.doc.row) is .Some(i) {
+            u.doc.row = i
+            u.doc.col = 0
+        }
+        return
+    }
     if u.doc.patch == was { return }
     // What was done is gone from this diff, and the one after it has its place.
     let last: Option<u64> = .None

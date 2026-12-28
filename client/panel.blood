@@ -22,6 +22,9 @@ struct PanelRow {
     hits: u64 = 0
     /// Keys that help here and what they do, as in a line of hints.
     hint: str = ""
+    /// On the Changes page: the box of the row, and the entry of `stands` it is about.
+    box: u8 = 0
+    nr: u64 = NOWHERE
 }
 
 struct Panel {
@@ -49,7 +52,25 @@ struct Panel {
     other_for: u64 = 0
     other: str = ""
     tree: Tree = Tree {}
+    /// The changed files, as git tells them.
+    stands: Vec<Stand> = []
+    staged: u64 = 0
+    torn: bool = false
+    /// Whether the branch is somewhere else too, how many commits it is before and behind that, and what git is in
+    /// the middle of.
+    upstream: bool = false
+    ahead: u64 = 0
+    behind: u64 = 0
+    doing: str = ""
+    /// The keys go to the message of the commit, and the panel had them before.
+    writing: bool = false
+    lent: bool = false
+    /// A file was walked to, and its diff is to follow at that time.
+    walked: u64 = 0
 }
+
+/// Whether a column of the panel is on the boxes at its left.
+fn Ui.on_box(u: Ui, col: u64) -> bool { col >= 1 && col < if u.paints() { 5 } else { 6 } }
 
 fn Ui.panel_width(u: Ui) -> u64 { 
     let least: u64 = std.num.min(u.conf.panel_cols, 44)
@@ -109,6 +130,7 @@ fn Ui.show_panel(mut u: Ui, mut l: Link, tab: u64) needs { ttb.sys.Sys, std.sys.
     }
     // What another view listed isn't what was found.
     if tab == 2 && u.panel.tab != 2 { u.panel.rows.clear() }
+    u.panel.writing = false
     u.panel.open = !away
     u.panel.focus = !away
     u.panel.tab = tab
@@ -136,7 +158,7 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
     if top.code == 0 { u.panel.repo = top.out.trim() }
     if u.panel.tab >= 3 || u.lent { u.other_repo() }
     // Files and Changes ask git themselves.
-    if u.panel.repo == "" { u.panel.many = 0 } else if u.paints() && u.panel.tab != 1 && u.panel.tab != 3 { u.panel.many = changes(u.run(mut l, ["git", "status", "--porcelain", "-z", "--untracked-files=all"], u.panel.repo).out).len() }
+    if u.panel.repo == "" { u.panel.many = 0 } else if u.paints() && u.panel.tab != 1 && u.panel.tab != 3 { u.panel.many = stands_in(u.run(mut l, status_line(), u.panel.repo).out).len() }
     if u.panel.tab == 4 {
         u.fill_github(mut l, false)
         return
@@ -149,7 +171,10 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
             return
         },
         2 => rows = std.mem.replace(mut u.panel.rows, []),
-        _ => u.change_rows(mut l, branch, mut rows),
+        _ => {
+            u.changes_again(mut l, branch)
+            return
+        },
     }
     u.panel.rows = rows
     u.panel.at = std.num.min(u.panel.at, u.panel.rows.len().saturating_sub(1))
@@ -251,8 +276,11 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
             if u.seek.folded.contains(arg) { u.seek.folded.retain { p => p != arg } } else { u.seek.folded.push(arg) }
             u.seek_rows()
         },
-        "new" | "merge" => { let _ = u.scm(mut l, "ScmOpen", arg)? },
-        "staged" | "changed" => { let _ = u.scm(mut l, if act == "staged" { "ScmDiffStaged" } else { "ScmDiffChanged" }, arg)? },
+        // With the pointer one goes on to the next file; Enter goes into the diff.
+        "change" => {
+            u.diff_file(mut l, arg)?
+            if !u.touch.keyed && u.doc.is_diff() { u.panel.focus = true }
+        },
         "group" => u.change_menu(act, arg),
         "change-folder" => {
             if u.panel.shut.contains(arg) { u.panel.shut.retain { p => p != arg } } else { u.panel.shut.push(arg) }
@@ -295,6 +323,20 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
         if u.panel.tab == 1 { u.panel.tree.shown = NOWHERE }
         if u.panel.tab == 2 && u.seek_types(b, mut i) { continue }
         if u.panel.tab == 4 && u.hub.field && u.hub_types(b, mut i) { continue }
+        if u.panel.tab == 3 {
+            u.panel.tree.shown = NOWHERE
+            if u.writes_commit() {
+                u.commit_types(mut l, b, mut i)?
+                continue
+            }
+            let go: u64 = commits_by(b[i..b.len()])
+            if go > 0 {
+                i += go
+                u.commit_now(mut l)?
+                continue
+            }
+        }
+        let was: u64 = u.panel.at
         let k: Key = next_key(b, mut i)
         if u.panel.tab == 4 && u.hub_key(mut l, k)? { continue }
         if u.panel.tab == 2 && u.seek_key(mut l, k)? { continue }
@@ -319,7 +361,21 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
             .Text(s) => u.panel_letter(mut l, s)?,
             _ => {},
         }
+        // The diff of a file goes along to the next one.
+        if (k is .Up || k is .Down) && u.panel.at != was && u.doc.is_diff() && u.panel.tab == 3 && u.panel.rows[u.panel.at].act == "change" { u.panel.walked = std.sys.Clock.now() + 60 * MS }
     }
+}
+
+/// Shows the diff of the file that was walked to, once the keys rest.
+fn Ui.follow_walk(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.panel.walked == 0 || std.sys.Clock.now() < u.panel.walked { return }
+    u.panel.walked = 0
+    if u.panel.tab != 3 || !u.panel.focus || u.panel.at >= u.panel.rows.len() || u.panel.rows[u.panel.at].act != "change" || !u.doc.is_diff() { return }
+    let path: str = u.panel.rows[u.panel.at].arg.clone()
+    // A file in conflict has no diff to go along.
+    if u.panel.stand(path) is .Some(s) && s.group == "merge" { return }
+    u.diff_file(mut l, path)?
+    u.panel.focus = true
 }
 
 fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
@@ -341,9 +397,11 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.
         "." if u.panel.tab == 1 => {
             let _ = u.file_act(mut l, "ToggleHiddenFiles", "")?
         },
-        "s" | " " if act == "staged" => { let _ = u.scm(mut l, "ScmUnstage", arg)? },
-        "s" | " " if act == "changed" || act == "new" || act == "merge" => { let _ = u.scm(mut l, "ScmStage", arg)? },
-        "x" if act == "changed" || act == "new" => { let _ = u.scm(mut l, "ScmAskDiscard", "$act\t$arg")? },
+        "s" | " " if u.panel.tab == 3 => {
+            let at: u64 = u.panel.at
+            u.tick_row(mut l, at, false)?
+        },
+        "x" if act == "change" => if u.panel.stand(arg) is .Some(s) && s.group != "merge" && s.tree != " " { let _ = u.scm(mut l, "ScmAskDiscard", "${if s.mark == "?" { "new" } else { "changed" }}\t$arg")? } else { u.note = "there is nothing to discard that isn't staged" },
         "m" if u.panel.tab == 1 => u.file_menu(act, arg),
         "d" if u.panel.tab == 1 && l.far && (act == "file" || act == "folder") => u.bring_home(l, arg),
         "Y" if u.panel.tab == 1 && l.far && (act == "file" || act == "folder") => u.to_copy = "${l.host}:$arg",
@@ -351,12 +409,11 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.
         "/" if u.panel.tab == 1 => { let _ = u.file_act(mut l, "GoToFile", "")? },
         "/" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmFind", "")? },
         "t" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmToggleTree", "")? },
-        "s" | " " if act == "change-folder" => {
-            let f: Vec<str> = arg.split("\t")
-            if f.len() == 2 { let _ = u.scm(mut l, if f[0] == "staged" { "ScmUnstage" } else { "ScmStage" }, f[1].clone())? }
-        },
         "m" if u.panel.tab == 3 => u.change_menu(act, arg),
         "a" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmStageAll", "")? },
+        "C" if u.panel.tab == 3 => u.commit_kinds(),
+        "w" if u.panel.tab == 3 => u.read_said(),
+        "," if u.panel.tab == 3 => u.page_menu(),
         "c" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmCommit", "")? },
         "p" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmPush", "")? },
         "h" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmToggleGraph", "")? },
@@ -371,6 +428,7 @@ fn Ui.seek_switches(u: Ui) -> Vec<(str, u64, u64, str)> {
 
 /// A click in the panel, in cells from its own corner.
 fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let had: bool = u.panel.focus
     // The signs of the header and the strip are buttons.
     if u.rail() > 0 && (row == 0 || col + u.rail() >= u.panel_width()) {
         u.panel.focus = true
@@ -405,6 +463,10 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
         return
     }
     u.seek.field = false
+    if u.panel.tab == 3 {
+        if u.commit_click(button, row, col + u.cols - u.panel_width(), had) { return }
+        u.panel.writing = false
+    }
     let typed: bool = std.mem.replace(mut u.hub.field, false)
     if u.panel.tab == 1 && u.panel.tree.naming.on {
         // In the field a press moves the cursor; anywhere else it only leaves the name as it was.
@@ -419,6 +481,10 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
     if u.panel_row(row) is .Some(at) {
         u.panel.at = at
         if u.beside_button(row, col + u.cols - u.panel_width()) { return }
+        if u.panel.tab == 3 && button == 0 && u.panel.rows[at].box != BOX_NONE && u.on_box(col) {
+            u.tick_row(mut l, at, false)?
+            return
+        }
         if u.panel.tab == 4 && at < u.panel.rows.len() && button == 0 && u.panel.rows[at].act == "hub-state" && u.paints() {
             // Each part is pressed itself; what is chosen already stays.
             let c: u64 = col + u.cols - u.panel_width()
@@ -484,7 +550,7 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         2 => "› ${sought.text}",
         3 if u.paints() => "",
         4 if u.paints() => "",
-        3 => "s stage  x discard  c commit  p push  / find  m more",
+        3 => if u.writes_commit() { "^S commit  Esc back" } else { "s stage  x discard  c commit  p push  / find  m more" },
         4 => "${if u.hub.closed { "Closed" } else { "Open" }} ${if u.hub.pulls { "pulls" } else { "issues" }}: i p o l u  / find  m more",
         _ => if u.paints() { "" } else { u.root() },
     }
@@ -512,19 +578,23 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
         u.draw_panel_roomy(mut rows, x, w)
         if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.panel_end() - 1))) }
+        if u.panel.tab == 3 { return u.draw_commit(mut rows, x) }
         return if u.panel.tab == 4 { u.hub.caret } else if u.panel.tab == 1 { u.panel.tree.caret } else { .None }
     }
     if u.panel.tab == 2 && h > 1 { u.show_picked_text(mut rows, 1, x + 3, sought) }
-    let room: u64 = h.saturating_sub(2)
-    if u.panel.tab == 1 { u.settle_top() } else if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
-    if u.panel.tab != 1 && room > 0 && u.panel.at >= u.panel.top + room { u.panel.top = u.panel.at - room + 1 }
-    for r in 0..room {
-        let i: u64 = u.panel.top + r
+    // What stands above the list of changed files stays there.
+    let pinned: u64 = std.num.min(u.commit_lines().len(), h.saturating_sub(2))
+    let caret: Option<(u64, u64)> = if pinned > 0 { u.draw_commit(mut rows, x) } else { .None }
+    let room: u64 = h.saturating_sub(2 + pinned)
+    if u.panel.tab == 1 { u.settle_top() } else if u.panel.tab == 3 { u.show_picked() } else if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
+    if u.panel.tab != 1 && u.panel.tab != 3 && room > 0 && u.panel.at >= u.panel.top + room { u.panel.top = u.panel.at - room + 1 }
+    for k in 0..room {
+        let (r, i): (u64, u64) = (pinned + k, u.panel.top + k)
         if i >= u.panel.rows.len() { break }
-        let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field)
+        let on: bool = u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field) && !(u.panel.tab == 3 && u.panel.writing)
         if i == u.carry.over { on = true }
         // In the tree the row picked stays marked, though fainter, when the keys are elsewhere.
-        let rests: bool = !on && u.panel.tab == 1 && i == u.panel.at && u.panel.rows[i].act != ""
+        let rests: bool = !on && (u.panel.tab == 1 || u.panel.tab == 3) && i == u.panel.at && u.panel.rows[i].act != ""
         let attr: u16 = if on { ttb.vt.INVERSE } else if rests { ttb.vt.INVERSE | ttb.vt.DIM } else { 0 }
         if u.panel.rows[i].act == "naming" {
             u.draw_naming(mut rows, r + 2, if r + 1 < room { r + 3 } else { rows.len() }, x, u.panel.rows[i].depth, u.panel.rows[i].label.clone())
@@ -536,7 +606,12 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
             u.draw_hub_field(mut rows, r + 2, x, on)
             continue
         }
-        let pad: u64 = 1 + std.num.min(u.panel.rows[i].depth, 12) * 2
+        let boxed: str = box_text(u.panel.rows[i].box)
+        if boxed != "" {
+            put(mut rows, r + 2, x + 1, 4, boxed, 0, attr)
+            u.hot_sign(r + 2, x + 1, x + 4, box_says(u.panel.rows[i].box), "s")
+        }
+        let pad: u64 = 1 + boxed.len() + std.num.min(u.panel.rows[i].depth, 12) * 2
         let (drawn, icon) = if u.panel.tab == 1 && u.paints() { with_icon(u.panel.rows[i]) } else { (u.words.exact(u.panel.rows[i].said()), 0u32) }
         let used: u64 = put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 2), drawn, u.panel.rows[i].color, attr)
         // The icon keeps the color of its kind, whatever git thinks of the file.
@@ -548,5 +623,5 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         if u.panel.rows[i].detail != "" && pad + used + 4 < w { put(mut rows, r + 2, x + pad + used + 1, w - pad - used - 3, u.panel.rows[i].detail, 0, if on { attr } else { ttb.vt.DIM }) }
     }
     if u.panel.focus && u.panel.tab == 2 && u.seek.field && h > 1 { return .Some((1, std.num.min(x + 3 + sought.caret, u.panel_end() - 1))) }
-    if u.panel.tab == 4 { u.hub.caret } else if u.panel.tab == 1 { u.panel.tree.caret } else { .None }
+    if u.panel.tab == 4 { u.hub.caret } else if u.panel.tab == 1 { u.panel.tree.caret } else { caret }
 }

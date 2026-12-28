@@ -229,20 +229,9 @@ fn branch_parts(s: str) -> (str, str) {
 /// Buttons at the end of the panel's page, as `buttons.blood` reads them.
 fn Ui.panel_foot(u: Ui) -> str {
     match u.panel.tab {
-        3 if u.panel.repo != "" => "c commit  s stage  x discard  p push",
         0 => if u.panel.rows.any({ x => x.act == "forward" }) { "space on/off  s keep  x remove" } else { "" },
         _ => "",
     }
-}
-
-/// The keys of those buttons that do something now.
-fn Ui.foot_can(u: Ui) -> Vec<str> {
-    let act: str = if u.panel.at < u.panel.rows.len() { u.panel.rows[u.panel.at].act.clone() } else { "" }
-    let out: Vec<str> = ["p"]
-    if u.panel.rows.any({ x => x.act == "group" }) { out.push("c") }
-    if act == "staged" || act == "changed" || act == "new" || act == "merge" || act == "change-folder" { out.push("s") }
-    if act == "changed" || act == "new" { out.push("x") }
-    out
 }
 
 /// What the page lists, and at the end the sign that shows and hides the filters.
@@ -276,21 +265,24 @@ fn Ui.hub_button(mut u: Ui, mut rows: Vec<ttb.vt.Row>, c: u64, word: str, key: s
 fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
     let out: Vec<(u8, u64)> = []
     let count: u64 = u.rows.saturating_sub(3)
+    let own: bool = u.panel.tab == 3
+    if own { for k in u.commit_lines() { if out.len() < count { out.push((k, NOWHERE)) } } }
     if !u.paints() {
-        for i in u.panel.top..std.num.min(u.panel.top + count, u.panel.rows.len()) { out.push((LINE_ROW, i)) }
+        for i in u.panel.top..std.num.min(u.panel.top + count - std.num.min(out.len(), count), u.panel.rows.len()) { out.push((LINE_ROW, i)) }
         return out
     }
     let foot: bool = u.panel_foot() != ""
     if foot { count = count.saturating_sub(1) }
     // Its rows go on below the grid.
-    if u.panel.tab == 1 { count = NOWHERE }
-    let room: u64 = (if u.panel.tab == 1 { u.tree_room() } else { u.high_from(2) }).saturating_sub(if foot { u.px(line_high(LINE_FOOT)) } else { 0 })
+    if u.panel.tab == 1 || own { count = NOWHERE }
+    let room: u64 = (if u.panel.tab == 1 || own { u.tree_room() } else { u.high_from(2) }).saturating_sub(if foot { u.px(line_high(LINE_FOOT)) } else { 0 })
     let high: u64 = 0
+    for k in out { high += u.px(line_high(k.0)) }
     for i in u.panel.top..u.panel.rows.len() {
         let x: view PanelRow = u.panel.rows[i]
         let some: Vec<u8> = []
         let hub: bool = u.panel.tab == 4
-        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = if u.title_lines(x).1 == "" { [LINE_UPPER] } else { [LINE_UPPER, LINE_MIDDLE] } } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [if u.panel.tab == 1 { LINE_TREE } else { LINE_ROW }] }
+        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = if u.title_lines(x).1 == "" { [LINE_UPPER] } else { [LINE_UPPER, LINE_MIDDLE] } } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [if u.panel.tab == 1 || own && !is_button(x) { LINE_TREE } else { LINE_ROW }] }
         for k in some { high += u.px(line_high(k)) }
         if high > room || out.len() + some.len() > count { break }
         for k in some { out.push((k, i)) }
@@ -302,7 +294,7 @@ fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
 fn Ui.panel_row(u: Ui, row: u64) -> Option<u64> {
     let .Some(line) = u.line_of_row(row) else { return .None }
     let all: Vec<(u8, u64)> = u.panel_lines()
-    if line < all.len() && all[line].0 != LINE_GAP { .Some(all[line].1) } else { .None }
+    if line < all.len() && all[line].0 != LINE_GAP && all[line].1 != NOWHERE { .Some(all[line].1) } else { .None }
 }
 
 /// Moves the list so that the entry picked shows.
@@ -311,11 +303,40 @@ fn Ui.show_picked(mut u: Ui) {
         u.settle_top()
         return
     }
+    if u.panel.tab == 3 {
+        u.show_row_changed()
+        return
+    }
     if u.panel.at < u.panel.top { u.panel.top = u.panel.at }
     while u.panel.top < u.panel.at {
         let all: Vec<(u8, u64)> = u.panel_lines()
         if !all.is_empty() && all[all.len() - 1].1 >= u.panel.at { return }
         u.panel.top += 1
+    }
+}
+
+/// The same for the changed files, which the wheel moves without picking another one. No room stays free below the
+/// last row while there are some above the first.
+fn Ui.show_row_changed(mut u: Ui) {
+    let n: u64 = u.panel.rows.len()
+    if n == 0 { return }
+    u.panel.top = std.num.min(u.panel.top, n - 1)
+    if u.panel.at != u.panel.tree.shown {
+        u.panel.tree.shown = u.panel.at
+        if u.panel.at < u.panel.top || u.panel.at > u.panel.top + 300 { u.panel.top = u.panel.at.saturating_sub(if u.panel.at < u.panel.top { 0 } else { 100 }) }
+        while u.panel.top < u.panel.at {
+            let all: Vec<(u8, u64)> = u.panel_lines()
+            // With no room for any, the last one is of what stands above.
+            if all.is_empty() || all[all.len() - 1].1 >= u.panel.at { break }
+            u.panel.top += 1
+        }
+    }
+    while u.panel.top > 0 {
+        u.panel.top -= 1
+        let all: Vec<(u8, u64)> = u.panel_lines()
+        if !all.is_empty() && all[all.len() - 1].1 == n - 1 { continue }
+        u.panel.top += 1
+        break
     }
 }
 
@@ -379,19 +400,12 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     for l in all { kinds.push(l.0) }
     // As many as there can be, so that a list which grows doesn't have everything painted again, and one more:
     // what is below the last row isn't on it.
-    if u.panel.tab == 1 { while kinds.len() < u.tree_fit() + 3 { kinds.push(LINE_TREE) } }
+    if u.panel.tab == 1 || u.panel.tab == 3 { while kinds.len() < u.tree_fit() + 3 { kinds.push(LINE_TREE) } }
     while kinds.len() < h { kinds.push(LINE_ROW) }
     while rows.len() < u.rows + kinds.len().saturating_sub(h) { rows.push(ttb.vt.blank_rows(1, u.cols)[0].clone()) }
     if foot != "" && h > 3 {
         kinds[h - 1] = LINE_FOOT
-        if u.panel.tab == 3 || !u.cap_hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), false) { u.hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), 0, 0, false) }
-        // What one came for, what loses work, and what the row picked has no use for.
-        let can: Vec<str> = u.foot_can()
-        if u.panel.tab == 3 { for b in mut u.buttons { if b.row == h - 1 {
-            if b.keys == "c" { tag(mut rows, h - 1, b.from, b.to, TAG_MAIN) }
-            if b.keys == "x" { tag(mut rows, h - 1, b.from, b.to, TAG_BAD) }
-            b.off = !can.contains(b.keys)
-        } } }
+        if !u.cap_hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), false) { u.hints(mut rows, h - 1, x + 1, w - 3, u.words.exact(foot), 0, 0, false) }
     }
     u.lay_lane(0, x - 1, w, kinds, false)
     u.split_lane()
@@ -400,10 +414,10 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     let over: Option<u64> = if u.panel_on is .Some(line) && !u.finder.open { u.panel_row(line) } else { .None }
     for line in 0..all.len() {
         let (kind, i) = all[line]
-        if kind == LINE_GAP { continue }
+        if kind == LINE_GAP || i == NOWHERE { continue }
         let r: u64 = u.row_of_line(line) - 2
         let row: PanelRow = u.panel.rows[i].clone()
-        let on: bool = (u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field)) || i == u.carry.over
+        let on: bool = (u.panel.focus && i == u.panel.at && !(u.panel.tab == 2 && u.seek.field) && !(u.panel.tab == 4 && u.hub.field) && !(u.panel.tab == 3 && u.panel.writing)) || i == u.carry.over
         // The lines about one issue are one row.
         if (kind == LINE_UPPER || kind == LINE_MIDDLE || kind == LINE_LOWER) && u.panel.focus && u.panel.at < u.panel.rows.len() && u.panel.rows[u.panel.at].arg == row.arg && u.panel.rows[u.panel.at].act != "patch" { on = true }
         let attr: u16 = if on { ttb.vt.INVERSE } else { 0 }
@@ -419,7 +433,20 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             u.draw_tree_row(mut rows, r + 2, u.row_of_line(line + 1), x, w, i, on, attr, near)
             continue
         }
+        if u.panel.tab == 3 && kind == LINE_TREE && row.act != "" {
+            // As in the tree of files: the row picked stays marked, and only the keyboard has a ring.
+            if i == u.panel.at && !on {
+                attr = ttb.vt.INVERSE
+                rows[r + 2].cells[x].bg = TAG_REST
+            }
+            if on && i == u.panel.at && u.touch.keyed && row.box == BOX_NONE { rows[r + 2].cells[x].bg = TAG_KEYED }
+            if i == u.panel.at && u.menu_there() && u.finder.beside is .Some(b) && b.1 >= x { rows[r + 2].cells[x].bg = TAG_ASKED }
+        }
         if attr != 0 { for k in x..u.panel_end() { rows[r + 2].cells[k].attr = attr } }
+        if row.box != BOX_NONE {
+            u.draw_change(mut rows, r + 2, x, w, row, kind, on, attr)
+            continue
+        }
         if kind == LINE_HEAD {
             put(mut rows, r + 2, x + 2, w - 9, u.words.exact(row.label), 0, attr | ttb.vt.BOLD)
             if row.detail != "" { put_end(mut rows, r + 2, end, row.detail, 0, attr | ttb.vt.DIM) }
@@ -479,20 +506,6 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             put_end(mut rows, r + 2, end, row.detail, 0, attr | ttb.vt.DIM)
             continue
         }
-        let file: bool = (row.act == "staged" || row.act == "changed" || row.act == "new" || row.act == "merge") && !row.arg.contains("\n")
-        if file && row.label.len() > 2 {
-            // The name first, then where it is, and at the end what happened to it.
-            let mark: str = row.label[0..1].clone()
-            let path: str = row.arg.clone()
-            let dir: str = std.path.parent(path) catch { NotFound { .. } => "" }
-            let c: u64 = x + 2 + std.num.min(row.depth, 12) * 2
-            put(mut rows, r + 2, c, 1, std.text.from_scalar(PAGE), 0, attr)
-            let used: u64 = put(mut rows, r + 2, c + 3, (end - 3).saturating_sub(c + 3), elided(last_part(path), (end - 3).saturating_sub(c + 3)), 0, attr)
-            let at: u64 = c + 3 + used + 1
-            if dir != "" && dir != "." && !u.conf.change_tree && at + 6 < end { put(mut rows, r + 2, at, end - 3 - at, elided(dir, end - 3 - at), 0, attr | ttb.vt.DIM) }
-            put_end(mut rows, r + 2, end, mark, row.color, attr | ttb.vt.BOLD)
-            continue
-        }
         let pad: u64 = 2 + std.num.min(if u.panel.tab == 0 { row.depth.saturating_sub(1) } else { row.depth }, 12) * 2
         let drawn: str = u.words.exact(row.label).clone()
         if row.arg == "ScmCheckoutBranch" || row.act == "remotes" { drawn = "${std.text.from_scalar(SIGN_BRANCH)}  $drawn" }
@@ -533,6 +546,40 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
         if row.hint != "" && x + pad + used + 3 < end { let _ = u.cap_hints(mut rows, r + 2, x + pad + used + 2, end - (x + pad + used + 2), row.hint, false) }
         if row.detail != "" { put_end(mut rows, r + 2, end, elided(row.detail, more), 0, attr | ttb.vt.DIM) }
     }
+}
+
+/// A row of the changed files, a folder of them or the heading of a group: its box, then the name and the folder it
+/// is in, and at the end what happened to it, in the color of that.
+fn Ui.draw_change(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, row: PanelRow, kind: u8, on: bool, attr: u16) {
+    let end: u64 = u.panel_end() - 2
+    tag(mut rows, y, x + 1, x + 4, match row.box { BOX_FULL => TAG_BOX_FULL, BOX_PART => TAG_BOX_PART, _ => TAG_BOX })
+    u.hot_sign(y, x + 1, x + 4, box_says(row.box), "s")
+    if on && u.touch.keyed { mark_state(mut rows, y, x + 1, x + 4, STATE_RING) }
+    let c: u64 = x + 5 + std.num.min(row.depth, 12) * 2
+    if kind == LINE_HEAD {
+        put(mut rows, y, c, w - 12, u.words.exact(row.label), 0, attr | ttb.vt.BOLD)
+        put_end(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM)
+        return
+    }
+    let room: u64 = end.saturating_sub(c + 3)
+    if row.act == "change-folder" {
+        u.draw_guides(mut rows, y, x + 3, row.depth, 0, (NOWHERE, 0, 0))
+        put(mut rows, y, c, room, clipped(row.label, room), 0, attr)
+        put_end(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM)
+        return
+    }
+    let path: str = path_shown(row.arg)
+    let dir: str = std.path.parent(path) catch { NotFound { .. } => "" }
+    let color: u32 = row.color
+    let mark: str = row.label[0..1].clone()
+    u.draw_guides(mut rows, y, x + 3, row.depth, 0, (NOWHERE, 0, 0))
+    put(mut rows, y, c, 1, std.text.from_scalar(PAGE), 0, attr)
+    let used: u64 = put(mut rows, y, c + 3, room - 3, elided(last_part(path), room - 3), color, attr)
+    tag(mut rows, y, c + 3, c + 3 + used, TAG_NAMED)
+    let at: u64 = c + 3 + used + 1
+    if dir != "" && dir != "." && !u.conf.change_tree && at + 6 < end { put(mut rows, y, at, end - 3 - at, elided(dir, end - 3 - at), 0, attr | ttb.vt.DIM) }
+    put(mut rows, y, end - 1, 1, mark, color, attr | ttb.vt.DIM | ttb.vt.BOLD)
+    tag(mut rows, y, end - 1, end, TAG_NAMED)
 }
 
 /// A row of the tree: lines down from the open folders it is in, its signs, its name in the color of what git

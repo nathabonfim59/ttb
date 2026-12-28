@@ -1,23 +1,38 @@
 # Alterações e histórico
 {: #changes-and-history}
 
-Ctrl-Shift-G, ou Ctrl-B `g`, mostra o que o git diz sobre o repositório do painel, em grupos: conflitos, no stage,
-alterados e arquivos novos.
+Ctrl-Shift-G, ou Ctrl-B `g`, mostra o que o git diz sobre o repositório do painel, em grupos: conflitos, arquivos
+alterados e arquivos novos. Acima deles fica a mensagem do próximo commit.
 
-![A página Alterações: um arquivo preparado, dois alterados e um que o git não conhece.](../assets/manual/changes-light.webp "A página Alterações. M é alterado, ? é novo para o git.")
+![A página Alterações: a mensagem, o botão e os arquivos alterados com as suas caixas.](../assets/manual/changes-light.webp "A página Alterações. M é alterado, ? é novo para o git.")
 
 ## De uma alteração a um commit
 {: #from-a-change-to-a-commit}
 
-1. Vá até um arquivo. Enter mostra o que mudou nele.
-2. `s` o põe no stage, e `s` em um arquivo no stage o tira. `a` põe tudo.
-3. `c` pede uma mensagem e faz o commit do que está no stage.
-4. `p` faz o push.
+1. Clique em um arquivo, ou vá até ele e tecle Enter, para ver o que mudou. Com um diff aberto, as setas mostram o do
+   próximo arquivo.
+2. Marque os arquivos que entram no commit, com um clique na caixa deles ou com `s`. A caixa de uma pasta ou de um
+   título vale para todos os arquivos abaixo, e `a` põe tudo no stage.
+3. `c` ou um clique leva à mensagem. Enter faz uma nova linha, e Escape volta aos arquivos.
+4. Ctrl-Enter (Cmd-Enter no macOS) ou o botão faz o commit do que está marcado. Em um terminal é Ctrl-S.
+5. `p` faz o push.
 
-*Commit e push…*, *Commit (emendar)…*, *Fazer stash de tudo*, *Pull*, *Trocar de branch…* e *Criar branch…* estão em
+Uma caixa com um traço quer dizer que só uma parte do arquivo está no stage: algumas das alterações, ou ele mudou de novo
+depois. Um clique põe o resto, e mais um tira tudo.
+
+O botão diz quantos arquivos entram no commit. Quando ele não pode ser usado, parar o ponteiro nele mostra o motivo. Nada
+que você não marcou vai para o stage. A seta ao lado, ou `C`, tem as outras formas: *Commit e push…*, *Commit e
+sincronizar…*, *Commit de tudo…* e *Commit (emendar)…*, que traz a última mensagem para ser mudada.
+
+Cada repositório guarda a sua mensagem enquanto o ttb está aberto, também quando você vai a outro lugar ou o commit
+falha. Ela só some quando o git fez o commit. O que o git ou um hook disse fica abaixo do botão; um clique ali, ou `w`, mostra
+tudo.
+
+O mesmo, e também *Fazer stash de tudo*, *Pull*, *Trocar de branch…* e *Criar branch…* estão em
 Buscar em tudo. Se o git recusa algo, as palavras dele aparecem na linha de status.
 
-Com painéis em vários repositórios, a primeira linha troca entre eles.
+Com painéis em vários repositórios, a primeira linha troca entre eles. Um clique na branch ao lado do título troca de
+branch.
 
 `x` descarta uma alteração depois que você digita yes.
 
@@ -56,8 +71,8 @@ até haver espaço de novo. Um clique no `+5 −1` de uma aba na barra lateral a
 ## Muitos arquivos
 {: #many-files}
 
-`/` mostra só arquivos com um certo texto no caminho, e `t` põe os arquivos sob suas pastas, onde `s` em uma pasta
-prepara tudo o que há nela.
+`/` mostra só arquivos com um certo texto no caminho, e `t` põe os arquivos sob suas pastas, onde a caixa de
+uma pasta, ou `s` nela, prepara tudo o que há ali.
 
 ## Histórico
 {: #history}

@@ -1,0 +1,54 @@
+namespace ttb.client
+
+fn told(rows: Vec<str>) -> Vec<Stand> { stands_in("${std.text.join(rows, "\0")}\0") }
+
+test "each changed file is one row, however much of it is staged" {
+    let all: Vec<Stand> = told(["MM a b.txt", " M c", "M  d", "?? z", "A  e", "AM f", "R  new", "old", "UU g", "AA h", " D i", "?? in/"])
+    let said: Vec<str> = []
+    for s in all { said.push("${s.group} ${s.mark} ${s.path} ${s.box}") }
+    assert std.text.join(said, "|") == "changed M a b.txt 2|changed M c 1|changed M d 3|changed R new 3|merge ! g 1|merge ! h 1|changed D i 1|new A e 3|new A f 2|new ? in 1|new ? z 1"
+    assert all[3].was == "old"
+}
+
+test "a new file stays where it is when it is staged" {
+    let before: Vec<Stand> = told(["?? a", "?? b", "?? c"])
+    let after: Vec<Stand> = told(["A  b", "?? a", "?? c"])
+    for i in 0..3 { assert before[i].path == after[i].path }
+    assert same_stands(before, before) && !same_stands(before, after)
+}
+
+test "names are shown in one line and given to git as they are" {
+    assert path_shown("a\nb\tc") == "a\\nb\\tc" && path_shown("é \"x\"") == "é \"x\""
+    assert told(["?? a\nb\tc"])[0].path == "a\nb\tc" && halves("new\ta\tb") == ("new", "a\tb") && halves("x") == ("x", "")
+    assert by_name(["add", "-A"]) == ["--literal-pathspecs", "add", "-A"]
+    assert in_parts(["aa", "bb", "cc"], 20) == [["aa", "bb"], ["cc"]] && in_parts(["long name"], 1) == [["long name"]] && in_parts([], 9).is_empty()
+}
+
+test "the box of several files" {
+    let all: Vec<Stand> = told(["M  a", " M b", "MM c"])
+    assert box_of(all, [0]) == BOX_FULL && box_of(all, [1]) == BOX_EMPTY && box_of(all, [2]) == BOX_PART && box_of(all, [0, 1]) == BOX_PART && box_of(all, []) == BOX_NONE
+}
+
+test "changes as a tree" {
+    let all: Vec<Stand> = told([" M src/a/b/one.rs", "M  src/a/b/two.rs", " M src/main.rs", " M top.txt", "M  docs/x/y.md"])
+    let rows: Vec<PanelRow> = []
+    under_folders(all, [0, 1, 2, 3, 4], 0, 0, [], mut rows)
+    let said: Vec<str> = []
+    for r in rows { said.push("${r.depth}${r.label}${box_text(r.box).trim()}") }
+    assert std.text.join(said, "|") == "0▾ src[-]|1▾ a/b[-]|2M one.rs[ ]|2M two.rs[x]|1M main.rs[ ]|0▾ docs/x[x]|1M y.md[x]|0M top.txt[ ]"
+    rows.clear()
+    under_folders(all, [0, 1, 2, 3, 4], 0, 0, ["changed\tsrc/"], mut rows)
+    assert rows.len() == 4 && rows[0].label == "▸ src" && rows[0].detail == "3" && rows[0].arg == "changed\tsrc/"
+}
+
+test "a row stands for the files that show below it" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 130, space: .Null, theme: built_in()[0].clone() }
+    u.conf.change_tree = true
+    u.panel.take_stands(told([" M a/one", " M a/two", " M ab", "?? a/new"]))
+    let rows: Vec<PanelRow> = []
+    u.stand_rows(mut rows)
+    u.panel.rows = rows
+    assert u.panel.rows[0].act == "group" && u.panel.meant(0) == [0, 1, 2] && u.panel.rows[1].act == "change-folder" && u.panel.meant(1) == [0, 1]
+    u.panel.only = "tw"
+    assert u.panel.meant(0) == [1]
+}

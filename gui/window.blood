@@ -40,6 +40,8 @@ struct Window {
     focused: bool = true
     open: bool = true
     typed: str = ""
+    /// Whether the last key in it came with Ctrl (Cmd on macOS), which may be up again before it is read.
+    chiefly: bool = false
     /// The pane in front waits for a line at a prompt.
     at_line: bool = false
     /// Keys are to become a shortcut, and those pressed since.
@@ -543,6 +545,7 @@ fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
     } else if down && w.on_mac() && w.mac[0].inner && !w.vim && w.keys.mods & SUPER != 0 {
         // Cmd-S, Cmd-Z and the like, in what this program shows.
         let was: u32 = w.keys.mods
+        w.chiefly = true
         w.keys.mods = (was & ~SUPER) | CONTROL
         w.typed.push(w.keys.bytes(code, w.cursor_keys))
         w.keys.mods = was
@@ -556,6 +559,7 @@ fn Window.pressed(mut w: Window, code: u32, down: bool, now: u64) {
         let s: str = w.keys.bytes(code, w.cursor_keys)
         if s != "" {
             w.typed.push(s)
+            w.chiefly = w.keys.chief()
             w.held = .Some(code)
             w.again = now + 400000000
         }
@@ -930,6 +934,10 @@ fn Window.paint(mut w: Window, mut u: ttb.client.Ui, mut f: Face, mut cv: Canvas
             let glass: Vec<Face> = std.mem.replace(mut cv.glass, [])
             if skins.is_empty() { changed = cv.both(mut u, mut f, mut g[0], move below, move rows, cursor) } else { changed = cv.dressed(mut skins[0], mut u, mut f, mut g[0], mut glass, move below, move rows, cursor) }
             if !cv.p.letters.is_empty() { u.letters = std.mem.replace(mut cv.p.letters, []) }
+            for t in std.mem.replace(mut cv.p.texts, []) {
+                u.texts.retain { x => x.0 != t.0 }
+                u.texts.push(t.clone())
+            }
             let gaps: bool = !skins.is_empty() && skins[0].text.any({ x => !x.missing.is_empty() })
             if gaps { for x in mut skins[0].text { if !x.missing.is_empty() { x.fill_gaps() } } }
             cv.skin = skins
@@ -1195,7 +1203,7 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             if u.conf.hide_mouse { w.hide() }
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
             // Ctrl-Enter in a list; no program ever sees it as that.
-            if u.finder.open && bytes.len() == 1 && bytes[0] == 13 && w.keys.chief() { bytes = [27, 13] }
+            if (u.finder.open || u.commits_here()) && bytes.len() == 1 && bytes[0] == 13 && w.chiefly { bytes = [27, 13] }
             stay = ttb.client.on_keys(mut u, mut l, bytes) catch { e => {
                 u.survive(e)?
                 true
