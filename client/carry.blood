@@ -15,12 +15,19 @@ struct Job {
     staged: str = ""
     names: Vec<str> = []
     pane: u64 = 0
+    /// What makes `sftp` reach that machine, and whether it is the one the workspace is on.
+    to: Vec<str> = []
+    linked: bool = false
+    /// The same for the machine they go on to from there, when the pane is in `ssh` there.
+    onward: Vec<str> = []
 }
 
 struct Carry {
     /// Files that wait for an answer about names that are taken, and the folder they go to.
     paths: Vec<str> = []
     dir: str = ""
+    /// They are where the workspace is, not on this computer.
+    theirs: bool = false
     jobs: Vec<Job> = []
     jobs_made: u64 = 0
     /// A row of the Files tab was pressed at this cell; letting go there opens it.
@@ -31,6 +38,17 @@ struct Carry {
     fetched: str = ""
     /// The row files are held over.
     over: u64 = NOWHERE
+    /// The pane they are held over, 0 for none.
+    onto: u64 = 0
+    /// What was taken from the Files tab with the pointer: its path, what its row does, and the machine
+    /// it is on when `ssh` leads there.
+    held: str = ""
+    held_act: str = ""
+    held_host: str = ""
+    /// The address other programs get for it, "" when it stays in here.
+    given: str = ""
+    /// It is moved by us, not by the desktop.
+    ours: bool = false
 }
 
 /// Copies files into a folder. Everything is complete before it gets its name, and what it replaces
@@ -98,18 +116,142 @@ fn Ui.row_folder(u: Ui, row: u64) -> str {
 
 /// Files or text are held over a cell; `.None` when they left.
 pub fn Ui.held_over(mut u: Ui, at: Option<(u64, u64)>) {
+    // The desktop knows nothing of what we move ourselves.
+    if at.is_none() && u.carry.ours { return }
     u.carry.over = NOWHERE
+    u.carry.onto = 0
     let .Some(a) = at else { return }
+    if !u.finder.open && !u.inbox.open { u.carry.onto = u.pane_below(a.0, a.1) }
     if u.panel_width() > 0 && u.panel.tab == 1 && a.1 >= u.cols - u.panel_width() && a.0 >= 2 && u.above_status(a.0) { u.carry.over = u.panel_row(a.0) ?? u.panel.rows.len() }
+}
+
+/// The pane at a cell, 0 where something else is or lies over it.
+fn Ui.pane_below(u: Ui, row: u64, col: u64) -> u64 {
+    if row < FAR && (row < u.strip() || !u.above_status(row) || col < u.side_width() || col >= u.cols - u.panel_width() || u.on_doc(row, col)) { return 0 }
+    if pane_at(u, row, col) is .Some(at) { at.0 } else { 0 }
+}
+
+fn Ui.on_doc(u: Ui, row: u64, col: u64) -> bool { u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols }
+
+/// The pointer moves away with the row of the Files tab it pressed.
+fn Ui.take_up(mut u: Ui, row: u64, col: u64) {
+    if u.panel.at >= u.panel.rows.len() { return }
+    let r: PanelRow = u.panel.rows[u.panel.at].clone()
+    u.carry.held = r.arg.clone()
+    u.carry.held_act = r.act
+    u.carry.held_host = if u.panel.far.args.is_empty() { "" } else { u.panel.far.host.clone() }
+    u.carry.given = ""
+    // Only a window can hand it to other programs.
+    if u.windowed { u.carry.out = r.arg } else {
+        u.carry.ours = true
+        u.held_over(.Some((row, col)))
+    }
+}
+
+/// Whether the desktop is to move it from here on. What has no address for other programs can still be
+/// dropped in here.
+pub fn Ui.hands_out(mut u: Ui, address: str) -> bool {
+    u.carry.given = address.clone()
+    if address != "" { return true }
+    u.carry.ours = u.carry.held != ""
+    false
+}
+
+/// The desktop didn't take it after all, as the button was up before it was asked.
+pub fn Ui.keeps_it(mut u: Ui) { u.carry.ours = u.carry.held != "" }
+
+/// It is over nothing of ours, as the pointer left the window with it.
+pub fn Ui.held_outside(mut u: Ui) {
+    u.carry.over = NOWHERE
+    u.carry.onto = 0
+}
+
+/// It was let go out there, where nobody can take it.
+pub fn Ui.falls(mut u: Ui) {
+    if !u.carry.ours { return }
+    u.held_outside()
+    u.carry.held = ""
+    u.carry.ours = false
+    u.note = "It stays on its machine: right click downloads it"
+}
+
+/// Lets go of what was taken from the Files tab: a terminal gets its path, as the machine it is on has it.
+fn Ui.set_down(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let path: str = std.mem.replace(mut u.carry.held, "")
+    let given: str = std.mem.replace(mut u.carry.given, "")
+    let act: str = u.carry.held_act.clone()
+    let host: str = u.carry.held_host.clone()
+    u.carry.ours = false
+    u.carry.over = NOWHERE
+    u.carry.onto = 0
+    let writes: bool = u.finder.open && u.finder.mode == "write"
+    if !writes && (u.finder.open || u.inbox.open) { return }
+    let to: u64 = u.pane_below(row, col)
+    if writes || to != 0 {
+        if !writes {
+            if to != u.active {
+                u.active = to
+                let _ = l.call("pane.focus", "{\"pane\":$to}")?
+            }
+            u.panel.focus = false
+            u.doc.focus = false
+        }
+        u.hand_row(mut l, path, host)?
+        return
+    }
+    if u.above_status(row) && u.panel_width() > 0 && col >= u.cols - u.panel_width() && u.panel.tab == 1 {
+        let dir: str = u.row_folder(row)
+        // It is there already, or would go into itself.
+        if dir == path || dir == (std.path.parent(path) ?? "/") { return }
+        if host == "" {
+            u.carry.paths = [path]
+            u.carry.dir = dir
+            u.carry.theirs = l.far
+            u.carry_in(mut l, "")?
+            return
+        }
+    }
+    if host == "" && act == "file" && u.on_doc(row, col) {
+        u.open_file(mut l, path, 1)?
+        return
+    }
+    let as_other: str = if given == "" && host == "" && !l.far { file_address(path) } else { given }
+    if as_other != "" { u.dropped(mut l, as_other, true, row, col)? }
+}
+
+/// Gives the program in front the path of a row of the Files tab. `host` is the machine it is on when `ssh`
+/// leads there, "" for one of the workspace.
+fn Ui.hand_row(mut u: Ui, mut l: Link, path: str, host: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let there: bool = u.find_far(mut l)?
+    // A file of the workspace isn't on the machine that a pane reached from it.
+    if host == "" && there {
+        if l.far { u.pass_on(mut l, [path.clone()], u.panel.far.args.clone(), u.takes_paths())? } else { u.drop_over(mut l, [path.clone()])? }
+        return
+    }
+    u.hand_paths(mut l, [path.clone()])?
+    if host != "" && (!there || u.panel.far.host != host) { u.note = "That is a path on $host" }
+}
+
+/// Files of this computer go to the program in front, copied first when it runs on another machine.
+fn Ui.drop_here(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let there: bool = u.find_far(mut l)?
+    if in_wsl(l.host) == "" && (l.far || there) { u.drop_over(mut l, paths)? } else { u.hand_paths(mut l, paths)? }
 }
 
 /// Something was dropped on a cell: files go where they were dropped, text to the terminal.
 pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.carry.over = NOWHERE
+    u.carry.onto = 0
     let paths: Vec<str> = if files { dropped_files(text) } else { [] }
+    // The desktop brings back what was taken from here.
+    if files && u.carry.held != "" && dropped_files(u.carry.given) == paths {
+        u.set_down(mut l, row, col)?
+        return
+    }
+    u.carry.held = ""
     if files && paths.is_empty() { return }
     if u.finder.open && u.finder.mode == "write" {
-        if !files { u.write_in(text) } else if l.far && in_wsl(l.host) == "" { u.note = "Those files are on this computer: drop them on the Files tab to copy them" } else if u.find_far(mut l)? { u.drop_over(mut l, paths)? } else { u.hand_paths(mut l, paths)? }
+        if files { u.drop_here(mut l, paths)? } else { u.write_in(text) }
         return
     }
     if u.finder.open || u.inbox.open { return }
@@ -123,6 +265,7 @@ pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col:
         if u.panel.far.args.is_empty() {
             u.carry.paths = paths
             u.carry.dir = dir
+            u.carry.theirs = false
             u.carry_in(mut l, "")?
             return
         }
@@ -134,7 +277,7 @@ pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col:
         u.panel.far.key = ""
         return
     }
-    if files && u.doc.open && row < FAR && col + u.doc_cols() + u.panel_width() >= u.cols {
+    if files && u.on_doc(row, col) {
         if !l.far { u.open_file(mut l, paths[0], 1)? }
         return
     }
@@ -146,8 +289,7 @@ pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col:
         u.paste(mut l, text)?
         return
     }
-    let there: bool = u.find_far(mut l)?
-    if there && !l.far { u.drop_over(mut l, paths)? } else if l.far && in_wsl(l.host) == "" { u.note = "Those files are on this computer: drop them on the Files tab to copy them" } else { u.hand_paths(mut l, paths)? }
+    u.drop_here(mut l, paths)?
 }
 
 /// Copies what was dropped into a folder here or in the far workspace; asks when names are taken.
@@ -157,7 +299,7 @@ fn Ui.carry_in(mut u: Ui, mut l: Link, how: str) needs { ttb.sys.Sys, std.sys.Ho
     if paths.is_empty() { return }
     if how == "" {
         let ask: Vec<str> = ["sh", "-c", "for n; do if [ -e \"$$n\" ] || [ -L \"$$n\" ]; then printf '%s\\0' \"$$n\"; fi; done", "sh"]
-        for p in paths { if l.far || p != joined(dir, last_part(p)) { ask.push(joined(dir, last_part(p))) } }
+        for p in paths { if (l.far && !u.carry.theirs) || p != joined(dir, last_part(p)) { ask.push(joined(dir, last_part(p))) } }
         let taken: Vec<str> = []
         for t in u.run(mut l, ask, "/").out.split("\0") { if t != "" { taken.push(last_part(t)) } }
         if !taken.is_empty() {
@@ -177,6 +319,13 @@ fn Ui.carry_in(mut u: Ui, mut l: Link, how: str) needs { ttb.sys.Sys, std.sys.Ho
         } }
         u.note = "Copying…"
         u.carry.jobs.push(Job { child: c, out: std.bytes.Bytes.new(), done: "copied ${paths.len()} to ${last_part(dir)}" })
+        return
+    }
+    if u.carry.theirs {
+        for p in paths { argv.push(p.clone()) }
+        let done: ttb.sys.Done = u.run(mut l, argv, "/")
+        u.note = if done.code == 0 { "copied ${paths.len()} to ${last_part(dir)} on ${l.host}" } else { "${done.out}${done.err}".trim().replace("\n", " ") }
+        u.fill_panel(mut l)?
         return
     }
     let pack: Vec<str> = ["sh", "-c", "m=$$1; shift; [ \"$$(du -skc -- \"$$@\" | tail -1 | cut -f1)\" -le \"$$m\" ] || { echo \"that is more than $$((m / 1000)) MB: copy it with scp or rsync\" >&2; exit 1; }; for p; do shift; set -- \"$$@\" -C \"$${p%/*}/\" \"./$${p##*/}\"; done; tar -cf - \"$$@\" | base64 -w0", "sh", "$CARRY_MAX"]
@@ -241,10 +390,11 @@ fn Ui.watch_jobs(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
 }
 
 /// The address of a file that leaves by the pointer, fetched first when it is on another machine; ""
-/// when it can't.
+/// when it can't, or isn't to be.
 pub fn Ui.lift_out(mut u: Ui, mut l: Link, path: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let there: bool = !u.panel.far.args.is_empty()
     if !l.far && !there { return file_address(path) }
+    if !u.conf.drag_fetches { return "" }
     if l.far && there {
         u.note = "Download it with d instead"
         return ""

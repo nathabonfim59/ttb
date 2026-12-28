@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Files and pictures dropped on a terminal of a workspace on another machine are copied there, and their paths are typed once they have arrived. Before, ttb only said that they are on this computer. Any size goes, folders too, and when the pane is itself in `ssh`, they go on to that machine.
+- A file or folder dragged from *Files* to a terminal is typed as its path, as the machine it is on has it, in a terminal client too. Before, one from another machine was fetched first and gave the path of that copy, and large ones and folders couldn't be dragged. The terminal that would get it is tinted.
+- Dragging a file of another machine no longer downloads it; *Download* on a right click does. To drag such files to other programs as before, turn on *Drag remote files to other programs* under *Remote machines*.
+- *Send Selection to Agent* finds the agent anywhere in the tab in front, not only in the pane the text was marked in, and so does *Send Git Diff for Review*. A right click on a file or folder in *Files* has *Give to Agent*, which types its path there.
 - The window stays quick when much goes on. It writes only the rows that changed to the screen's memory (Wayland), paints nothing while it can't be seen, and doesn't wait for the sidebar, the open file or a diff to be read again, which held up the keys for as long as the way to another machine and back.
 - A window gets only the output of the terminals that it shows. What a hidden one prints costs nothing here, and when its tab is opened only the rest of it is fetched.
 - Going to another tab on another machine takes one question instead of two for each terminal, and only the last 200 rows come at once; the rest of the scrollback follows.

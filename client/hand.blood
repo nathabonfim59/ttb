@@ -109,23 +109,71 @@ const STAGED: str = ".cache/ttb/pasted"
 /// How long they stay, in seconds.
 const STAGED_FOR: u64 = 7 * 24 * 3600
 
-/// Files and folders dropped on a program that runs on another machine: copied there on the side, into
-/// a folder of their own, and their paths are written once all of it is there.
+/// Has `sftp` carry out $1 with the arguments after it. It says every command it runs; what counts is how
+/// it ends and the folder it is in.
+const SEND: str = "c=$$1; shift; o=$$(printf '%s\\n' \"$$c\" | LC_ALL=C sftp -q -b - \"$$@\" 2>&1); r=$$?; printf '%s\\n' \"$$o\"; echo \"ended $$r\""
+
+/// What makes `sftp` reach the machine the workspace is on, over the connection there is.
+fn link_args(l: Link) -> Vec<str> needs { std.sys.Host } {
+    let argv: Vec<str> = ["ssh"]
+    if l.control != "" && !std.os.windows() { argv.push("-oControlPath=${l.control}") }
+    for a in ssh_args(l.host) { argv.push(a.clone()) }
+    sftp_args(argv)
+}
+
+/// The arguments of `ssh` for the same machine: `-S` means something else there.
+pub fn through_args(to: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["ssh", "-T"]
+    for a in to { if a != "-Sssh" { out.push(a.clone()) } }
+    out
+}
+
+/// The pane that gets the paths, 0 when they go into a message.
+fn Ui.takes_paths(u: Ui) -> u64 { if u.writes() { 0 } else { u.active } }
+
+/// Files and folders of this computer dropped on a program that runs on another machine: copied there on
+/// the side, into a folder of their own, and their paths are written once all of it is there. `find_far`
+/// has to have looked at the pane. One in `ssh` in a far workspace gets them by way of that.
 fn Ui.drop_over(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let to: Vec<str> = if l.far { link_args(l) } else { u.panel.far.args.clone() }
+    let (dir, made, names) = new_staging(paths)
+    if names.is_empty() { return }
+    let argv: Vec<str> = ["sh", "-c", SEND, "sh", made]
+    for a in to { argv.push(a.clone()) }
+    u.set_off(asked_quietly(argv), Job { child: ttb.sys.Child {}, out: std.bytes.Bytes.new(), done: "", staged: dir, names, pane: u.takes_paths(), to, linked: l.far, onward: if l.far { u.panel.far.args.clone() } else { [] } })
+}
+
+/// The same for files on the machine of a far workspace, whose own `sftp` takes them on.
+fn Ui.pass_on(mut u: Ui, mut l: Link, paths: Vec<str>, to: Vec<str>, pane: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let (dir, made, names) = new_staging(paths)
+    if names.is_empty() { return }
+    let line: Vec<str> = ["sh", "-c", SEND, "sh", made]
+    for a in to { line.push(a.clone()) }
+    let quoted: Vec<str> = []
+    for a in line { quoted.push(ttb.server.quoted(a)) }
+    let argv: Vec<str> = asked_quietly(through_args(link_args(l)))
+    argv.push(std.text.join(quoted, " "))
+    // What ssh itself has to say counts too.
+    let all: Vec<str> = ["sh", "-c", "exec \"$$@\" 2>&1", "sh"]
+    for a in argv { all.push(a.clone()) }
+    u.set_off(all, Job { child: ttb.sys.Child {}, out: std.bytes.Bytes.new(), done: "", staged: dir, names, pane, to: to.clone() })
+}
+
+fn new_staging(paths: Vec<str>) -> (str, str, Vec<str>) needs { std.sys.Host } {
     let dir: str = "$STAGED/${seconds_now()}-${std.sys.Clock.now() % 1000000}"
     let (made, names) = staging(dir, paths)
-    if names.is_empty() { return }
-    // sftp says every command it runs; what counts is how it ends and the folder it is in.
-    let argv: Vec<str> = ["sh", "-c", "c=$$1; shift; o=$$(printf '%s\\n' \"$$c\" | LC_ALL=C sftp -q -b - \"$$@\" 2>&1); r=$$?; printf '%s\\n' \"$$o\"; echo \"ended $$r\"", "sh", made]
-    for a in u.panel.far.args { argv.push(a.clone()) }
+    (dir, made, names)
+}
+
+fn Ui.set_off(mut u: Ui, argv: Vec<str>, move j: Job) needs { ttb.sys.Sys, std.sys.Host } {
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
-    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv: asked_quietly(argv), env, cwd: "/" }) catch { e => {
+    j.child = ttb.sys.spawn(ttb.sys.Spawn { argv: argv.clone(), env, cwd: "/" }) catch { e => {
         u.note = e.text()
         return
     } }
-    u.note = "Uploading ${if names.len() == 1 { names[0].clone() } else { "${names.len()} files" }}…"
-    u.carry.jobs.push(Job { child: c, out: std.bytes.Bytes.new(), done: "", staged: dir, names, pane: if u.writes() { 0 } else { u.active } })
+    u.note = "Uploading ${if j.names.len() == 1 { j.names[0].clone() } else { "${j.names.len()} files" }}…"
+    u.carry.jobs.push(j)
 }
 
 /// The commands that copy files into a new folder only its user can read, and their names there.
@@ -179,6 +227,15 @@ fn Ui.staged_in(mut u: Ui, mut l: Link, j: Job, said: str) needs { ttb.sys.Sys, 
             let home: str = got.0.clone()
             let all: Vec<str> = []
             for n in j.names { all.push("${if home == "/" { "" } else { home }}/${j.staged}/$n") }
+            if j.linked && !got.1.is_empty() {
+                let gone: Vec<str> = ["rm", "-rf", "--"]
+                for x in got.1 { gone.push("${if home == "/" { "" } else { home }}/$x") }
+                let _ = u.run(mut l, gone, "/")
+            }
+            if !j.onward.is_empty() {
+                u.pass_on(mut l, all, j.onward, j.pane)?
+                return
+            }
             u.note = "uploaded ${if all.len() == 1 { j.names[0].clone() } else { "${all.len()} files" }}"
             if j.pane != 0 {
                 // The front may be another pane by now.
@@ -190,7 +247,8 @@ fn Ui.staged_in(mut u: Ui, mut l: Link, j: Job, said: str) needs { ttb.sys.Sys, 
                 if write { u.finder.open = true }
                 u.active = was
             } else if u.writes() { u.hand_paths(mut l, all)? } else { u.to_copy = std.text.join(all, " ") }
-            for i in 0..std.num.min(got.1.len(), 3) { let _ = u.far_remove(mut l, got.1[i]) }
+            // Only while the pane in front is still on that machine.
+            if !j.linked && j.to == u.panel.far.args { for i in 0..std.num.min(got.1.len(), 3) { let _ = u.far_remove(mut l, got.1[i]) } }
         },
     }
 }
@@ -233,6 +291,10 @@ test "files staged for another machine" {
     let said: str = "sftp> mkdir a\nremote mkdir \"/h/.cache\": Failure\nsftp> pwd\nRemote working directory: /h\n$STAGED/100-7\n$STAGED/900000-7\n$STAGED/mine\nended 0"
     assert arrived(said, 900100) == .Ok(("/h", ["$STAGED/100-7"]))
     assert arrived("sftp> put x\nremote open: No space left\nended 1", 5) == .Err("remote open: No space left")
+}
+
+test "ssh gets the arguments of sftp without its own" {
+    assert std.text.join(through_args(["-Sssh", "-oControlPath=/r/s", "-oPort=22", "--", "me@box"]), " ") == "ssh -T -oControlPath=/r/s -oPort=22 -- me@box"
 }
 
 test "pictures from the clipboard become files agents read" {

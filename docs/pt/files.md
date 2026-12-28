@@ -56,7 +56,11 @@ largura*, *metade da largura* e *dois terços da largura* definem a parte dele, 
 Solte arquivos de outro programa em um terminal para digitar os caminhos deles, ou em uma pasta da página Arquivos para
 copiá-los para lá; se o nome já existe, ele pergunta antes. Uma pasta solta na barra lateral vira um grupo fixado. Na
 janela, um arquivo ou uma pasta da página Arquivos pode ser arrastado para outro programa. Em um espaço de trabalho
-remoto, os dois casos copiam entre as máquinas, até 12 MB.
+remoto, soltar em uma pasta copia para aquela máquina, até 12 MB. Arrastar um arquivo de outra máquina não o baixa; o
+botão direito, *Baixar*, sim. `files_drag_downloads` permite arrastá-los para outros programas.
+
+Arraste um arquivo ou pasta da página Arquivos para um terminal para digitar o caminho dele, como é na máquina onde ele
+está. Arquivos soltos em um terminal de um espaço de trabalho remoto são copiados antes para aquela máquina, de qualquer tamanho.
 
 ## Markdown e diagramas
 {: #markdown-and-diagrams}

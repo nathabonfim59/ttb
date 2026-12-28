@@ -57,4 +57,8 @@ key 'ssh me@box.test' --enter; sleep 0.8; hit 16 "far one.txt"; check "a path pr
 hit 16 "nothing/like"; check "or it says that there is none" "$(screen)" "can't find nothing/like-it.txt on me@box.test"
 hit 2 "far one.txt"; s=$(screen); check "a right click on it offers it" "$s" "Copy Path"; check "though not to this machine's file manager" "$(grep -c 'File Manager' <<<"$s")" 0; key --key escape
 hit 16 "proj/src "; check "a folder is shown in the files" "$(screen)" "▸ .."; check "with what is in it" "$(screen)" "far one.txt"
+# From the Files page to the terminal beside it; the row is the last place that has the name.
+at=$(screen | grep -n 'far one.txt' | tail -1); y=${at%%:*}; before=${at#*:}; before=${before%"far one.txt"*}; x=$((${#before} + 4))
+for e in "0;$x;${y}M" "32;$((x - 9));${y}M" "32;45;20M"; do outer send $p $'\e[<'"$e"; sleep 0.2; done; outer send $p $'\e[<0;45;20m'; sleep 1
+check "a file dragged to the terminal is typed as its path there" "$(screen | tr -d '\n')" "$far/proj/src/far one.txt'"
 exit $bad

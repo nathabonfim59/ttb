@@ -35,6 +35,7 @@ Files needs a key or an agent. Deleting a folder deletes everything in it, excep
 ## Drop and paste
 
 Files dropped or pasted into a pane that is in `ssh` are copied to that machine, and their paths are typed there.
+So are files dropped on a pane of a remote workspace. A row dragged from Files to the terminal types its path.
 [Agents](agents.md#pictures-and-files) says where they go.
 
 ## Copying from there

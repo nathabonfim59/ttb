@@ -84,6 +84,7 @@ O que começa em um painel novo só está no arquivo:
 | `right_panel_width`, `right_panel_visible`, `right_panel_tab` | `44`, `false`, `"info"` | o painel lateral como foi deixado; a página é `info`, `files`, `search`, `changes` ou `github` |
 | `files_show_hidden` | `false` | arquivos cujos nomes começam com ponto, em Arquivos e Busca |
 | `files_follow_open` | `true` | Arquivos abre as pastas acima do arquivo da frente e o mostra |
+| `files_drag_downloads` | `false` | arquivos de outra máquina são baixados assim que são arrastados, para que outros programas possam recebê-los |
 | `files_join_folders` | `true` | pastas com uma única pasta dividem a linha com ela, como `src/checkout` |
 | `files_sticky_folders` | `true` | as pastas que contêm a primeira linha ficam no topo de *Arquivos* ao rolar, no máximo cinco |
 

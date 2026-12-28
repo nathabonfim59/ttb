@@ -83,6 +83,7 @@
 | `right_panel_width`、`right_panel_visible`、`right_panel_tab` | `44`、`false`、`"info"` | 面板上次离开时的状态；页面是 `info`、`files`、`search`、`changes` 或 `github` |
 | `files_show_hidden` | `false` | 在“文件”和“搜索”中包含名称以点开头的文件 |
 | `files_follow_open` | `true` | “文件”页展开最前面的文件的上层文件夹并显示它 |
+| `files_drag_downloads` | `false` | 一开始拖动另一台机器上的文件就下载，以便其他程序接收 |
 | `files_join_folders` | `true` | 只含一个文件夹的文件夹合并为一行，例如 `src/checkout` |
 | `files_sticky_folders` | `true` | 滚动“文件”时，第一行所在的文件夹留在顶部，最多五个 |
 
