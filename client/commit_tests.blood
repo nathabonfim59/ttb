@@ -114,3 +114,17 @@ test "what git said loses its colors and keeps its lines" {
 test "the keys that commit" {
     assert commits_by([19]) == 1 && commits_by([27, 13]) == 2 && commits_by(std.bytes.of_str("\x1b[13;5u")) == 7 && commits_by([13]) == 0 && commits_by([10]) == 0 && commits_by([]) == 0
 }
+
+test "a diff is asked for as the file stands now" {
+    let ways: Vec<(str, str, str)> = [("?? a", "new", "--no-index -- /dev/null a"), ("A  a", "staged", "--cached -- a"), ("AM a", "all", "HEAD -- a"), (" M a", "changed", "-- a"), ("M  a", "staged", "--cached -- a"), ("MM a", "all", "HEAD -- a"), (" D a", "changed", "-- a"), ("R  a\0old", "staged", "--cached -- old a"), ("UU a", "", "HEAD -- a")]
+    for w in ways {
+        let (argv, sort) = asked_for(stands_in("${w.0}\0")[0], "HEAD")
+        assert sort == w.1 && argv[1] == "--literal-pathspecs" && std.text.join(argv, " ").ends_with(" ${w.2}")
+        assert w.1 != "changed" || !argv.contains("--cached") && !argv.contains("HEAD")
+    }
+}
+
+test "the file of a diff is found under the name it has now" {
+    let all: Vec<Stand> = stands_in("R  new\0old\0 M b\0")
+    assert (still_there(all, "old") ?? all[1].clone()).path == "new" && (still_there(all, "b") ?? all[0].clone()).path == "b" && still_there(all, "c").is_none()
+}

@@ -42,6 +42,16 @@ fn Ui.watch_diff(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     if !u.doc.diff.learned { u.learn_diff(mut l) }
     let now: u64 = std.sys.Clock.now()
     if u.doc.asked.is_empty() || now < u.doc.asked_at || u.doc.mark.is_some() { return }
+    if u.doc.about != "" {
+        let st: ttb.sys.Done = u.run(mut l, status_line(), u.doc.root)
+        if st.code == 0 {
+            let all: Vec<Stand> = stands_in(st.out)
+            // The boxes beside it say the same.
+            if u.panel.open && u.panel.tab == 3 && u.panel.repo == u.doc.root && !same_stands(all, u.panel.stands) { u.fill_panel(mut l) catch { Fail { .. } => {} } }
+            u.fit_diff(mut l, all)
+        }
+        if !u.doc.open || !u.doc.is_diff() { return }
+    }
     let argv: Vec<str> = u.doc.asked.clone()
     let r: ttb.sys.Done = u.run(mut l, argv, u.doc.root)
     // Something can be staged without any other difference to the last commit.
@@ -56,12 +66,16 @@ fn Ui.watch_diff(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
         }
         return
     }
+    u.put_patch(mut l, r.out)
+}
+
+/// Puts another text into the open diff; the cursor stays with its line where that is still there.
+fn Ui.put_patch(mut u: Ui, mut l: Link, text: str) needs { ttb.sys.Sys, std.sys.Host } {
     let was: str = u.doc.lines[u.doc.row].clone()
     let kind: u8 = u.doc.diff.rows[u.doc.row].kind
     let (row, top) = (u.doc.row, u.doc.top)
-    u.take_patch(r.out)
+    u.take_patch(text)
     u.learn_diff(mut l)
-    // The cursor stays with its line where that is still there.
     let best: u64 = std.num.min(row, u.doc.lines.len() - 1)
     for far in 0..u.doc.lines.len() {
         if row + far < u.doc.lines.len() && u.doc.lines[row + far] == was && u.doc.diff.rows[row + far].kind == kind {

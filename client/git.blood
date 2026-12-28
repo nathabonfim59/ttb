@@ -49,7 +49,9 @@ fn Ui.change_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) 
         rows.push(PanelRow { label: st.err.trim(), color: ttb.vt.PALETTE + 1 })
         return
     }
-    u.panel.take_stands(stands_in(st.out))
+    let all: Vec<Stand> = stands_in(st.out)
+    if u.doc.root == u.panel.repo { u.fit_diff(mut l, all) }
+    u.panel.take_stands(move all)
     let every: u64 = u.panel.stands.len()
     u.panel.many = every
     let repos: Vec<str> = u.repos_here(mut l)
@@ -364,19 +366,8 @@ fn Ui.diff_file(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.
         let _ = u.scm(mut l, "ScmOpen", path)?
         return
     }
-    let sort: str = if s.mark == "?" { "new" } else if s.box == BOX_FULL { "staged" } else if s.box == BOX_EMPTY { "changed" } else { "all" }
-    let more: Vec<str> = match sort {
-        "new" => ["--no-index"],
-        "staged" => ["--cached"],
-        "all" => [u.last_commit(mut l)],
-        _ => [],
-    }
-    more.push("--")
-    if sort == "new" { more.push("/dev/null") } else if s.was != "" { more.push(s.was.clone()) }
-    more.push(path.clone())
-    let argv: Vec<str> = diff_line("diff", more)
-    let _ = try argv.insert(1, "--literal-pathspecs")
     let root: str = u.panel.repo.clone()
+    let (argv, sort) = asked_for(s, u.last_commit(mut l, root, s))
     let r: ttb.sys.Done = u.run(mut l, argv, root)
     // Without an index git answers 1 when there is a difference.
     if r.code != 0 && !(sort == "new" && r.out != "") {
@@ -385,12 +376,71 @@ fn Ui.diff_file(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.
     }
     u.open_diff(path_shown(path), r.out)
     u.keep_up(mut l, argv, root, sort)
+    if u.doc.is_diff() && u.doc.asked == argv { u.doc.about = path.clone() }
 }
 
-/// What a diff against the last commit names: before the first one, the empty tree.
-fn Ui.last_commit(u: Ui, mut l: Link) -> str needs { ttb.sys.Sys, std.sys.Host } {
-    if u.run(mut l, ["git", "rev-parse", "-q", "--verify", "HEAD"], u.panel.repo).code == 0 { return "HEAD" }
-    u.run(mut l, ["git", "hash-object", "-t", "tree", "/dev/null"], u.panel.repo).out.trim()
+/// The git command for the diff of a changed file, and what can be done in that diff: "new", "staged", "changed",
+/// "all" when a part is staged, and "" to only read it, when the file is in conflict.
+fn asked_for(s: Stand, last: str) -> (Vec<str>, str) {
+    let sort: str = if s.group == "merge" { "" } else if s.mark == "?" { "new" } else if s.box == BOX_FULL { "staged" } else if s.box == BOX_EMPTY { "changed" } else { "all" }
+    let more: Vec<str> = match sort {
+        "new" => ["--no-index"],
+        "staged" => ["--cached"],
+        "changed" => [],
+        _ => [last.clone()],
+    }
+    more.push("--")
+    if sort == "new" { more.push("/dev/null") } else if s.was != "" { more.push(s.was.clone()) }
+    more.push(s.path.clone())
+    let argv: Vec<str> = diff_line("diff", more)
+    let _ = try argv.insert(1, "--literal-pathspecs")
+    (argv, sort)
+}
+
+/// The file that a diff is about, when it still is a changed one: under its own name, or the one it has now.
+fn still_there(all: Vec<Stand>, path: str) -> Option<Stand> {
+    for i in 0..all.len() { if all[i].path == path { return .Some(all[i].clone()) } }
+    for i in 0..all.len() { if all[i].was == path { return .Some(all[i].clone()) } }
+    .None
+}
+
+/// Asks for the open diff of a changed file in another way once more or less of that file is staged. The same line
+/// stays in view and the keys stay where they are. When nothing is left of the changes the diff closes.
+fn Ui.fit_diff(mut u: Ui, mut l: Link, all: Vec<Stand>) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.doc.open || !u.doc.is_diff() || u.doc.about == "" { return }
+    let .Some(s) = still_there(all, u.doc.about) else {
+        let name: str = path_shown(u.doc.about)
+        let had: bool = u.doc.focus && !u.panel.focus
+        u.close_doc()
+        u.doc.focus = false
+        // The keys go back to the list it came from.
+        if had && u.panel.open && u.panel.tab == 3 { u.panel.focus = true }
+        if u.note == "" { u.note = "nothing is left of the changes to $name" }
+        return
+    }
+    let root: str = u.doc.root.clone()
+    let (argv, sort) = asked_for(s, u.last_commit(mut l, root, s))
+    if argv == u.doc.asked && sort == u.doc.diff.sort { return }
+    let r: ttb.sys.Done = u.run(mut l, argv, root)
+    if r.code != 0 && !(sort == "new" && r.out != "") { return }
+    // What is selected goes only when the text is another one.
+    if r.out != u.doc.patch && u.doc.mark.is_some() { return }
+    u.doc.asked = argv
+    u.doc.diff.sort = sort
+    if s.path != u.doc.about {
+        u.doc.about = s.path.clone()
+        u.doc.title = path_shown(s.path)
+    }
+    if r.out == u.doc.patch { u.learn_diff(mut l) } else { u.put_patch(mut l, r.out) }
+    u.stale = true
+}
+
+/// What the diff of a file that is staged in part is made against: the last commit, and before the first one the empty
+/// tree. For others it isn't asked for.
+fn Ui.last_commit(u: Ui, mut l: Link, root: str, s: Stand) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    if s.group != "merge" && s.box != BOX_PART { return "HEAD" }
+    if u.run(mut l, ["git", "rev-parse", "-q", "--verify", "HEAD"], root).code == 0 { return "HEAD" }
+    u.run(mut l, ["git", "hash-object", "-t", "tree", "/dev/null"], root).out.trim()
 }
 
 fn Ui.show_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
