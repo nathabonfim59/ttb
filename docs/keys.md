@@ -16,6 +16,7 @@ settings to use Ctrl-B there too.
 | Zoom a pane | `z` | Ctrl-Shift-Enter |
 | Resize a pane | `H` `J` `K` `L`, or Ctrl and an arrow | |
 | Switch workspace, also to [another machine](remote-workspaces.md#workspaces-over-there); Alt-1 to Alt-9 take one by its number | `w` | Ctrl-Shift-O |
+| In that list: open the workspace picked in a new window | | Ctrl-Enter |
 | Find in the scrollback | `/` | Ctrl-Shift-F |
 | Panel: files, changes | `e`, `g` | Ctrl-Shift-E, Ctrl-Shift-G |
 | Panel: info, search, GitHub | `i`, `f`, `G` | |
