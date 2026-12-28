@@ -60,7 +60,9 @@ Shift-PageUp and Shift-PageDown go by pages. Typing goes back to the end. A pane
 Ctrl-Shift-O, lists them, and those of [other machines](remote-workspaces.md) with them. *Rename Workspace…* and *Delete
 Workspace…* are in Search Everywhere; deleting one ends its shells.
 
-A window shows one workspace. **Open Workspace in Another Window** opens a second window. The same workspace is
+A window shows one workspace. **Open Workspace in Another Window** opens a second window, and so does Ctrl-Enter on
+a row of *Switch Workspace…*, also for one on another machine. [Another key](keys.md#change-them) can do it: the action
+is *Open the Workspace Picked in Another Window*. The same workspace is
 [in use in one place at a time](remote-workspaces.md#one-workspace-two-computers).
 
 ## Hibernate

@@ -259,7 +259,7 @@ fn Ui.rest_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
         },
         "OpenWorkspaceWindow" => {
             let ws: str = if arg == "" { u.ws.clone() } else { arg.clone() }
-            if !launch(if l.far { ["env", "TTB_VIA=${if l.control.starts_with(ALONE) { "" } else { l.control }}", own_program(), "-m", l.host.clone(), "window", ws] } else { [own_program(), "window", ws] }) { u.note = "couldn't open a window" }
+            if !launch(if l.far { ["env", "TTB_VIA=${if l.control.starts_with(ALONE) { "" } else { l.control }}", own_program(), "-m", l.host.clone(), "window", ws] } else { [own_program(), "window", ws] }) { u.note = NO_WINDOW }
         },
         "WorkspaceName" => {
             let f: Vec<str> = arg.split("\t")
@@ -298,6 +298,51 @@ fn Ui.elsewhere(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fail
         let id: str = "${ttb.server.num(w, "id") ?? 0}"
         if id != gone { u.move_to(mut l, id)? }
     } } }
+}
+
+const NO_WINDOW: str = "couldn't open a window"
+
+/// Whether a key can open what is picked in a window of its own: in the switcher, and on a workspace or a tab
+/// that Search Everywhere found.
+pub fn Ui.picks_window(u: Ui) -> bool {
+    if !u.windowed || !u.finder.open || u.finder.mode != "" { return false }
+    u.finder.switches() || (u.finder.at < u.finder.hits.len() && opens_window(u.finder.hits[u.finder.at].act))
+}
+
+fn opens_window(act: str) -> bool { act == "GoWorkspace" || act == "GoTab" || act == "GoFar" }
+
+/// Opens the row picked in a new window and leaves this one where it is. A row that is no workspace stays.
+fn Ui.open_picked(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.finder.at >= u.finder.hits.len() { return }
+    let h: Hit = u.finder.hits[u.finder.at].clone()
+    if !opens_window(h.act) { return }
+    u.finder.open = false
+    if h.act == "GoFar" {
+        let f: Vec<str> = h.arg.split("\t")
+        if f.len() != 2 { return }
+        if f[0] != u.host {
+            // What says where this window is doesn't hold for one that goes elsewhere.
+            let argv: Vec<str> = []
+            for k in ["TTB_MACHINE", "TTB_VIA"] { if std.sys.Env.var_non_empty(k).is_some() {
+                if argv.is_empty() { argv.push("env") }
+                argv.push("$k=")
+            } }
+            for x in window_line(own_program(), f[0], f[1]) { argv.push(x.clone()) }
+            if !launch(argv) { u.note = NO_WINDOW }
+            return
+        }
+        let _ = u.act(mut l, "OpenWorkspaceWindow", f[1])?
+        return
+    }
+    let f: Vec<str> = h.arg.split(" ")
+    // The new window shows the tab that is in front of its workspace.
+    if h.act == "GoTab" && f.len() == 2 { let _ = l.call("tab.select", "{\"tab\":${std.num.parse_u64(f[1]) catch { _ => 0 }}}")? }
+    let _ = u.act(mut l, "OpenWorkspaceWindow", f[0])?
+}
+
+/// What starts a window on a workspace of a machine; `host` is "" for this computer.
+fn window_line(program: str, host: str, ws: str) -> Vec<str> {
+    if host == "" { [program.clone(), "window", ws.clone()] } else { [program.clone(), "-m", host.clone(), "window", ws.clone()] }
 }
 
 /// What else can be done with a row of Search Everywhere.

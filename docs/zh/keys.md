@@ -16,6 +16,7 @@
 | 放大窗格 | `z` | Ctrl-Shift-Enter |
 | 调整窗格大小 | `H` `J` `K` `L`，或 Ctrl 加方向键 | |
 | 切换工作区，也可切换到[另一台机器](remote-workspaces.md#workspaces-over-there)；Alt-1 到 Alt-9 按编号选择 | `w` | Ctrl-Shift-O |
+| 在该列表中：在新窗口打开所选工作区 | | Ctrl-Enter |
 | 在回滚内容中查找 | `/` | Ctrl-Shift-F |
 | 面板：文件、更改 | `e`、`g` | Ctrl-Shift-E、Ctrl-Shift-G |
 | 面板：信息、搜索、GitHub | `i`、`f`、`G` | |

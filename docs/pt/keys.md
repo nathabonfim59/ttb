@@ -17,6 +17,7 @@ Em um terminal, pressione **Ctrl-B**, solte e pressione a tecla. A janela tem at
 | Ampliar um painel | `z` | Ctrl-Shift-Enter |
 | Redimensionar um painel | `H` `J` `K` `L`, ou Ctrl e uma seta | |
 | Trocar de espaço de trabalho, também para [outra máquina](remote-workspaces.md#workspaces-over-there); Alt-1 a Alt-9 escolhem um pelo número | `w` | Ctrl-Shift-O |
+| Nessa lista: abrir o espaço de trabalho escolhido em uma nova janela | | Ctrl-Enter |
 | Buscar no histórico de rolagem | `/` | Ctrl-Shift-F |
 | Painel lateral: arquivos, alterações | `e`, `g` | Ctrl-Shift-E, Ctrl-Shift-G |
 | Painel lateral: info, busca, GitHub | `i`, `f`, `G` | |
