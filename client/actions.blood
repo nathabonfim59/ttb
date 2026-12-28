@@ -881,6 +881,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.s
             let at: u64 = if u.inbox.open { u.inbox.at } else { active }
             u.mark_handled(mut l, at)?
         },
+        "FileToAgent" => u.row_to_agent(mut l, arg)?,
         "SendSelection" | "SendDiff" => u.to_agent(mut l, name == "SendDiff")?,
         "CopyText" => u.to_copy = u.copied(),
         "CutText" => if u.nv_typing() {
@@ -925,14 +926,47 @@ fn Ui.move_to(mut u: Ui, mut l: Link, ws: str) needs { ttb.sys.Sys, std.sys.Host
     let _ = refresh(mut u, mut l)?
 }
 
-/// Hands the selection or the repository's diff to the agent in the active pane.
-fn Ui.to_agent(mut u: Ui, mut l: Link, diff: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
-    let there: bool = if st.get_view("agent") is .Some(a) { !a.is_null() } else { false }
-    if !there {
-        u.note = "no agent runs in this pane"
-        return
+/// Puts the agent of the tab in front to the fore: the one in the pane in use, else the first beside it.
+/// False when the tab has none.
+fn Ui.face_agent(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let r: std.json.Value = l.call("ws.view", "{\"ws\":\"${u.ws}\"}")?
+    let to: u64 = 0
+    for t in list_in(r, "tabs") {
+        if ttb.server.num(t, "id") != Option.Some(u.current()) { continue }
+        for a in list_in(t, "agents") {
+            let pane: u64 = ttb.server.num(a, "pane") ?? 0
+            if to == 0 || pane == u.active { to = pane }
+        }
     }
+    if to == 0 {
+        u.note = "no agent runs in this tab"
+        return false
+    }
+    if to != u.active {
+        let _ = l.call("pane.focus", "{\"pane\":$to}")?
+        u.active = to
+    }
+    u.panel.focus = false
+    u.doc.focus = false
+    true
+}
+
+/// Whether the tab in front has an agent, as the sidebar knows it.
+fn Ui.has_agent(u: Ui) -> bool { u.side.any({ x => x.tab == u.current() && x.agent != "" }) }
+
+/// Types the path of a row of the Files tab to the agent of the tab in front. The file itself stays where it is.
+fn Ui.row_to_agent(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let host: str = if u.panel.far.args.is_empty() { "" } else { u.panel.far.host.clone() }
+    let shown: str = u.shown_name(path)
+    if !u.face_agent(mut l)? { return }
+    let there: str = if u.find_far(mut l)? { u.panel.far.host.clone() } else { "" }
+    // The name it knows files of its project by; one with spaces would end early.
+    if host == "" && there == "" && !shown.contains(" ") { u.paste(mut l, "@$shown ")? } else { u.hand_paths(mut l, [path.clone()])? }
+    if host != there { u.note = if host == "" { "The agent runs on $there, where that path may not exist" } else { "That is a path on $host" } }
+}
+
+/// Hands the selection or the repository's diff to the agent of the tab in front.
+fn Ui.to_agent(mut u: Ui, mut l: Link, diff: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let text: str = u.selected()
     if diff {
         let cwd: str = "/"
@@ -943,6 +977,7 @@ fn Ui.to_agent(mut u: Ui, mut l: Link, diff: bool) needs { ttb.sys.Sys, std.sys.
         u.note = if diff { "there is nothing to review" } else { "nothing is selected" }
         return
     }
+    if !u.face_agent(mut l)? { return }
     let full: str = if diff { "Review this diff:\n\n$text" } else { "$text\n" }
     u.paste(mut l, full)?
 }

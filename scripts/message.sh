@@ -33,4 +33,14 @@ key 'half a thought'; says '{"hook_event_name":"PermissionRequest","session_id":
 s=$(screen); check "it steps aside when the agent asks" "$(grep -c 'Message to' <<<"$s") $s" "0 "; check "and says so" "$s" "your message is kept"
 pre M; check "it doesn't open over a question" "$(screen)" "answer that first"
 says '{"hook_event_name":"PostToolUse","session_id":"q1"}'; pre M; check "afterwards the text is still there" "$(screen)" "half a thought"
+# A right click reaches the agent from the pane beside it, and from Files.
+key --key escape; pre %; sleep 0.8; key 'clear; echo pick-this' --enter; sleep 0.4
+# The last place on the screen that has a text; presses with a button there, and drags over it.
+find() { local at before; at=$(screen | grep -n -- "$1" | tail -1); y=${at%%:*}; before=${at#*:}; before=${before%"$1"*}; x=$((${#before} + 1)); }
+m() { outer send $p $'\e[<'"$1;$2;$3$4"; sleep 0.2; }
+find pick-this; m 0 $x $y M; m 32 $((x + 4)) $y M; m 32 $((x + 8)) $y M; m 0 $((x + 8)) $y m; m 2 $((x + 2)) $y M; m 2 $((x + 2)) $y m; sleep 0.4
+check "a right click offers the selection to the agent" "$(screen)" "Send Selection to Agent"; key 'send selection' --enter; sleep 0.5; inner send $a --key enter; sleep 0.4
+check "that is in the pane beside it" "$(inner capture $a | tr -d '\n')" "pick-this"
+pre e; sleep 0.6; find src; m 2 $((x + 1)) $y M; m 2 $((x + 1)) $y m; sleep 0.4; check "a folder in Files too" "$(screen)" "Give to Agent"
+key 'give to' --enter; sleep 0.6; inner send $a --key enter; sleep 0.4; check "as its path" "$(inner capture $a | tr -d '\n')" "@src "
 exit $bad

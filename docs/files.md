@@ -49,7 +49,19 @@ Width* set its share, or drag its edge.
 
 Drop files from another program on a terminal to type their paths, or on a folder of the Files tab to copy them there; a
 name that is taken asks first. A folder dropped on the sidebar becomes a pinned group. In the window, a file or folder
-of the Files tab can be dragged out to another program. In a far workspace both copy between the machines, up to 12 MB.
+of the Files tab can be dragged out to another program. In a far workspace files dropped on a folder
+are copied to that machine, up to 12 MB.
+
+Dragging a file of another machine doesn't download it; right click and *Download* does. With `files_drag_downloads`,
+*Drag remote files to other programs* in the settings, each one up to 12 MB is fetched as soon as it is dragged, and
+other programs can take it.
+
+Drag a file or folder from the Files tab to a terminal to type its path there. The path is the one on the machine the
+file is on, and nothing is copied. If the terminal is in `ssh` and Files shows the workspace's own files, the file is
+copied to that machine first.
+
+Files dropped on a terminal of a far workspace are copied to its machine first, whatever their size.
+[Agents](agents.md#pictures-and-files) says where they go.
 
 ## Markdown and diagrams
 

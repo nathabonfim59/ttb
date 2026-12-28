@@ -40,14 +40,15 @@ the text for that pane. When the agent asks something, the box does that by itse
 
 ![The box for a message to claude, with a file of the project offered below the text.](assets/manual/message-light.webp "After an @ it offers files of the project.")
 
-*Send Selection to Agent* pastes what you marked in its pane, and *Send Git Diff for Review* the changes of the
-repository.
+*Send Selection to Agent*, also on a right click, pastes what you marked in any pane of the tab to the agent of that
+tab. *Send Git Diff for Review* pastes the changes of the repository. *Give to Agent* on a right click in Files types the
+path of a file or folder there, not what is in it.
 
 ## Pictures and files
 
 In the window, pasting a picture into an agent's pane saves it to a temporary folder and gives the agent its path.
 Bitmaps and TIFFs, which is what copied screens often are, become PNGs. Files dropped on a pane give their paths too.
-When the pane is in ssh, all of it is copied to that machine first, folders and large files too, and so are files whose
+When the pane is in ssh or its workspace is on another machine, all of it is copied to that machine first, folders and large files too, and so are files whose
 paths you paste. They go to a new folder in `~/.cache/ttb/pasted` there that only you can read; ttb removes those that
 are older than a week when it copies again.
 

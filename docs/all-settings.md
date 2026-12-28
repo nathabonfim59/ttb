@@ -80,6 +80,7 @@ What starts in a new pane is only in the file:
 | `right_panel_width`, `right_panel_visible`, `right_panel_tab` | `44`, `false`, `"info"` | the panel as it was left; the page is `info`, `files`, `search`, `changes` or `github` |
 | `files_show_hidden` | `false` | files whose names start with a dot, in Files and Search |
 | `files_follow_open` | `true` | Files opens the folders above the file in front and shows it |
+| `files_drag_downloads` | `false` | files of another machine are downloaded as soon as they are dragged, so that other programs can take them |
 | `files_join_folders` | `true` | folders that hold only one folder share a row, such as `src/checkout` |
 | `files_sticky_folders` | `true` | folders that the first row is in stay at the top of *Files* while it scrolls, at most five |
 

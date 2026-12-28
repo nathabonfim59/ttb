@@ -23,6 +23,8 @@ things() {
 in.txt it's.txt "
     drag 150 450 1020 400; sleep 0.8; check "$1: below the files it goes to the top" "$(ls -A "$dir/w" | tr '\n' ' ')" "it's.txt"
     rm -f "$dir/got"; drag 1020 65 150 150; sleep 0.9; check "$1: a file is dragged out" "$(cat "$dir/got" 2>&1)" "file://$dir/w/b%20c.txt"
+    drag 1020 65 700 300; sleep 0.6; check "$1: dragged to our own terminal it is its path" "$("$t" capture $p)" "'$dir/w/b c.txt'"
+    "$t" send $p --key C-u
 }
 if [ "$2" = x11 ]; then
 Xvfb -displayfd 3 -screen 0 1300x700x24 3>"$dir/number" >"$dir/x.log" 2>&1 & x=$!
@@ -49,12 +51,35 @@ drag 150 450 1020 400; sleep 0.8; check "a folder comes in whole" "$(cat "$dir/w
 drag 150 450 340 300; sleep 0.8; check "on the sidebar a folder becomes a group" "$("$t" ls --json; "$t" group ls 2>/dev/null)" "$dir/from/dir"
 kill $other $win; wait $other $win 2>/dev/null; echo new3 > "$dir/from/it's.txt"; start; o=$(xdotool search --name '^other$' | tail -1)
 # The same on another machine, for which a stand-in ssh is enough.
-mkdir -m 700 "$dir/far" "$dir/bin"; mkdir "$dir/there"; echo faraway > "$dir/there/z.txt"
-printf '#!/bin/sh\n[ "$1" = -G ] && exit; for a; do c=$a; done; case $c in *bridge*) exec env -u TTB_MACHINE TTB_SOCKET=%s/far/s.sock %s server bridge;; esac; exit 1\n' "$dir" "$t" > "$dir/bin/ssh"; chmod +x "$dir/bin/ssh"
-TTB_SOCKET="$dir/far/s.sock" "$t" new "$dir/there" --name f >/dev/null; PATH="$dir/bin:$PATH" TTB_MACHINE=box "$t" window f >"$dir/win.log" 2>&1 & win=$!; sleep 1.8
+mkdir -p -m 700 "$dir/far" "$dir/bin"; mkdir -p "$dir/there/big" "$dir/farhome" "$dir/third"; echo faraway > "$dir/there/z.txt"; head -c 14000000 /dev/urandom > "$dir/there/big/x"
+# box is where the workspace is; box.test is reached from a pane there, and keeps what is typed.
+cat > "$dir/bin/ssh" <<S
+#!/bin/bash
+[ "\$1" = -G ] && exit
+h=$dir/farhome; case "\$*" in *" box "*) ;; *box.test*) h=$dir/third;; esac
+case "\${@: -1}" in
+    *bridge*) exec env -u TTB_MACHINE TTB_SOCKET=$dir/far/s.sock $t server bridge;;
+    sftp) cd "\$h" && HOME=\$h exec /usr/lib/openssh/sftp-server;;
+    "sh -c"*) cd "\$h" && HOME=\$h exec sh -c "\${@: -1}";;
+    *box.test) exec -a ssh python3 -c 'import sys; open("$dir/over", "w").write(sys.stdin.readline())' me@box.test;;
+esac
+exit 1
+S
+chmod +x "$dir/bin/ssh"; far() { TTB_SOCKET="$dir/far/s.sock" "$t" "$@"; }
+PATH="$dir/bin:$PATH" TTB_SOCKET="$dir/far/s.sock" "$t" new "$dir/there" --name f >/dev/null; q=%$(far pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2); PATH="$dir/bin:$PATH" TTB_MACHINE=box "$t" window f >"$dir/win.log" 2>&1 & win=$!; sleep 1.8
 id=$(xdotool search --class ttb | tail -1); xdotool windowsize --sync "$id" 980 620; xdotool windowmove "$id" 310 30; xdotool windowmove "$o" 0 30; xdotool windowsize "$o" 300 600; sleep 0.8; read -r WX WY < <(corner "$id"; echo); read -r OX OY < <(corner "$o"; echo)
 keys; sleep 0.8; drag 150 450 1020 400; sleep 1; check "a file dropped into a far folder" "$(cat "$dir/there/it's.txt" 2>&1)" new3
-rm -f "$dir/got"; drag 1020 65 150 150; sleep 1.2; g=$(sed 's|^file://||' "$dir/got" 2>&1); check "and one dragged from there" "$g $(cat "$g" 2>&1)" "z.txt faraway"
+rm -f "$dir/got"; drag 1020 83 150 150; sleep 0.8; check "one from there isn't fetched by dragging it" "$(ls "$dir/got" "$dir"/ttb-drag.* 2>&1 | grep -vc 'No such')" 0
+before=$(ls "$dir/there"); drag 1020 83 1020 -20; sleep 0.8; check "nor goes anywhere when let go outside" "$(ls "$dir/there")" "$before"
+drag 1020 83 700 300; sleep 0.8; check "on the terminal it is its path" "$(far capture $q)" "$dir/there/z.txt"; check "still without a copy" "$(ls -d "$dir"/ttb-drag.* 2>&1)" "No such"; far send $q --key C-u
+echo '{"ui_style": "cells", "files_drag_downloads": true}' > "$dir/conf/config.json"; sleep 1.5
+drag 1020 83 150 150; sleep 1.2; g=$(sed 's|^file://||' "$dir/got" 2>&1); check "with the setting it is" "$g $(cat "$g" 2>&1)" "z.txt faraway"
+drag 1020 83 700 300; sleep 1.2; check "and still its own path on the terminal" "$(far capture $q)" "$dir/there/z.txt"; far send $q --key C-u
+drag 1020 47 700 300; sleep 1.2; check "a folder too large to fetch as well" "$(far capture $q)" "$dir/there/big"; far send $q --key C-u
+drag 150 450 700 300; for _ in $(seq 40); do s=$(far capture $q | tr -d '\n'); [[ "$s" == *pasted/* ]] && break; sleep 0.2; done
+check "a file of this computer is taken there" "$s" "$dir/farhome/.cache/ttb/pasted/"; check "whole" "$(cat "$dir"/farhome/.cache/ttb/pasted/*/"it's.txt" 2>&1)" new3; far send $q --key C-u
+far send $q 'ssh me@box.test' --enter; sleep 1; drag 150 450 700 300; for _ in $(seq 40); do far capture $q | tr -d '\n' | grep -q third/.cache && break; sleep 0.2; done; far send $q '' --enter; sleep 0.5
+check "and on to where the pane is in ssh" "$(cat "$dir/over" 2>&1)" "$dir/third/.cache/ttb/pasted/"; check "whole too" "$(cat "$dir"/third/.cache/ttb/pasted/*/"it's.txt" 2>&1)" new3
 # The window first: while it runs it would start that server again.
 kill $win 2>/dev/null; wait $win 2>/dev/null; TTB_SOCKET="$dir/far/s.sock" "$t" server stop >/dev/null 2>&1
 cat "$dir/win.log"; exit $bad
