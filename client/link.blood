@@ -28,6 +28,8 @@ pub struct Link {
     /// Its control socket, and whether we made it.
     control: str = ""
     control_ours: bool = false
+    /// The login is to stay for a while after this, for a window that is about to go there too.
+    stays: bool = false
     /// The `ssh` that carries it.
     pid: i32 = -1
     /// Connecting again: until when this attempt may take, or when the next one starts.
@@ -108,7 +110,7 @@ fn near_link(start: bool) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fa
 }
 
 /// A link to the server of another machine, through `ssh`, which asks at `ask` (see `asking`).
-fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+fn far_link(host: str, ask: str, keys_only: bool = false, stays: bool = false) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let env: Vec<str> = asking(host, ask)
     if in_wsl(host) != "" { return wsl_link(host)? }
     for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB_ASK") { env.push("$k=$v") } }
@@ -122,6 +124,12 @@ fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb.sy
         argv.push("-S")
         argv.push(via)
         argv.push("-oControlMaster=no")
+    }
+    let kept: str = if ours && stays { shared_control(control_dir(), to) } else { "" }
+    if kept != "" {
+        control = kept.clone()
+        ours = false
+        for a in ["-oControlMaster=auto", "-oControlPath=$kept", "-oControlPersist=$STAYS"] { argv.push(a.clone()) }
     }
     if ours {
         argv.push("-oControlMaster=yes")
@@ -184,7 +192,7 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     if !l.trying {
         if now < l.until { return false }
         l.drop()
-        let made: Result<Link, str> = try { Result.Ok(far_link(l.host, l.ask)?) } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
+        let made: Result<Link, str> = try { Result.Ok(far_link(l.host, l.ask, false, l.stays)?) } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
         if made is .Err(e) {
             l.why = e.clone()
             l.later(now)
