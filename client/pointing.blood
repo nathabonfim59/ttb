@@ -5,6 +5,7 @@ namespace ttb.client
 pub fn Ui.finder_box(u: Ui) -> (u64, u64, u64, u64) {
     if u.finder.mode == "write" { return u.writing_box() }
     if u.finder.mode == "code" { return u.code_box() }
+    if u.finder.mode == "sure" { return u.sure_box() }
     if u.paints() && u.finder.mode != "form" { return u.box_place() }
     let f: view Finder = u.finder
     let w: u64 = std.num.min(u.cols.saturating_sub(2), 76)
@@ -60,7 +61,7 @@ fn Ui.in_finder(u: Ui, row: u64, col: u64) -> bool {
 
 /// The row of the list, or the field of the form, at a place of the screen.
 fn Ui.finder_row(u: Ui, row: u64, col: u64) -> Option<u64> {
-    if u.finder.mode == "code" { return .None }
+    if u.finder.mode == "code" || u.finder.mode == "sure" { return .None }
     let (y, x, h, w) = u.finder_box()
     if col <= x || col + 1 >= x + w { return .None }
     let f: view Finder = u.finder
@@ -98,7 +99,7 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
         u.write_click(row, col)
         return true
     }
-    if u.finder.mode == "code" { return true }
+    if u.finder.mode == "code" || u.finder.mode == "sure" { return true }
     let at: (u64, u64, u64) = u.finder.pen.place
     if row == at.0 && col + 1 >= at.1 && at.2 > 0 && u.finder.mode != "record" && !(u.finder.mode == "form" && !u.finder.fields[std.num.min(u.finder.at, u.finder.fields.len() - 1)].choices.is_empty()) {
         u.press_field(col, 1)
@@ -149,14 +150,20 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
     // The switch of a language is a thing of its own in its row.
     if u.finder.paged && u.finder.hits[i].act == "TonguePick" && col + 9 >= x + u.finder_box().3 { return u.act(mut l, "TongueSwitch", "TonguePick\t${u.finder.hits[i].arg}")? }
     if u.finder.mode != "form" { return u.finder_keys(mut l, [13])? }
-    // A click on a field with choices takes the next one.
+    // Of choices beside each other the one that is clicked, else the next one.
+    let (from, room) = u.form_cols()
+    for c in u.field_few(u.finder.fields[i], from, room) { if col >= c.0 && col < c.1 {
+        u.finder.fields[i].value = c.2.clone()
+        return true
+    } }
+    if !u.field_few(u.finder.fields[i], from, room).is_empty() { return true }
     if !u.finder.fields[i].choices.is_empty() { let _ = u.finder.form_key(.Right) }
     true
 }
 
 /// The row under the pointer is the one that Enter takes, as long as that doesn't move the list.
 fn Ui.finder_hover(mut u: Ui, row: u64, col: u64) {
-    if u.finder.mode == "write" || u.finder.mode == "form" || u.finder.mode == "theme" { return }
+    if u.finder.mode == "write" || u.finder.mode == "form" || u.finder.mode == "sure" || u.finder.mode == "theme" { return }
     if !u.paints() {
         let shown: Vec<(u8, u64)> = u.text_lines()
         if !shown.is_empty() && shown[0].1 != 0 { return }

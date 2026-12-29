@@ -60,6 +60,17 @@ pub fn Finder.form_key(mut f: Finder, k: Key) -> Option<str> {
     .None
 }
 
+/// Where the fields begin, and how wide they are.
+fn Ui.form_cols(u: Ui) -> (u64, u64) {
+    let (_, x, _, w) = u.finder_box()
+    let m: u64 = if u.paints() { 3 } else { 2 }
+    let wide: u64 = 0
+    for a in u.finder.fields.slice(0, u.finder.asked()) { wide = std.num.max(wide, breadth(u.say(a.label))) }
+    // Painted, a bold name can be wider than its cells.
+    wide = std.num.min(wide + (if u.paints() { 2 } else { 0 }), w * 3 / 5)
+    (x + wide + m * 2, w - wide - m * 2 - (if u.paints() { 3 } else { 2 }))
+}
+
 fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     let f: Finder = u.finder.clone()
     let step: u64 = u.form_step()
@@ -76,17 +87,14 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     }
     // Painted, names begin where the title does.
     let m: u64 = if u.paints() { 3 } else { 2 }
-    let wide: u64 = 0
-    for a in f.fields.slice(0, f.asked()) { wide = std.num.max(wide, breadth(u.say(a.label))) }
-    wide = std.num.min(wide, w * 3 / 5)
+    let (c, room) = u.form_cols()
+    let wide: u64 = c - x - m * 2
     let cursor: (u64, u64) = (y, x)
     for i in from..f.asked() {
         let r: u64 = y + 1 + (i - from) * step
         if r + 2 >= y + h && step == 1 || r + 1 >= y + h { break }
         put(mut rows, r, x + m, wide, u.say(f.fields[i].label), if i == f.at { ACCENT } else { 0 }, if i == f.at { ttb.vt.BOLD } else if u.paints() { 0 } else { ttb.vt.DIM })
         if u.paints() && i != f.at { tag(mut rows, r, x + m, x + m + wide, TAG_QUIET) }
-        let room: u64 = w - wide - m * 2 - 2
-        let c: u64 = x + wide + m * 2
         let dots: bool = f.fields[i].hidden && !f.bare
         let typed: bool = f.fields[i].choices.is_empty()
         // Only the one that is typed into has a cursor to keep in sight; the others show their end.
@@ -94,6 +102,16 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         let written: Written = pen.show(if typed { f.fields[i].value } else { "" }, dots, r, c, room)
         if i == f.at { u.finder.pen = pen }
         let v: str = if typed { written.text.clone() } else { f.fields[i].value.clone() }
+        let few: Vec<(u64, u64, str)> = u.field_few(f.fields[i], c, room)
+        if !few.is_empty() {
+            for s in few {
+                put(mut rows, r, s.0, s.1 - s.0, " ${u.say(s.2)} ", 0, if s.2 == v { ttb.vt.INVERSE } else { 0 })
+                u.hot(r, s.0, s.1)
+            }
+            tag(mut rows, r, few[0].0, few[few.len() - 1].1, TAG_FEW | (if i == f.at { STATE_RING } else { 0 }))
+            if i == f.at { cursor = (r, c) }
+            continue
+        }
         for k in c..c + room { rows[r].cells[k].attr = ttb.vt.UNDERLINE }
         put(mut rows, r, c, room, if typed { v } else { "‹ ${u.say(v)} ›" }, 0, ttb.vt.UNDERLINE)
         if i == f.at && u.paints() { tag(mut rows, r, c, c + room, TAG_FIELD) }
@@ -113,6 +131,9 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
     }
     // A mistake is below its field, or below all of them where they stand close together.
     if f.fault && h > 4 { put(mut rows, if step == 2 { y + 2 + f.at * 2 } else { y + h - 3 }, x + wide + m * 2, w - wide - m * 2 - 2, u.say(f.said), ttb.vt.PALETTE + 1, 0) }
+    let side: Vec<(str, str)> = []
+    if f.act == "HostSave" { side = [("\x14", "Test"), ("\x12", if f.bare { "Hide passwords" } else { "Show passwords" }), ("\x0f", if f.few == 0 { "Fewer options" } else { "More options" })] }
+    if u.paints() && u.draw_feet(mut rows, y + h - 2, x + m, c + room, side) { return cursor }
     u.hints(mut rows, y + h - 2, x + m, w - m - 2, said, 0, ttb.vt.DIM, true)
     cursor
 }
