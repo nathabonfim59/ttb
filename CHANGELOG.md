@@ -10,6 +10,7 @@
 - The scrollback of another machine comes without holding up the window: the last 2000 rows once it is quiet, the rest when somebody scrolls back or searches. The shell's history is read once, and after a command only what was added.
 - Windows that lost a machine no longer all try to connect again at the same moment.
 - A window whose workspace is in use elsewhere is no longer sent what its terminals print.
+- In a terminal client, the card with a tab's full name no longer stays on the screen after the menu of its row in the sidebar was closed, nor does the mark on that row. In the window they no longer stay until the pointer moves.
 
 ## 0.3.1 (2026-12-28)
 

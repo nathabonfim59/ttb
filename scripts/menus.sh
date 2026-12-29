@@ -10,6 +10,11 @@ everywhere() { pre ' '; key "$1" --enter; }
 git init -q -b main .; mkdir -p src/total src/cart; for f in src/total/index.ts src/cart/subtotal.ts src/cart/total.ts; do echo x > $f; done
 printf 'Coupon one\ncoupons two\na coupon three\n' > notes.txt; git add -A; git commit -qm one; echo y >> src/cart/total.ts
 
+# The outer terminal never says where the pointer is, so nothing may wait for it to leave a row.
+inner tab rename "$(inner tab ls --json | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)" 'a tab whose name has far more words than fit there' >/dev/null; sleep 1.2; was=$(screen)
+right 5 "$(row_of 'a tab whos…')"; check "a tab has a menu" "$(screen)" "Rename…"; sleep 0.6; key --key escape; sleep 1.2
+check "its card doesn't stay when that closes" "$(diff <(echo "$was") <(screen) && echo same)" "same"
+
 right 5 30; s=$(screen); check "a short menu has its entries" "$s" "New Tab With…"; check "and no field" "$(grep -c '›' <<< "$s")" 0
 check "a line between its groups" "$(grep -A3 'New Tab With' <<< "$s")" "────"
 raw $'\e[F'; raw $'\r'; check "End and Enter take the last entry" "$(screen)" "older"; key --key escape

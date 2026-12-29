@@ -207,8 +207,20 @@ fn Ui.rest_on_side(mut u: Ui, row: u64, col: u64) needs { std.sys.Clock } {
     u.told.clear()
 }
 
+/// Lets go of a row that a menu kept marked, once the menu is gone and the pointer isn't on the row. Only
+/// a window hears of a pointer that moves with no button down, so in a terminal nothing else would.
+fn Ui.leave_row(mut u: Ui) {
+    let .Some(row) = u.side_on else { return }
+    if u.menu_there() { return }
+    if u.windowed && u.touch.at is .Some(p) { if p.0 == row && p.1 + 1 < u.side_width() { return } }
+    u.side_on = .None
+    u.told.clear()
+    u.stale = true
+}
+
 /// Shows the card of that row after a moment.
 fn Ui.tell_row(mut u: Ui) needs { std.sys.Clock } {
+    u.leave_row()
     let .Some(row) = u.side_on else { return }
     if !u.told.is_empty() || std.sys.Clock.now() < u.side_on_at + 400 * MS { return }
     let .Some(x) = u.side_row(row) else { return }
@@ -236,6 +248,29 @@ fn Ui.draw_told(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
 
 test "a name that is too long keeps what tells it apart" {
     assert elided("short", 10) == "short" && elided("/home/me/work/shop/src", 12) == "…rk/shop/src" && elided("fix the login of the shop", 11) == "fix t… shop"
+}
+
+test "a row that had a menu is let go when the menu closes" {
+    for windowed in [false, true] {
+        let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+        u.windowed = windowed
+        u.conf.sidebar = true
+        u.side = [SideRow { tab: 1, label: "One" }]
+        u.point(0, 3)
+        u.side_on = .Some(0)
+        u.told = ["its name in full"]
+        u.finder = Finder { open: true, mode: "pick", beside: .Some((0, 3)) }
+        u.leave_row()
+        assert u.side_on == .Some(0) && !u.told.is_empty()
+        // In a window the pointer is still there; a terminal can't know.
+        u.finder = Finder {}
+        u.leave_row()
+        assert u.side_on.is_some() == windowed && u.told.is_empty() != windowed
+        // It went to the menu, and that was closed with a key.
+        u.point(9, 60)
+        u.leave_row()
+        assert u.side_on.is_none() && u.told.is_empty()
+    }
 }
 
 test "the switcher looks at one machine" {
