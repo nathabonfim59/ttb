@@ -52,6 +52,13 @@ Ctrl-Shift-B，或 Ctrl-B `b`，隐藏和显示侧边栏。拖动边缘可改变
 
 标签页菜单的“移到分组…”里有“无分组”，可以把它再取出来。分组菜单中的“设置文件夹…”改变哪个文件夹的标签页会加入该分组。
 
+脚本或智能体可以用 [`ttb group`](commands.md#arrange) 完成这一切，没有打开窗口时也可以。
+
+```sh
+ttb group new api --color blue --tab @7
+ttb tab group @9 api
+```
+
 ## 屏幕阅读器
 {: #screen-readers}
 

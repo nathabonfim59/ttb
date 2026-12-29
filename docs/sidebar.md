@@ -62,6 +62,13 @@ same ones.
 *Move to Group…* in the menu of a tab has *No group* to take it out again. *Set Folder…* in the menu of a group changes
 the folder whose tabs join it.
 
+A script or an agent does all this with [`ttb group`](commands.md#arrange), also when no window is open:
+
+```sh
+ttb group new api --color blue --tab @7   # a group with a tab in it
+ttb tab group @9 api                      # another tab goes in
+```
+
 ## Screen readers
 
 The window tells the screen reader of the system what is in it: Orca on Linux, VoiceOver on macOS, Narrator and NVDA on
