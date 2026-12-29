@@ -58,9 +58,11 @@ fn renew(mut d: Daemon, program: str, reads: std.json.Value) -> str needs { ttb.
     for c in d.closed { closed.push(hand_closed(d, c)) }
     let look: Vec<str> = []
     for x in d.look { look.push("$x") }
+    let shades: Vec<str> = []
+    for x in d.shades { shades.push("$x") }
     let leaving: Vec<str> = []
     for c in d.leaving { leaving.push("${c.pid}") }
-    let all: str = "{\"format\":$HAND,\"pid\":${ttb.sys.me()},\"listener\":${d.listener},\"started\":${d.started},\"seq\":${d.seq},\"look\":[${std.text.join(look, ",")}],\"leaving\":[${std.text.join(leaving, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"panes\":[${std.text.join(panes, ",")}],\"layout\":${layout_json(d)}}"
+    let all: str = "{\"format\":$HAND,\"pid\":${ttb.sys.me()},\"listener\":${d.listener},\"started\":${d.started},\"seq\":${d.seq},\"look\":[${std.text.join(look, ",")}],\"shades\":[${std.text.join(shades, ",")}],\"leaving\":[${std.text.join(leaving, ",")}],\"closed\":[${std.text.join(closed, ",")}],\"panes\":[${std.text.join(panes, ",")}],\"layout\":${layout_json(d)}}"
     let path: str = "${d.state}/hand.json"
     if !write_private(path, all) { fail Fail { msg: "can't write $path; the server goes on as it is" } }
     note(mut d, "${ttb.VERSION} makes way for ${said.out.trim()} with ${d.panes.len()} panes")
@@ -102,6 +104,8 @@ fn take_over(mut d: Daemon, v: std.json.Value) -> Vec<u64> needs { ttb.sys.Sys, 
     let out: Vec<u64> = []
     d.started = num(v, "started") ?? d.started
     if v.get_view("look") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { d.look.push((x.as_u64() ?? 0).to_u32()) } } }
+    if v.get_view("shades") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { d.shades.push((x.as_u64() ?? 0).to_u32()) } } }
+    if d.shades.len() != 240 { d.shades = [] }
     if v.get_view("leaving") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { d.leaving.push(ttb.sys.Child { pid: (x.as_u64() ?? 0).to_i32() }) } } }
     let conf: std.json.Value = read_config() ?? .Null
     let kept: u64 = std.num.clamp(num(conf, "scrollback_limit") ?? 10000, 100, 100000)
@@ -113,7 +117,7 @@ fn take_over(mut d: Daemon, v: std.json.Value) -> Vec<u64> needs { ttb.sys.Sys, 
             ttb.sys.pass_on(fd, false)
             let (rows, cols) = size_of(p)
             let term: ttb.vt.Term = ttb.vt.Term.keeping(rows, cols, kept)
-            if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19]) }
+            if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19], d.shades) }
             term.feed_str(std.sys.Fs.read_text("${d.state}/hand-$id") catch { _ => "" })
             // It was all answered and told before.
             term.replies.clear()

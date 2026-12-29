@@ -53,6 +53,15 @@ EXACT = rb"\x1b\[[0-9;]*[34]8;2;"
 PRINT = b"printf '\\033[38;2;255;0;0mRED\\033[0m\\n'\r"
 a = Terminal(NO, COLORTERM="truecolor")
 check("one that says it has all colors isn't asked", a.asked == 0 and NOTICE not in a.out, a.out)
+new = a.type(b"printf '\\033]4;1;#123456;200;#654321\\007\\033[31mOWN\\033[38;5;200mTWO\\033[0m\\n'\r")
+check("a program can set colors by their number", re.search(EXACT + rb"18;52;86", new) and re.search(EXACT + rb"101;67;33", new), new)
+new = a.type(b"printf '\\033]104\\007'; clear\r"); new += a.type(b"printf '\\033[31mOWN\\033[0m\\n'\r")
+check("and give them back", re.search(rb"\x1b\[[0-9;]*(31|38;5;1)m", new) and not re.search(EXACT + rb"18;52;86", new[-400:]), new)
+import socket
+s = socket.socket(socket.AF_UNIX); s.connect(os.environ["TTB_SOCKET"]); s.settimeout(5)
+s.sendall(json.dumps({"id": 1, "method": "theme.show", "params": {"colors": ["0"] * 19, "shades": [str(0x120000 + n) for n in range(16, 256)]}}).encode() + b"\n"); s.recv(4096); s.close()
+new = a.type(b"stty raw -echo; printf '\\033]4;100;?\\007'; dd bs=1 count=27 2>/dev/null | tr -d '\\033\\007'; stty sane; echo\r", 1.5)
+check("one that asks hears the color of the theme", b"rgb:1212/0000/6464" in new, new)
 a.leave()
 b = Terminal(YES)
 check("one that doesn't is asked, and believed", b.asked == 1 and NOTICE not in b.out, b.out)
