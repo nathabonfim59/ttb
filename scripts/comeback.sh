@@ -9,7 +9,7 @@ if [ $# -lt 2 ]; then
   for x in "${!pids[@]}"; do wait "${pids[$x]}" || bad=1; cat "$out/$x"; done
   exit $bad
 fi
-part=$2; t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/home" "$dir/conf" "$dir/work dir" "$dir/bin"
+part=$2; t=$(realpath "$1"); dir=$(cd "$(mktemp -d)" && pwd -P); chmod 700 "$dir"; mkdir -p "$dir/home" "$dir/conf" "$dir/work dir" "$dir/bin"
 export HOME="$dir/home" TTB_CONFIG_DIR="$dir/conf"; unset HISTFILE ZDOTDIR XDG_CONFIG_HOME XDG_DATA_HOME
 trap 'for s in "$dir"/*/s.sock; do TTB_SOCKET=$s "$t" server stop >/dev/null 2>&1; done; pkill -f "$dir/bin/" ; rm -rf "$dir"' EXIT
 bad=0; check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
@@ -42,17 +42,20 @@ P
 chmod +x "$dir/bin/editor"
 # The path and the variable come from the shell's own files; a function of the same name must not run instead.
 rc='export PATH="'$dir/bin':$PATH" FROM_RC=yes; PS1="> "'
-printf '%s\neditor() { echo the-function-ran; }\n' "$rc" > "$HOME/.bashrc"; printf '%s\neditor() { echo the-function-ran; }\n' "$rc" > "$HOME/.zshrc"; echo skip_global_compinit=1 > "$HOME/.zshenv"
+printf '%s\neditor() { echo the-function-ran; }\n' "$rc" > "$HOME/.bashrc"; cp "$HOME/.bashrc" "$HOME/.bash_profile"; printf '%s\neditor() { echo the-function-ran; }\n' "$rc" > "$HOME/.zshrc"; echo skip_global_compinit=1 > "$HOME/.zshenv"
 mkdir -p "$HOME/.config/fish" "$HOME/.config/nushell" "$HOME/.config/powershell"
 printf 'set -x PATH %s $PATH\nset -x FROM_RC yes\nfunction editor; echo the-function-ran; end\n' "$dir/bin" > "$HOME/.config/fish/config.fish"
 printf '$env.PATH = ($env.PATH | prepend "%s"); $env.FROM_RC = "yes"; $env.PROMPT_COMMAND = "> "; $env.config.show_banner = false\n' "$dir/bin" > "$HOME/.config/nushell/config.nu"
 printf '$env:PATH = "%s:$env:PATH"; $env:FROM_RC = "yes"; function global:editor { "the-function-ran" }\n' "$dir/bin" > "$HOME/.config/powershell/Microsoft.PowerShell_profile.ps1"
 # One that is the first program of its pane, without a shell.
-direct() { p=$(r split %"$(last)" --v --cwd "${2:-$dir/work dir}" -- "$dir/bin/editor" "$1"); for _ in $(seq 20); do grep -q "\"$1\"" "$dir/log" 2>/dev/null && break; sleep 0.2; done; sleep 0.7; }
+direct() { n=$(lines); p=$(r split %"$(last)" --v --cwd "${2:-$dir/work dir}" -- "$dir/bin/editor" "$1"); more "$n"; }
 there() { r pane ls --all --json | grep -c "\"pane\":${1#%},"; }
 last() { r pane ls --all --json | grep -o '"pane":[0-9]*' | cut -d: -f2 | sort -n | tail -1; }
+lines() { cat "$dir/log" 2>/dev/null | wc -l | tr -d ' '; }
+# Until the log has more than $1 lines: the first Python of a machine takes its time. Then it still has to report.
+more() { for _ in $(seq 100); do [ "$(lines)" -gt "$1" ] && break; sleep 0.2; done; sleep 0.8; }
 # A pane of its own, with the line running in it.
-start() { r tab new --cwd "${2:-$dir/work dir}" >/dev/null; p=%$(last); r wait "$p" --until free --timeout 30 >/dev/null; r send "$p" "$1" --enter; sleep 1; }
+start() { r tab new --cwd "${2:-$dir/work dir}" >/dev/null; p=%$(last); r wait "$p" --until free --timeout 30 >/dev/null; n=$(lines); r send "$p" "$1" --enter; if [[ $1 == *editor* ]]; then more "$n"; else sleep 1; fi; }
 dies() { kill -9 "$(r server status --json | grep -o '"pid":[0-9]*' | cut -d: -f2)"; pkill -9 -f "$dir/bin/"; [ -n "${gone:-}" ] && rmdir "$dir/gone"; sleep 0.5; : > "$dir/log"; r ls >/dev/null; sleep "${1:-2}"; }
 begin() { mkdir -m 700 "$dir/$1"; export TTB_SOCKET="$dir/$1/s.sock" SHELL=$2; r new "$dir/work dir" >/dev/null; r wait %"$(last)" --until free --timeout 30 >/dev/null; }
 
@@ -64,7 +67,7 @@ back)
   check "of its own" "$(sort -u "$HOME/one" "$HOME/two" | wc -l)" 2
   start "command editor plain '\$(touch $dir/ran)' '; touch $dir/ran' \"it's\" '' 'ü *'"; a=$p
   for x in quits clears rejected forged late; do start "command editor $x"; done
-  check "a layout with commands is private" "$(stat -c %a "$dir/main/state/layout.json")" 600
+  check "a layout with commands is private" "$(ls -l "$dir/main/state/layout.json")" "-rw-------"
   sleep 2; check "all of them ran" "$(wc -l < "$dir/log")" 6; dies 3
   check "a program comes back with its words as they were" "$(cat "$dir/log")" "[[\"--again\", \"plain\", \"\$(touch $dir/ran)\", \"; touch $dir/ran\", \"it's\", \"\", \"\\u00fc *\"], \"$dir/work dir\", \"yes\", 43]"
   check "and only that one: not those that quit, took it back, or didn't have the secret" "$(wc -l < "$dir/log")" 1
@@ -101,7 +104,7 @@ first)
   check "and so when it can't be started" "$(r capture "$c" --scrollback)" "can't start no-such-program"
   r send "$c" 'echo at-$((40+2))' --enter; r send "$b" 'echo at-$((40+3))' --enter; sleep 0.7
   check "with a shell" "$(r capture "$c")" at-42; check "in both" "$(r capture "$b")" at-43; check "that ttb knows as one" "$(r pane state "$c" --json)" '"free":true'
-  sleep 5; dies 3; check "neither is tried again" "$(r capture "$c" --scrollback | grep -c "can't start") $(r capture "$b" --scrollback | tr -d '\n' | grep -o "isn't started again" | wc -l)" "1 1";;
+  sleep 5; dies 3; check "neither is tried again" "$(r capture "$c" --scrollback | grep -c "can't start") $(r capture "$b" --scrollback | tr -d '\n' | grep -o "isn't started again" | wc -l | tr -d ' ')" "1 1";;
 off)
   begin main /bin/bash; start "command editor plain off"; check "it runs" "$(cat "$dir/log")" plain
   echo '{"restore_programs": false}' > "$dir/conf/config.json"; dies 3; check "the setting turns it off" "$(wc -l < "$dir/log")" 0

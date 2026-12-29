@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.3 (2026-12-29)
 
 - Programs can come back after the server or the computer restarted, and after a tab slept: those that say how to start them again by the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577) are started that way in their pane, in the folder they were in. A pane's programs prove with a secret that they are the ones who said it, so a file that is shown or another machine can't have anything run. *Resume programs after a restart* (`restore_programs`) turns it off; as root it is off unless the settings file says otherwise.
 - *New Window* in Search Everywhere opens another window with a new workspace, on the machine you are on.
