@@ -68,7 +68,7 @@ Shift-PageUp e Shift-PageDown andam por páginas. Digitar volta ao fim. Um paine
 espaço de trabalho…**, Ctrl-Shift-O, lista todos, junto com os de [outras máquinas](remote-workspaces.md). *Renomear
 espaço de trabalho…* e *Excluir espaço de trabalho…* estão em Buscar em tudo; excluir um encerra seus shells.
 
-Uma janela mostra um espaço de trabalho. **Abrir espaço de trabalho em outra janela** abre uma segunda janela. O mesmo
+Uma janela mostra um espaço de trabalho. **Nova janela**, na busca geral, abre outra com um novo espaço de trabalho. **Abrir espaço de trabalho em outra janela** abre uma segunda janela. O mesmo
 espaço de trabalho está [em uso em um lugar de cada vez](remote-workspaces.md#one-workspace-two-computers).
 
 ## Hibernar

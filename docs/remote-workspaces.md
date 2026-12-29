@@ -22,7 +22,8 @@ missing you are asked whether to install it: that writes `~/.local/bin/ttb` and 
 
 The row on top has the machines, with a dot for how each is doing. Left and Right look at one at a time, as does its
 name after an `@` and a space (`@devbox `); Backspace goes back to all. A machine that isn't connected has a row to
-connect. *Open Workspace on Machine…* in Search Everywhere begins with the machine.
+connect. Ctrl-Enter instead of Enter does any of this in a new window, also on a machine in Search Everywhere; a password is asked for in the one you are in.
+*Open Workspace on Machine…* in Search Everywhere begins with the machine.
 
 *Open Workspace in Another Window* works there too, on the connection that is there already: it ends when the first
 window lets go of it, and the second then connects by itself. Search Everywhere finds the past agent sessions of the
