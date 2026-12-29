@@ -14,7 +14,7 @@ máquina. Enter abre uma pasta, ou um arquivo de até 4 MB no editor; Ctrl-S o s
 |---|---|
 | `d` / `u` | baixar para `~/Downloads` / enviar |
 | `t` | transferências: em que ponto cada uma está, e Enter para cancelar uma |
-| `m`, `o`, `x` | renomear, mudar permissões, excluir depois que você digita yes |
+| `m`, `o`, `x` | renomear, mudar permissões, excluir depois que você pressiona *Excluir* |
 | `n`, `N` | novo arquivo, nova pasta |
 | `y`, `Y` | copiar o caminho, ou `host:path` |
 | `g`, `~` | a pasta em que o shell está, a pasta pessoal |

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Questions are boxes with buttons: what is asked, what comes of it, and the answers. Before, they were lists with a search field, and deleting or discarding wanted the word *yes* typed. The arrow keys or Tab go from one answer to the next, Enter gives the one with the ring, and Esc keeps things as they are.
+- Enter no longer stops the server right after *Quit and Stop Server…*, nor restarts it when that ends programs. Where an answer loses something, Enter keeps things unless you go to that answer first.
+- Boxes to type in and forms end with *Cancel* and a button that says what it does, such as *Rename* or *Create* instead of *Go*. In the form of a machine, *Test* and the other extras are at the left. Two or three short choices stand beside each other.
+- A click beside a question or a form no longer closes it, which threw away what was typed.
 - A workspace on another machine opens in about half the time, and another tab there shows after one message to the machine and back instead of more than two: its terminals come along with the answer, and what the sidebar, the ports and the suggestions read is asked for together, after the window shows.
 - Opening the switcher signs in to each machine once and keeps that connection for two minutes, so that going to one of its workspaces doesn't sign in again. Where `ssh` is configured to share connections, that is used as before. Not on Windows.
 - While a program on another machine prints without end, no more is sent than the connection takes without a queue: keys are answered as fast as otherwise, and Ctrl-C takes hold at once. This needs the new version on both machines, as do the terminals that come along.

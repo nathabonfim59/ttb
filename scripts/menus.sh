@@ -32,4 +32,9 @@ raw $'\x06'; raw $'\x15'; key 'coupon'; raw $'\ew'; raw $'\r'; check "whole word
 raw $'\x06'; raw $'\ec' $'\ew' $'\er'; raw $'\x15'; key 'coup('; raw $'\r'; check "a wrong expression says what is wrong" "$(screen)" "a ( has no ) that closes it"
 raw $'\x15'; check "until one types on" "$(screen | grep -c 'that closes it')" 0; key '^C.*e$'; raw $'\r'; check "a regular expression" "$(screen)" "1:1"
 raw $'\x07'; key 'abc'; raw $'\r'; check "a line is a number" "$(screen)" "a line is a number, like 12 or 12:5"
+raw $'\e'; raw $'\e'
+# A question has buttons: letters are no answer, neither is a click beside it, and Enter keeps things.
+cat > hold.sh <<< 'exec sleep 60'; key 'sh hold.sh' --enter; n=$(inner pane ls | grep -c .); everywhere 'close tab'; s=$(screen); check "a question says what is asked" "$s" "Close the tab?"; check "and what comes of it" "$s" "still running there"; check "without a field" "$(grep -c 'Type to search\|›' <<< "$s")" 0
+key 'yes'; raw $'\e[<0;2;2M' $'\e[<0;2;2m'; check "letters and clicks beside it are no answer" "$(screen)" "Close anyway"
+raw $'\r'; s=$(screen); check "Enter keeps it" "$(grep -c 'Close anyway' <<< "$s")" 0; check "and the tab is there" "$(inner pane ls | grep -c .)" "$n"
 exit $bad
