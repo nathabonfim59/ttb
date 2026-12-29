@@ -694,6 +694,7 @@ fn Window.open_wayland(mut w: Window, startup: str) needs { ttb.sys.Sys, std.sys
 /// It writes the file `shown` once it can be seen.
 pub fn run(mut l: ttb.client.Link, ws: str, shown: str, then: str) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     ttb.sys.ignore_sigpipe()
+    let asked: u64 = l.begin(ws, true)
     let conf: ttb.client.Settings = ttb.client.load_settings()
     let fonts: Vec<Font> = load(conf.font_family)
     if fonts.is_empty() { fail ttb.client.Fail { msg: "no TrueType monospace font found (set TTB_FONT to one)" } }
@@ -719,7 +720,7 @@ pub fn run(mut l: ttb.client.Link, ws: str, shown: str, then: str) needs { ttb.s
             w.pump(std.sys.Clock.now())?
         }
     }
-    let first: std.json.Value = l.call("attach", l.showing(ws, true, "take"))?
+    let first: std.json.Value = l.began(asked, ws, true)?
     let u: ttb.client.Ui = ttb.client.ui(first, 24, 80)
     u.prefixed = conf.preset == "tmux"
     u.windowed = true
@@ -750,6 +751,7 @@ pub fn run(mut l: ttb.client.Link, ws: str, shown: str, then: str) needs { ttb.s
         if !why.lost || !l.far {
             u.hush_nvim()
             u.end_tail()
+            u.end_forwards(l)
             fail why
         }
         fresh = false
@@ -769,6 +771,7 @@ pub fn run(mut l: ttb.client.Link, ws: str, shown: str, then: str) needs { ttb.s
     }
     u.hush_nvim()
     u.end_tail()
+    u.end_forwards(l)
     if u.conf.keep_size && !w.full { let _ = ttb.server.write_private(size_file(), "${w.w} ${w.h}\n") }
     // Closed, not left: then the icon stays.
     let shut: bool = !w.open && !u.leaving && u.conf.tray && !l.far
@@ -970,6 +973,7 @@ fn Window.paint(mut w: Window, mut u: ttb.client.Ui, mut f: Face, mut cv: Canvas
 
 /// Runs until the window closes or the last shell ends.
 fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut f: Face, mut cv: Canvas) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let fresh: bool = l.far
     while w.open {
         if u.conf_seen != cv.seen {
             cv.seen = u.conf_seen
@@ -1073,9 +1077,12 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             if kind == "agent" || kind == "layout" || kind == "exit" { w.desk.stale = true }
             if ttb.client.on_event(mut u, v) { relayout = true }
         }
+        if std.mem.replace(mut u.reads_again, false) { relayout = true }
         if relayout && !ttb.client.refresh(mut u, mut l)? { break }
         u.focused = w.focused
-        u.tick(mut l) catch { e => u.survive(e)? }
+        // What is there shows before anything else is asked.
+        let first: bool = std.mem.replace(mut fresh, false)
+        if !first { u.tick(mut l) catch { e => u.survive(e)? } }
         // The cursor stays on while keys come in.
         let blinks: bool = w.focused && u.blinks()
         let phase: u64 = (std.sys.Clock.now() - w.key_at) / 1000000
@@ -1085,7 +1092,8 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             let _ = ttb.sys.finish(["/bin/sh", "-c", "command -v canberra-gtk-play >/dev/null && exec canberra-gtk-play -i bell >/dev/null 2>&1 &"], "/", [], 1000) }
         }
         let glides: bool = u.glides()
-        w.paint(mut u, mut f, mut cv)?
+        let waits: bool = u.unfinished(std.sys.Clock.now())
+        if !waits { w.paint(mut u, mut f, mut cv)? }
         w.conn.flush()?
         if w.shown != "" { let _ = ttb.server.write_private(std.mem.replace(mut w.shown, ""), "") }
         if u.relaunch {
@@ -1103,7 +1111,7 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             ttb.sys.PollFd { fd: w.voice.bus.fd, events: ttb.sys.POLLIN, revents: 0 },
             ttb.sys.PollFd { fd: u.nv_fd(), events: ttb.sys.POLLIN, revents: 0 },
         ]
-        if l.events.is_empty() && w.desk.others.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let ms: i32 = u.nap(if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })
+        if l.events.is_empty() && w.desk.others.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let ms: i32 = u.nap(if first { 0 } else if waits { 10 } else if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })
             if w.on_mac() { w.wait_mac(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now())? } else if w.on_win() { w.wait_win(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now()) } else { let _ = ttb.sys.wait(mut fds, ms) }
         }
         let now: u64 = std.sys.Clock.now()
@@ -1173,6 +1181,7 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
         }
         if std.mem.replace(mut u.to_front, false) { w.raise()? }
         // Asked ahead: another machine may take a while.
+        l.expects("tray", [("agent.list", "{}")])
         if (l.asked("tray") || w.desk.wants_agents(now)) && l.soon("tray") {
             let r: std.json.Value = l.call("agent.list", "{}") catch { ttb.client.Fail { .. } => .Null }
             l.over()

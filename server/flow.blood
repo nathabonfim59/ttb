@@ -1,0 +1,168 @@
+/// How much output is on the way to a client on another machine. What was sent and not received yet waits somewhere
+/// between here and there, and all that comes after it, such as the echo of a key, waits behind it. So the client
+/// says how much it has received, and no more is sent than keeps the way busy without a queue building up.
+namespace ttb.server
+
+/// What may be on the way: at first, at least and at most.
+const ROOM: u64 = 65536
+const ROOM_LEAST: u64 = 32768
+const ROOM_MOST: u64 = 1048576
+/// Something this short goes out beyond that, as it may be the answer to a key.
+const SHORT: u64 = 1024
+const BEYOND: u64 = 32768
+/// Bytes in one message, few enough that the room is kept to.
+const PART: u64 = 12288
+/// Longer than the quickest by this much means that a queue builds up; half of it leaves room for more.
+const QUEUES: u64 = 100 * MS
+/// The quickest of so long counts, since the way there may become another one.
+const LOOKS_BACK: u64 = 10000 * MS
+/// So often at most a screen is sent anew.
+const SCREENS_EVERY: u64 = 16 * MS
+
+struct Flow {
+    /// The client says what it has received.
+    on: bool = false
+    sent: u64 = 0
+    took: u64 = 0
+    room: u64 = ROOM
+    /// Up to where something was sent, and when.
+    out: Vec<(u64, u64)> = []
+    /// The quickest that something was received, in this stretch of time and the one before, and since when this one goes.
+    quick: u64 = std.u64.MAX
+    quick_before: u64 = std.u64.MAX
+    quick_since: u64 = 0
+    /// Something had to wait since the room last changed, and when that was.
+    filled: bool = false
+    changed: u64 = 0
+    /// Panes whose output waits: from where, and when a screen of it was last sent.
+    held: Vec<Held> = []
+}
+
+@derive(Copy)
+struct Held {
+    pane: u64
+    at: u64
+    screen_at: u64 = 0
+}
+
+fn Flow.away(f: Flow) -> u64 { f.sent.saturating_sub(f.took) }
+
+fn Flow.sends(mut f: Flow, n: u64, now: u64) {
+    f.sent += n
+    if !f.on { return }
+    let last: u64 = f.out.len()
+    if last > 0 && now < f.out[last - 1].1 + 2 * MS { f.out[last - 1].0 = f.sent } else { f.out.push((f.sent, now)) }
+}
+
+/// The client has received `n` in all. How long that took says whether there is room for more.
+fn Flow.received(mut f: Flow, n: u64, now: u64) {
+    if n <= f.took || n > f.sent { return }
+    f.took = n
+    let went: Option<u64> = .None
+    let done: u64 = 0
+    while done < f.out.len() && f.out[done].0 <= n {
+        went = .Some(f.out[done].1)
+        done += 1
+    }
+    if done > 0 { f.out = f.out.slice(done, f.out.len()) }
+    let .Some(at) = went else { return }
+    let took: u64 = now.saturating_sub(at)
+    if now > f.quick_since + LOOKS_BACK {
+        f.quick_before = f.quick
+        f.quick = took
+        f.quick_since = now
+    }
+    f.quick = std.num.min(f.quick, took)
+    let best: u64 = std.num.min(f.quick, f.quick_before)
+    // What was changed shows after it went there and back.
+    if now < f.changed + best { return }
+    if took > best + QUEUES {
+        f.room = std.num.max(f.room * 3 / 4, ROOM_LEAST)
+        f.changed = now
+        f.filled = false
+    } else if f.filled && took < best + QUEUES / 2 {
+        f.room = std.num.min(f.room + f.room / 4, ROOM_MOST)
+        f.changed = now
+        f.filled = false
+    }
+}
+
+fn Flow.holds(f: Flow, pane: u64) -> bool { f.held.any({ h => h.pane == pane }) }
+
+/// Whether something of what waits can be sent now.
+fn Flow.eases(f: Flow) -> bool { !f.held.is_empty() && f.away() <= f.room / 2 }
+
+fn output_line(id: u64, end: u64, b: [u8]) -> (str, u64) {
+    let data: str = std.enc.base64_str(b, .Standard)
+    ("{\"event\":\"output\",\"pane\":$id,\"at\":$end,\"data\":\"$data\"}", data.len())
+}
+
+/// Sends a client that takes part in this what a pane printed, or leaves it for later.
+fn Conn.pass(mut c: Conn, id: u64, from: u64, b: [u8], now: u64) {
+    if !c.shows_pane(id) || c.flow.holds(id) || c.behind.any({ x => x.0 == id }) { return }
+    let at: u64 = 0
+    while at < b.len() {
+        if c.flow.away() >= c.flow.room && (b.len() > SHORT || c.flow.away() >= c.flow.room + BEYOND) {
+            c.flow.filled = true
+            c.flow.held.push(Held { pane: id, at: from + at })
+            return
+        }
+        let end: u64 = std.num.min(at + PART, b.len())
+        let (line, n) = output_line(id, from + end, b[at..end])
+        c.io.put(line)
+        c.flow.sends(n, now)
+        at = end
+    }
+}
+
+fn Conn.shows_pane(c: Conn, pane: u64) -> bool { if c.shows is .Some(all) { all.contains(pane) } else { true } }
+
+/// Sends what waited, now that there is room: the bytes when they are few, else the screen as it is now.
+fn ease(mut d: Daemon, i: u64) needs { std.sys.Clock } {
+    if !d.conns[i].flow.eases() { return }
+    let now: u64 = std.sys.Clock.now()
+    for h in std.mem.replace(mut d.conns[i].flow.held, []) {
+        let at: u64 = 0
+        while at < d.panes.len() && d.panes[at].id != h.pane { at += 1 }
+        if at == d.panes.len() || !d.conns[i].shows_pane(h.pane) { continue }
+        if !d.conns[i].flow.eases_with(h, now) {
+            d.conns[i].flow.held.push(h)
+            continue
+        }
+        let p: view Pane = d.panes[at]
+        let few: u64 = d.conns[i].flow.room / 2
+        if p.fed == h.at { continue }
+        if p.since(h.at) is .Some(b) && b.len() <= few {
+            let from: u64 = 0
+            while from < b.len() {
+                let end: u64 = std.num.min(from + PART, b.len())
+                let (line, n) = output_line(h.pane, h.at + end, b[from..end])
+                d.conns[i].io.put(line)
+                d.conns[i].flow.sends(n, now)
+                from = end
+            }
+            continue
+        }
+        // Not in the middle of a sequence, nor of a picture of the screen the program is still drawing.
+        if !p.term.at_rest() && now > p.fed_at + 1000 * MS {
+            d.conns[i].behind.push((h.pane, false))
+            continue
+        }
+        if !p.term.at_rest() || (p.term.drawing() && now < p.fed_at + QUEUES) {
+            d.conns[i].flow.held.push(h)
+            continue
+        }
+        let s: str = p.term.replay_part(0)
+        // With pictures in it, the client asks for it when it can.
+        if s.len() > ROOM_MOST {
+            d.conns[i].behind.push((h.pane, false))
+            continue
+        }
+        d.conns[i].io.put("{\"event\":\"screen\",\"pane\":${h.pane},\"rows\":${p.term.rows},\"cols\":${p.term.cols},\"made\":${p.made},\"at\":${p.fed},\"short\":${p.term.old() > 0},\"text\":${std.json.encode(s)}}")
+        d.conns[i].flow.sends(s.len(), now)
+        // While it goes on like this only screens are sent.
+        d.conns[i].flow.held.push(Held { pane: h.pane, at: p.fed, screen_at: now })
+    }
+}
+
+fn Flow.eases_with(f: Flow, h: Held, now: u64) -> bool { f.away() <= f.room / 2 && now >= h.screen_at + SCREENS_EVERY }

@@ -8,6 +8,8 @@ const KEPT_VIEWS: u64 = 16
 /// happened for a while.
 const FIRST_ROWS: u64 = 200
 const CALM: u64 = 1000
+/// And that many from another machine, until somebody reads in them.
+const MORE_ROWS: u64 = 2000
 
 /// How many of these bytes, which end at `end`, the copy has already. None when it can't use them: it has them all,
 /// or something before them is missing, and then it isn't live any more.
@@ -22,10 +24,62 @@ fn View.follows(mut w: View, end: u64, n: u64) -> Option<u64> {
 }
 
 /// Takes the numbers of the terminals from what the server said about the workspace.
-fn Ui.marked(mut u: Ui) {
+fn Ui.marked(mut u: Ui) needs { std.sys.Host } {
     u.marks_now = Map.new()
     u.numbered = u.space.get_view("marks").is_some()
+    u.take_screens()
     for m in list_in(u.space, "marks") { if m.at_view(0) is .Some(id) && m.at_view(1) is .Some(made) { u.marks_now.insert(id.as_u64() ?? 0, made.as_u64() ?? 0) } }
+}
+
+/// What it has of each terminal, for `Link.showing`.
+fn Ui.has_views(u: Ui) -> Vec<str> {
+    let out: Vec<str> = []
+    for all in [u.views.view_of(), u.kept_views.view_of()] { for v in all { if v.made != 0 { out.push("[${v.id},${v.made},${v.at}]") } } }
+    out
+}
+
+/// Takes the terminals that came with the workspace, where the server sends them. They have the size they had there,
+/// so one that has another here is asked for again.
+fn Ui.take_screens(mut u: Ui) needs { std.sys.Host } {
+    if u.space.get_view("screens").is_none() { return }
+    let ids: Vec<u64> = []
+    let (seen, marked, anew) = (u.seen_now(), u.selection, false)
+    for a in list_in(u.space, "screens") {
+        let r: ttb.server.Rect = ttb.server.Rect { pane: ttb.server.num(a, "pane") ?? 0, row: 0, col: 0, rows: ttb.server.num(a, "rows") ?? 24, cols: ttb.server.num(a, "cols") ?? 80 }
+        ids.push(r.pane)
+        for i in 0..u.kept_views.len() { if u.kept_views[i].id == r.pane {
+            u.views.push(u.kept_views.remove(i) catch { _ => break })
+            break
+        } }
+        anew = anew || a.get_view("data").is_none()
+        u.take_copy(r, a)
+    }
+    if anew {
+        u.selection = .None
+        u.seen_again(seen, marked)
+    }
+    // Output comes for these from now on.
+    for v in mut u.views { if !ids.contains(v.id) { v.live = false } }
+    u.told_panes = ids
+}
+
+/// The screen of a program that prints more than the way here takes, in place of what it printed. The scrollback
+/// follows when it is quiet. Who reads or marks something there is left alone, and gets it all when it is quiet.
+fn Ui.take_screen(mut u: Ui, a: std.json.Value) needs { std.sys.Host } {
+    let id: u64 = ttb.server.num(a, "pane") ?? 0
+    let marks: bool = if u.selection is .Some(s) { s.pane == id } else { false }
+    for v in mut u.views {
+        if v.id != id { continue }
+        let (rows, cols) = (ttb.server.num(a, "rows") ?? 0, ttb.server.num(a, "cols") ?? 0)
+        if v.back() || marks || (u.dragging && u.active == id) || !v.live || v.made != (ttb.server.num(a, "made") ?? 0) {
+            v.live = false
+            u.lacks = true
+            return
+        }
+        u.take_copy(ttb.server.Rect { pane: id, row: 0, col: 0, rows, cols }, a)
+        u.stale = true
+        return
+    }
 }
 
 /// Shows a copy of each of these panes, and asks the server at once for all that the copies lack.
@@ -102,22 +156,35 @@ fn Ui.take_copy(mut u: Ui, r: ttb.server.Rect, a: std.json.Value) needs { std.sy
     u.views.push(View { id: r.pane, term, made, at, short: ttb.server.flag(a, "short"), heard: std.sys.Clock.now() })
 }
 
-/// Gets the rest of a scrollback once neither the program nor the user does anything, or at once when somebody
-/// reads in it.
-fn Ui.fill_out(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+/// Asks for more of a scrollback once neither the program nor the user does anything, and for all of it when somebody
+/// reads in it. Nobody waits for that. From another machine it stays at a part until then, as few read further.
+fn Ui.fill_out(mut u: Ui, mut l: Link) needs { std.sys.Host } {
+    if u.filling != 0 { return }
     let now: u64 = std.sys.Clock.now()
-    for r in u.rects.clone() {
-        if !u.views.any({ v => v.id == r.pane && v.short && (v.back() || u.find.open || now > std.num.max(v.heard, u.keyed_at) + CALM * MS) }) { continue }
-        for v in mut u.views { if v.id == r.pane { v.short = false } }
-        let (seen, marked) = (u.seen_now(), u.selection)
-        let a: std.json.Value = l.call("pane.sync", "{\"pane\":${r.pane},\"rows\":${r.rows},\"cols\":${r.cols}}") catch { e => {
-            u.survive(e)?
-            continue
-        } }
-        u.take_copy(r, a)
-        u.selection = .None
-        u.seen_again(seen, marked)
-        u.stale = true
-        return
+    for r in u.rects {
+        for v in mut u.views {
+            if v.id != r.pane || !v.short || !v.live || v.term.rows != r.rows || v.term.cols != r.cols { continue }
+            let reads: bool = v.back() || u.find.open
+            if !reads && (v.grown || now < std.num.max(v.heard, u.keyed_at) + CALM * MS) { continue }
+            v.grown = true
+            u.filling = l.put("pane.sync", "{\"pane\":${r.pane},\"rows\":${r.rows},\"cols\":${r.cols}${if l.far && !reads { ",\"last\":$MORE_ROWS" } else { "" }}}")
+            return
+        }
     }
+}
+
+/// The answer to that. It stands among the events where it was sent, so the output after it goes on from there.
+fn Ui.filled(mut u: Ui, v: std.json.Value) needs { std.sys.Host } {
+    u.filling = 0
+    let .Some(a) = v.get_view("result") else { return }
+    let made: u64 = ttb.server.num(a, "made") ?? 0
+    let r: ttb.server.Rect = ttb.server.Rect { pane: ttb.server.num(a, "pane") ?? 0, row: 0, col: 0, rows: ttb.server.num(a, "rows") ?? 0, cols: ttb.server.num(a, "cols") ?? 0 }
+    // It has another size by now, or doesn't show.
+    if !u.views.any({ w => w.id == r.pane && w.made == made && w.live && w.term.rows == r.rows && w.term.cols == r.cols }) { return }
+    let (seen, marked) = (u.seen_now(), u.selection)
+    u.take_copy(r, a.to_owned())
+    for w in mut u.views { if w.id == r.pane { w.grown = true } }
+    u.selection = .None
+    u.seen_again(seen, marked)
+    u.stale = true
 }

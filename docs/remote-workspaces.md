@@ -32,7 +32,9 @@ A machine's menu in *SSH Machines…* shows only its workspaces, and installs or
 message to the machine and back takes.
 
 The machines are asked when you open the switcher, for at most 20 seconds and without questions. What a machine had last
-time shows until it answers. One that can't be reached says why.
+time shows until it answers. One that can't be reached says why. The connection made for this stays for two minutes, so
+that opening one of these workspaces doesn't sign in again; on Windows, `ssh` can't do that. Where your configuration
+has a `ControlPath`, that is used instead.
 
 ## One workspace, two computers
 
@@ -50,7 +52,7 @@ workspace; an older one still changes the size whenever its own window does.
 When the connection is lost, `attach` and `window` keep showing what was there and try again until the machine answers.
 The shells on it were never interrupted.
 
-It tries after one second, then two, five, and every fifteen. In a terminal, Ctrl-C leaves instead of waiting.
+It tries at once, then after about one second, two, five, and every fifteen. In a terminal, Ctrl-C leaves instead of waiting.
 
 *the other machine has an older ttb* appears when something needs a newer one there: install it again and restart its
 server with `ttb server restart` on that machine.

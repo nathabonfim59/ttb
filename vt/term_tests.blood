@@ -144,3 +144,35 @@ test "clearing the screen takes its pictures along" {
     t.feed_str("\x1b_Ga=T,U=1,q=2,i=8,f=24,s=1,v=1,c=8,r=2;/wAA\x1b\\\x1b[2J")
     assert t.e.kitty_placement_count() == 1
 }
+
+test "a scrollback that was packed is the same again" {
+    let t: Term = Term.new(10, 80)
+    for i in 0..9000 { t.feed_str("line $i \x1b[3${i % 8}mcolored\x1b[0m \x1b]8;;http://x/$i\x07link\x1b]8;;\x07\r\n") }
+    let was: str = t.replay()
+    let steps: u64 = 0
+    while t.pack(2) { steps += 1 }
+    assert steps > 3 && t.saved() > 0
+    // More output, a part of it, and all.
+    t.feed_str("more\r\n")
+    let other: Term = Term.new(10, 80)
+    t.unpack(500)
+    let part: str = t.replay_last(500)
+    assert !part.contains("\r\n\r\n\r\n\r\n") && part.contains("line 8600 ")
+    t.unpack(std.u64.MAX)
+    assert t.saved() == 0
+    other.feed_str(was)
+    other.feed_str("more\r\n")
+    assert t.all_text() == other.all_text()
+    while t.pack(8) {}
+    t.resize(12, 60)
+    t.unpack(std.u64.MAX)
+    assert t.all_text().contains("line 100 ")
+}
+
+test "a picture that isn't finished" {
+    let t: Term = Term.new(4, 20)
+    t.feed_str("\x1b[?2026hhalf")
+    assert t.drawing() && !t.replay().contains("2026")
+    t.feed_str("\x1b[?2026l")
+    assert !t.drawing()
+}

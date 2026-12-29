@@ -163,12 +163,27 @@ fn Ui.draw_typed(u: Ui, pane: u64, t: ttb.vt.Term, mut rows: Vec<ttb.vt.Row>, x:
 
 /// Reads the shell's history again after a command.
 fn Ui.read_past(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    u.past_stale = false
-    let (_, all, _, _) = u.past_of(mut l)?
-    if all.is_empty() { return }
-    // Only what worked is suggested, and first what was run in this folder.
+    // On another machine each question that depends on an answer is asked ahead the next time round.
+    let about: str = "{\"pane\":${u.active}}"
+    let (state, list) = (l.awaits("pane.state", about), l.awaits("pane.list", "{}"))
+    if state || list { return }
+    let st: std.json.Value = l.call("pane.state", about) catch { Fail { msg, code, lost } => {
+        u.past_stale = false
+        if lost { fail Fail { msg, code, lost } }
+        return
+    } }
     let cwd: str = ""
     for x in list_in(l.call("pane.list", "{}")?, "panes") { if ttb.server.num(x, "pane") == Option.Some(u.active) { cwd = ttb.server.text(x, "cwd") } }
+    let path: str = past_file(st).1
+    if path != "" {
+        let (method, params) = u.past_ask(l.far, path)
+        let (file, ran) = (l.awaits(method, params), l.awaits("ran.list", "{\"cwd\":${std.json.encode(cwd)}}"))
+        if file || ran { return }
+    }
+    u.past_stale = false
+    let (_, all, _, _) = u.past_of(mut l, st)?
+    if all.is_empty() { return }
+    // Only what worked is suggested, and first what was run in this folder.
     let r: std.json.Value = l.call("ran.list", "{\"cwd\":${std.json.encode(cwd)}}") catch { Fail { .. } => std.json.Value.Null }
     u.good_lines = suggestions(all, list_in(r, "ran"))
     u.old_lines = all

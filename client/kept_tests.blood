@@ -65,3 +65,62 @@ test "what was asked before a change is asked again, and an answer nobody came f
         assert !l.soon("diff") && l.ahead.here.is_empty()
     }
 }
+
+fn a_space(screens: str) -> std.json.Value {
+    std.json.Value.parse("{\"id\":1,\"active_tab\":2,\"tabs\":[{\"id\":2,\"active\":5,\"root\":{\"Leaf\":{\"pane\":5}}}],\"marks\":[[5,70]],\"screens\":[$screens]}") ?? .Null
+}
+
+test "terminals that come with the workspace are shown as they are, and only what is new is added" {
+    provide { std.sys.Host } {
+        let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: a_space("{\"pane\":5,\"rows\":3,\"cols\":20,\"made\":70,\"at\":9,\"short\":true,\"text\":\"one\"}"), theme: built_in()[0].clone() }
+        u.marked()
+        assert u.views.len() == 1 && u.views[0].live && u.views[0].short && u.views[0].term.line(0).text().trim() == "one"
+        assert u.has_views() == ["[5,70,9]"] && u.told_panes == [5]
+        u.space = a_space("{\"pane\":5,\"rows\":3,\"cols\":20,\"made\":70,\"at\":13,\"data\":\"IHR3bw==\"}")
+        u.marked()
+        assert u.views.len() == 1 && u.views[0].at == 13 && u.views[0].term.line(0).text().trim() == "one two"
+        // Another tab is in front: this one goes on later from where it is.
+        u.space = a_space("")
+        u.marked()
+        assert !u.views[0].live && u.told_panes.is_empty()
+    }
+}
+
+test "a screen in place of what was printed, except where somebody reads" {
+    provide { std.sys.Host } {
+        let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+        u.views.push(View { id: 5, term: ttb.vt.Term.keeping(2, 20, 100), made: 70, at: 9 })
+        let v: std.json.Value = std.json.Value.parse("{\"event\":\"screen\",\"pane\":5,\"rows\":2,\"cols\":20,\"made\":70,\"at\":900,\"short\":true,\"text\":\"later\"}") ?? .Null
+        u.take_screen(v)
+        assert u.views[0].at == 900 && u.views[0].live && u.views[0].short && u.views[0].term.line(0).text().trim() == "later"
+        u.views[0].scroll = 1
+        u.views[0].at = 10
+        u.take_screen(v)
+        assert u.views[0].at == 10 && !u.views[0].live && u.lacks
+    }
+}
+
+test "of a history on another machine only the end comes again" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    let all: Vec<u8> = std.bytes.of_str("0123456789".repeat(20))
+    u.past_kept = PastFile { path: "~/.h", raw: all.clone(), from: 200 }
+    assert u.past_ask(true, "~/.h").0 == "file.part" && u.past_ask(false, "~/.h").0 == "file.read" && u.past_ask(true, "~/.x").0 == "file.read"
+    let tail: Vec<u8> = all.slice(200 - PAST_SEAM, 200)
+    tail.append_move(std.bytes.of_str("new\n"))
+    // Asked from the same place again, it is the same question as before.
+    assert u.past_joins(tail) && u.past_kept.raw.len() == 204 && u.past_kept.from == 200
+    assert u.past_joins(tail) && u.past_kept.raw.len() == 204
+    // Written anew, or shorter.
+    tail[0] = 'x'
+    assert !u.past_joins(tail) && !u.past_joins([])
+}
+
+test "a picture that isn't finished is waited for, but not long" {
+    let u: Ui = Ui { ws: "1", rows: 20, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.views.push(View { id: 5, term: ttb.vt.Term.keeping(2, 20, 100) })
+    assert !u.unfinished(1000 * MS)
+    u.views[0].term.feed_str("\x1b[?2026hhalf")
+    assert u.unfinished(1000 * MS) && u.unfinished(1050 * MS) && !u.unfinished(1100 * MS)
+    u.views[0].term.feed_str("\x1b[?2026l")
+    assert !u.unfinished(1101 * MS) && u.drawn_from == 0
+}

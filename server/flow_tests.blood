@@ -1,0 +1,60 @@
+namespace ttb.server
+
+fn far_conn() -> Conn {
+    let c: Conn = a_conn("window on box", .Some([5, 6]))
+    c.flow.on = true
+    c
+}
+
+test "no more is on the way than the client has room for, but an answer to a key is" {
+    let c: Conn = far_conn()
+    let many: Vec<u8> = Vec.filled<u8>(8 * PART, 'x')
+    c.pass(5, 100, many, MS)
+    assert c.flow.holds(5) && c.flow.away() >= ROOM && c.flow.away() < ROOM + 2 * PART
+    // What was sent ends where the waiting starts.
+    assert c.flow.held[0].at == 100 + 4 * PART && c.flow.filled
+    let was: u64 = c.flow.sent
+    // Nothing more of that one, nor of one that doesn't show; something short of another goes.
+    c.pass(5, 100 + 8 * PART, [65], MS)
+    c.pass(7, 0, [65], MS)
+    assert c.flow.sent == was
+    c.pass(6, 0, [65], MS)
+    assert c.flow.sent > was && !c.flow.holds(6)
+    assert !c.flow.eases()
+    c.flow.received(c.flow.sent, 80 * MS)
+    assert c.flow.eases() && c.flow.away() == 0 && c.flow.out.is_empty()
+}
+
+test "the room grows while what is sent comes quickly, and shrinks when it queues" {
+    let f: Flow = Flow { on: true }
+    let now: u64 = 1000 * MS
+    for _ in 0..20 {
+        f.sends(f.room, now)
+        f.filled = true
+        now += 80 * MS
+        f.received(f.sent, now)
+    }
+    assert f.room > 4 * ROOM && f.room <= ROOM_MOST
+    let most: u64 = f.room
+    for _ in 0..40 {
+        f.sends(f.room, now)
+        now += 400 * MS
+        f.received(f.sent, now)
+    }
+    // The way may have become a longer one, so after a while that counts as quick.
+    assert f.room < most && f.room >= ROOM_LEAST
+    // Numbers that can't be are passed over.
+    let took: u64 = f.took
+    f.received(f.sent + 1, now)
+    f.received(0, now)
+    assert f.took == took
+}
+
+test "a pane told of anew waits for nothing" {
+    let c: Conn = far_conn()
+    c.flow.held.push(Held { pane: 5, at: 1 })
+    c.flow.held.push(Held { pane: 6, at: 1 })
+    c.behind.push((5, true))
+    c.sees_all(5)
+    assert !c.flow.holds(5) && c.flow.holds(6) && c.behind.is_empty()
+}

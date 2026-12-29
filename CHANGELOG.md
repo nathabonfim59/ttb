@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- A workspace on another machine opens in about half the time, and another tab there shows after one message to the machine and back instead of more than two: its terminals come along with the answer, and what the sidebar, the ports and the suggestions read is asked for together, after the window shows.
+- Opening the switcher signs in to each machine once and keeps that connection for two minutes, so that going to one of its workspaces doesn't sign in again. Where `ssh` is configured to share connections, that is used as before. Not on Windows.
+- While a program on another machine prints without end, no more is sent than the connection takes without a queue: keys are answered as fast as otherwise, and Ctrl-C takes hold at once. This needs the new version on both machines, as do the terminals that come along.
+- The server packs the scrollback of terminals that have been quiet for a few seconds, and gives the memory back on Linux: 30 full ones take 39 MB instead of 232.
+- A program that says when its picture isn't finished (synchronized output, as many full-screen programs do) is painted only when it is, which is up to half as often, and never shows half of one.
+- The scrollback of another machine comes without holding up the window: the last 2000 rows once it is quiet, the rest when somebody scrolls back or searches. The shell's history is read once, and after a command only what was added.
+- Windows that lost a machine no longer all try to connect again at the same moment.
+- A window whose workspace is in use elsewhere is no longer sent what its terminals print.
+
 ## 0.3.1 (2026-12-28)
 
 - Files and pictures dropped on a terminal of a workspace on another machine are copied there, and their paths are typed once they have arrived. Before, ttb only said that they are on this computer. Any size goes, folders too, and when the pane is itself in `ssh`, they go on to that machine.

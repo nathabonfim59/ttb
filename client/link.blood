@@ -3,6 +3,8 @@ namespace ttb.client
 
 const MAX_LINE: u64 = 134217728
 const MS: u64 = 1000000
+/// So much output comes before the server is told.
+const TELLS_EVERY: u64 = 8192
 
 pub struct Fail {
     pub msg: str
@@ -37,6 +39,10 @@ pub struct Link {
     /// Events that arrived while an answer was awaited.
     pub events: Vec<std.json.Value> = []
     ahead: Ahead = Ahead {}
+    /// The server wants to hear how much of the output has come, that much has, and that much it was told.
+    counts: bool = false
+    came: u64 = 0
+    told: u64 = 0
 }
 
 /// What a shell on another machine starts: this program there, or the one from before while only that is there.
@@ -110,7 +116,7 @@ fn far_link(host: str, ask: str, keys_only: bool = false) -> Link needs { ttb.sy
     if keys_only { argv.push("-oBatchMode=yes") }
     let to: Vec<str> = ssh_args(host)
     // Another window of ours may be signed in there already.
-    let via: str = std.sys.Env.var_non_empty("TTB_VIA") ?? ""
+    let via: str = std.sys.Env.var_non_empty("TTB_VIA") ?? shared_now(to)
     let (control, ours) = if via != "" && (std.sys.Fs.exists(via) ?? false) { (via.clone(), false) } else { control_for(to) }
     if !ours && control == via && via != "" {
         argv.push("-S")
@@ -190,6 +196,7 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
             l.control = n.control
             l.control_ours = n.control_ours
             l.io = ttb.sys.lines(MAX_LINE)
+            l.counts = false
             l.trying = true
             // Someone may have to find a password first.
             l.until = now + (if l.ask == "quiet" { 30000 } else { 180000 }) * MS
@@ -216,12 +223,14 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     false
 }
 
-/// Waits a little longer after each attempt, up to fifteen seconds.
+/// Waits a little longer after each attempt, up to fifteen seconds, and not all windows to the same moment.
 fn Link.later(mut l: Link, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
     l.drop()
     l.trying = false
     l.tries += 1
-    l.until = now + (match l.tries { 1 => 1000, 2 => 2000, 3 => 5000, _ => 15000 }) * MS
+    let wait: u64 = (match l.tries { 1 => 1000, 2 => 2000, 3 => 5000, _ => 15000 }) * MS
+    // The clock's last digits and the process are as good as chance here.
+    l.until = now + wait * 3 / 4 + (now / 1000 + ttb.sys.me().to_u64() * 7919) % (wait / 2 / 1000) * 1000
 }
 
 /// The name of this computer, "" when it can't be told.
@@ -229,23 +238,62 @@ pub fn this_host() -> str needs { std.sys.Host } { (std.sys.Fs.read_text("/proc/
 
 /// What `attach` needs: the workspace, who it is that shows it, and whether that one takes it over ("take"),
 /// takes it if nobody has it ("free"), or only looks again ("keep").
-pub fn Link.showing(l: Link, ws: str, windowed: bool, claim: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
+/// From another machine it also asks for the terminals of the tab in front, of which it has what `have` says.
+pub fn Link.showing(l: Link, ws: str, windowed: bool, claim: str, have: Vec<str> = []) -> str needs { ttb.sys.Sys, std.sys.Host } {
     let kind: str = if windowed { "window" } else { "terminal" }
     let me: str = this_host()
     if l.far { kind = "$kind on ${if me == "" { "another machine" } else { me }}" }
-    "{\"ws\":${std.json.encode(ws)},\"client\":${std.json.encode(kind)},\"claim\":\"$claim\",\"who\":${std.json.encode("$me ${ttb.sys.me()}")}}"
+    "{\"ws\":${std.json.encode(ws)},\"client\":${std.json.encode(kind)},\"claim\":\"$claim\",\"who\":${std.json.encode("$me ${ttb.sys.me()}")}${if l.far { ",\"counts\":true,\"screens\":true,\"last\":$FIRST_ROWS,\"have\":[${std.text.join(have, ",")}]" } else { "" }}}"
 }
 
 /// Takes up the workspace where it was, on a connection that works again. Whoever took it over meanwhile keeps it.
 pub fn Ui.resume(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    u.space = l.call("attach", l.showing(u.ws, u.windowed, if u.guest() { "keep" } else { "free" }))?
-    u.marked()
-    u.told_panes = []
     for v in mut u.views { v.live = false }
+    u.told_panes = []
+    u.filling = 0
+    u.space = l.attach(l.showing(u.ws, u.windowed, if u.guest() { "keep" } else { "free" }, u.has_views()))?
+    u.marked()
     u.note = "Connected again"
     u.began = Map.new()
     u.forward_again(l)
     arrange(mut u, mut l)?
+}
+
+/// Asks for a workspace. The answer to the first time says whether the server counts what is on the way.
+pub fn Link.attach(mut l: Link, params: str) -> std.json.Value needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let id: u64 = l.put("attach", params)
+    l.attached(id)?
+}
+
+fn Link.attached(mut l: Link, id: u64) -> std.json.Value needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let r: std.json.Value = l.answer(id)?
+    // All output from here on is counted, on both sides.
+    if !l.counts && ttb.server.flag(r, "counts") {
+        l.counts = true
+        l.came = 0
+        l.told = 0
+    }
+    r
+}
+
+/// Asks for the workspace at once, so that the answer is on its way while the window is made. See `began`.
+pub fn Link.begin(mut l: Link, ws: str, windowed: bool) -> u64 needs { ttb.sys.Sys, std.sys.Host } {
+    let id: u64 = l.put("attach", l.showing(ws, windowed, "take"))
+    let _ = l.io.flush(if l.out >= 0 { l.out } else { l.fd })
+    id
+}
+
+/// What came of that. Where there is no workspace yet, one is made in this folder.
+pub fn Link.began(mut l: Link, id: u64, ws: str, windowed: bool) -> std.json.Value needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let first: Result<std.json.Value, Fail> = try { Result.Ok(l.attached(id)?) } catch { Fail { msg, code, lost } => Result.Err(Fail { msg, code, lost }) }
+    let why: Fail = match first {
+        .Ok(v) => return v,
+        .Err(e) => e,
+    }
+    if why.lost || ws != "" || !list_in(l.call("ws.list", "{}")?, "workspaces").is_empty() { fail why }
+    let cwd: str = if l.far { "" } else { ttb.sys.slashes(std.path.resolve(".") catch { _ => "" }) }
+    let _ = l.call("ws.new", "{\"name\":\"main\",\"cwd\":${std.json.encode(cwd)}}")?
+    l.attach(l.showing(ws, windowed, "take"))?
 }
 
 /// Asks one thing and waits for the answer. `params` is JSON.
@@ -314,10 +362,23 @@ pub fn Link.next(mut l: Link, ms: i32) -> Option<std.json.Value> needs { ttb.sys
 fn Link.incoming(mut l: Link) -> Option<std.json.Value> {
     while l.io.next() is .Some(line) {
         let .Some(v) = parse(line) else { continue }
+        if l.counts { l.count(v) }
         if !l.ahead.takes(v) { return .Some(v) }
         if l.ahead.refused != "" { return parse(std.bytes.of_str("{\"event\":\"refused\",\"msg\":${std.json.encode(std.mem.replace(mut l.ahead.refused, ""))}}")) }
     }
     .None
+}
+
+/// Adds up what came of the output, and says so now and then. The server sends no more than keeps the way busy.
+fn Link.count(mut l: Link, v: std.json.Value) {
+    match ttb.server.text(v, "event") {
+        "output" => l.came += ttb.server.text(v, "data").len(),
+        "screen" => l.came += ttb.server.text(v, "text").len(),
+        _ => return,
+    }
+    if l.came < l.told + TELLS_EVERY { return }
+    l.told = l.came
+    l.io.put("{\"method\":\"took\",\"params\":{\"n\":${l.came}}}")
 }
 
 fn parse(line: Vec<u8>) -> Option<std.json.Value> {
