@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- What a window does with groups, tabs and panes also goes from the command line, so that a script or an agent can arrange the sidebar without a window: `ttb group` makes groups, names, colors, moves, folds and deletes them and sets their folder; `ttb tab` has `group`, `select`, `wake`, `closed` and `reopen`, and `ttb pane` has `focus`, `move`, `swap`, `resize`, `clear`, `restart` and `handled`. The skill for agents explains them: install it again with `ttb skill install`.
+- `ttb use WS` or `ttb use %PANE` chooses what the next commands mean when they name nothing, with `-m` the machine too. It holds for the program that runs them, so an agent chooses once although each of its commands gets a new shell, and two agents don't get in each other's way. `ttb new`, `split` and `tab new` take `--use` to choose what they made, and `--export` prints the choice as variables for one shell.
+- Fixed: in the bash that comes with macOS, `ttb exec` printed nothing of what the line put out, and a pane with a command running counted as free.
+- `--group` takes the name of a group too, not only its id.
+- Fixed: tabs in the folder of a group only joined it once a window or terminal showed the workspace. `ttb tab ls` and `ttb group ls` see to it now.
 - Questions are boxes with buttons: what is asked, what comes of it, and the answers. Before, they were lists with a search field, and deleting or discarding wanted the word *yes* typed. The arrow keys or Tab go from one answer to the next, Enter gives the one with the ring, and Esc keeps things as they are.
 - Enter no longer stops the server right after *Quit and Stop Server…*, nor restarts it when that ends programs. Where an answer loses something, Enter keeps things unless you go to that answer first.
 - Boxes to type in and forms end with *Cancel* and a button that says what it does, such as *Rename* or *Create* instead of *Go*. In the form of a machine, *Test* and the other extras are at the left. Two or three short choices stand beside each other.

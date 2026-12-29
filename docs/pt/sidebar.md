@@ -69,6 +69,13 @@ mostram os mesmos.
 *Mover para o grupo…* no menu de uma aba tem *Nenhum grupo* para tirá-la de novo. *Definir pasta…* no menu de um grupo
 muda a pasta cujas abas entram nele.
 
+Um script ou um agente faz tudo isso com [`ttb group`](commands.md#arrange), mesmo sem nenhuma janela aberta.
+
+```sh
+ttb group new api --color blue --tab @7
+ttb tab group @9 api
+```
+
 ## Leitores de tela
 {: #screen-readers}
 
