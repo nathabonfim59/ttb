@@ -64,6 +64,7 @@ prompts, diffs and full-screen programs fit the theme too. *Full colors* turns t
 *Keep colored text readable* makes text clearer that is too close to what is behind it, and keeps its hue. Lines and
 blocks, and text for which a program gives both colors exactly, stay as they are.
 
-When ttb runs in another terminal, that has to show 24-bit color. If it doesn't say so, ttb asks it once when the session
+Both are for the window. When ttb runs in another terminal, that one's own palette decides what the numbers look like, and
+text isn't made clearer. It has to show 24-bit color, though. If it doesn't say so, ttb asks it once when the session
 opens, and offers *Use Limited Colors* if the answer is no. That is kept for this terminal; *Colors in This Terminal…*
 changes it.

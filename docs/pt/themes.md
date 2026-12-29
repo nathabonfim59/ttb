@@ -69,6 +69,7 @@ de costume.
 *Manter o texto colorido legível* deixa mais claro o texto próximo demais do que está atrás, sem mudar o matiz. Linhas e
 blocos, e texto em que o programa dá as duas cores exatas, ficam como estão.
 
-Quando o ttb roda em outro terminal, este precisa mostrar cor de 24 bits. Se ele não diz isso, o ttb pergunta uma vez, ao
+As duas coisas valem para a janela. Quando o ttb roda em outro terminal, é a paleta dele que decide como ficam as cores por
+número, e o texto não é ajustado. Mas ele precisa mostrar cor de 24 bits. Se ele não diz isso, o ttb pergunta uma vez, ao
 abrir a sessão, e oferece *Usar cores limitadas* se a resposta for não. Isso fica guardado para esse terminal; *Cores neste
 terminal…* muda.
