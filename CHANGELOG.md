@@ -6,6 +6,7 @@
 - A theme file can say what is around the terminals (`frame`), what a marked row and the lines look like (`marked`, `lines`), and the colors of code (`code`). Themes without them look as before.
 - In the window, programs get all 256 colors from the theme: the 240 beyond the sixteen, which most prompts, diffs and full-screen programs use, are mixed from it instead of being the same garish ones in every theme. *Full colors* (`full_colors`) turns that off.
 - In the window, text of programs that is too close to what is behind it is made clearer and keeps its hue, on any background and also when it is faint. Before, only bright colors were moved, and only against the theme's background. *Keep colored text readable* (`theme_legible_palette`) turns it off.
+- Programs that ask for the value of a color hear the theme's for all 256 numbers in the window, not only for the first sixteen. Colors that a program sets itself by their number (OSC 4) are painted, in the window and in other terminals; before, they did nothing.
 - When ttb runs in a terminal that doesn't say whether it has 24-bit color, it asks once when the session opens. If it has it, as is often so over `ssh`, diffs get their tints; if not, a notice offers limited colors for that terminal. *Colors in This Terminal…* changes the answer.
 
 ## 0.3.2 (2026-12-29)

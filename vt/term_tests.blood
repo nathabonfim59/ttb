@@ -176,3 +176,39 @@ test "a picture that isn't finished" {
     t.feed_str("\x1b[?2026l")
     assert !t.drawing()
 }
+
+test "programs hear the colors of the look, and those they set are kept apart" {
+    let t: Term = Term.new(4, 20)
+    let shades: Vec<u32> = []
+    for i in 0..240u32 { shades.push(0x100000 + i) }
+    t.wear(0, 0xffffff, 0xffffff, [0x010203], shades)
+    let hear: fn(mut Term, str) -> str = { mut t, ask =>
+        t.replies.clear()
+        t.feed_str(ask)
+        std.text.from_utf8_lossy(t.replies.view_of())
+    }
+    assert hear(mut t, "\x1b]4;16;?\x07").contains("1010/0000/0000") && hear(mut t, "\x1b]4;17;?\x07").contains("1010/0000/0101")
+    assert !t.sets_colors() && t.set_color(PALETTE + 17) == PALETTE + 17
+    // One of the sixteen and one beyond.
+    t.feed_str("\x1b]4;1;#ff8800;200;#00ff00\x07")
+    assert t.set_color(PALETTE + 1) == RGB | 0xff8800 && t.set_color(PALETTE + 200) == RGB | 0x00ff00
+    assert t.set_color(PALETTE + 2) == PALETTE + 2 && t.set_color(0) == 0 && t.set_color(RGB | 1) == RGB | 1 && t.set_color(PALETTE + 260) == PALETTE + 260
+    // Another terminal has them from a replay, also one that is handed over.
+    let other: Term = Term.new(4, 20)
+    other.wear(0, 0xffffff, 0xffffff, [0x010203], shades)
+    other.feed_str(t.replay())
+    assert other.set_color(PALETTE + 200) == RGB | 0x00ff00 && hear(mut other, "\x1b]4;17;?\x07").contains("1010/0000/0101")
+    // They outlive another look.
+    t.wear(0xffffff, 0, 0, [0x010203], [])
+    assert t.set_color(PALETTE + 200) == RGB | 0x00ff00 && hear(mut t, "\x1b]4;196;?\x07").contains("ffff/0000/0000")
+    t.wear(0, 0xffffff, 0xffffff, [0x010203], shades)
+    t.feed_str("\x1b]104;1\x07")
+    assert t.set_color(PALETTE + 1) == PALETTE + 1 && t.set_color(PALETTE + 200) != PALETTE + 200
+    // All go back to those of the look, by themselves or with a reset, also when the next comes at once.
+    t.feed_str("\x1b]104\x07")
+    assert !t.sets_colors() && hear(mut t, "\x1b]4;17;?\x07").contains("1010/0000/0101")
+    t.feed_str("\x1b]4;3;#112233\x07\x1bc")
+    assert !t.sets_colors() && hear(mut t, "\x1b]4;17;?\x07").contains("1010/0000/0101")
+    t.feed_str("\x1bc\x1b]4;3;#112233\x07")
+    assert t.set_color(PALETTE + 3) == RGB | 0x112233 && hear(mut t, "\x1b]4;17;?\x07").contains("1010/0000/0101")
+}

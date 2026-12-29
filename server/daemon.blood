@@ -105,6 +105,8 @@ pub struct Daemon {
     unpaid: bool = false
     /// Background, text, cursor and the sixteen colors of who showed a workspace last.
     look: Vec<u32> = []
+    /// The 240 colors after its sixteen, empty for the usual ones.
+    shades: Vec<u32> = []
     closed: Vec<Closed> = []
     sleepers: Vec<Sleeper> = []
     ran: Vec<Ran> = []
@@ -726,7 +728,7 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let kept: u64 = 10000
     if num(conf, "scrollback_limit") is .Some(n) { kept = std.num.clamp(n, 100, 100000) }
     let term: ttb.vt.Term = ttb.vt.Term.keeping(rows, cols, kept)
-    if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19]) }
+    if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19], d.shades) }
     let made: u64 = d.mark()
     d.panes.push(Pane { made, born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new(), hooked: cmd.len() > 1 && argv.is_empty() && cmd.any({ c => c.starts_with("$near/shell/") || c.contains("'$near/shell/") }) })
     id
@@ -804,6 +806,16 @@ fn tab_holding(d: Daemon, pane: u64) -> u64 {
         if ids.contains(pane) { return t.id }
     } }
     0
+}
+
+/// The colors that a request names, as numbers in text.
+fn colors_in(v: std.json.Value, key: str) -> Vec<u32> fails { Fail } {
+    let all: Vec<u32> = []
+    for x in texts(v, key) {
+        let c: u64 = std.num.parse_u64(x) catch { _ => fail Fail { msg: "bad color" } }
+        all.push((c & 0xffffff).to_u32())
+    }
+    all
 }
 
 fn cells_json(p: Pane, back: u64, look: Vec<u32>) -> str {
@@ -1313,15 +1325,14 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             if d.panes[at].agent is .Some(a) && there { "{\"session\":${std.json.encode(a.session)},\"resume\":${std.json.encode(resume_line(a, false))},\"fork\":${std.json.encode(resume_line(a, true))}}" } else { "{\"session\":\"\",\"resume\":\"\",\"fork\":\"\"}" }
         },
         "theme.show" => {
-            let all: Vec<u32> = []
-            for x in texts(v, "colors") {
-                let c: u64 = std.num.parse_u64(x) catch { _ => fail Fail { msg: "bad color" } }
-                all.push((c & 0xffffff).to_u32())
-            }
+            let all: Vec<u32> = colors_in(v, "colors")?
             if all.len() != 19 { fail Fail { msg: "nineteen colors are needed" } }
+            let shades: Vec<u32> = colors_in(v, "shades")?
+            if !shades.is_empty() && shades.len() != 240 { fail Fail { msg: "240 shades are needed, or none" } }
             d.look = all.clone()
+            d.shades = shades.clone()
             for i in 0..d.panes.len() {
-                d.panes[i].term.wear(all[0], all[1], all[2], all[3..19])
+                d.panes[i].term.wear(all[0], all[1], all[2], all[3..19], shades)
                 // Those that want to know are told now, not when they next say something.
                 let answers: std.bytes.Bytes = std.mem.replace(mut d.panes[i].term.replies, std.bytes.Bytes.new())
                 d.panes[i].input.push_bytes(answers.view_of())
