@@ -17,7 +17,8 @@ Tabs are in the sidebar, or with `tab_bar_position` set to `top` in a strip abov
 closes a tab, a double click names it and a right click has the rest.
 
 A new tab starts in the folder of the pane you were in; `working_directory` in the [settings](all-settings.md) changes
-that. Ctrl-Shift-T opens one, and **Reopen Closed Tab**, Alt-Shift-T, brings back the last one you closed, with its
+that. In a group it starts in the folder of the last tab of the group instead, unless *New tabs start in the folder of
+their group* is off. Ctrl-Shift-T opens one, and **Reopen Closed Tab**, Alt-Shift-T, brings back the last one you closed, with its
 splits and folders.
 
 Closing asks only when something would be lost: a program that still runs, or a file with unsaved changes. The first

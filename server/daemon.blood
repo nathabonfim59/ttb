@@ -739,6 +739,16 @@ fn add_tab(mut d: Daemon, space: u64, pane: u64) -> u64 {
     d.seq
 }
 
+/// The folder of the active pane of a tab, "" when the workspace has no such tab.
+fn folder_of_tab(d: Daemon, space: u64, tab: u64) -> str {
+    for t in d.spaces[space].tabs {
+        if t.id != tab { continue }
+        for p in d.panes { if p.id == t.active { return p.cwd.clone() } }
+        for p in d.sleepers { if p.id == t.active { return p.cwd.clone() } }
+    }
+    ""
+}
+
 /// Moves the tab that was just added next to `after`.
 fn beside(mut w: Workspace, after: u64) {
     let last: Tab = w.tabs.pop() catch { _ => return }
@@ -981,7 +991,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             // A new tab starts where the one it was opened from is.
             if num(v, "from") is .Some(from) { for p in d.panes { if p.id == from && cwd == "" { cwd = p.cwd.clone() } } }
             // Unless tabs are to start somewhere else.
-            if text(v, "cwd") == "" { cwd = starting(cwd) }
+            if text(v, "cwd") == "" {
+                // Or where another tab is, whatever the setting says.
+                let there: str = folder_of_tab(d, s, num(v, "like") ?? 0)
+                cwd = if there != "" && (std.sys.Fs.exists(there) ?? false) { there } else { starting(cwd) }
+            }
             let pane: u64 = open_pane(mut d, id, texts(v, "argv"), cwd, rows, cols)?
             let last: u64 = d.panes.len() - 1
             d.panes[last].first_line = text(v, "type")

@@ -73,6 +73,7 @@
 |---|---|---|
 | `tab_bar_position` | `"left"` | `top` はサイドバーをなくし、タブを上の一列に置く |
 | `new_tab_position` | `"after-current"` | または `end` |
+| `new_tab_group_folder` | `true` | グループの中のタブから開いたタブは、`working_directory` の値にかかわらず、そのグループの最後のタブのフォルダーで始まる |
 | `sidebar_auto_grouping` | `true` | オフ：固定グループにないタブを、一つの平らな一覧にする |
 | `tab_group_activation` | `"recent"` | そのときグループが表示するタブ：最後に使ったもの、または `first` |
 | `restore_session` | `true` | サーバーの起動時にタブを復元 |

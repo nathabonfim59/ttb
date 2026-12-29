@@ -149,6 +149,35 @@ fn rows_folded(view_of: std.json.Value, agents: bool, auto: bool, folded: Vec<st
     out
 }
 
+/// The last tab, as the sidebar has them, of the group that `tab` is in; 0 when it is in none. Tabs that are in
+/// `ssh` are passed over: their folder is on another machine.
+fn last_in_group(view_of: std.json.Value, tab: u64, auto: bool) -> u64 {
+    let away: Vec<u64> = []
+    for t in list_in(view_of, "tabs") { if ttb.server.text(t, "repo").starts_with("ssh:") { away.push(ttb.server.num(t, "id") ?? 0) } }
+    let (headed, inside, last) = (false, false, 0u64)
+    for x in rows_folded(view_of, false, auto, []) {
+        if x.tab == 0 {
+            if inside { break }
+            last = 0
+            // Those without a group have a head too.
+            if x.key == "-" { return 0 }
+            headed = true
+            continue
+        }
+        if x.tab == tab { inside = true }
+        if !away.contains(x.tab) { last = x.tab }
+    }
+    if headed && inside { last } else { 0 }
+}
+
+/// What a request for a new tab says of the tab whose folder it starts in, "" to leave that to the server.
+fn Ui.like_group(u: Ui) -> str {
+    if !u.conf.tab_like_group { return "" }
+    // A strip shows no groups; only those somebody made count there.
+    let last: u64 = last_in_group(u.space, u.current(), u.conf.auto_groups && !u.conf.tabs_top)
+    if last == 0 { "" } else { ",\"like\":$last" }
+}
+
 /// The branch and its changes that all tabs of a group are on, for its head; "" when they differ or
 /// there is only one. `i` is the head or any row below it.
 fn shared_branch(all: Vec<SideRow>, i: u64, least: u64 = 2) -> str {
