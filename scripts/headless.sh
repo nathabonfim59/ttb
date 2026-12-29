@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # All that a window does with groups, tabs and panes, done without one. Usage: scripts/headless.sh bin/ttb
 set -uo pipefail
-t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/conf" "$dir/work/in" "$dir/other"
+t=$(realpath "$1"); dir=$(realpath "$(mktemp -d)"); chmod 700 "$dir"; mkdir -p "$dir/conf" "$dir/work/in" "$dir/other"
 export TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf"; unset TTB_PANE TTB_WS
 r() { timeout 20 "$t" "$@" 2>&1; }
 trap 'r server stop >/dev/null; rm -rf "$dir"' EXIT
