@@ -6,8 +6,8 @@
 
 ![Список тем: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark и другие.](../assets/manual/themes-light.webp "Сменить тему… показывает встроенные темы и ваши вместе с ними.")
 
-Их 13: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin Latte,
-Rosé Pine, Rosé Pine Dawn и Tokyo Night.
+Их 15: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin Latte,
+Rosé Pine, Rosé Pine Dawn, Tokyo Night, JetBrains Dark и JetBrains Light.
 
 ## Днём светлая, ночью тёмная
 {: #light-by-day-dark-by-night}
@@ -36,6 +36,11 @@ ansi:
 ```yaml
 background: { top: "#0d1117", bottom: "#161b22" }   # или left и right
 selection: "#264f78"
+frame: "#26282b"       # вокруг терминалов
+marked: "#43454a"      # отмеченная строка списка
+lines: "#393b41"       # линии между частями
+# ключевые слова, строки, комментарии, числа, типы, функции, свойства
+code: ["#cf8e6d", "#6aab73", "#7a7e85", "#2aacb8", "#a6bb77", "#6aa2d7", "#c77dbb"]
 opacity: 0.95
 background_image:
   path: "~/Pictures/wall.jpg"

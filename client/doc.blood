@@ -256,20 +256,41 @@ const WORDS: str = " fn func function def class struct enum trait impl type inte
 
 /// The color of a piece of code. Comments are quiet, and still text that has to be read: painted, one that is
 /// too close to the background steps towards the text.
-fn Ui.clear_tone(u: Ui, c: u32) -> u32 {
+fn Ui.clear_tone(u: Ui, tone: u32) -> u32 {
+    if u.paints() && code_color(tone, u.theme) is .Some(own) { return ttb.vt.RGB | legible(own, u.theme) }
+    let c: u32 = plain_tone(tone)
     if c != ttb.vt.PALETTE + 8 || !u.paints() || u.theme.ansi.len() < 9 { return c }
     ttb.vt.RGB | legible(u.theme.ansi[8], u.theme)
 }
 
+/// What a piece of code is, beside the one of the sixteen colors that stands for it: its place in `Theme.code`, from 1.
+const CODE: u32 = 0x1000
+const CODE_WORD: u32 = CODE + 5
+const CODE_TEXT: u32 = CODE * 2 + 2
+const CODE_NOTE: u32 = CODE * 3 + 8
+const CODE_NUMBER: u32 = CODE * 4 + 3
+
+/// The color that the theme has for this kind of code.
+fn code_color(tone: u32, t: Theme) -> Option<u32> {
+    if tone < ttb.vt.PALETTE || tone >= ttb.vt.RGB { return .None }
+    let n: u64 = ((tone & 0xf000) / CODE).to_u64()
+    if n == 0 || n > t.code.len() { .None } else { .Some(t.code[n - 1]) }
+}
+
+/// The one of the sixteen for it.
+fn plain_tone(tone: u32) -> u32 { if tone >= ttb.vt.PALETTE && tone < ttb.vt.RGB { tone & 0xffff0fff } else { tone } }
+
 fn tone_color(t: syntax.Tone) -> u32 {
     let n: u32 = match t {
-        .Keyword => 5
-        .StringLit | .Addition => 2
-        .Comment => 8
-        .Number | .Constant => 3
-        .Type => 6
-        .Function => 4
-        .Property | .Info => 6
+        .Keyword => CODE_WORD
+        .StringLit => CODE_TEXT
+        .Addition => 2
+        .Comment => CODE_NOTE
+        .Number | .Constant => CODE_NUMBER
+        .Type => CODE * 5 + 6
+        .Function => CODE * 6 + 4
+        .Property => CODE * 7 + 6
+        .Info => 6
         .Deletion => 1
         _ => return 0
     }
@@ -346,9 +367,9 @@ pub fn colored(line: str, kind: str) -> Vec<u32> {
     while i < chars.len() {
         let c: u32 = chars[i]
         if quote != 0 {
-            out.push(ttb.vt.PALETTE + 2)
+            out.push(ttb.vt.PALETTE + CODE_TEXT)
             if c == '\\' && i + 1 < chars.len() {
-                out.push(ttb.vt.PALETTE + 2)
+                out.push(ttb.vt.PALETTE + CODE_TEXT)
                 i += 1
             } else if c == quote { quote = 0 }
             i += 1
@@ -357,14 +378,14 @@ pub fn colored(line: str, kind: str) -> Vec<u32> {
         let starts: bool = i == 0 || chars[i - 1] == 32
         if (c == '#' && starts && (i + 1 >= chars.len() || chars[i + 1] == 32 || chars[i + 1] == '!')) || (c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' && (i == 0 || chars[i - 1] != ':')) {
             while i < chars.len() {
-                out.push(ttb.vt.PALETTE + 8)
+                out.push(ttb.vt.PALETTE + CODE_NOTE)
                 i += 1
             }
             break
         }
         if c == '"' || c == '`' || (c == '\'' && closes(chars, i)) {
             quote = c
-            out.push(ttb.vt.PALETTE + 2)
+            out.push(ttb.vt.PALETTE + CODE_TEXT)
             i += 1
             continue
         }
@@ -380,7 +401,7 @@ pub fn colored(line: str, kind: str) -> Vec<u32> {
             i += 1
             n += 1
         }
-        let color: u32 = if c >= '0' && c <= '9' { ttb.vt.PALETTE + 3 } else if WORDS.contains(" $word ") { ttb.vt.PALETTE + 5 } else { 0 }
+        let color: u32 = if c >= '0' && c <= '9' { ttb.vt.PALETTE + CODE_NUMBER } else if WORDS.contains(" $word ") { ttb.vt.PALETTE + CODE_WORD } else { 0 }
         for _ in 0..n { out.push(color) }
     }
     out

@@ -48,12 +48,16 @@ pub fn mixed(a: u32, b: u32, part: u32) -> u32 {
 
 /// What is around the terminals: deeper than they are, so that they lie on top.
 pub fn frame_of(t: ttb.client.Theme) -> u32 {
+    if t.frame is .Some(c) { return c }
     let light: u32 = mixed(t.back, ttb.client.tone_of(t), ttb.client.TINT_FRAME_LIGHT)
     if ttb.client.is_light(t) { return light }
     let deep: u32 = mixed(mixed(t.back, t.accent, ttb.client.TINT_FRAME_HUE), 0, ttb.client.TINT_FRAME_DARK)
     // Nothing is deeper than black.
     if ttb.client.contrast(t.back, 0) < 1.1 { light } else { deep }
 }
+
+/// Quieter text on `fill`: on the mark of a theme that gives its own it may have to be clearer.
+fn Tint.quiet_on(look: Tint, fill: u32, t: ttb.client.Theme) -> u32 { if fill == look.held { ttb.client.clear_on(look.muted, fill, t.front, 4.5) } else { look.muted } }
 
 fn tint(t: ttb.client.Theme) -> Tint {
     let light: bool = ttb.client.is_light(t)
@@ -62,7 +66,7 @@ fn tint(t: ttb.client.Theme) -> Tint {
     let card: u32 = if light { t.back } else { mixed(t.back, tone, ttb.client.TINT_BOX) }
     Tint {
         side: frame_of(t),
-        line: mixed(t.back, tone, ttb.client.TINT_LINE),
+        line: t.lines ?? mixed(t.back, tone, ttb.client.TINT_LINE),
         held: ttb.client.held_of(t, muted),
         faint: mixed(t.back, tone, ttb.client.TINT_HOVER),
         muted,
@@ -650,7 +654,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
                     // The word between two keys has no cap.
                     if marks[i] & ttb.vt.DIM != 0 {
                         x -= ui[1].long(words[i], 0)
-                        p.word(mut ui[1], words[i], x, small, look.muted, 0)
+                        p.word(mut ui[1], words[i], x, small, look.quiet_on(if on { look.held } else { back }, t), 0)
                     } else {
                         x -= cap_wide(mut ui[1], words[i], a)
                         p.cap(mut ui[1], words[i], x, at, a, on, t)
@@ -884,7 +888,7 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
             if x.fg == ttb.client.ACCENT && !ttb.client.is_sign(x.base()) && x.base() != 0x2022 && x.base() != 0x25cf && x.base() != 0x25a3 && x.base() != 0x25c6 && !(x.base() >= '0' && x.base() <= '9' && x.attr & ttb.vt.INVERSE != 0) { color = t.front }
             if x.bg == ttb.client.TAG_QUIET { color = look.muted }
             if x.bg == ttb.client.TAG_LOSS { color = ttb.client.read_on(t.ansi[1], lies[k - from], t) }
-            if x.attr & ttb.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.muted } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb.client.LINE_HEAD && x.fg == 0 { color = look.muted }
+            if x.attr & ttb.vt.DIM != 0 && !picked[k - from] { color = if x.fg == 0 { look.quiet_on(lies[k - from], t) } else if x.base() == 0x25cf { mixed(back, color, 55) } else { color } } else if a.kind == ttb.client.LINE_HEAD && x.fg == 0 { color = look.muted }
             if headed && x.fg == 0 { color = ttb.client.read_on(color, lies[k - from], t) }
             // A little more room between a name and what is said about it.
             if boxed && plain(x) && k > c && k + 1 < end && r.cells[k - 1].attr & ttb.vt.DIM == 0 && r.cells[k + 1].attr & ttb.vt.DIM != 0 { pen += ttb.client.NAME_GAP * a.unit }

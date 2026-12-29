@@ -5,8 +5,8 @@ the one before.
 
 ![The list of themes: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark and more.](assets/manual/themes-light.webp "Change Theme… lists the built-in ones, and yours with them.")
 
-There are 13: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin
-Latte, Rosé Pine, Rosé Pine Dawn and Tokyo Night.
+There are 15: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin
+Latte, Rosé Pine, Rosé Pine Dawn, Tokyo Night, JetBrains Dark and JetBrains Light.
 
 ## Light by day, dark by night
 
@@ -33,6 +33,11 @@ These are optional:
 ```yaml
 background: { top: "#0d1117", bottom: "#161b22" }   # or left and right
 selection: "#264f78"
+frame: "#26282b"       # around the terminals
+marked: "#43454a"      # the marked row of a list
+lines: "#393b41"       # between things
+# keywords, strings, comments, numbers, types, functions, properties
+code: ["#cf8e6d", "#6aab73", "#7a7e85", "#2aacb8", "#a6bb77", "#6aa2d7", "#c77dbb"]
 opacity: 0.95
 background_image:
   path: "~/Pictures/wall.jpg"

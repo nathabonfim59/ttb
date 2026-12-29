@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Two more themes, *JetBrains Dark* and *JetBrains Light*, with the colors of [JetBrains Themes for Zed](https://github.com/artemevsevev/zed-theme-jetbrains).
+- A theme file can say what is around the terminals (`frame`), what a marked row and the lines look like (`marked`, `lines`), and the colors of code (`code`). Themes without them look as before.
+
 ## 0.3.2 (2026-12-29)
 
 - What a window does with groups, tabs and panes also goes from the command line, so that a script or an agent can arrange the sidebar without a window: `ttb group` makes groups, names, colors, moves, folds and deletes them and sets their folder; `ttb tab` has `group`, `select`, `wake`, `closed` and `reopen`, and `ttb pane` has `focus`, `move`, `swap`, `resize`, `clear`, `restart` and `handled`. The skill for agents explains them: install it again with `ttb skill install`.
