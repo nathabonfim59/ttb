@@ -15,7 +15,7 @@ check "what is the same is folded" "$s" "8 unchanged lines"; check "to the end o
 key n; check "the change at the cursor has buttons" "$(screen | grep 'line 5')" "Stage   Discard"
 key s; wait_for "s stages one change" "[-] M a.txt"; check "and goes to the next one" "$(grep "line 20 " <<<"$s")" "Stage   Discard"; check "and it stays in view" "$s" "▾ a.txt  +3 −3"; check "and only that one" "$(git diff --cached --no-color -U0 | grep -c '^[-+]line')" 2; check "of the lines meant" "$(git diff --cached --no-color)" "+line five"
 key x; check "x asks first" "$(screen)" "Discard this change to a.txt"; key 'no' --enter; check "and no is no" "$(sed -n 20p a.txt)" "line twenty"
-key x; key 'yes' --enter; wait_for "yes discards it" "+2 −2"; check "that change alone" "$(sed -n '5p;20p;28p' a.txt | tr '\n' ,)" "line five,line 20,line 28 more,"
+key x; key --key right; key --key enter; wait_for "yes discards it" "+2 −2"; check "that change alone" "$(sed -n '5p;20p;28p' a.txt | tr '\n' ,)" "line five,line 20,line 28 more,"
 act 'open all changes'; wait_for "all changes know what is staged" "All Changes"; key n; check "which can be unstaged" "$(screen | grep 'line 5')" "Unstage"
 key s; sleep 0.6; check "and is" "[$(git diff --cached --name-only)]" "[]"; check "its button turns" "$(screen | grep 'line 5')" "Stage   Discard"
 key --key home; key --key up --key up --key up --key up --key up --key up --key up; key s; sleep 0.6; check "a header stages the file" "$(git status --porcelain a.txt)" "M  a.txt"

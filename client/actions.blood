@@ -529,7 +529,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.s
         // The window does that itself, so that its icon stays.
         "CloseWindow" if u.windowed => u.asked.push("CloseWindow"),
         "Leave" | "CloseWindow" => return false,
-        "NewTab" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"next\":${u.conf.tab_after}}")? },
+        "NewTab" => { let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"next\":${u.conf.tab_after}${u.like_group()}}")? },
         "ReopenClosedTab" => { let _ = l.call("tab.reopen", "{\"ws\":\"${u.ws}\"${if arg == "" { "" } else { ",\"tab\":$arg" }}}")? },
         "ClosedTabs" => {
             let r: std.json.Value = l.call("tab.closed", "{\"ws\":\"${u.ws}\"}")?
@@ -557,7 +557,10 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.s
             u.reload()
         },
         "ToggleDocumentWrap" => u.toggle_wrap(),
-        "RestartServer" => if u.host != "" { u.note = "Run `ttb server restart` on ${u.host}" } else if arg == "yes" { u.restart_server(mut l)? } else { u.menu(if ttb.server.flag(l.call("status", "{}")?, "keeps") { "Restart the server? What runs in the panes goes on" } else { "Restart the server? Layout, folders and screens come back; every running program ends" }, [("Restart it", "RestartServer", "yes"), ("Keep it running", "KeepOpen", "")]) },
+        "RestartServer" => if u.host != "" { u.note = "Run `ttb server restart` on ${u.host}" } else if arg == "yes" { u.restart_server(mut l)? } else {
+            let keeps: bool = ttb.server.flag(l.call("status", "{}")?, "keeps")
+            u.menu(if keeps { "Restart the server? What runs in the panes goes on" } else { "Restart the server? Layout, folders and screens come back; every running program ends" }, [(if keeps { "Restart it" } else { "Restart anyway" }, "RestartServer", "yes"), ("Keep it running", "KeepOpen", "")])
+        },
         "CheckUpdate" => {
             u.note = "Looking for updates…"
             u.start_update(if u.conf.download { "--stage" } else { "--check" }, true)
@@ -575,7 +578,7 @@ pub fn Ui.act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.s
         "LaunchAgent" => u.start_agent(mut l, arg)?,
         "LaunchShell" => {
             let argv: Vec<str> = if std.os.windows() { if arg.starts_with("wsl:") { wsl_line(in_wsl(arg), ttb.server.far_shell("")) } else { ["cmd", "/c", arg.clone()] } } else { ["/bin/sh", "-c", "exec $arg"] }
-            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"shell\":true,\"argv\":${std.json.encode(argv)}}")?
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"from\":$active,\"shell\":true,\"argv\":${std.json.encode(argv)}${u.like_group()}}")?
         },
         "ResumeSession" => {
             let f: Vec<str> = arg.split("\t")
@@ -993,8 +996,7 @@ fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb.sys.Sys,
     let lost: str = ""
     for t in u.closing(name) { if lost == "" { lost = u.unsaved_in(t) } }
     if lost != "" {
-        u.finder = Finder { open: true, mode: "pick", title: "$lost has unsaved changes", all: [Hit { label: "Keep it open", act: "KeepOpen" }, Hit { label: "Close anyway", act: name.clone(), arg: "yes" }] }
-        u.filter_hits()
+        u.sure("$lost has unsaved changes", [("Keep it open", "KeepOpen", ""), ("Close anyway", name.clone(), "yes")], 0)
         return true
     }
     if u.conf.confirm == "never" && !u.conf.warn_ssh { return false }
@@ -1028,8 +1030,13 @@ fn Ui.asks_first(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb.sys.Sys,
         }
     } }
     if busy == 0 && (u.conf.confirm == "never" || (u.conf.confirm != "always" && name != "DeleteWorkspace")) { return false }
-    let title: str = if busy == 0 { "Close it?" } else if names.len() > 3 { "${std.text.join(names.slice(0, 3), ", ")} and more are still running there" } else if !names.is_empty() { "${std.text.join(names, ", ")} ${if names.len() == 1 { "is" } else { "are" }} still running there" } else { "Something is still running there" }
-    u.finder = Finder { open: true, mode: "pick", title, all: [Hit { label: "Keep it open", act: "KeepOpen" }, Hit { label: "Close anyway", act: name.clone(), arg: "yes" }] }
-    u.filter_hits()
+    let title: str = match name {
+        "ClosePane" => "Close the pane?",
+        "CloseTab" => "Close the tab?",
+        "DeleteWorkspace" => "Delete the workspace?",
+        _ => "Close the tabs?",
+    }
+    let runs: str = if busy == 0 { "" } else if names.len() > 3 { "${std.text.join(names.slice(0, 3), ", ")} and more are still running there" } else if !names.is_empty() { "${std.text.join(names, ", ")} ${if names.len() == 1 { "is" } else { "are" }} still running there" } else { "Something is still running there" }
+    u.sure_of(title, runs, [("Keep it open", "KeepOpen", ""), (if name == "DeleteWorkspace" { "Delete" } else { "Close anyway" }, name.clone(), "yes")], 0)
     true
 }

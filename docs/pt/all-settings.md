@@ -74,6 +74,7 @@ O que começa em um painel novo só está no arquivo:
 |---|---|---|
 | `tab_bar_position` | `"left"` | `top` põe as abas em uma faixa no topo, sem a barra lateral |
 | `new_tab_position` | `"after-current"` | ou `end` |
+| `new_tab_group_folder` | `true` | uma aba aberta a partir de outra que está em um grupo começa na pasta da última aba desse grupo, seja qual for o `working_directory` |
 | `sidebar_auto_grouping` | `true` | desligado: as abas que não estão em um grupo fixado formam uma só lista |
 | `tab_group_activation` | `"recent"` | a aba que um grupo mostra então: a última usada, ou `first` |
 | `restore_session` | `true` | traz as abas de volta quando o servidor inicia |

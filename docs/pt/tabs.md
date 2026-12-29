@@ -19,7 +19,8 @@ As abas ficam na barra lateral ou, com `tab_bar_position` em `top`, em uma faixa
 com o botão do meio fecha uma aba, um clique duplo dá um nome a ela e o botão direito tem o resto.
 
 Uma aba nova começa na pasta do painel em que você estava; `working_directory` nas [configurações](all-settings.md) muda
-isso. Ctrl-Shift-T abre uma, e **Reabrir aba fechada**, Alt-Shift-T, traz de volta a última que você fechou, com suas
+isso. Em um grupo, ela começa na pasta da última aba do grupo, a menos que *Novas abas começam na pasta do grupo delas*
+esteja desligado. Ctrl-Shift-T abre uma, e **Reabrir aba fechada**, Alt-Shift-T, traz de volta a última que você fechou, com suas
 divisões e pastas.
 
 Ao fechar, o ttb só pergunta quando algo se perderia: um programa que ainda roda, ou um arquivo com alterações não

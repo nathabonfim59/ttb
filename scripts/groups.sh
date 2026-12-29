@@ -60,8 +60,17 @@ check "the list of agents has the agent" "$(screen | sed 's/│.*//')" codex
 check "and not the other tab" "$(screen | sed 's/│.*//' | grep -c '◆')" 0
 g=$(inner tab ls --json | grep -o '"group":{"id":[0-9]*' | head -1 | grep -o '[0-9]*$'); [ -n "$g" ] || { inner tab ls --json; }
 check "a tab goes into a group from the command line" "$(inner tab new --group "$g" >/dev/null; inner tab ls --json | grep -o "\"group\":{\"id\":$g," | wc -l | awk '{print ($1 > 1) ? "yes" : "no " $1}')" yes
+# Two tabs in the group, in front the one that isn't its last: a new tab starts where the last is.
+key --key C-b; key ' '; key 'tabs or agents'; key --key enter
+mkdir "$dir/first" "$dir/last"; inner tab new --group "$g" --cwd "$dir/last" >/dev/null; f=$(inner tab new --group "$g" --cwd "$dir/first" | grep -o '@[0-9]*' | head -1)
+inner tab move "$f" 0 >/dev/null; sleep 1.5
+folders() { inner pane ls --json | grep -o "\"cwd\":\"$dir/$1\"" | wc -l; }
+key --key C-b; key c; sleep 1.2; check "a new tab starts where the last one of its group is" "$(folders first) $(folders last)" "1 2"
+echo '{"new_tab_group_folder":false}' > "$dir/conf/config.json"; sleep 2.5; key --key C-b; key p; sleep 0.6
+key --key C-b; key c; sleep 1.2; check "or where the one in front is, by a setting" "$(folders first) $(folders last)" "2 2"
+echo '{}' > "$dir/conf/config.json"; sleep 2
 # More tabs than the sidebar has lines for: the wheel stops when the last is at the bottom.
-key --key C-b; key ' '; key 'tabs or agents'; key --key enter; for _ in $(seq 30); do inner tab new --cwd "$dir/plain" >/dev/null; done
+for _ in $(seq 30); do inner tab new --cwd "$dir/plain" >/dev/null; done
 inner tab rename "$(inner tab ls | grep -o '^@[0-9]*' | tail -1)" the-last >/dev/null; sleep 1.2
 bar() { screen | sed 's/│.*//'; }
 check "the last of many tabs is in view, being in front" "$(bar)" the-last

@@ -31,7 +31,7 @@ Everywhere. If git refuses something, its own words are in the status line.
 With panes in several repositories, the first row switches between them. A click on the branch beside the title changes
 the branch.
 
-`x` discards a change after you type yes.
+`x` discards a change after you press *Discard*.
 
 `m` or a right click offers more: for a file in conflict, to take your side or theirs; for a group, to commit, stash or
 discard all of it.
@@ -53,7 +53,7 @@ signs.
 |---|---|
 | `n`, `p` | next and previous change, as F7 and Shift-F7 |
 | `s` | stages the change at the cursor, or takes that back; on a header, the whole file |
-| `x` | discards it, after you type yes |
+| `x` | discards it, after you press *Discard* |
 | Enter | opens the file at that line, or what is folded |
 | Space, `z` | folds or unfolds the file at the cursor, or all files |
 | Tab | goes to the other column |

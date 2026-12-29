@@ -10,6 +10,11 @@ everywhere() { pre ' '; key "$1" --enter; }
 git init -q -b main .; mkdir -p src/total src/cart; for f in src/total/index.ts src/cart/subtotal.ts src/cart/total.ts; do echo x > $f; done
 printf 'Coupon one\ncoupons two\na coupon three\n' > notes.txt; git add -A; git commit -qm one; echo y >> src/cart/total.ts
 
+# The outer terminal never says where the pointer is, so nothing may wait for it to leave a row.
+inner tab rename "$(inner tab ls --json | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)" 'a tab whose name has far more words than fit there' >/dev/null; sleep 1.2; was=$(screen)
+right 5 "$(row_of 'a tab whos…')"; check "a tab has a menu" "$(screen)" "Rename…"; sleep 0.6; key --key escape; sleep 1.2
+check "its card doesn't stay when that closes" "$(diff <(echo "$was") <(screen) && echo same)" "same"
+
 right 5 30; s=$(screen); check "a short menu has its entries" "$s" "New Tab With…"; check "and no field" "$(grep -c '›' <<< "$s")" 0
 check "a line between its groups" "$(grep -A3 'New Tab With' <<< "$s")" "────"
 raw $'\e[F'; raw $'\r'; check "End and Enter take the last entry" "$(screen)" "older"; key --key escape
@@ -32,4 +37,9 @@ raw $'\x06'; raw $'\x15'; key 'coupon'; raw $'\ew'; raw $'\r'; check "whole word
 raw $'\x06'; raw $'\ec' $'\ew' $'\er'; raw $'\x15'; key 'coup('; raw $'\r'; check "a wrong expression says what is wrong" "$(screen)" "a ( has no ) that closes it"
 raw $'\x15'; check "until one types on" "$(screen | grep -c 'that closes it')" 0; key '^C.*e$'; raw $'\r'; check "a regular expression" "$(screen)" "1:1"
 raw $'\x07'; key 'abc'; raw $'\r'; check "a line is a number" "$(screen)" "a line is a number, like 12 or 12:5"
+raw $'\e'; raw $'\e'
+# A question has buttons: letters are no answer, neither is a click beside it, and Enter keeps things.
+cat > hold.sh <<< 'exec sleep 60'; key 'sh hold.sh' --enter; n=$(inner pane ls | grep -c .); everywhere 'close tab'; s=$(screen); check "a question says what is asked" "$s" "Close the tab?"; check "and what comes of it" "$s" "still running there"; check "without a field" "$(grep -c 'Type to search\|›' <<< "$s")" 0
+key 'yes'; raw $'\e[<0;2;2M' $'\e[<0;2;2m'; check "letters and clicks beside it are no answer" "$(screen)" "Close anyway"
+raw $'\r'; s=$(screen); check "Enter keeps it" "$(grep -c 'Close anyway' <<< "$s")" 0; check "and the tab is there" "$(inner pane ls | grep -c .)" "$n"
 exit $bad

@@ -73,6 +73,7 @@
 |---|---|---|
 | `tab_bar_position` | `"left"` | `top` 把标签页放在顶部一行，不显示侧边栏 |
 | `new_tab_position` | `"after-current"` | 或 `end` |
+| `new_tab_group_folder` | `true` | 从分组中的标签页打开的新标签页，从该分组最后一个标签页的文件夹开始，不受 `working_directory` 影响 |
 | `sidebar_auto_grouping` | `true` | 关闭后，不在固定分组中的标签页排成一个不分组的列表 |
 | `tab_group_activation` | `"recent"` | 转到分组时显示的标签页：上次使用的，或 `first` 表示第一个 |
 | `restore_session` | `true` | 服务器启动时恢复标签页 |

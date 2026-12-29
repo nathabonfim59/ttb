@@ -19,6 +19,7 @@
 | `ttb ls` | 各工作区以及谁在显示它们 |
 | `ttb new [PATH] [--name NAME] [--open]` | 新建带有一个 shell 的工作区 |
 | `ttb scope` | 命令所在的工作区、分组、标签页和窗格 |
+| `ttb use [WS 或 %PANE]` | [选定](scripts.md#choose-once)之后命令的对象；`none` 取消 |
 
 ## 运行和读取
 {: #run-and-read}
@@ -42,7 +43,14 @@
 | `ttb split [%PANE] --v` 或 `--h` | 在下方或右侧新建窗格；`--ratio 0.3` 设定它占的比例 |
 | `ttb ws tree`、`new`、`rename`、`stop`、`rm`、`detach` | 工作区；`stop` 让它休眠，`rm` 结束其中的 shell |
 | `ttb tab ls`、`new`、`rename`、`move`、`sleep`、`close` | 标签页 |
+| `ttb tab group @TAB... GROUP` | 把标签页放入分组；`none` 则移出 |
+| `ttb tab select`、`wake`、`closed`、`reopen` | 把标签页切到前面、唤醒、列出已关闭的、重新打开 |
+| `ttb group ls`、`new`、`rename`、`move`、`fold`、`unfold`、`rm` | [侧边栏](sidebar.md#pinned-groups)的分组，用名称或 ID 指定 |
+| `ttb group color GROUP COLOR` | `red`、`yellow`、`green`、`cyan`、`blue`、`magenta`、`7fb4ca` 这样的颜色，或 `none` |
+| `ttb group folder GROUP DIR` | 该文件夹中的标签页自动加入；`none` 则取消 |
 | `ttb pane ls`、`state`、`close` | 窗格 |
+| `ttb pane focus`、`swap`、`resize`、`clear`、`restart`、`handled` | 窗口对窗格所做的操作 |
+| `ttb pane move %PANE [--to %PANE --side SIDE]` | 移到另一个窗格的 `left`、`right`、`up` 或 `down` 一侧，或移到单独的标签页 |
 
 ## 智能体和工作树
 {: #agents-and-worktrees}
