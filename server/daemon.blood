@@ -67,6 +67,11 @@ struct Pane {
     /// Its scrollback is packed as far as it goes, and when somebody last read in it.
     packed: bool = false
     read_at: u64 = 0
+    /// The secret in its environment, "" for none. See `Comeback`.
+    token: str = ""
+    records: Vec<Record> = []
+    /// What to start in it again, until it is asked for.
+    back: Option<Comeback> = .None
 }
 
 struct Conn {
@@ -128,6 +133,9 @@ pub struct Daemon {
     /// The layout as last written to disk.
     saved: str = ""
     saved_at: u64 = 0
+    /// Programs said something about starting them again since then, and when it was seen which have ended.
+    told_new: bool = false
+    records_at: u64 = 0
     log: str = ""
     logged: bool = false
     level: u64 = 3
@@ -250,7 +258,9 @@ pub fn run() needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } 
         pump_conns(mut d)
         reap(mut d)
         rouse(mut d)
-        if std.sys.Clock.now() - d.saved_at > SAVE_EVERY { save(mut d) }
+        forget_ended(mut d)
+        // A server that crashes has no chance to save what programs said.
+        if std.sys.Clock.now() - d.saved_at > (if d.told_new { 200 * MS } else { SAVE_EVERY }) { save(mut d) }
         packs = pack_some(mut d)
     }
     note(mut d, "stopped with ${d.panes.len()} panes")
@@ -289,7 +299,7 @@ fn relaid(mut d: Daemon, ws: u64) { broadcast(mut d, if ws == 0 { "{\"event\":\"
 
 fn broadcast(mut d: Daemon, text: str) { for c in mut d.conns { if c.events || c.ws != 0 { c.io.put(text) } } }
 
-fn pump_panes(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn pump_panes(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     for i in 0..d.panes.len() {
         if d.panes[i].ended { continue }
         let fd: i32 = d.panes[i].pty.fd
@@ -342,7 +352,7 @@ fn type_first(mut p: Pane) {
     p.first_line = ""
 }
 
-fn shell_events(mut d: Daemon, i: u64) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn shell_events(mut d: Daemon, i: u64) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     let events: Vec<ttb.vt.Event> = std.mem.replace(mut d.panes[i].term.events, [])
     let (id, ws) = (d.panes[i].id, d.panes[i].ws)
     for e in events {
@@ -373,6 +383,7 @@ fn shell_events(mut d: Daemon, i: u64) needs { ttb.sys.Sys, ttb.sys.PtySys, std.
             .Bell => broadcast(mut d, "{\"event\":\"bell\",\"pane\":$id,\"ws\":$ws}"),
             .Clipboard(_) => {},
             .Clip(s) => clip_step(mut d, i, s),
+            .Comeback(s) => heard_report(mut d, i, s),
         }
     }
 }
@@ -551,7 +562,7 @@ fn as_typed(argv: Vec<str>) -> Vec<str> {
 fn flag_or(v: std.json.Value, key: str, or: bool) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? or } else { or } }
 
 pub fn flag(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
-fn texts(v: std.json.Value, key: str) -> Vec<str> {
+pub fn texts(v: std.json.Value, key: str) -> Vec<str> {
     let out: Vec<str> = []
     if v.get_view(key) is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") } } }
     out
@@ -686,7 +697,7 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let id: u64 = d.seq
     let env: Vec<str> = []
     for (k, v) in std.sys.Env.vars() {
-        if k == "TERM" || k == "COLORTERM" || k == "TERM_PROGRAM" || k == "TERM_PROGRAM_VERSION" || k.starts_with("TTB59_") || (k.starts_with("TTB_") && k != "TTB_CONFIG_DIR") { continue }
+        if k == "TERM" || k == "COLORTERM" || k == "TERM_PROGRAM" || k == "TERM_PROGRAM_VERSION" || k == TOKEN_VAR || k.starts_with("TTB59_") || (k.starts_with("TTB_") && k != "TTB_CONFIG_DIR") { continue }
         env.push("$k=$v")
     }
     env.push("TERM=xterm-256color")
@@ -709,11 +720,13 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     if conf.get_view("env") is .Some(e) && e is .Object { keys, .. } {
         for i in 0..keys.len() {
             let k: str = keys.get(i).clone()
-            if k == "" || k.contains("=") || k.starts_with("TTB_") || k.starts_with("TTB59_") { continue }
+            if k == "" || k == TOKEN_VAR || k.contains("=") || k.starts_with("TTB_") || k.starts_with("TTB59_") { continue }
             env.retain { x => !x.starts_with("$k=") }
             env.push("$k=${text(e, k)}")
         }
     }
+    let token: str = if brings_back(conf) { new_token() } else { "" }
+    if token != "" { env.push("$TOKEN_VAR=$token") }
     if flag_or(conf, "install_cli_on_path", true) { with_us(mut env, std.path.parent(d.path) ?? "") }
     // A folder may be gone, or on the machine an `ssh` went to.
     let dir: str = if cwd != "" && (std.sys.Fs.exists(cwd) ?? false) { cwd.clone() } else { std.sys.Env.var("HOME") ?? "/" }
@@ -730,7 +743,7 @@ fn open_pane(mut d: Daemon, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: 
     let term: ttb.vt.Term = ttb.vt.Term.keeping(rows, cols, kept)
     if d.look.len() == 19 { term.wear(d.look[0], d.look[1], d.look[2], d.look[3..19], d.shades) }
     let made: u64 = d.mark()
-    d.panes.push(Pane { made, born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new(), hooked: cmd.len() > 1 && argv.is_empty() && cmd.any({ c => c.starts_with("$near/shell/") || c.contains("'$near/shell/") }) })
+    d.panes.push(Pane { token, made, born: std.sys.Clock.now(), id, ws, pty, term, argv: cmd, cwd: dir, input: std.bytes.Bytes.new(), hooked: cmd.len() > 1 && argv.is_empty() && cmd.any({ c => c.starts_with("$near/shell/") || c.contains("'$near/shell/") }) })
     id
 }
 
@@ -1144,6 +1157,8 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             relaid(mut d, 0)
             "true"
         },
+        "pane.comeback" => give_comeback(mut d, v)?,
+        "pane.stays" => stay_shell(mut d, v)?,
         "pane.clear" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
             d.panes[at].term.clear_history()

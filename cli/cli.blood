@@ -40,6 +40,7 @@ usage: ttb [-m MACHINE] [--json] [-q] <command>
   pane move %PANE|@TAB --to %PANE --side left|right|up|down [--edge]
                                         next to another pane; --edge along that whole side of its tab
   pane handled %PANE                    the agent there needs nobody any more
+  resume                                go on with the program that was in this pane; typed for you after a restart
   worktree new [NAME] [--branch B] [--from REF] [--agent A] [--task TEXT] [--no-setup] [--setup COMMAND] [--repo DIR] [--group GROUP]
   worktree ls | worktree rm NAME [--force] [--close-panes]
   machine ls | add NAME ADDRESS [-- SSH OPTIONS] | rm NAME | clipboard NAME on|off | install HOST | forward HOST PORT[:THERE]...
@@ -220,6 +221,7 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb.sys.Sys, ttb.sys.PtySys, ttb.sy
             hook(w.word(1)) catch { ttb.client.Fail { .. } => {} }
             return 0
         },
+        "resume" => return go_on()?,
         "hooks" => {
             if w.word(1) == "ls" {
                 hooks_ls(json)
@@ -598,6 +600,50 @@ fn run(mut l: ttb.client.Link, w: Words, json: bool) -> u8 needs { ttb.sys.Sys, 
             _ => {},
         }
     }
+}
+
+/// Becomes the program that was in this pane before the server started again. The server typed this at the prompt,
+/// and no shell gets to read the words of the command.
+fn go_on() -> u8 needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let pane: u64 = number(std.sys.Env.var("TTB_PANE") ?? "") ?? 0
+    if pane == 0 { fail ttb.client.Fail { msg: "this isn't in a pane" } }
+    let l: ttb.client.Link = ttb.client.open(false)?
+    let v: std.json.Value = l.call("pane.comeback", "{\"pane\":$pane,\"pid\":${ttb.sys.me()}}")?
+    ttb.sys.close(l.fd)
+    let argv: Vec<str> = ttb.server.texts(v, "argv")
+    if argv.is_empty() { fail ttb.client.Fail { msg: "there is nothing to go on with here" } }
+    let cwd: str = ttb.server.text(v, "cwd")
+    let shown: str = ttb.server.shown_command(argv)
+    if cwd != "" && !(std.sys.Fs.exists(cwd) ?? false) {
+        if ttb.server.flag(v, "named") { return stay(pane, v, "$shown isn't started again: its folder ${ttb.server.shown_command([cwd])} is gone") }
+        cwd = ""
+    }
+    std.sys.Stdio.eprintln("\x1b[2mGoing on with $shown\x1b[0m")
+    let env: Vec<str> = []
+    for (k, x) in std.sys.Env.vars() { env.push("$k=$x") }
+    ttb.sys.replace(argv[0], argv, env, cwd)
+    stay(pane, v, "can't start ${ttb.server.shown_command([argv[0].clone()])}")
+}
+
+/// Says why a program isn't started again. Without a shell above this one the pane would close with that, so it becomes one.
+fn stay(pane: u64, v: std.json.Value, why: str) -> u8 needs { ttb.sys.Sys, std.sys.Host } {
+    std.sys.Stdio.eprintln("ttb: $why")
+    let shell: Vec<str> = ttb.server.texts(v, "shell")
+    if shell.is_empty() { return 127 }
+    try {
+        let l: ttb.client.Link = ttb.client.open(false)?
+        let _ = l.call("pane.stays", "{\"pane\":$pane,\"pid\":${ttb.sys.me()},\"shell\":${std.json.encode(shell)}}")?
+        ttb.sys.close(l.fd)
+    } catch { ttb.client.Fail { .. } => {} }
+    let env: Vec<str> = []
+    for (k, x) in std.sys.Env.vars() { env.push("$k=$x") }
+    // Zsh finds what ttb adds to it by a variable, which it has put back since.
+    if shell[0].ends_with("/zsh") && shell.len() < 3 {
+        env.retain { x => !x.starts_with("TTB_ZDOTDIR=") }
+        shell = ttb.server.hooked(shell[0], std.path.parent(ttb.server.socket_path()) ?? "/tmp", mut env)
+    }
+    ttb.sys.replace(shell[0], shell, env)
+    127
 }
 
 fn hook(agent: str) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {

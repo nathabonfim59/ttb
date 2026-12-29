@@ -30,6 +30,21 @@ minutes.
 In the last case each pane gets a fresh shell in its old folder, and coding agents go on with their session where ttb
 knows it. What was on the screen comes back up to 2,000 lines. It is written down every five seconds.
 
+### Programs that come back
+
+A program can tell ttb how to start it again, by the
+[Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577). After a restart, or
+when its tab wakes up, ttb types `ttb resume` at the first prompt of the pane. That prints the command and becomes the
+program, in the folder it was in and as a job of your shell. In a pane that was opened on the program itself, such as
+with `ttb split --v -- nvim`, it takes the place of the shell, so the pane closes when you quit it, as before; PowerShell and the
+command prompt can't make way like that and stay. A program that you quit doesn't come back, nor one that
+couldn't be started the last time.
+
+Only programs that run in the pane on this computer can do that: they prove it with a secret in their environment
+(`OSC7577_TOKEN`). A file that you print or a machine you are connected to with `ssh` can't. But whatever runs as you
+in the pane can name any command. *Resume programs after a restart* turns all of it off; after that, new panes get no
+secret. As root nothing comes back unless `"restore_programs": true` is in the [settings file](settings.md).
+
 ## Where to find what
 
 - **Start:** [Install](install.md), [On macOS](macos.md), [On Windows](windows.md) and the

@@ -80,6 +80,7 @@
 | `sidebar_auto_grouping` | `true` | если выключено, вкладки вне закреплённых групп идут одним плоским списком |
 | `tab_group_activation` | `"recent"` | вкладка, которую группа тогда показывает: последняя использованная или `first` |
 | `restore_session` | `true` | возвращать вкладки при запуске сервера |
+| `restore_programs` | `true` | снова запускать программы, которые сообщают, как это сделать (OSC 7577); для root — только если в файле указано `true` |
 | `confirm_close` | `"when-busy"` | или `never`, `always` |
 | `dim_inactive_panes` | `false` | |
 | `focus_follows_mouse` | `false` | в окне |

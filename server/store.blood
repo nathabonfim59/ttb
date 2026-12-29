@@ -38,6 +38,14 @@ fn read_tab(t: std.json.Value) -> Option<Tab> {
     .Some(Tab { id: num(t, "id") ?? 0, name: text(t, "name"), root, active: num(t, "active") ?? ids[0], group: num(t, "group") ?? 0, out: num(t, "out") ?? 0, files: text(t, "files") })
 }
 
+/// What a pane can go on with after its programs ended: the line for its agent, and what a program in it said.
+fn goes_on_with(p: Pane) -> (str, Option<Comeback>) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
+    let agent: bool = agent_json(p, false) != "null"
+    let line: str = if p.agent is .Some(a) && agent { resume_line(a, false) } else { "" }
+    let back: Option<Comeback> = comeback_of(p, agent, line)
+    (line, back)
+}
+
 /// Every workspace, and what is needed to open its panes again.
 fn layout_json(d: Daemon) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     let spaces: Vec<str> = []
@@ -46,16 +54,20 @@ fn layout_json(d: Daemon) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Ho
     for p in d.panes {
         if p.ws == 0 { continue }
         let line: str = pane_json(d, p)
-        let resume: str = if p.agent is .Some(a) && agent_json(p, false) != "null" { resume_line(a, false) } else { "" }
-        panes.push("${line[0..line.len() - 1]},\"resume\":${std.json.encode(resume)}}")
+        let (resume, back) = goes_on_with(p)
+        panes.push("${line[0..line.len() - 1]},\"resume\":${std.json.encode(resume)},\"comeback\":${comeback_json(back)}}")
     }
-    for p in d.sleepers { panes.push(sleeper_json(d, p)) }
+    for p in d.sleepers {
+        let line: str = sleeper_json(d, p)
+        panes.push("${line[0..line.len() - 1]},\"comeback\":${comeback_json(p.back)}}")
+    }
     "{\"seq\":${d.seq},\"workspaces\":[${std.text.join(spaces, ",")}],\"panes\":[${std.text.join(panes, ",")}]}"
 }
 
 /// Writes the layout, and the screens that changed since the last time.
 fn save(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     d.saved_at = std.sys.Clock.now()
+    d.told_new = false
     save_ran(mut d)
     let all: str = layout_json(d)
     if all != d.saved { if write_private("${d.state}/layout.json", all) { d.saved = all } else { record(mut d, 1, "can't write ${d.state}/layout.json") } }
@@ -87,7 +99,9 @@ fn lay_out(mut d: Daemon, v: std.json.Value, taken: Vec<u64>) needs { ttb.sys.Sy
             if taken.contains(id) { continue }
             let (rows, cols) = size_of(p)
             let resume: str = if resumes { text(p, "resume") } else { "" }
-            if flag(p, "asleep") { d.sleepers.push(Sleeper { id, ws: num(p, "workspace") ?? 0, cwd: text(p, "cwd"), title: text(p, "title"), rows, cols, resume }) } else if !reopen(mut d, id, num(p, "workspace") ?? 0, [], text(p, "cwd"), rows, cols, resume) { continue }
+            let back: Option<Comeback> = comeback_in(p, "comeback")
+            if !resumes && back is .Some(c) && c.agent { back = .None }
+            if flag(p, "asleep") { d.sleepers.push(Sleeper { id, ws: num(p, "workspace") ?? 0, cwd: text(p, "cwd"), title: text(p, "title"), rows, cols, resume, back }) } else if !reopen(mut d, id, num(p, "workspace") ?? 0, [], text(p, "cwd"), rows, cols, resume, back) { continue }
             alive.push(id)
         }
     }

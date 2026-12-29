@@ -216,6 +216,25 @@ pub fn began(pid: i32) -> u64 needs { Sys, std.sys.Fs } {
     if f.len() < 20 { 0 } else { std.num.parse_u64(f[19]) ?? 0 }
 }
 
+/// The user a process runs as, None when that can't be told.
+pub fn owner_of(pid: i32) -> Option<u32> needs { Sys, std.sys.Fs } {
+    if std.os.target() is .Windows { return .None }
+    if std.os.target() is .MacOs {
+        // PROC_PIDTBSDINFO: the user is at 20.
+        let info: std.bytes.Bytes = std.bytes.Bytes.zeroed(136)
+        if Sys.pid_info(pid, 3, 0, mut info.slice_mut(0, 136), 136) != 136 { return .None }
+        return .Some(std.bytes.load_u32_le(info.view_of(), 20))
+    }
+    for l in (std.sys.Fs.read_text("/proc/$pid/status") catch { _ => return .None }).lines() {
+        // The real one, the one that counts, and two more.
+        if l.starts_with("Uid:") {
+            let f: Vec<str> = l[4..l.len()].trim().split("\t")
+            if f.len() > 1 { return .Some((std.num.parse_u64(f[1]) catch { _ => return .None }).to_u32()) }
+        }
+    }
+    .None
+}
+
 /// The processor time a process has used so far in milliseconds, and its memory in kB.
 pub fn usage(pid: i32) -> Option<(u64, u64)> needs { Sys, std.sys.Fs } {
     if std.os.target() is .Windows { return w_usage(pid) }

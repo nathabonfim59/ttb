@@ -11,6 +11,8 @@ struct Sleeper {
     cols: u64
     /// What goes on with the agent that was there.
     resume: str
+    /// What a program that was there said, which counts before that.
+    back: Option<Comeback>
 }
 
 fn Daemon.sleeps(d: Daemon, t: Tab) -> bool {
@@ -21,7 +23,7 @@ fn Daemon.sleeps(d: Daemon, t: Tab) -> bool {
 }
 
 /// Opens a shell under a number that was used before, showing what is on disk for it.
-fn reopen(mut d: Daemon, id: u64, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: u64, line: str) -> bool needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
+fn reopen(mut d: Daemon, id: u64, ws: u64, argv: Vec<str>, cwd: str, rows: u64, cols: u64, line: str, back: Option<Comeback>) -> bool needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
     if id == 0 { return false }
     let seq: u64 = d.seq
     // `open_pane` numbers a pane one after `seq`.
@@ -34,6 +36,11 @@ fn reopen(mut d: Daemon, id: u64, ws: u64, argv: Vec<str>, cwd: str, rows: u64, 
     let at: u64 = d.panes.len() - 1
     d.panes[at].term.feed_str(old)
     d.panes[at].first_line = line.clone()
+    // Another user's command isn't run as this one.
+    if back is .Some(c) && c.uid == ttb.sys.my_uid() && brings_back(read_config() ?? .Null) {
+        d.panes[at].back = .Some(c.clone())
+        d.panes[at].first_line = comeback_line(d.panes[at].argv[0], c.first)
+    }
     let below: str = d.panes[at].term.go_below()
     d.panes[at].term.feed_str(below)
     d.panes[at].term.replies.clear()
@@ -66,9 +73,9 @@ fn put_to_sleep(mut d: Daemon, t: Tab, force: bool) needs { ttb.sys.Sys, ttb.sys
     for p in mut d.panes { if ids.contains(p.id) { p.term.unpack(KEPT_ROWS) } }
     for p in d.panes {
         if !ids.contains(p.id) { continue }
-        let resume: str = if p.agent is .Some(a) && agent_json(p, false) != "null" { resume_line(a, false) } else { "" }
+        let (resume, back) = goes_on_with(p)
         let _ = write_private("${d.state}/pane-${p.id}", p.term.replay_last(KEPT_ROWS))
-        d.sleepers.push(Sleeper { id: p.id, ws: p.ws, cwd: p.cwd.clone(), title: p.term.title.clone(), rows: p.term.rows, cols: p.term.cols, resume })
+        d.sleepers.push(Sleeper { id: p.id, ws: p.ws, cwd: p.cwd.clone(), title: p.term.title.clone(), rows: p.term.rows, cols: p.term.cols, resume, back })
         if p.ended { continue }
         d.fronts.push(hang_up(p))
         p.pty.shut()
@@ -84,7 +91,7 @@ fn wake(mut d: Daemon, t: Tab) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host
     for s in d.sleepers { if ids.contains(s.id) { up.push(s.clone()) } }
     if up.is_empty() { return }
     d.sleepers.retain { s => !ids.contains(s.id) }
-    for s in up { if !reopen(mut d, s.id, s.ws, [], s.cwd, s.rows, s.cols, s.resume) { take_out(mut d, s.id) } }
+    for s in up { if !reopen(mut d, s.id, s.ws, [], s.cwd, s.rows, s.cols, s.resume, s.back) { take_out(mut d, s.id) } }
     relaid(mut d, 0)
 }
 
@@ -203,7 +210,7 @@ fn again(mut d: Daemon, id: u64) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Ho
         d.leaving.push(d.panes[at].pty.child())
     }
     d.panes.retain { p => p.id != id }
-    if !reopen(mut d, id, ws, argv, cwd, rows, cols, "") {
+    if !reopen(mut d, id, ws, argv, cwd, rows, cols, "", .None) {
         take_out(mut d, id)
         fail Fail { msg: "couldn't start it again" }
     }
