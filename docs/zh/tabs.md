@@ -49,7 +49,7 @@ Shift-PageUp 和 Shift-PageDown 按页滚动。输入内容会回到末尾。一
 
 **新建工作区…**（Ctrl-Shift-N）会询问名称，不填就取一个由两个单词组成的名称。**切换工作区…**（Ctrl-Shift-O）列出所有工作区，[其他机器](remote-workspaces.md)上的也在内。“重命名工作区…”和“删除工作区…”在“全局搜索”中；删除工作区会结束其中的 shell。
 
-一个窗口显示一个工作区。**在另一窗口打开工作区**会打开第二个窗口。同一个工作区[同一时间只在一处使用](remote-workspaces.md#one-workspace-two-computers)。
+一个窗口显示一个工作区。“全局搜索”中的**新建窗口**会打开另一个窗口，并带有一个新的工作区。**在另一窗口打开工作区**会打开第二个窗口。同一个工作区[同一时间只在一处使用](remote-workspaces.md#one-workspace-two-computers)。
 
 ## 休眠
 {: #hibernate}

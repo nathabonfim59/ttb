@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- *New Window* in Search Everywhere opens another window with a new workspace, on the machine you are on.
+- Fixed: Ctrl-Enter in *Switch Workspace…* did nothing on machines, on their row to connect and on *New Workspace*. All open in a new window now, as do *Connect to …* and the machines in Search Everywhere.
+- Fixed: Ctrl-Enter on a workspace of another machine opened nothing, without a word, when the machine wanted a password or couldn't be reached. The window you are in asks and says why now, and the new one uses that login.
 - Two more themes, *JetBrains Dark* and *JetBrains Light*, with the colors of [JetBrains Themes for Zed](https://github.com/artemevsevev/zed-theme-jetbrains).
 - A theme file can say what is around the terminals (`frame`), what a marked row and the lines look like (`marked`, `lines`), and the colors of code (`code`). Themes without them look as before.
 - In the window, programs get all 256 colors from the theme: the 240 beyond the sixteen, which most prompts, diffs and full-screen programs use, are mixed from it instead of being the same garish ones in every theme. *Full colors* (`full_colors`) turns that off.
