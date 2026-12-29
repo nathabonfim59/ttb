@@ -32,6 +32,8 @@ pub struct Face {
     emoji_shapes: Vec<Vec<u64>> = []
     emoji_asked: bool = false
     pictures: Map<str, Glyph> = Map.new()
+    /// What texts that were too close to what is behind them became, by both colors.
+    inks: Map<u64, u32> = Map.new()
     /// Emoji the system is to draw: where they are kept, their text and their width in cells.
     unmade: Vec<(str, str, u64)> = []
 }
@@ -327,14 +329,8 @@ pub fn rgb_of(t: ttb.client.Theme, c: u32, other: u32) -> u32 {
     if c >= ttb.vt.RGB { return c & 0xffffff }
     if c == ttb.client.ACCENT { return t.accent }
     if c < ttb.vt.PALETTE { return other }
-    let n: u32 = c & 255
-    if n < 16 { return t.ansi[n.to_u64()] }
-    if n >= 232 { return (8 + (n - 232) * 10) * 0x010101 }
-    let v: u32 = n - 16
-    (step_of(v / 36) << 16) | (step_of(v / 6 % 6) << 8) | step_of(v % 6)
+    t.shade(c)
 }
-
-fn step_of(n: u32) -> u32 { if n == 0 { 0 } else { 55 + n * 40 } }
 
 fn halfway(a: u32, b: u32) -> u32 { ((a >> 1) & 0x7f7f7f) + ((b >> 1) & 0x7f7f7f) }
 
@@ -430,7 +426,8 @@ pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb.vt.Row, x0: u64, y: i64, 
     for i in 0..r.cells.len() {
         let c: ttb.vt.Cell = r.cells[i]
         if c.width == 0 || c.ch == ttb.client.SEE { continue }
-        let (front, _) = look(t, c, block == Option.Some(i))
+        let (front, back) = look(t, c, block == Option.Some(i))
+        if t.keeps_legible && block != Option.Some(i) && ttb.client.may_be_cleared(c) { front = f.ink(front, back, c.attr & ttb.vt.DIM != 0) }
         let x: u64 = x0 + i * f.cell_w
         let line: u64 = std.num.max(f.cell_h / 16, 1)
         if c.attr & ttb.vt.UNDERLINE != 0 { p.underline(c.line_style(), x, base + line.to_i64(), f.cell_w * c.width.to_u64(), line, y + f.cell_h.to_i64(), f.cell_w, if c.under == 0 { front } else { rgb_of(t, c.under, front) }) }
@@ -465,6 +462,16 @@ pub fn Picture.row(mut p: Picture, mut f: Face, r: ttb.vt.Row, x0: u64, y: i64, 
             if f.drawn.get_view(styled(part, style)) is .Some(g) { p.glyph(g, x.to_i64(), base, front) }
         }
     }
+}
+
+/// The color of text on `back`, as clear as it has to be.
+fn Face.ink(mut f: Face, front: u32, back: u32, faint: bool) -> u32 {
+    let key: u64 = (front.to_u64() << 25) | (back.to_u64() << 1) | (if faint { 1u64 } else { 0 })
+    if f.inks.lookup(key) is .Some(x) { return x }
+    if f.inks.len() > 8000 { f.inks.clear() }
+    let x: u32 = ttb.client.seen_on(front, back, if faint { ttb.client.LEAST_FAINT } else { ttb.client.LEAST_TEXT })
+    f.inks.insert(key, x)
+    x
 }
 
 fn look(t: ttb.client.Theme, c: ttb.vt.Cell, cursor: bool) -> (u32, u32) {

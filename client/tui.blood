@@ -431,6 +431,7 @@ struct Ui {
     held_with: u32 = 0
     /// The terminal shows any color, not only its own few.
     many_colors: bool = false
+    gamut: Gamut = Gamut {}
 }
 
 /// Whether a terminal that says this of itself has all colors.
@@ -483,6 +484,7 @@ fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
     let (rows, cols) = ttb.sys.tty_size(1)
     let u: Ui = ui(first, rows, cols)
     u.host = l.host.clone()
+    write_tty(u.open_gamut())
     let fresh: bool = true
     loop {
         let why: Fail = try {
@@ -551,7 +553,8 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
             if ttb.sys.read_some(0, mut got, 65536) is .Closed { return }
             let typed: std.bytes.Bytes = std.bytes.Bytes.new()
             let at: u64 = 0
-            let raw: [u8] = got.view_of()
+            let heard: std.bytes.Bytes = u.hear_gamut(got.view_of(), std.sys.Clock.now())
+            let raw: [u8] = heard.view_of()
             while at < raw.len() {
                 if mouse_event(raw, mut at) is .Some(e) { u.mouse(mut l, e, mut clicks) catch { why => u.survive(why)? } } else if ttb.server.starts(raw[at..raw.len()], "\x1b[I") || ttb.server.starts(raw[at..raw.len()], "\x1b[O") {
                     u.focused = raw[at + 2] == 'I'
@@ -1218,6 +1221,7 @@ fn draw(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     let out: str = "\x1b[?2026h\x1b[?25l"
     let program: str = std.os.env("TERM_PROGRAM") catch { NotFound { .. } => "" }
     let simple: bool = program == "Apple_Terminal"
+    let few: u8 = u.colors_sent()
     if u.stale || u.shown.len() != u.rows {
         u.shown.clear()
         for _ in 0..u.rows { u.shown.push("?") }
@@ -1226,6 +1230,7 @@ fn draw(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     }
     for r in 0..u.rows {
         if simple { rows[r].plain_lines() }
+        with_fewer(mut rows[r], few)
         let line: str = rows[r].ansi()
         if line == u.shown[r] { continue }
         // Cleared first: after a character in the last column this would take it away.

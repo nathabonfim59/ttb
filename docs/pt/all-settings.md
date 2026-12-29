@@ -11,7 +11,9 @@ ela pode ser.
 |---|---|---|
 | `theme_preset` | `"dark"` | um tema embutido, ou o nome do seu |
 | `theme_follow_system` | `false` | na janela; usa `theme_preset_light` e `theme_preset_dark` |
-| `theme_legible_palette` | `true` | ajusta cores vivas que sumiriam no fundo |
+| `full_colors` | `true` | as 240 cores além das dezesseis também vêm do tema, e outros terminais em que o ttb roda recebem cor de 24 bits; `false` para as de costume, e 256 lá |
+| `terminal_colors` | | para terminais em que o ttb roda, pelo nome: `{"Apple_Terminal": "limited"}` ou `"full"`; *Cores neste terminal…* define isso |
+| `theme_legible_palette` | `true` | deixa mais claro o texto de programas próximo demais do que está atrás dele |
 | `ansi_colors` | | cores avulsas por cima das do tema: `{"color1": "#ff5555"}`, de `color0` a `color15` |
 | `font_family`, `font_size` | automático, `15` | a fonte da janela; Ctrl-+ e Ctrl-\- mudam o tamanho até Ctrl-0 ou até a janela fechar |
 | `font_family_bold`, `font_family_italic` | as da própria família | |
