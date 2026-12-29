@@ -30,7 +30,7 @@ key 'phone' --enter; s=$(seen "http://127.0.0.1:5959"); if [[ "$s" == *"5959 is 
     check "a phone gets in with it" "$(curl -s -m 9 -X POST "http://127.0.0.1:5959/pair?code=$code&name=Pocket")" token; check "which is said" "$(seen 'Paired with')" "Paired with Pocket"
     key n; s=$(seen "Works once"); check "there is another for the next" "$s" "Works once"; none "not the same" "$s" "$code"
     key --key escape; s=$(seen Paired); check "one step back is the page" "$s" "Turn Off Phone Access"; check "with the phone" "$s" "Pocket"
-    kept="$dir/in/state/phones.json"; check "it is kept" "$(cat "$kept")" Pocket; key 'Pocket' --enter; check "forgetting asks first" "$(seen "Forget Pocket")" "Keep it"; key 'Forget it' --enter; sleep 0.5; none "it can be forgotten" "$(cat "$kept")" Pocket
+    kept="$dir/in/state/phones.json"; check "it is kept" "$(cat "$kept")" Pocket; key 'Pocket' --enter; check "forgetting asks first" "$(seen "Forget Pocket")" "Keep"; key --key right; key --key enter; sleep 0.5; none "it can be forgotten" "$(cat "$kept")" Pocket
     key 'turn off' --enter; sleep 0.6; check "and turned off" "$(curl -s -m 3 http://127.0.0.1:5959/ -o /dev/null -w '%{http_code}')" 000
 fi
 key --key escape; key --key escape

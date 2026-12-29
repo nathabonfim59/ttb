@@ -34,7 +34,7 @@ Buscar em tudo. Se o git recusa algo, as palavras dele aparecem na linha de stat
 Com painéis em vários repositórios, a primeira linha troca entre eles. Um clique na branch ao lado do título troca de
 branch.
 
-`x` descarta uma alteração depois que você digita yes.
+`x` descarta uma alteração depois que você pressiona *Descartar*.
 
 `m` ou o botão direito oferece mais: em um arquivo em conflito, ficar com o seu lado ou com o deles; em um grupo, fazer
 commit, stash ou descartar tudo.
@@ -57,7 +57,7 @@ copia é o código, sem números nem sinais.
 |---|---|
 | `n`, `p` | próxima alteração e a anterior, como F7 e Shift-F7 |
 | `s` | prepara a alteração no cursor, ou desfaz isso; em um cabeçalho, o arquivo inteiro |
-| `x` | descarta, depois que você digita yes |
+| `x` | descarta, depois que você pressiona *Descartar* |
 | Enter | abre o arquivo naquela linha, ou o que está recolhido |
 | Espaço, `z` | recolhe ou expande o arquivo no cursor, ou todos |
 | Tab | vai para a outra coluna |

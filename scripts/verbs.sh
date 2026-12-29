@@ -52,10 +52,11 @@ n=$(r tab new two --cwd "$dir" --json); u=$(id tab <<<"$n"); v=$(id pane <<<"$n"
 check "capture counts bytes" "$(r exec %$v --timeout 9 -- true; r send %$v clear --enter; sleep 0.4; r capture %$v --json)" '"bytes":'
 check "closing goes on after one that fails" "$(r pane close %99999 %$v --json; echo "code $?")" "{\"closed\":[$v],\"failed\":[99999]}"$'\n'"code 1"
 u=$(r tab new two --json | id tab); check "JSON from tab close" "$(r tab close @$u --json)" "{\"closed\":$u}"
-check "a group that isn't there" "$(r tab new two --group 77)" "has no group 77"
+check "a group that isn't there" "$(r tab new two --group 77)" "there is no group 77 in two"
 check "a place without a display" "$(env -u DISPLAY -u WAYLAND_DISPLAY "$t" "$dir" --json 2>&1)" '"delivered":false,"launched":false'
 check "quiet" "x$(r -q ls)x" xx
 r skill install >/dev/null; check "skill install" "$(cat "$dir/claude/skills/ttb/SKILL.md")" "name: ttb"
+check "agents can read what it is for" "$(sed -n 's/^description: //p' "$dir/claude/skills/ttb/SKILL.md" | grep -c ': ')" 0
 mkdir -p "$dir/k/ttb"; check "skill respects a stranger" "$(r skill install --dir "$dir/k")" "--force"
 check "the skill has more files" "$(r skill show commands; ls "$dir/claude/skills/ttb/references")" tasks.md
 check "logs" "$(r server logs)" "server.log"
@@ -78,6 +79,7 @@ cp -r "$dir/far/.local" "$dir/kept"; TTB_UPDATE_URL="file://$dir/feed" r machine
 echo x >> "$dir/feed/$f"; check "but only if it is whole" "$(TTB_UPDATE_URL="file://$dir/feed" r machine install box)" "doesn't match its checksum"; rm -rf "$dir/other" "$dir/far/.local"; mv "$dir/kept" "$dir/far/.local"
 r -m box new --name faraway >/dev/null; check "-m reaches the other server" "$(r -m box ls)" faraway
 check "and not this one" "$(r ls | grep -c faraway)" 0
+check "a group there, with a folder of that machine" "$(cd /usr; r -m box group new afar --folder "$dir/far" --color red >/dev/null; r -m box group ls)" $'\tafar\tred\t'"$dir/far"
 check "run -m streams" "$(r -m box run -- sh -c 'echo far-$HOME')" "far-$dir/far"
 r -m box run -- sh -c 'exit 4' >/dev/null; check "run -m passes the code" "$?" 4
 TTB_SOCKET="$dir/far/s.sock" "$t" server stop

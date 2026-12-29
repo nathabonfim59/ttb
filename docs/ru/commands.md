@@ -23,6 +23,7 @@
 | `ttb ls` | рабочие пространства и кто их показывает |
 | `ttb new [PATH] [--name NAME] [--open]` | рабочее пространство с оболочкой |
 | `ttb scope` | рабочее пространство, группа, вкладка и панель, где это выполняется |
+| `ttb use [WS или %PANE]` | [выбирает](scripts.md#choose-once), к чему относятся следующие команды; `none` отменяет |
 
 ## Запустить и прочитать
 {: #run-and-read}
@@ -46,7 +47,14 @@
 | `ttb split [%PANE] --v` или `--h` | панель снизу или справа; `--ratio 0.3` задаёт её долю |
 | `ttb ws tree`, `new`, `rename`, `stop`, `rm`, `detach` | рабочие пространства; `stop` усыпляет, `rm` завершает оболочки |
 | `ttb tab ls`, `new`, `rename`, `move`, `sleep`, `close` | вкладки |
+| `ttb tab group @TAB... GROUP` | помещает вкладки в группу; `none` убирает их оттуда |
+| `ttb tab select`, `wake`, `closed`, `reopen` | выводит вкладку вперёд, будит её, показывает закрытые, возвращает закрытую |
+| `ttb group ls`, `new`, `rename`, `move`, `fold`, `unfold`, `rm` | группы [боковой панели](sidebar.md#pinned-groups), по имени или номеру |
+| `ttb group color GROUP COLOR` | `red`, `yellow`, `green`, `cyan`, `blue`, `magenta`, цвет вроде `7fb4ca` или `none` |
+| `ttb group folder GROUP DIR` | вкладки из этой папки входят сами; `none` это отменяет |
 | `ttb pane ls`, `state`, `close` | панели |
+| `ttb pane focus`, `swap`, `resize`, `clear`, `restart`, `handled` | то, что окно делает с панелями |
+| `ttb pane move %PANE [--to %PANE --side SIDE]` | к стороне `left`, `right`, `up` или `down` другой панели или в отдельную вкладку |
 
 ## Агенты и рабочие деревья
 {: #agents-and-worktrees}

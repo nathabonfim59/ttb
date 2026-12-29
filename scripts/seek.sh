@@ -20,7 +20,7 @@ to "  c.txt"; key m; key 'rename' --enter; key 'd'; check "the name is typed ove
 # A link that leads nowhere and a file that came a moment ago are there as well.
 ln -s nowhere src/gone.txt; key r; to "  c.txt"; key m; key 'rename' --enter; echo late > src/late.txt; key --key C-u; key 'late.txt' --enter; check "nor what came since" "$(cat src/late.txt) $(ls src/c.txt)" "late src/c.txt"; check "and it says so" "$(screen)" "already there"
 key --key C-u; key 'gone.txt' --enter; check "nor a link that leads nowhere" "$(readlink src/gone.txt) $(ls src/c.txt)" "nowhere src/c.txt"; key --key escape; rm src/gone.txt src/late.txt; key r
-to "  c.txt"; key m; key 'delete' --enter; key 'no' --enter; check "deleting needs a yes" "$(ls src)" c.txt; to "  c.txt"; key m; key 'delete' --enter; key 'yes' --enter; check "and then does" "$(ls src | grep -c c.txt)" 0
+to "  c.txt"; key m; key 'delete' --enter; key 'yes' --enter; check "deleting isn't what Enter does" "$(ls src)" c.txt; to "  c.txt"; key m; key 'delete' --enter; key --key right; key --key enter; check "its button does" "$(ls src | grep -c c.txt)" 0
 key /; key 'deepb' --enter; check "going to a file" "$(screen)" "src/deep/b.txt"
 # The tree goes along with the file in front, and the shell keeps its keys. An empty folder says so.
 key --key escape; key --key escape; pre e; key r; to "▾ src"; key --key enter; check "a folder folds" "$(screen | grep -c 'a.txt')" 0; key --key escape

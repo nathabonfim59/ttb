@@ -95,6 +95,8 @@ What lies inside something round is less round by its distance from the edge: a 
 | What the status bar says | each in a place of its own, so that a problem's text beside its count moves nothing; a notice goes after 8 seconds, but waits while the pointer is on it or the window is in the back |
 | Choosing files for a commit | a box of 15 px before the name: empty, ticked, or a dash for a part; those of folders and headings stand for all below them. The word for what a click does is on its card |
 | A text of several lines | a field with an edge that grows from 3 rows to 10; Enter makes a new line and Ctrl-Enter sends it, with a button below that says what will happen |
+| A question that has to be answered | a box with what is asked as its title, one line of what comes of it, and the answers as buttons, never a list to search or a word to type |
+| A line to type, or several fields | *Cancel* and a button with the verb at the right end, what else can be done at the left; choices that fit stand beside each other |
 | Something that failed | what was said, in red below the button that was pressed, 3 lines of it and a line that opens the rest; what was typed stays |
 | Something that loads | nothing for 800 ms, then *Loading…* |
 | Views of the panel | a strip of 42 px on the right edge with a sign for each in a box of 32 px; the one shown is lit, a number is a pill in its corner |
@@ -126,6 +128,11 @@ window. A press or a key puts it away.
 What the keys are on has a ring of 2 px a little off from it, and only after a key was used. It never looks like the
 pointer. What would do nothing now is dimmer and doesn't answer; a main button has no
 accent then, and its card says why.
+
+In a question the ring is there from the start, as it shows what Enter does. That is the answer that keeps things as they
+are whenever another one loses something, and Esc always gives that one. What loses something is red and stands apart from a
+main button. Answers that don't fit beside each other are below each other. Letters do nothing, and a click beside a question
+or a form neither answers it nor throws away what was typed.
 
 Only what asks for an answer dims the window. A menu, a notice or a card at the pointer doesn't.
 

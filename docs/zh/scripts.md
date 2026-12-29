@@ -40,6 +40,22 @@ ttb events                           # 发生的一切，每行一个 JSON 对�
 
 [命令](commands.md)页列出了全部命令。
 
+## 只选一次
+{: #choose-once}
+
+在一个地方工作的脚本或智能体不必每次都写名称：
+
+```sh
+ttb new ~/src/api --name api --use
+ttb exec -- make test
+ttb use api
+ttb use none
+```
+
+这个选择属于运行这些命令的程序，并随它一起结束。即使智能体的每条命令都在新的 shell 中运行，选择也会保留；两个智能体各有自己的选择。命令中写明的窗格、`--ws` 或 `-m` 优先。`--use` 也可用于 `split` 和 `tab new`，`ttb use WS -m MACHINE` 会连同机器一起选定。
+
+若只用于一个 shell，`eval "$(ttb use api --export)"` 会改为设置变量。
+
 ## Run、exec 还是 send
 {: #run-exec-or-send}
 
