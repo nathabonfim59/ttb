@@ -1,0 +1,223 @@
+/// The groups of the sidebar, and what else a window does with tabs and panes, for scripts and agents.
+namespace ttb.cli
+
+/// A color as it is typed: `#` starts a comment in a shell, so it may be left out, and "none" is that of the theme.
+fn color_of(s: str) -> str fails { ttb.client.Fail } {
+    let c: str = std.text.ascii_lower_str(s)
+    if c == "none" { return "" }
+    if c.len() == 6 && ttb.server.is_group_color("#$c") { return "#$c" }
+    if c == "" || !ttb.server.is_group_color(c) { fail usage("'$s' is not a color: use none, ${std.text.join(ttb.server.GROUP_COLORS.to_vec(), ", ")}, or one like 7fb4ca") }
+    c
+}
+
+/// A folder as the machine it is on has it, "" for none.
+fn folder_asked(s: str) -> str needs { std.sys.Host } fails { ttb.client.Fail } {
+    if s == "" { fail usage("name a folder, or none") }
+    if s == "none" { return "" }
+    if std.sys.Env.var_non_empty("TTB_MACHINE").is_some() || s.starts_with("~") { return s.clone() }
+    ttb.sys.slashes(std.path.resolve(s) catch { _ => fail ttb.client.Fail { msg: "there is no folder $s" } })
+}
+
+/// The groups that a word means, each with its workspace: the one with that id, else all with that name.
+pub fn groups_called(all: Vec<std.json.Value>, s: str) -> Vec<(u64, u64)> {
+    let named: Vec<(u64, u64)> = []
+    for w in all { for g in items(w, "groups") {
+        let one: (u64, u64) = (ttb.server.num(w, "id") ?? 0, ttb.server.num(g, "id") ?? 0)
+        if "${one.1}" == s { return [one] }
+        if ttb.server.text(g, "name") == s { named.push(one) }
+    } }
+    named
+}
+
+/// The group with that id or name, in the workspace `ws` or, where that says nothing, in any.
+fn group_of(mut l: ttb.client.Link, ws: str, s: str) -> (u64, u64) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    if s == "" { fail usage("name a group, by its name or its id") }
+    let all: Vec<std.json.Value> = if ws == "" { items(l.call("ws.list", "{}")?, "workspaces") } else { [ws_of(mut l, ws)?] }
+    let found: Vec<(u64, u64)> = groups_called(all, s)
+    if found.is_empty() { fail ttb.client.Fail { msg: "there is no group $s${if ws == "" { "" } else { " in ${ttb.server.text(all[0], "name")}" }} (see `ttb group ls`)" } }
+    if found.len() > 1 {
+        let ids: Vec<str> = []
+        for f in found { ids.push("${f.1}") }
+        fail ttb.client.Fail { msg: "more than one group is called $s: use the id, one of ${std.text.join(ids, ", ")}" }
+    }
+    found[0]
+}
+
+/// The group that `--group` names, 0 without it.
+fn group_asked(mut l: ttb.client.Link, w: Words, ws: str) -> u64 needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    if w.value("--group") == "" { return 0 }
+    group_of(mut l, "${ttb.server.num(ws_of(mut l, ws)?, "id") ?? 0}", w.value("--group"))?.1
+}
+
+/// The number of a tab's workspace.
+fn ws_with(mut l: ttb.client.Link, tab: u64) -> str needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    for x in items(l.call("ws.list", "{}")?, "workspaces") { for t in items(x, "tabs") { if ttb.server.num(t, "id") == Option.Some(tab) { return "${ttb.server.num(x, "id") ?? 0}" } } }
+    fail ttb.client.Fail { msg: "no tab @$tab" }
+}
+
+/// The tab that holds a pane.
+fn tab_with(mut l: ttb.client.Link, pane: u64) -> u64 needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    for x in items(l.call("pane.list", "{}")?, "panes") { if ttb.server.num(x, "pane") == Option.Some(pane) && (ttb.server.num(x, "tab") ?? 0) != 0 { return ttb.server.num(x, "tab") ?? 0 } }
+    fail ttb.client.Fail { msg: "no pane %$pane in a tab" }
+}
+
+fn index_of(s: str, what: str) -> u64 fails { ttb.client.Fail } {
+    let .Some(n) = number(s) else { fail usage("$what needs a place, 0 for the first") }
+    n
+}
+
+fn group(mut l: ttb.client.Link, w: Words, ws: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let verb: str = w.word(1)
+    if verb == "ls" {
+        group_ls(mut l, if w.word(2) == "" { ws } else { w.word(2) }, json)?
+        return
+    }
+    if verb == "new" {
+        // All that can be wrong is looked at before anything is made.
+        let color: str = if w.value("--color") == "" { "" } else { color_of(w.value("--color"))? }
+        let folder: str = if w.value("--folder") == "" { "" } else { folder_asked(w.value("--folder"))? }
+        if w.word(2) == "" && folder == "" { fail usage("a group needs a name or a --folder") }
+        let home: str = "${ttb.server.num(ws_of(mut l, ws)?, "id") ?? 0}"
+        let tabs: Vec<u64> = []
+        for f in w.flags { if f.0 == "--tab" { tabs.push(tab_of(f.1)?) } }
+        for t in tabs { if ws_with(mut l, t)? != home { fail ttb.client.Fail { msg: "@$t is in another workspace: name it with --ws" } } }
+        let id: u64 = ttb.server.num(l.call("group.new", "{\"ws\":\"$home\",\"name\":${q(w.word(2))},\"folder\":${q(folder)}}")?, "group") ?? 0
+        if color != "" { let _ = l.call("group.edit", "{\"group\":$id,\"color\":${q(color)}}")? }
+        for t in tabs { let _ = l.call("tab.group", "{\"tab\":$t,\"group\":$id}")? }
+        say(if json { "{\"group\":$id}" } else { "$id" })
+        return
+    }
+    match verb {
+        "rename" | "color" | "folder" | "move" | "fold" | "unfold" | "rm" => {},
+        _ => fail usage("group takes ls, new, rename, color, folder, move, fold, unfold or rm"),
+    }
+    let key: str = w.word(2)
+    // A repository's group isn't pinned, and has its folder for a name.
+    if (verb == "fold" || verb == "unfold") && ttb.sys.rooted(key) {
+        fold(mut l, "${ttb.server.num(ws_of(mut l, ws)?, "id") ?? 0}", key, verb == "fold")?
+        if json { say("{\"folder\":${q(key)},\"folded\":${verb == "fold"}}") }
+        return
+    }
+    // Without --ws the one of the caller comes first, and then any that has it.
+    let near: bool = w.value("--ws") != "" || (ws != "" && !groups_called([ws_of(mut l, ws)?], key).is_empty())
+    let (home, id) = group_of(mut l, if near { ws } else { "" }, key)?
+    match verb {
+        "rename" => {
+            if w.word(3) == "" { fail usage("group rename needs a name") }
+            let _ = l.call("group.edit", "{\"group\":$id,\"name\":${q(w.word(3))}}")?
+        },
+        "color" => { let _ = l.call("group.edit", "{\"group\":$id,\"color\":${q(color_of(w.word(3))?)}}")? },
+        "folder" => { let _ = l.call("group.edit", "{\"group\":$id,\"folder\":${q(folder_asked(w.word(3))?)}}")? },
+        "move" => { let _ = l.call("group.move", "{\"group\":$id,\"to\":${index_of(w.word(3), "group move")?}}")? },
+        "rm" => { let _ = l.call("group.rm", "{\"group\":$id}")? },
+        _ => fold(mut l, "$home", "g$id", verb == "fold")?,
+    }
+    if json { say(if verb == "rm" { "{\"removed\":$id}" } else { "{\"group\":$id}" }) }
+}
+
+/// Folds a group or opens it. The server only knows how to turn that around.
+fn fold(mut l: ttb.client.Link, ws: str, key: str, shut: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    if folded(l.call("ws.view", "{\"ws\":\"$ws\"}")?).contains(key) != shut { let _ = l.call("group.fold", "{\"ws\":\"$ws\",\"key\":${q(key)}}")? }
+}
+
+fn folded(view: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if view.get_view("folded") is .Some(xs) { for i in 0..xs.len() { if xs.at_view(i) is .Some(x) { out.push(x.as_str() ?? "") } } }
+    out
+}
+
+fn group_ls(mut l: ttb.client.Link, ws: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let id: u64 = ttb.server.num(ws_of(mut l, ws)?, "id") ?? 0
+    let view: std.json.Value = l.call("ws.view", "{\"ws\":\"$id\"}")?
+    let shut: Vec<str> = folded(view)
+    let out: Vec<str> = []
+    if !json { say("ID\tNAME\tCOLOR\tFOLDER\tTABS") }
+    for g in items(view, "groups") {
+        let (n, color, folder) = (ttb.server.num(g, "id") ?? 0, ttb.server.text(g, "color"), ttb.server.text(g, "folder"))
+        let tabs: Vec<u64> = []
+        for t in items(view, "tabs") { if ttb.server.num(t, "group") == Option.Some(n) { tabs.push(ttb.server.num(t, "id") ?? 0) } }
+        out.push("{\"id\":$n,\"name\":${q(ttb.server.text(g, "name"))},\"color\":${q(color)},\"folder\":${q(folder)},\"folded\":${shut.contains("g$n")},\"tabs\":${std.json.encode(tabs)}}")
+        if json { continue }
+        let shown: Vec<str> = []
+        for t in tabs { shown.push("@$t") }
+        say("$n\t${ttb.server.text(g, "name")}\t${if color == "" { "-" } else { color }}\t${if folder == "" { "-" } else { folder }}\t${std.text.join(shown, " ")}${if shut.contains("g$n") { " (folded)" } else { "" }}")
+    }
+    if json { say("{\"workspace\":$id,\"groups\":[${std.text.join(out, ",")}]}") }
+}
+
+/// `tab group @TAB... GROUP`: puts tabs into a group, or with "none" out of theirs.
+fn tab_group(mut l: ttb.client.Link, w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    if w.plain.len() < 4 { fail usage("tab group needs tabs and then a group, or none") }
+    let to: str = w.plain[w.plain.len() - 1].clone()
+    let tabs: Vec<u64> = []
+    for t in w.plain.slice(2, w.plain.len() - 1) { tabs.push(tab_of(t)?) }
+    let home: str = ws_with(mut l, tabs[0])?
+    for t in tabs { if ws_with(mut l, t)? != home { fail ttb.client.Fail { msg: "@$t is in another workspace than @${tabs[0]}" } } }
+    let id: u64 = if to == "none" { 0 } else { group_of(mut l, home, to)?.1 }
+    for t in tabs { let _ = l.call("tab.group", "{\"tab\":$t,\"group\":$id}")? }
+    if json { say("{\"tabs\":${std.json.encode(tabs)},\"group\":${if id == 0 { "null" } else { "$id" }}}") }
+}
+
+/// The tabs closed last, which `tab reopen` brings back.
+fn tab_closed(mut l: ttb.client.Link, ws: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let r: std.json.Value = l.call("tab.closed", "{\"ws\":${q(ws)}}")?
+    if json {
+        say(r.encode())
+        return
+    }
+    say("TAB\tLABEL\tPANES\tCWD")
+    for t in items(r, "tabs") { say("@${ttb.server.num(t, "tab") ?? 0}\t${ttb.server.text(t, "label")}\t${ttb.server.num(t, "panes") ?? 0}\t${ttb.server.text(t, "cwd")}") }
+}
+
+fn side_of(s: str) -> str fails { ttb.client.Fail } {
+    if s != "left" && s != "right" && s != "up" && s != "down" { fail usage("'$s' is not a side: use left, right, up or down") }
+    s.clone()
+}
+
+/// What a window does with the panes of a tab. False for a verb that isn't one of these.
+fn arrange(mut l: ttb.client.Link, w: Words, json: bool) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let verb: str = w.word(1)
+    if verb == "move" {
+        // A tab that goes next to a pane brings all of its own.
+        let tab: u64 = if w.word(2).starts_with("@") { tab_of(w.word(2))? } else { 0 }
+        let what: str = if tab != 0 { "\"tab\":$tab" } else { "\"pane\":${pane_of(w.word(2))?}" }
+        if w.value("--to") == "" {
+            if tab != 0 || w.value("--side") != "" || w.has("--edge") { fail usage("pane move needs --to %PANE for that") }
+            let r: std.json.Value = l.call("pane.move", "{$what}")?
+            say(if json { r.encode() } else { "@${ttb.server.num(r, "tab") ?? 0}" })
+            return true
+        }
+        if w.value("--side") == "" { fail usage("pane move needs a --side of that pane: left, right, up or down") }
+        let r: std.json.Value = l.call("pane.move", "{$what,\"to\":${pane_of(w.value("--to"))?},\"side\":\"${side_of(w.value("--side"))?}\",\"edge\":${w.has("--edge")}}")?
+        say(if json { r.encode() } else { "@${ttb.server.num(r, "tab") ?? 0}" })
+        return true
+    }
+    match verb {
+        "focus" | "swap" | "resize" | "clear" | "restart" | "handled" => {},
+        _ => return false,
+    }
+    // These change what somebody sees, so none goes by the pane it runs in.
+    if w.word(2) == "" { fail usage("pane $verb needs a pane like %3") }
+    let pane: u64 = pane_of(w.word(2))?
+    let tab: u64 = tab_with(mut l, pane)?
+    match verb {
+        "focus" => { let _ = l.call("pane.focus", "{\"pane\":$pane}")? },
+        "swap" => {
+            if w.word(3) == "" { fail usage("pane swap needs two panes") }
+            let with: u64 = pane_of(w.word(3))?
+            if tab_with(mut l, with)? != tab { fail ttb.client.Fail { msg: "%$pane and %$with are in different tabs" } }
+            let _ = l.call("pane.swap", "{\"pane\":$pane,\"with\":$with}")?
+        },
+        "resize" => {
+            let side: str = side_of(w.word(3))?
+            let by: f64 = std.num.parse_f64(if w.value("--by") == "" { "0.05" } else { w.value("--by") }) catch { _ => 0.0 }
+            if !(by > 0.0 && by < 1.0) { fail usage("--by takes a share of the split, such as 0.1") }
+            let _ = l.call("pane.grow", "{\"pane\":$pane,\"down\":${side == "up" || side == "down"},\"by\":${if side == "left" || side == "up" { "-" } else { "" }}$by}")?
+        },
+        "clear" => { let _ = l.call("pane.clear", "{\"pane\":$pane}")? },
+        "restart" => { let _ = l.call("pane.restart", "{\"pane\":$pane}")? },
+        _ => { let _ = l.call("agent.handled", "{\"pane\":$pane}")? },
+    }
+    if json { say("{\"pane\":$pane,\"tab\":$tab}") }
+    true
+}

@@ -20,6 +20,7 @@
 | `ttb ls` | the workspaces and who shows them |
 | `ttb new [PATH] [--name NAME] [--open]` | a workspace with a shell in it |
 | `ttb scope` | the workspace, group, tab and pane this runs in |
+| `ttb use [WS or %PANE]` | [chooses](scripts.md#choose-once) what later commands mean; `none` forgets it |
 
 ## Run and read
 
@@ -41,7 +42,14 @@
 | `ttb split [%PANE] --v` or `--h` | a pane below, or to the right; `--ratio 0.3` for its share |
 | `ttb ws tree`, `new`, `rename`, `stop`, `rm`, `detach` | workspaces; `stop` lets one hibernate, `rm` ends its shells |
 | `ttb tab ls`, `new`, `rename`, `move`, `sleep`, `close` | tabs |
+| `ttb tab group @TAB... GROUP` | puts tabs into a group; `none` takes them out |
+| `ttb tab select`, `wake`, `closed`, `reopen` | brings a tab to the front, wakes it, lists the closed ones, brings one back |
+| `ttb group ls`, `new`, `rename`, `move`, `fold`, `unfold`, `rm` | the groups of the [sidebar](sidebar.md#pinned-groups), by name or id |
+| `ttb group color GROUP COLOR` | `red`, `yellow`, `green`, `cyan`, `blue`, `magenta`, one like `7fb4ca`, or `none` |
+| `ttb group folder GROUP DIR` | tabs in that folder join by themselves; `none` ends that |
 | `ttb pane ls`, `state`, `close` | panes |
+| `ttb pane focus`, `swap`, `resize`, `clear`, `restart`, `handled` | what a window does with panes |
+| `ttb pane move %PANE [--to %PANE --side SIDE]` | to the `left`, `right`, `up` or `down` side of another pane, or into a tab of its own |
 
 ## Agents and worktrees
 

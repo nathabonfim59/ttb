@@ -70,6 +70,7 @@ What starts in a new pane is only in the file:
 |---|---|---|
 | `tab_bar_position` | `"left"` | `top` puts the tabs in a strip on top, without the sidebar |
 | `new_tab_position` | `"after-current"` | or `end` |
+| `new_tab_group_folder` | `true` | a tab opened from one in a group starts in the folder of the last tab of that group, whatever `working_directory` says |
 | `sidebar_auto_grouping` | `true` | off: tabs that are in no pinned group make one flat list |
 | `tab_group_activation` | `"recent"` | the tab a group shows then: the one used last, or `first` |
 | `restore_session` | `true` | bring tabs back when the server starts |

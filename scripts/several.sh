@@ -24,7 +24,7 @@ trees() { git worktree list | tail -n +2 | wc -l; }
 check "two worktrees" "$(trees)" 2; echo x > "$(git worktree list --porcelain | grep '^worktree' | tail -1 | cut -d' ' -f2-)/new.txt"
 click 0 "$(line wa)"; click 16 "$(line wb)"; click 2 "$(line wb)"; key close; key --key enter; sleep 1; s=$(screen); [[ "$s" == *"Close anyway"* ]] && { key --key down; key --key enter; sleep 1; }
 s=$(screen); check "one question names both" "$s" "Remove the worktrees"; check "and marks the one with changes" "$(echo "$s" | grep -c 'have changes')" 1
-key 'without'; key --key enter; sleep 1.5; check "only the clean one goes" "$(trees)" 1
+key --key right; key --key enter; sleep 1.5; check "only the clean one goes" "$(trees)" 1
 # A worktree that another pane is still in isn't offered, also when that pane isn't the one in front.
 inner worktree new --repo "$dir/repo" --branch wc --ws "$ws" >/dev/null; sleep 1; tree=$(git worktree list | grep '\[wc\]' | cut -d' ' -f1); [ -d "$tree" ] || { echo "FAIL no folder for wc"; bad=1; }
 c=%$(inner pane ls --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)

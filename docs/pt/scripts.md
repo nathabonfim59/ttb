@@ -46,6 +46,24 @@ ttb events                           # tudo o que acontece, um objeto JSON por l
 
 [Comandos](commands.md) tem todos eles.
 
+## Escolher uma vez
+{: #choose-once}
+
+Um script ou agente que trabalha em um só lugar não precisa dizer o nome toda vez:
+
+```sh
+ttb new ~/src/api --name api --use
+ttb exec -- make test
+ttb use api
+ttb use none
+```
+
+A escolha pertence ao programa que roda os comandos e termina com ele. Um agente a mantém mesmo que cada comando ganhe um
+shell novo, e dois agentes têm cada um a sua. Um painel, `--ws` ou `-m` no comando vale mais. `--use` também funciona com
+`split` e `tab new`, e `ttb use WS -m MACHINE` escolhe a máquina junto.
+
+Para um só shell, `eval "$(ttb use api --export)"` define variáveis.
+
 ## Run, exec ou send
 {: #run-exec-or-send}
 

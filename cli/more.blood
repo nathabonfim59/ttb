@@ -91,6 +91,8 @@ fn label(t: std.json.Value, panes: Vec<std.json.Value>) -> str {
 }
 
 fn tab_ls(mut l: ttb.client.Link, ws: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    // Being looked at is what puts tabs into the groups of their folders, also where no window does.
+    let _ = l.call("ws.view", "{\"ws\":\"${ttb.server.num(ws_of(mut l, ws)?, "id") ?? 0}\"}")?
     let x: std.json.Value = ws_of(mut l, ws)?
     let panes: Vec<std.json.Value> = items(l.call("pane.list", "{}")?, "panes")
     let agents: Vec<std.json.Value> = items(l.call("agent.list", "{}")?, "agents")
@@ -187,9 +189,14 @@ fn wait(mut l: ttb.client.Link, w: Words, json: bool) -> u8 needs { ttb.sys.Sys,
     }
 }
 
-/// The part of a pane's output between the marks a shell puts around a command.
+/// The part of a pane's output between the marks a shell puts around a command. Where the first is missing, as an old bash
+/// has none before a line in parentheses, it begins below the line that was typed.
 pub fn between_marks(all: str) -> str {
-    let mark: u64 = all.find("\x1b]133;C") catch { NotFound { .. } => return "" }
+    let mark: u64 = all.find("\x1b]133;C") catch { NotFound { .. } => {
+        let end: u64 = all.find("\x1b]133;D") catch { NotFound { .. } => return "" }
+        let below: u64 = all.find("\n") catch { NotFound { .. } => return "" }
+        return if below < end { all[below + 1..end].clone() } else { "" }
+    } }
     let from: u64 = mark + 7
     if from < all.len() && all.byte(from) == 7 { from += 1 } else if from + 1 < all.len() { from += 2 }
     let to: u64 = all.find_from("\x1b]133;D", from) catch { NotFound { .. } => all.len() }

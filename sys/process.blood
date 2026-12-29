@@ -200,6 +200,22 @@ pub fn processes() -> Vec<Proc> needs { Sys, std.sys.Fs } {
     out
 }
 
+/// When a process began, in a measure of the system's own, 0 when it is gone. With its number it is one of a kind.
+pub fn began(pid: i32) -> u64 needs { Sys, std.sys.Fs } {
+    if std.os.target() is .Windows { return w_began(pid) }
+    if std.os.target() is .MacOs {
+        // PROC_PIDTBSDINFO: seconds at 120 and microseconds at 128.
+        let info: std.bytes.Bytes = std.bytes.Bytes.zeroed(136)
+        if Sys.pid_info(pid, 3, 0, mut info.slice_mut(0, 136), 136) != 136 { return 0 }
+        return std.bytes.load_u64_le(info.view_of(), 120) * 1000000 + std.bytes.load_u64_le(info.view_of(), 128)
+    }
+    let stat: str = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => return 0 }
+    let close: u64 = 0
+    for i in 0..stat.len() { if stat.byte(i) == ')' { close = i } }
+    let f: Vec<str> = stat[close + 1..stat.len()].trim().split(" ")
+    if f.len() < 20 { 0 } else { std.num.parse_u64(f[19]) ?? 0 }
+}
+
 /// The processor time a process has used so far in milliseconds, and its memory in kB.
 pub fn usage(pid: i32) -> Option<(u64, u64)> needs { Sys, std.sys.Fs } {
     if std.os.target() is .Windows { return w_usage(pid) }

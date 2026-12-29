@@ -42,6 +42,23 @@ ttb events                           # everything that happens, a JSON object pe
 
 [Commands](commands.md) has all of them.
 
+## Choose once
+
+A script or agent that works in one place doesn't have to name it each time:
+
+```sh
+ttb new ~/src/api --name api --use
+ttb exec -- make test
+ttb use api
+ttb use none
+```
+
+The choice belongs to the program that runs the commands and ends with it. An agent keeps it although each of its
+commands gets a new shell, and two agents have their own. A pane, `--ws` or `-m` in a command goes first. `--use` also
+works with `split` and `tab new`, and `ttb use WS -m MACHINE` chooses the machine along.
+
+For one shell only, `eval "$(ttb use api --export)"` sets variables instead.
+
 ## Run, exec or send
 
 - `run` starts a command in a terminal of its own and waits for it. Use it for a build or a test. With `--keep` the

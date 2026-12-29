@@ -11,7 +11,7 @@ opens a folder, or a file up to 4 MB in the editor; Ctrl-S saves it back.
 |---|---|
 | `d` / `u` | download to `~/Downloads` / upload |
 | `t` | transfers: how far each is, and Enter to cancel one |
-| `m`, `o`, `x` | rename, change permissions, delete after you type yes |
+| `m`, `o`, `x` | rename, change permissions, delete after you press *Delete* |
 | `n`, `N` | new file, new folder |
 | `y`, `Y` | copy the path, or `host:path` |
 | `g`, `~` | the folder the shell is in, the home folder |
