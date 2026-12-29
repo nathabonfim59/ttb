@@ -35,6 +35,7 @@ check "its row opens a tab in that folder" "$(inner pane ls --json)" "$dir/pinne
 key "$(printf '\e[<0;5;%dm' 1)"
 drag "$(line '◆ pinned')" "$(line '◆ Mine')"
 check "headers change places" "$([ "$(line '◆ pinned')" -lt "$(line '◆ Mine')" ] && echo yes)" yes
+check "an empty row stands between groups" "$(screen | sed -n "$(($(line '◆ Mine') - 1))p" | cut -c1-16 | tr -d ' ' | grep -c .)" 0
 # The same with nothing but the mouse: rows of a menu are clicked, a click beside it closes it.
 at() { local l; l=$(screen | grep -n -m1 -- "$1"); local n=${l%%:*} text=${l#*:}; local before=${text%%"$1"*}; key "$(printf '\e[<0;%d;%dM\e[<0;%d;%dm' $((${#before} + 2)) "$n" $((${#before} + 2)) "$n")"; sleep 0.5; }
 key $'\e[<2;5;'"$(line '  plain')"M; check "a right click shows a menu" "$(screen)" "Move to Group…"
