@@ -21,6 +21,7 @@
 - Windows that lost a machine no longer all try to connect again at the same moment.
 - A window whose workspace is in use elsewhere is no longer sent what its terminals print.
 - In a terminal client, the card with a tab's full name no longer stays on the screen after the menu of its row in the sidebar was closed, nor does the mark on that row. In the window they no longer stay until the pointer moves.
+- Fixed: on Windows and macOS keys such as Enter, Backspace and the arrows could count twice after a short pause, or when the computer was busy. Enter in a list then also picked a row of the next one.
 
 ## 0.3.1 (2026-12-28)
 

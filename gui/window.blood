@@ -760,7 +760,7 @@ pub fn run(mut l: ttb.client.Link, ws: str, shown: str, then: str) needs { ttb.s
             w.paint(mut u, mut f, mut cv)?
             w.conn.flush()?
             let fds: Vec<ttb.sys.PollFd> = [ttb.sys.PollFd { fd: w.conn.fd, events: ttb.sys.POLLIN, revents: 0 }]
-            if w.on_mac() { w.wait_mac(-1, 200, std.sys.Clock.now())? } else if w.on_win() { w.wait_win(-1, 200, std.sys.Clock.now()) } else { let _ = ttb.sys.wait(mut fds, 200) }
+            if w.on_mac() { w.wait_mac(-1, 200)? } else if w.on_win() { w.wait_win(-1, 200) } else { let _ = ttb.sys.wait(mut fds, 200) }
             w.pump(std.sys.Clock.now())?
             // Nothing takes keys now; only leaving works.
             for name in std.mem.replace(mut w.todo, []) { if name == "Leave" { w.open = false } }
@@ -1112,8 +1112,11 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             ttb.sys.PollFd { fd: u.nv_fd(), events: ttb.sys.POLLIN, revents: 0 },
         ]
         if l.events.is_empty() && w.desk.others.is_empty() && (w.x11.is_empty() || w.x11[0].later.is_empty() && w.conn.inbuf.len() < 32) { let ms: i32 = u.nap(if first { 0 } else if waits { 10 } else if glides { 12 } else if w.held is .Some(_) { 20 } else if u.flash { 60 } else if blinks { (531 - phase % 530).to_i32() } else { 1000 })
-            if w.on_mac() { w.wait_mac(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now())? } else if w.on_win() { w.wait_win(l.fd, std.num.max(ms, 0).to_u64(), std.sys.Clock.now()) } else { let _ = ttb.sys.wait(mut fds, ms) }
-        }
+            if w.on_mac() { w.wait_mac(l.fd, std.num.max(ms, 0).to_u64())? } else if w.on_win() { w.wait_win(l.fd, std.num.max(ms, 0).to_u64()) } else { let _ = ttb.sys.wait(mut fds, ms) }
+        } else if w.on_mac() {
+            // Keys are read in every turn: one that was let go in the meantime would be repeated.
+            w.wait_mac(l.fd, 0)?
+        } else if w.on_win() { w.wait_win(l.fd, 0) }
         let now: u64 = std.sys.Clock.now()
         for v in u.views { if v.id == u.active {
             w.cursor_keys = v.term.modes().cursor_keys
