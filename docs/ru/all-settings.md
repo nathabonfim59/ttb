@@ -11,7 +11,9 @@
 |---|---|---|
 | `theme_preset` | `"dark"` | встроенная тема или имя вашей собственной |
 | `theme_follow_system` | `false` | в окне; использует `theme_preset_light` и `theme_preset_dark` |
-| `theme_legible_palette` | `true` | сдвигает яркие цвета, которые слились бы с фоном |
+| `full_colors` | `true` | 240 цветов сверх шестнадцати тоже берутся из темы, а другие терминалы, где работает ttb, получают 24-битный цвет; `false` — обычные цвета, а там 256 |
+| `terminal_colors` | | для терминалов, где работает ttb, по имени: `{"Apple_Terminal": "limited"}` или `"full"`; задаёт *Цвета в этом терминале…* |
+| `theme_legible_palette` | `true` | делает текст программ отчётливее там, где он слишком близок к фону |
 | `ansi_colors` | | отдельные цвета поверх цветов темы: `{"color1": "#ff5555"}`, от `color0` до `color15` |
 | `font_family`, `font_size` | автоматически, `15` | шрифт окна; Ctrl-+ и Ctrl-\- меняют размер до Ctrl-0 или закрытия окна |
 | `font_family_bold`, `font_family_italic` | из самого семейства | |

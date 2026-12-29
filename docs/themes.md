@@ -56,4 +56,14 @@ reason. Gradients, pictures and the selection color show in the window, not in a
 { "ansi_colors": { "color1": "#ff5555", "color4": "#6ea3e0" } }
 ```
 
-If text in a bright color can't be read on a light theme, look whether *Keep bright colors readable* is on.
+## The colors of programs
+
+Programs name most colors by a number. The first sixteen are the theme's, and the other 240 are mixed from them, so that
+prompts, diffs and full-screen programs fit the theme too. *Full colors* turns that off; then they are the usual ones.
+
+*Keep colored text readable* makes text clearer that is too close to what is behind it, and keeps its hue. Lines and
+blocks, and text for which a program gives both colors exactly, stay as they are.
+
+When ttb runs in another terminal, that has to show 24-bit color. If it doesn't say so, ttb asks it once when the session
+opens, and offers *Use Limited Colors* if the answer is no. That is kept for this terminal; *Colors in This Terminal…*
+changes it.

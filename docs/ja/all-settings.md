@@ -10,7 +10,9 @@
 |---|---|---|
 | `theme_preset` | `"dark"` | 内蔵テーマ、または自分のテーマの名前 |
 | `theme_follow_system` | `false` | ウィンドウで有効。`theme_preset_light` と `theme_preset_dark` を使う |
-| `theme_legible_palette` | `true` | 背景に埋もれる明るい色をずらす |
+| `full_colors` | `true` | 16 色以外の 240 色もテーマから作り、ttb を動かしているほかの端末には 24 ビットの色を送る。`false` なら標準の色、端末には 256 色 |
+| `terminal_colors` | | ttb を動かす端末ごとの設定（名前で指定）：`{"Apple_Terminal": "limited"}` または `"full"`。「この端末の色…」で変わる |
+| `theme_legible_palette` | `true` | 背景に近すぎるプログラムの文字を見やすくする |
 | `ansi_colors` | | テーマの色を一つずつ上書きする：`{"color1": "#ff5555"}`。`color0` から `color15` まで |
 | `font_family`、`font_size` | 自動、`15` | ウィンドウのフォント。Ctrl-+ と Ctrl-\- で変えた大きさは、Ctrl-0 を押すかウィンドウを閉じるまで続く |
 | `font_family_bold`、`font_family_italic` | フォント自身のもの | |

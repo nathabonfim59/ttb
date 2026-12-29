@@ -10,7 +10,9 @@
 |---|---|---|
 | `theme_preset` | `"dark"` | 内置主题，或你自己的主题的名称 |
 | `theme_follow_system` | `false` | 用于窗口；使用 `theme_preset_light` 和 `theme_preset_dark` |
-| `theme_legible_palette` | `true` | 调整会与背景混在一起的亮色 |
+| `full_colors` | `true` | 16 色之外的 240 色也取自主题，运行 ttb 的其他终端使用 24 位色；`false` 则用通常的颜色，终端中为 256 色 |
+| `terminal_colors` | | 按名称为运行 ttb 的终端设置：`{"Apple_Terminal": "limited"}` 或 `"full"`；由“此终端中的颜色…”设置 |
+| `theme_legible_palette` | `true` | 让与背景过于接近的程序文字更清晰 |
 | `ansi_colors` | | 覆盖主题中的个别颜色：`{"color1": "#ff5555"}`，从 `color0` 到 `color15` |
 | `font_family`、`font_size` | 自动、`15` | 窗口的字体；Ctrl-+ 和 Ctrl-\- 更改字号，直到按 Ctrl-0 或关闭窗口 |
 | `font_family_bold`、`font_family_italic` | 该字体族自带的 | |

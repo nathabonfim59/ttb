@@ -1,0 +1,55 @@
+namespace ttb.client
+
+test "the 240 other colors are those of the theme" {
+    for t in built_in() {
+        let x: Theme = for_programs(t, true, true)
+        assert x.shades.len() == 240 && t.shades.is_empty()
+        // The corners of the cube are the theme's own colors, and its ends the text and what is behind it.
+        let (dark, bright) = if is_light(t) { (t.front, t.back) } else { (t.back, t.front) }
+        for p in [(16u32, dark), (196, t.ansi[1]), (46, t.ansi[2]), (226, t.ansi[3]), (21, t.ansi[4]), (201, t.ansi[5]), (51, t.ansi[6]), (231, bright)] { assert apart(x.shade(p.0), p.1) < 40 }
+        for n in 233..256u32 { assert contrast(x.shade(n), 0) >= contrast(x.shade(n - 1), 0) }
+        assert x.shade(1) == t.ansi[1] && t.shade(196) == 0xff0000 && t.shade(244) == 0x808080 && t.shade(110) == 0x87afd7
+    }
+}
+
+test "colors go to Lab and back" { for c in [0u32, 0xffffff, 0x1e1f22, 0xff0000, 0x00ff00, 0x0000ff, 0xcf8e6d] { assert apart(rgb_from(lab_of(c)), c) <= 10 } }
+
+test "text is made just clear enough, in its own hue" {
+    for t in built_in() { for back in [t.back, t.ansi[4], t.ansi[7], 0, 0xffffff, 0x808080] { for c in t.ansi {
+        for least in [LEAST_TEXT, LEAST_FAINT] {
+            let x: u32 = seen_on(c, back, least)
+            assert contrast(x, back) >= least - 0.05 && (contrast(c, back) < least || x == c) && (x == c || contrast(x, back) < LEAST_TURNED + 0.6)
+        }
+    } } }
+    // White on a light green turns dark, and is easy to read then.
+    assert contrast(seen_on(0xffffff, 0xa3be8c, LEAST_TEXT), 0xa3be8c) >= 4.4
+    // A dark blue on black gets lighter and stays blue.
+    let blue: u32 = seen_on(0x0000aa, 0, 3.0)
+    assert blue & 255 > (blue >> 16) & 255 && blue & 255 > (blue >> 8) & 255
+}
+
+test "drawings, exact pairs and what is hidden stay as they are" {
+    let cell: ttb.vt.Cell = ttb.vt.Cell { ch: 'a', fg: ttb.vt.PALETTE + 8 }
+    assert may_be_cleared(cell) && may_be_cleared(ttb.vt.Cell { ch: 'a' })
+    for n in [0x2500u32, 0x2588, 0xe0b0] {
+        cell.ch = n
+        assert !may_be_cleared(cell)
+    }
+    assert !may_be_cleared(ttb.vt.Cell { ch: 'a', fg: ttb.vt.RGB | 1, bg: ttb.vt.RGB | 2 }) && may_be_cleared(ttb.vt.Cell { ch: 'a', fg: ttb.vt.RGB | 1 })
+    assert !may_be_cleared(ttb.vt.Cell { ch: 'a', fg: ttb.vt.PALETTE + 1, bg: ttb.vt.PALETTE + 1 })
+}
+
+test "a terminal with fewer colors gets the nearest" {
+    let (p, rgb): (u32, u32) = (ttb.vt.PALETTE, ttb.vt.RGB)
+    assert fewer(rgb | 0xff0000, COLORS_256) == p + 196 && fewer(rgb | 0x87afd7, COLORS_256) == p + 110 && fewer(rgb | 0x808080, COLORS_256) == p + 244
+    assert fewer(rgb | 0xffffff, COLORS_256) == p + 231 && fewer(rgb, COLORS_256) == p + 16 && fewer(p + 200, COLORS_256) == p + 200
+    assert fewer(rgb | 0xfe1010, COLORS_16) == p + 9 && fewer(p + 196, COLORS_16) == p + 9 && fewer(p + 3, COLORS_16) == p + 3 && fewer(0, COLORS_16) == 0
+    assert fewer(rgb | 5, COLORS_ALL) == rgb | 5
+    // Every color of the cube and the greys is its own nearest, or one that looks the same.
+    for n in 16..256u32 { assert usual_shade(fewer(rgb | usual_shade(n), COLORS_256) & 255) == usual_shade(n) }
+    let r: ttb.vt.Row = ttb.vt.blank_rows(1, 2)[0].clone()
+    r.cells[0] = ttb.vt.Cell { ch: 'a', fg: rgb | 0xff0000, bg: rgb }
+    r.cells[1] = ttb.vt.Cell { ch: ttb.vt.HOLE, fg: rgb | 0xff0000 }
+    with_fewer(mut r, COLORS_256)
+    assert r.cells[0].fg == p + 196 && r.cells[1].fg == rgb | 0xff0000 && !(ttb.vt.Row { cells: [r.cells[0]] }).ansi().contains("38;2")
+}

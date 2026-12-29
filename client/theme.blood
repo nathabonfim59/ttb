@@ -20,6 +20,10 @@ pub struct Theme {
     pub lines: Option<u32> = .None
     /// Code: keywords, strings, comments, numbers, types, functions and properties. Without them it has the sixteen.
     pub code: Vec<u32> = []
+    /// The colors 16 to 255 for programs; without them they are the usual ones.
+    pub shades: Vec<u32> = []
+    /// Text of programs that is too close to what is behind it is made clearer.
+    pub keeps_legible: bool = false
     pub opacity: Option<f64> = .None
     /// A picture behind everything.
     pub image: str = ""
@@ -185,14 +189,17 @@ pub fn all_themes() -> (Vec<Theme>, Vec<str>) needs { std.sys.Host } {
 
 pub fn themes() -> Vec<Theme> needs { std.sys.Host } { all_themes().0 }
 
-/// The theme with nothing made readable, the first one when there is none of this id.
+/// The theme without what the settings change, the first one when there is none of this id.
 fn theme_as_written(id: str) -> Theme needs { std.sys.Host } {
     let all: Vec<Theme> = themes()
     for t in all { if t.id == id { return t.clone() } }
     all[0].clone()
 }
 
-pub fn theme_named(id: str) -> Theme needs { std.sys.Host } { with_colors(readable(theme_as_written(id), boolean(read_config() ?? .Null, "theme_legible_palette", true)), read_config() ?? .Null) }
+pub fn theme_named(id: str) -> Theme needs { std.sys.Host } {
+    let conf: std.json.Value = read_config() ?? .Null
+    for_programs(with_colors(theme_as_written(id), conf), boolean(conf, "full_colors", true), boolean(conf, "theme_legible_palette", true))
+}
 
 /// Whether a theme has dark text on a bright background.
 pub fn is_light(t: Theme) -> bool { (t.back & 255) + ((t.back >> 8) & 255) + ((t.back >> 16) & 255) > 384 }
@@ -211,23 +218,6 @@ fn light(c: u32) -> f64 {
         sum += p.1 * (if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).pow(2.4) })
     }
     sum
-}
-
-/// Moves bright colors that disappear into the background just far enough toward the text color.
-pub fn readable(t: Theme, on: bool) -> Theme {
-    let out: Theme = t.clone()
-    if !on { return out }
-    for i in 8..out.ansi.len() {
-        let c: u32 = out.ansi[i]
-        let step: u32 = 0
-        while contrast(c, t.back) < 2.0 && step < 16 {
-            step += 1
-            c = 0
-            for s in [16u32, 8, 0] { c = c | ((((t.ansi[i] >> s) & 255) * (16 - step) + ((t.front >> s) & 255) * step) / 16) << s }
-        }
-        out.ansi[i] = c
-    }
-    out
 }
 
 /// `c`, or as much of the text's color with it as it takes to be read as text (4.5:1).

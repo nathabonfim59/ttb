@@ -1,0 +1,172 @@
+/// The colors that programs name by a number, and which of them can be read where they stand.
+///
+/// The sixteen come from the theme. So do the other 240: the cube and the greys lie between the theme's own
+/// colors, evenly to the eye, after https://gist.github.com/jake-stewart/0a8ea46159a7da2c808e5be2177e1783
+/// (public domain). Numbers 16 and 231 stay the dark and the bright end, on a light theme too, as programs expect.
+namespace ttb.client
+
+/// The least that text differs from what is behind it, and text that is meant to be faint.
+pub const LEAST_TEXT: f64 = 3.0
+pub const LEAST_FAINT: f64 = 2.0
+const LEAST_TURNED: f64 = 4.5
+
+/// Lightness from 0 to 100, green to red, and blue to yellow (CIELAB).
+fn lab_of(c: u32) -> (f64, f64, f64) {
+    let v: Vec<f64> = []
+    for s in [16u32, 8, 0] {
+        let p: f64 = ((c >> s) & 255).to_f64() / 255.0
+        v.push(if p <= 0.04045 { p / 12.92 } else { ((p + 0.055) / 1.055).pow(2.4) })
+    }
+    let bent: Vec<f64> = []
+    for t in [(v[0] * 0.4124 + v[1] * 0.3576 + v[2] * 0.1805) / 0.95047, v[0] * 0.2126 + v[1] * 0.7152 + v[2] * 0.0722, (v[0] * 0.0193 + v[1] * 0.1192 + v[2] * 0.9505) / 1.08883] {
+        bent.push(if t > 0.008856 { t.pow(1.0 / 3.0) } else { 7.787 * t + 16.0 / 116.0 })
+    }
+    (116.0 * bent[1] - 16.0, 500.0 * (bent[0] - bent[1]), 200.0 * (bent[1] - bent[2]))
+}
+
+fn rgb_from(l: (f64, f64, f64)) -> u32 {
+    let y: f64 = (l.0 + 16.0) / 116.0
+    let v: Vec<f64> = []
+    let three: Vec<(f64, f64)> = [(l.1 / 500.0 + y, 0.95047), (y, 1.0), (y - l.2 / 200.0, 1.08883)]
+    for x in three {
+        let cube: f64 = x.0 * x.0 * x.0
+        v.push(x.1 * (if cube > 0.008856 { cube } else { (x.0 - 16.0 / 116.0) / 7.787 }))
+    }
+    let out: u32 = 0
+    for p in [v[0] * 3.2406 - v[1] * 1.5372 - v[2] * 0.4986, v[1] * 1.8758 - v[0] * 0.9689 + v[2] * 0.0415, v[0] * 0.0557 - v[1] * 0.2040 + v[2] * 1.0570] {
+        let one: f64 = if p <= 0.0031308 { p * 12.92 } else { 1.055 * p.pow(1.0 / 2.4) - 0.055 }
+        out = (out << 8) | (std.num.clamp(one, 0.0, 1.0) * 255.0).round().to_u32()
+    }
+    out
+}
+
+fn between_labs(a: (f64, f64, f64), b: (f64, f64, f64), much: f64) -> (f64, f64, f64) { (a.0 + (b.0 - a.0) * much, a.1 + (b.1 - a.1) * much, a.2 + (b.2 - a.2) * much) }
+
+/// The colors 16 to 255 that belong to a theme's sixteen.
+pub fn shades_of(back: u32, front: u32, ansi: Vec<u32>) -> Vec<u32> {
+    if ansi.len() < 8 { return [] }
+    let ends: Vec<(f64, f64, f64)> = [lab_of(back)]
+    for i in 1..7u64 { ends.push(lab_of(ansi[i])) }
+    ends.push(lab_of(front))
+    if ends[7].0 < ends[0].0 {
+        ends[0] = lab_of(front)
+        ends[7] = lab_of(back)
+    }
+    let out: Vec<u32> = []
+    for r in 0..6u64 {
+        let red: f64 = r.to_f64() / 5.0
+        let edges: Vec<(f64, f64, f64)> = []
+        for k in 0..4u64 { edges.push(between_labs(ends[k * 2], ends[k * 2 + 1], red)) }
+        for g in 0..6u64 {
+            let green: f64 = g.to_f64() / 5.0
+            let (dark, blue) = (between_labs(edges[0], edges[1], green), between_labs(edges[2], edges[3], green))
+            for b in 0..6u64 { out.push(rgb_from(between_labs(dark, blue, b.to_f64() / 5.0))) }
+        }
+    }
+    for i in 1..25u64 { out.push(rgb_from(between_labs(ends[0], ends[7], i.to_f64() / 25.0))) }
+    out
+}
+
+/// The color of that number that every terminal starts with, from 16 on.
+pub fn usual_shade(n: u32) -> u32 {
+    if n >= 232 { return (8 + (n - 232) * 10) * 0x010101 }
+    let v: u32 = n.saturating_sub(16)
+    (step_of(v / 36) << 16) | (step_of(v / 6 % 6) << 8) | step_of(v % 6)
+}
+
+fn step_of(n: u32) -> u32 { if n == 0 { 0 } else { 55 + n * 40 } }
+
+/// The color that a program means by a number.
+pub fn Theme.shade(t: Theme, n: u32) -> u32 {
+    let at: u64 = (n & 255).to_u64()
+    if at < 16 { return if at < t.ansi.len() { t.ansi[at] } else { t.front } }
+    if at - 16 < t.shades.len() { t.shades[at - 16] } else { usual_shade(n & 255) }
+}
+
+/// The theme as the settings want it for programs: with all colors its own, and with text kept readable.
+pub fn for_programs(t: Theme, full: bool, legible: bool) -> Theme {
+    let out: Theme = t.clone()
+    out.shades = if full { shades_of(t.back, t.front, t.ansi) } else { [] }
+    out.keeps_legible = legible
+    out
+}
+
+/// `c`, or as much lighter or darker as it takes to stand out from `back` that strongly. It keeps its hue.
+pub fn seen_on(c: u32, back: u32, least: f64) -> u32 {
+    if contrast(c, back) >= least { return c }
+    // It goes further the way it already differs, unless there isn't room for it.
+    let end: u32 = if contrast(c, 0) >= contrast(back, 0) { 0xffffff } else { 0 }
+    // Light text that has to become dark, or the other way round, has no look to keep: then it is made clear.
+    let goal: f64 = least
+    if contrast(end, back) < least {
+        end = 0xffffff - end
+        goal = std.num.max(least, LEAST_TURNED)
+    }
+    let (from, to) = (lab_of(c), lab_of(end))
+    let (low, high): (f64, f64) = (0.0, 1.0)
+    for _ in 0..7 {
+        let mid: f64 = (low + high) / 2.0
+        if contrast(rgb_from(between_labs(from, to, mid)), back) >= goal { high = mid } else { low = mid }
+    }
+    rgb_from(between_labs(from, to, high))
+}
+
+/// Whether the text of a cell may be made clearer. Lines, blocks and the arrows of prompts are drawings whose color
+/// has to fit the cell beside them; a program that says both colors exactly has chosen them for each other; and
+/// one that says the same for both hides something.
+pub fn may_be_cleared(c: ttb.vt.Cell) -> bool {
+    let n: u32 = c.base()
+    if (n >= 0x2500 && n <= 0x259f) || (n >= 0x25e2 && n <= 0x25e5) || (n >= 0xe0b0 && n <= 0xe0d7) || (n >= 0x1fb00 && n <= 0x1fbff) { return false }
+    !(c.fg >= ttb.vt.RGB && c.bg >= ttb.vt.RGB) && (c.fg != c.bg || c.fg == 0)
+}
+
+/// How many colors a terminal is sent.
+pub const COLORS_ALL: u8 = 0
+pub const COLORS_256: u8 = 1
+pub const COLORS_16: u8 = 2
+
+fn apart(a: u32, b: u32) -> i64 {
+    let out: i64 = 0
+    for s in [(16u32, 3i64), (8, 6), (0, 1)] {
+        let d: i64 = ((a >> s.0) & 255).to_i64() - ((b >> s.0) & 255).to_i64()
+        out += d * d * s.1
+    }
+    out
+}
+
+/// What the sixteen usually are, for a terminal that has no others.
+const USUAL: [u32; 16] = [0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5, 0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff]
+
+/// The nearest color that a terminal with so many has.
+pub fn fewer(c: u32, colors: u8) -> u32 {
+    if colors == COLORS_ALL || c < ttb.vt.PALETTE { return c }
+    if c < ttb.vt.RGB && (colors == COLORS_256 || c & 255 < 16) { return c }
+    let rgb: u32 = if c >= ttb.vt.RGB { c & 0xffffff } else { usual_shade(c & 255) }
+    if colors == COLORS_16 {
+        let best: u64 = 0
+        for i in 1..16u64 { if apart(rgb, USUAL[i]) < apart(rgb, USUAL[best]) { best = i } }
+        return ttb.vt.PALETTE + best.to_u32()
+    }
+    // The nearest of the cube, or of the greys. The first sixteen are whatever their owner made them.
+    let n: u32 = 16
+    let sum: u32 = 0
+    for s in [(16u32, 36u32), (8, 6), (0, 1)] {
+        let v: u32 = (rgb >> s.0) & 255
+        sum += v
+        n += s.1 * (if v < 48 { 0 } else if v < 115 { 1 } else { (v - 35) / 40 })
+    }
+    let grey: u32 = 232 + std.num.min((sum / 3).saturating_sub(3) / 10, 23)
+    ttb.vt.PALETTE + (if apart(rgb, usual_shade(grey)) < apart(rgb, usual_shade(n)) { grey } else { n })
+}
+
+/// A row for a terminal with fewer colors.
+fn with_fewer(mut r: ttb.vt.Row, colors: u8) {
+    if colors == COLORS_ALL { return }
+    for c in mut r.cells {
+        // There the color is the number of a picture.
+        if c.ch == ttb.vt.HOLE { continue }
+        c.fg = fewer(c.fg, colors)
+        c.bg = fewer(c.bg, colors)
+        c.under = fewer(c.under, colors)
+    }
+}

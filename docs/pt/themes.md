@@ -60,4 +60,15 @@ motivo. Gradientes, imagens e a cor de seleção aparecem na janela, não em um 
 { "ansi_colors": { "color1": "#ff5555", "color4": "#6ea3e0" } }
 ```
 
-Se um texto em cor viva não dá para ler em um tema claro, veja se *Manter cores vivas legíveis* está ligado.
+## As cores dos programas
+
+Os programas indicam a maioria das cores por número. As dezesseis primeiras são do tema, e as outras 240 são misturadas a
+partir delas, para que prompts, diffs e programas de tela cheia também combinem. *Cores completas* desliga isso; aí são as
+de costume.
+
+*Manter o texto colorido legível* deixa mais claro o texto próximo demais do que está atrás, sem mudar o matiz. Linhas e
+blocos, e texto em que o programa dá as duas cores exatas, ficam como estão.
+
+Quando o ttb roda em outro terminal, este precisa mostrar cor de 24 bits. Se ele não diz isso, o ttb pergunta uma vez, ao
+abrir a sessão, e oferece *Usar cores limitadas* se a resposta for não. Isso fica guardado para esse terminal; *Cores neste
+terminal…* muda.

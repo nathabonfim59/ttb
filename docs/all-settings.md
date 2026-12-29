@@ -9,7 +9,9 @@ can be.
 |---|---|---|
 | `theme_preset` | `"dark"` | a built-in theme, or the name of your own |
 | `theme_follow_system` | `false` | in the window; uses `theme_preset_light` and `theme_preset_dark` |
-| `theme_legible_palette` | `true` | moves bright colors that would vanish in the background |
+| `full_colors` | `true` | the 240 colors beyond the sixteen come from the theme too, and other terminals that ttb runs in get 24-bit color; `false` for the usual ones, and 256 there |
+| `terminal_colors` | | for terminals that ttb runs in, by their name: `{"Apple_Terminal": "limited"}` or `"full"`; *Colors in This Terminal…* sets it |
+| `theme_legible_palette` | `true` | makes text of programs clearer where it is too close to what is behind it |
 | `ansi_colors` | | single colors over those of the theme: `{"color1": "#ff5555"}`, from `color0` to `color15` |
 | `font_family`, `font_size` | automatic, `15` | the window's font; Ctrl-+ and Ctrl-\- change the size until Ctrl-0 or the window closes |
 | `font_family_bold`, `font_family_italic` | the family's own | |
