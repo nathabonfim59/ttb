@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A new tab opened from one in a group, pinned or of a repository, starts in the folder of the last tab of that group. *New tabs start in the folder of their group* (`new_tab_group_folder`) turns that off. On another machine this needs the new version there too.
 - A workspace on another machine opens in about half the time, and another tab there shows after one message to the machine and back instead of more than two: its terminals come along with the answer, and what the sidebar, the ports and the suggestions read is asked for together, after the window shows.
 - Opening the switcher signs in to each machine once and keeps that connection for two minutes, so that going to one of its workspaces doesn't sign in again. Where `ssh` is configured to share connections, that is used as before. Not on Windows.
 - While a program on another machine prints without end, no more is sent than the connection takes without a queue: keys are answered as fast as otherwise, and Ctrl-C takes hold at once. This needs the new version on both machines, as do the terminals that come along.
