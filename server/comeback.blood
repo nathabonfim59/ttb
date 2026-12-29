@@ -1,0 +1,354 @@
+/// Programs that say how to start them again, by the Program Resume Protocol (OSC 7577, revision 0.6):
+/// https://www.superlogical.com/rex/docs/build/program-resume
+///
+/// Each pane has a secret in its environment. A report counts only with a hash made with it, so that a file
+/// that is shown or a program on another machine can't have something run here. After a restart the shell gets
+/// `ttb resume` typed, which asks for the words of the command and becomes that program: no shell reads them.
+namespace ttb.server
+
+pub const TOKEN_VAR: str = "OSC7577_TOKEN"
+const TOKEN_LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+/// How far the time of a report may be from now, in seconds.
+const REPORT_WINDOW: u64 = 60
+const MAX_REPORT: u64 = 65536
+const MAX_WORDS: u64 = 1024
+const MAX_RECORDS: u64 = 64
+/// What a program said stays for this long after it ended: at a shutdown it may end just before the server does.
+const LINGER: u64 = 2000 * MS
+/// One that was started again and ends the server within this time isn't started another time.
+const PROVEN: u64 = 5000 * MS
+
+/// How a program is started again.
+pub struct Comeback {
+    pub argv: Vec<str>
+    pub cwd: str = ""
+    /// The program named the folder itself, so it isn't started without it.
+    pub named: bool = false
+    pub uid: u32 = 0
+    /// It is a coding agent, which has a setting of its own.
+    pub agent: bool = false
+    /// It was the first program of its pane, without a shell above it.
+    pub first: bool = false
+}
+
+fn Comeback.now(c: Comeback, agent: bool, first: bool) -> Comeback { Comeback { argv: c.argv.clone(), cwd: c.cwd.clone(), named: c.named, uid: c.uid, agent, first } }
+
+/// What a program in a pane reported last.
+struct Record {
+    pid: i32
+    /// With its number it tells the process from a later one.
+    began: u64
+    time: u64
+    /// None once it said that there is nothing to go on with.
+    how: Option<Comeback>
+    /// The process and those above it, up to the first one in the pane.
+    line: Vec<i32>
+    /// When it was seen to have ended.
+    gone: u64 = 0
+    /// It is what the pane was started again with, and hasn't reported itself yet.
+    given: bool = false
+    since: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Verdict { Ignored, Rejected, Cleared, Accepted }
+
+pub struct Report {
+    pub verdict: Verdict
+    /// 0 when it has none that can be used.
+    pub pid: i32 = 0
+    pub time: u64 = 0
+    pub argv: Vec<str> = []
+    pub cwd: str = ""
+}
+
+fn is_digits(s: str) -> bool {
+    if s == "" || s.byte(0) == '0' { return false }
+    for b in std.bytes.of_str(s) { if b < '0' || b > '9' { return false } }
+    true
+}
+
+/// The text in one base64 word, None when it isn't allowed: padding may be left out but not be wrong, and there are
+/// no control characters.
+fn plain_text(s: str) -> Option<str> {
+    let b: Vec<u8> = std.bytes.of_str(s)
+    let n: u64 = b.len()
+    while n > 0 && b[n - 1] == '=' { n -= 1 }
+    let pads: u64 = b.len() - n
+    if n % 4 == 1 || (pads != 0 && pads != (4 - n % 4) % 4) { return .None }
+    for i in 0..n { if !((b[i] >= '0' && b[i] <= '9') || (b[i] >= 'a' && b[i] <= 'z') || (b[i] >= 'A' && b[i] <= 'Z') || b[i] == '+' || b[i] == '/') { return .None } }
+    let whole: str = s[0..n].clone()
+    for _ in 0..(4 - n % 4) % 4 { whole.push("=") }
+    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(whole), .Standard) catch { std.Malformed { .. } => return .None }
+    let t: str = std.text.from_utf8(raw) catch { std.Malformed { .. } => return .None }
+    for c in t.chars() { if c < 0x20 || (c >= 0x7f && c <= 0x9f) { return .None } }
+    .Some(t)
+}
+
+pub fn whole_path(p: str, windows: bool) -> bool {
+    if !windows { return p.starts_with("/") }
+    let b: Vec<u8> = std.bytes.of_str(p)
+    if b.len() > 2 && ((b[0] >= 'a' && b[0] <= 'z') || (b[0] >= 'A' && b[0] <= 'Z')) && b[1] == ':' && (b[2] == '/' || b[2] == '\\') { return true }
+    // A share: \\server\share
+    if !p.starts_with("\\\\") { return false }
+    let f: Vec<str> = p.split("\\")
+    f.len() > 3 && f[2] != "" && f[3] != ""
+}
+
+fn program_word(p: str, windows: bool) -> bool {
+    if p == "" { return false }
+    if whole_path(p, windows) { return true }
+    !p.contains("/") && !p.contains("\\") && !p.starts_with("-") && !(windows && p.contains(":"))
+}
+
+/// The hash that ends a report.
+pub fn report_mac(body: str, token: str) -> str {
+    let s: str = ""
+    for b in std.crypto.sha256(std.bytes.of_str("$body:$token")) { s.push(std.text.fmt_hex_u64(b.to_u64(), 2)) }
+    s
+}
+
+/// Reads what came after `7577;`. One without the right hash or time is ignored, whatever else it says; only
+/// after that can one be rejected, which takes away what its program said before.
+pub fn read_report(body: str, token: str, now: u64, windows: bool) -> Report {
+    let none: Report = Report { verdict: .Ignored }
+    if token == "" || body.len() < 70 { return none }
+    let cut: u64 = body.len() - 69
+    if std.bytes.of_str(body).view_of()[cut..cut + 5] != std.bytes.of_str(":mac=").view_of() { return none }
+    let said: str = body[0..cut].clone()
+    if body[cut + 5..body.len()] != report_mac(said, token) { return none }
+    let pairs: Vec<str> = said.split(":")
+    let r: Report = Report { verdict: .Rejected }
+    for p in pairs { if r.time == 0 && p.starts_with("time=") && is_digits(p[5..p.len()].clone()) { r.time = std.num.parse_u64(p[5..p.len()]) ?? 0 } }
+    if r.time == 0 || r.time > now.saturating_add(REPORT_WINDOW) || now > r.time.saturating_add(REPORT_WINDOW) { return none }
+    for p in pairs { if r.pid == 0 && p.starts_with("pid=") && is_digits(p[4..p.len()].clone()) {
+        let n: u64 = std.num.parse_u64(p[4..p.len()]) ?? 0
+        if n <= 0x7fff_ffff { r.pid = n.to_i32() }
+    } }
+    if r.pid == 0 || body.len() > MAX_REPORT { return r }
+    let had: Vec<str> = []
+    let clears: bool = false
+    for p in pairs {
+        let at: u64 = p.find("=") catch { NotFound { .. } => return r }
+        let (key, value): (str, str) = (p[0..at].clone(), p[at + 1..p.len()].clone())
+        if key == "" || key == "mac" || had.contains(key) { return r }
+        for b in std.bytes.of_str(key) { if b < 'a' || b > 'z' { return r } }
+        for b in std.bytes.of_str(value) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '.' || b == ',' || b == '+' || b == '/' || b == '=' || b == '-') { return r } }
+        match key {
+            "pid" | "time" => if !is_digits(value) { return r },
+            "clear" => {
+                if value != "1" { return r }
+                clears = true
+            },
+            "need" => {
+                let known: Vec<str> = ["pid", "time", "mac", "argv", "cwd", "clear", "need"]
+                for k in value.split(",") { if !known.contains(k) { return r } }
+            },
+            "cwd" => {
+                let .Some(dir) = plain_text(value) else { return r }
+                if !whole_path(dir, windows) { return r }
+                r.cwd = dir
+            },
+            "argv" => {
+                let all: Vec<str> = value.split(",")
+                if all.len() > MAX_WORDS { return r }
+                for x in all {
+                    let .Some(word) = plain_text(x) else { return r }
+                    r.argv.push(word)
+                }
+                if !program_word(r.argv[0], windows) { return r }
+            },
+            _ => {},
+        }
+        had.push(key)
+    }
+    if !had.contains("pid") || clears == had.contains("argv") { return r }
+    r.verdict = if clears { .Cleared } else { .Accepted }
+    r
+}
+
+/// A process and those above it up to `top`, empty when it isn't below that one.
+pub fn line_up(all: Vec<ttb.sys.Proc>, pid: i32, top: i32) -> Vec<i32> {
+    let out: Vec<i32> = [pid]
+    let at: i32 = pid
+    for _ in 0..256 {
+        if at == top { return out }
+        let up: i32 = 0
+        for p in all { if p.pid == at { up = p.parent } }
+        if up <= 0 { return [] }
+        at = up
+        out.push(at)
+    }
+    []
+}
+
+/// A new secret for a pane, "" when the system has nothing random to give.
+fn new_token() -> str needs { std.sys.Host } {
+    let raw: Vec<u8> = std.sys.Random.bytes(43) catch { _ => return "" }
+    let s: str = ""
+    // There are 64 letters, so each is as likely as any other.
+    for b in raw { s.push(std.text.from_scalar(TOKEN_LETTERS.byte((b % 64).to_u64()).to_u32())) }
+    s
+}
+
+/// Whether programs are started again. Root has to ask for it: what runs with fewer rights in a pane could
+/// have something run with all of them.
+fn brings_back(conf: std.json.Value) -> bool needs { ttb.sys.Sys } { flag_or(conf, "restore_programs", std.os.windows() || ttb.sys.my_uid() != 0) }
+
+/// Takes in what a program in the pane at `i` reports.
+fn heard_report(mut d: Daemon, i: u64, body: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let r: Report = read_report(body, d.panes[i].token, epoch(), std.os.windows())
+    if r.verdict is .Ignored || r.pid == 0 { return }
+    let began: u64 = ttb.sys.began(r.pid)
+    let line: Vec<i32> = if began == 0 { [] } else { line_up(ttb.sys.processes(), r.pid, d.panes[i].pty.pid) }
+    let before: u64 = 0
+    for x in d.panes[i].records { if x.pid == r.pid && x.began == began { before = x.time } }
+    if r.time < before { return }
+    let ours: bool = !line.is_empty()
+    // Its command would run with other rights than it has.
+    if ttb.sys.owner_of(r.pid) is .Some(u) && u != ttb.sys.my_uid() { ours = false }
+    d.panes[i].records.retain { x => x.pid != r.pid && !(ours && x.given && line.contains(x.pid)) }
+    d.told_new = true
+    // Another process than one of this pane's has nothing to say here.
+    if !ours || d.panes[i].records.len() >= MAX_RECORDS { return }
+    let how: Option<Comeback> = .None
+    if r.verdict is .Accepted {
+        let named: bool = r.cwd != ""
+        how = .Some(Comeback { argv: r.argv.clone(), cwd: if named { r.cwd.clone() } else { ttb.sys.folder_of(r.pid) }, named, uid: ttb.sys.my_uid() })
+    }
+    // Also without a command, so that an older report doesn't count after this one.
+    let time: u64 = if r.verdict is .Rejected { before } else { r.time }
+    d.panes[i].records.push(Record { pid: r.pid, began, time, how, line, since: std.sys.Clock.now() })
+}
+
+/// Forgets what programs said that have ended.
+fn forget_ended(mut d: Daemon) needs { ttb.sys.Sys, std.sys.Host } {
+    let now: u64 = std.sys.Clock.now()
+    if now - d.records_at < 500 * MS { return }
+    d.records_at = now
+    let lost: bool = false
+    for p in mut d.panes {
+        if p.records.is_empty() { continue }
+        for r in mut p.records { if r.gone == 0 && ttb.sys.began(r.pid) != r.began { r.gone = now } }
+        let n: u64 = p.records.len()
+        p.records.retain { r => r.gone == 0 || now - r.gone < LINGER }
+        if p.records.len() != n { lost = true }
+    }
+    if lost { d.told_new = true }
+}
+
+/// What to start in place of what runs in a pane now. Of several programs it is the one in front, or what it was
+/// started from; behind a shell's prompt, the one that spoke last.
+fn comeback_of(p: Pane, agent: bool, agent_line: str) -> Option<Comeback> needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
+    let now: u64 = std.sys.Clock.now()
+    let all: Vec<Record> = []
+    for r in p.records { if r.how.is_some() && !(r.given && now - r.since < PROVEN) { all.push(r.clone()) } }
+    if all.is_empty() {
+        // Not typed yet.
+        return if p.first_line != "" { p.back.clone() } else { .None }
+    }
+    let tops: Vec<Record> = []
+    for r in all { if !all.any({ x => x.pid != r.pid && r.line.contains(x.pid) }) { tops.push(r.clone()) } }
+    let front: i32 = p.pty.foreground()
+    let line: Vec<i32> = if tops.any({ r => r.pid == front }) { [front] } else { line_up(ttb.sys.processes(), front, p.pty.pid) }
+    for r in tops { if line.contains(r.pid) && r.how is .Some(c) { return .Some(c.now(agent, r.pid == p.pty.pid)) } }
+    if agent_line != "" { return .None }
+    let last: Record = tops[tops.len() - 1].clone()
+    if last.how is .Some(c) { .Some(c.now(false, last.pid == p.pty.pid)) } else { .None }
+}
+
+fn comeback_json(c: Option<Comeback>) -> str {
+    let .Some(x) = c else { return "null" }
+    "{\"argv\":${std.json.encode(x.argv)},\"cwd\":${std.json.encode(x.cwd)},\"named\":${x.named},\"uid\":${x.uid},\"agent\":${x.agent},\"first\":${x.first}}"
+}
+
+fn read_comeback(v: std.json.Value) -> Option<Comeback> {
+    let argv: Vec<str> = texts(v, "argv")
+    if argv.is_empty() { return .None }
+    .Some(Comeback { argv, cwd: text(v, "cwd"), named: flag(v, "named"), uid: (num(v, "uid") ?? 0).to_u32(), agent: flag(v, "agent"), first: flag(v, "first") })
+}
+
+fn comeback_in(v: std.json.Value, key: str) -> Option<Comeback> { if v.get_view(key) is .Some(x) { read_comeback(x) } else { .None } }
+
+/// What is typed at the first prompt. A space before it keeps it out of the history of most shells.
+/// The first program of a pane takes the place of the shell again, once that has read its files.
+fn comeback_line(shell: str, first: bool) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let own: str = ttb.client.own_program()
+    let how: str = if first && gives_way(shell) { " exec" } else { "" }
+    if std.os.windows() || !ttb.sys.rooted(own) || quoted(own) != own { "$how ttb resume" } else { "$how $own resume" }
+}
+
+/// Whether a shell can become another program.
+pub fn gives_way(shell: str) -> bool { !std.os.windows() && ["bash", "zsh", "fish", "nu", "sh", "dash", "ksh"].any({ x => x == leaf(shell) }) }
+
+/// Gives the command of a pane away, once, to the process that is about to become it.
+fn give_comeback(mut d: Daemon, v: std.json.Value) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } {
+    // What the shell said before it made way comes first.
+    pump_panes(mut d)
+    let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+    let n: u64 = num(v, "pid") ?? 0
+    let pid: i32 = if n <= 0x7fff_ffff { n.to_i32() } else { 0 }
+    let line: Vec<i32> = if pid == 0 { [] } else { line_up(ttb.sys.processes(), pid, d.panes[at].pty.pid) }
+    if line.is_empty() { fail Fail { msg: "that isn't in this pane" } }
+    let .Some(c) = std.mem.replace(mut d.panes[at].back, .None) else { fail Fail { msg: "there is nothing to go on with here" } }
+    let first: bool = pid == d.panes[at].pty.pid
+    let shell: Vec<str> = if first { d.panes[at].argv.clone() } else { [] }
+    if first {
+        // From here on the pane is as if it had been opened on that program.
+        d.panes[at].argv = c.argv.clone()
+        d.panes[at].at_prompt = .None
+        d.panes[at].hooked = false
+    }
+    let line_out: str = comeback_json(.Some(c.now(c.agent, first)))
+    let out: str = "${line_out[0..line_out.len() - 1]},\"shell\":${std.json.encode(shell)}}"
+    d.panes[at].records.push(Record { pid, began: ttb.sys.began(pid), time: 0, how: .Some(c), line, given: true, since: std.sys.Clock.now() })
+    d.told_new = true
+    out
+}
+
+/// The process that was given a command couldn't become it, and becomes the shell of its pane instead. It keeps its
+/// number, so nobody would see that it isn't that program.
+fn stay_shell(mut d: Daemon, v: std.json.Value) -> str needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } fails { Fail } {
+    let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+    let shell: Vec<str> = texts(v, "shell")
+    if shell.is_empty() || num(v, "pid") != Option.Some(d.panes[at].pty.pid.to_u64()) { fail Fail { msg: "that isn't the first program of this pane" } }
+    let pid: i32 = d.panes[at].pty.pid
+    d.panes[at].records.retain { r => r.pid != pid }
+    d.panes[at].argv = shell
+    d.told_new = true
+    "true"
+}
+
+fn records_json(all: Vec<Record>) -> str {
+    let out: Vec<str> = []
+    for r in all {
+        let line: Vec<str> = []
+        for x in r.line { line.push("$x") }
+        out.push("{\"pid\":${r.pid},\"began\":\"${r.began}\",\"time\":${r.time},\"how\":${comeback_json(r.how)},\"line\":[${std.text.join(line, ",")}],\"given\":${r.given},\"since\":${r.since}}")
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+fn read_records(v: std.json.Value) -> Vec<Record> {
+    let out: Vec<Record> = []
+    let .Some(all) = v.get_view("records") else { return out }
+    for i in 0..all.len() {
+        let .Some(r) = all.at_view(i) else { break }
+        let line: Vec<i32> = []
+        if r.get_view("line") is .Some(xs) { for j in 0..xs.len() { if xs.at_view(j) is .Some(x) { line.push((x.as_u64() ?? 0).to_i32()) } } }
+        out.push(Record { pid: signed(r, "pid"), began: std.num.parse_u64(text(r, "began")) ?? 0, time: num(r, "time") ?? 0, how: comeback_in(r, "how"), line, given: flag(r, "given"), since: num(r, "since") ?? 0 })
+    }
+    out
+}
+
+/// A command to be looked at. Signs that aren't seen or turn the direction of the text are written out.
+pub fn shown_command(argv: Vec<str>) -> str {
+    let words: Vec<str> = []
+    for a in argv { words.push(if a == "" { "''" } else { quoted(a) }) }
+    let out: str = ""
+    for c in std.text.join(words, " ").chars() {
+        let hides: bool = c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0xad || c == 0x61c || c == 0x180e || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff || c >= 0xe0000
+        if hides { out.push("<U+${std.text.fmt_hex_u64(c.to_u64(), 4)}>") } else { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}

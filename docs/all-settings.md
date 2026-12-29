@@ -76,6 +76,7 @@ What starts in a new pane is only in the file:
 | `sidebar_auto_grouping` | `true` | off: tabs that are in no pinned group make one flat list |
 | `tab_group_activation` | `"recent"` | the tab a group shows then: the one used last, or `first` |
 | `restore_session` | `true` | bring tabs back when the server starts |
+| `restore_programs` | `true` | start programs again that say how, by the [Program Resume Protocol](overview.md#programs-that-come-back); for root only when this is set to `true` in the file |
 | `confirm_close` | `"when-busy"` | or `never`, `always` |
 | `dim_inactive_panes` | `false` | |
 | `focus_follows_mouse` | `false` | in the window |

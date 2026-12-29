@@ -79,6 +79,7 @@
 | `sidebar_auto_grouping` | `true` | 关闭后，不在固定分组中的标签页排成一个不分组的列表 |
 | `tab_group_activation` | `"recent"` | 转到分组时显示的标签页：上次使用的，或 `first` 表示第一个 |
 | `restore_session` | `true` | 服务器启动时恢复标签页 |
+| `restore_programs` | `true` | 重新启动会说明如何恢复的程序（OSC 7577）；对 root 仅当文件中写明 `true` 时生效 |
 | `confirm_close` | `"when-busy"` | 或 `never`、`always` |
 | `dim_inactive_panes` | `false` | |
 | `focus_follows_mouse` | `false` | 用于窗口 |

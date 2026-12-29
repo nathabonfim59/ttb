@@ -80,6 +80,7 @@ O que começa em um painel novo só está no arquivo:
 | `sidebar_auto_grouping` | `true` | desligado: as abas que não estão em um grupo fixado formam uma só lista |
 | `tab_group_activation` | `"recent"` | a aba que um grupo mostra então: a última usada, ou `first` |
 | `restore_session` | `true` | traz as abas de volta quando o servidor inicia |
+| `restore_programs` | `true` | inicia de novo os programas que dizem como (OSC 7577); para o root, só com `true` escrito no arquivo |
 | `confirm_close` | `"when-busy"` | ou `never`, `always` |
 | `dim_inactive_panes` | `false` | |
 | `focus_follows_mouse` | `false` | na janela |

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Programs can come back after the server or the computer restarted, and after a tab slept: those that say how to start them again by the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577) are started that way in their pane, in the folder they were in. A pane's programs prove with a secret that they are the ones who said it, so a file that is shown or another machine can't have anything run. *Resume programs after a restart* (`restore_programs`) turns it off; as root it is off unless the settings file says otherwise.
 - *New Window* in Search Everywhere opens another window with a new workspace, on the machine you are on.
 - Fixed: Ctrl-Enter in *Switch Workspace…* did nothing on machines, on their row to connect and on *New Workspace*. All open in a new window now, as do *Connect to …* and the machines in Search Everywhere.
 - Fixed: Ctrl-Enter on a workspace of another machine opened nothing, without a word, when the machine wanted a password or couldn't be reached. The window you are in asks and says why now, and the new one uses that login.

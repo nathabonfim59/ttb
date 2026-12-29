@@ -1,0 +1,74 @@
+namespace ttb.server
+
+// The secret and the hashes are those of the examples in the specification.
+const SECRET: str = "dummy-token-replace-me"
+const AT: u64 = 1795543200
+
+fn sealed(said: str) -> str { "$said:mac=${report_mac(said, SECRET)}" }
+fn heard(said: str) -> Report { read_report(sealed(said), SECRET, AT, false) }
+
+test "the examples of the specification" {
+    let r: Report = read_report("pid=74877:time=1795543200:argv=bnZpbQ==,LVM=,L2hvbWUvdXNlci8ubG9jYWwvc3RhdGUvbnZpbS9zZXNzaW9ucy84ZjJjMWQudmlt:mac=9dbb99bfb856749a87563839d7ce9062818d78cf25909db93f309e0cd3b1909b", SECRET, AT, false)
+    assert r.verdict == Verdict.Accepted && r.pid == 74877 && r.argv == ["nvim", "-S", "/home/user/.local/state/nvim/sessions/8f2c1d.vim"]
+    assert read_report("pid=74877:time=1795543200:clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93", SECRET, AT, false).verdict == Verdict.Cleared
+    let g: Report = read_report("pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1", SECRET, AT, false)
+    assert g.verdict == Verdict.Accepted && g.argv == ["lazygit"] && g.cwd == "/home/user/src/project"
+    let w: Report = read_report("pid=90412:time=1795543200:argv=cmVzdW1lLXdyYXA=,c3No,ZGV2Ym94:mac=e76149d0ba54a83570ffab0583867dacdfa23928ba9d18604f0badea88b62b65", SECRET, AT, false)
+    assert w.verdict == Verdict.Accepted && w.argv == ["resume-wrap", "ssh", "devbox"]
+}
+
+test "without the right hash and time a report is ignored" {
+    let good: str = "pid=7:time=$AT:argv=bnZpbQ=="
+    assert heard(good).verdict == Verdict.Accepted
+    assert read_report(good, SECRET, AT, false).verdict == Verdict.Ignored
+    assert read_report("?", SECRET, AT, false).verdict == Verdict.Ignored
+    assert read_report(sealed(good), "another-token-altogether", AT, false).verdict == Verdict.Ignored
+    // A pane without a secret hears nothing, also not with the hash of no secret.
+    assert read_report("$good:mac=${report_mac(good, "")}", "", AT, false).verdict == Verdict.Ignored
+    assert read_report("mac=${report_mac(good, SECRET)}:$good", SECRET, AT, false).verdict == Verdict.Ignored
+    assert read_report(sealed(good).replace("bnZpbQ", "bnZpbR"), SECRET, AT, false).verdict == Verdict.Ignored
+    assert read_report(sealed(good), SECRET, AT + 60, false).verdict == Verdict.Accepted && read_report(sealed(good), SECRET, AT + 61, false).verdict == Verdict.Ignored
+    assert read_report(sealed(good), SECRET, AT - 60, false).verdict == Verdict.Accepted && read_report(sealed(good), SECRET, AT - 61, false).verdict == Verdict.Ignored
+    assert heard("pid=7:argv=bnZpbQ==").verdict == Verdict.Ignored
+    assert heard("pid=7:time=99999999999999999999999:argv=bnZpbQ==").verdict == Verdict.Ignored
+}
+
+test "one that breaks the rules is rejected" {
+    let head: str = "pid=7:time=$AT"
+    // ./run.sh, an empty program, -x, both or neither command and clear, a folder that isn't whole, an unknown need.
+    for bad in ["argv=Li9ydW4uc2g=", "argv=", "argv=LXg=", "argv=bnZpbQ==:clear=1", "x=1", "clear=0", "argv=bnZpbQ==:cwd=cHJvamVjdA==", "argv=bnZpbQ==:need=later", "argv=bnZpbQ==:need=",
+        "argv=bnZpbQ=", "argv=bnZpb", "argv=bnZpbQ===", "argv=bn=pbQ==", "argv=bn-_", "argv=bnZpbQ==,Cg==", "argv=bnZpbQ==,woU=", "argv=bnZpbQ==,/w==", "argv=bnZpbQ==:argv=bnZpbQ==", "argv=bnZpbQ==:pid=8", "argv=bnZpbQ==:X=1", "argv=bnZpbQ==:", "argv=bnZpbQ==:a", "argv=bnZpbQ==:a=b;c", "argv=bnZpbQ==:a=\u{e9}"] {
+        let r: Report = heard("$head:$bad")
+        assert r.verdict == Verdict.Rejected && r.pid == 7
+    }
+    // Nobody is known by such a number.
+    assert heard("pid=99999999999:time=$AT:clear=1").pid == 0 && heard("pid=07:time=$AT:clear=1").pid == 0
+}
+
+test "what may be left out or added" {
+    assert heard("argv=bnZpbQ,,YQ:later=x:need=argv,cwd:time=$AT:pid=7").argv == ["nvim", "", "a"]
+    let words: Vec<str> = []
+    for _ in 0..64 { words.push("YQ") }
+    assert heard("pid=7:time=$AT:argv=${std.text.join(words, ",")}").argv.len() == 64
+    // Nothing in a word means anything.
+    assert heard("pid=7:time=$AT:argv=bnZpbQ==,${std.enc.base64_str(std.bytes.of_str("$$(reboot); `x`"), .Standard)}").argv[1] == "$$(reboot); `x`"
+}
+
+test "whole paths on Windows" {
+    for p in ["C:\\Users\\me", "c:/Users/me", "\\\\server\\share\\code"] { assert whole_path(p, true) }
+    for p in ["\\code", "/code", "C:code", "/C:/Users/me", "\\\\server"] { assert !whole_path(p, true) }
+}
+
+test "which shells make way for a program" {
+    if !std.os.windows() { assert gives_way("/usr/bin/zsh") && gives_way("nu") && !gives_way("/usr/bin/pwsh") && !gives_way("/opt/menu") }
+}
+
+test "who is above a process" {
+    let all: Vec<ttb.sys.Proc> = [ttb.sys.Proc { pid: 5, parent: 1, name: "sh" }, ttb.sys.Proc { pid: 9, parent: 5, name: "nvim" }, ttb.sys.Proc { pid: 11, parent: 9, name: "x" }, ttb.sys.Proc { pid: 7, parent: 1, name: "y" }]
+    assert line_up(all, 11, 5) == [11, 9, 5] && line_up(all, 5, 5) == [5]
+    assert line_up(all, 7, 5).is_empty() && line_up(all, 99, 5).is_empty()
+}
+
+test "a command that is shown hides nothing" {
+    assert shown_command(["nvim", "a b", "", "x\u{202e}y"]) == "nvim 'a b' '' 'x<U+202e>y'"
+}
