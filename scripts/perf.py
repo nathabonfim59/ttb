@@ -321,13 +321,26 @@ def far_document(t):
     try: n.ask('stop')
     except Exception: pass
     r.close(); return out
+def far_beside(t):
+    "Typing in one pane while the one above it prints without end."
+    r = Rig(t, FAR); r.s.ask('pane.resize', pane=r.pane, rows=40, cols=130); d = r.dir; near = lambda *a: subprocess.run([t, *a], env={**r.env, 'TTB_SOCKET': f'{d}/near/s.sock'}, cwd=d, capture_output=True, text=True, timeout=30).stdout
+    near('new', r.repo, '--name', 'outer'); n = Server(f'{d}/near/s.sock'); o = n.ask('ws.list')['workspaces'][0]['tabs'][0]['active']; n.ask('pane.resize', pane=o, rows=40, cols=160); b = r.s.ask('pane.split', pane=r.pane, down=True)['pane']
+    n.type(o, f'clear; env -u TTB_PANE -u TTB_WS TTB_MACHINE=box {t} attach one\r'); time.sleep(3); r.s.type(b, 'clear; cat\r'); r.s.type(r.pane, 'clear; yes "$(seq -s \' \' 30)"\r'); r.s.ask('pane.focus', pane=b); time.sleep(4); took = []
+    for i in range(30):
+        t0 = time.perf_counter(); n.type(o, 'Q')
+        while 'Q' * (i + 1) not in n.ask('pane.capture', pane=o)['text'] and time.perf_counter() < t0 + 4: time.sleep(0.003)
+        took.append((time.perf_counter() - t0) * 1000); time.sleep(0.05)
+    took.sort(); out = {'key ms, median': statistics.median(took), 'key ms, 95 %': took[28], 'key ms, worst': took[-1]}
+    try: n.ask('stop')
+    except Exception: pass
+    r.close(); return out
 def far_titles(t): return other_titles(t, FAR)
 def far_own_titles(t): return own_titles(t, FAR)
 def far_layouts(t): return layouts(t, FAR)
 def far_switch(t): return switch(t, FAR)
 def far_stop_flood(t): return stop_flood(t, FAR)
 
-ALL = [calm, spinner, typing, scrolling, flood, stop_flood, hidden_tab, other_titles, own_titles, layouts, switch, windows, many_panes, machines, far_start, far_typing, far_document, far_titles, far_own_titles, far_layouts, far_switch, far_stop_flood]
+ALL = [calm, spinner, typing, scrolling, flood, stop_flood, hidden_tab, other_titles, own_titles, layouts, switch, windows, many_panes, machines, far_start, far_typing, far_beside, far_document, far_titles, far_own_titles, far_layouts, far_switch, far_stop_flood]
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a[0] == '--compare':

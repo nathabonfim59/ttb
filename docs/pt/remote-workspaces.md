@@ -35,7 +35,9 @@ O menu de uma máquina em *Máquinas SSH…* mostra só os espaços de trabalho 
 diz quanto demora uma mensagem de ida e volta até a máquina.
 
 As máquinas são consultadas quando você abre o seletor, por no máximo 20 segundos e sem perguntas. O que uma máquina
-tinha da última vez aparece até ela responder. Uma que não pode ser alcançada diz por quê.
+tinha da última vez aparece até ela responder. Uma que não pode ser alcançada diz por quê. A conexão feita para isso
+fica por dois minutos, então abrir um desses espaços de trabalho não faz login de novo; no Windows, o `ssh` não consegue
+fazer isso. Se a sua configuração tem um `ControlPath`, é ele que é usado.
 
 ## Um espaço de trabalho, dois computadores
 {: #one-workspace-two-computers}
@@ -56,7 +58,8 @@ janela dele muda.
 Quando a conexão se perde, `attach` e `window` continuam mostrando o que havia ali e tentam de novo até a máquina
 responder. Os shells nela nunca foram interrompidos.
 
-Ele tenta depois de um segundo, depois dois, cinco, e a cada quinze. Em um terminal, Ctrl-C sai em vez de esperar.
+Ele tenta na hora, depois de cerca de um segundo, dois, cinco, e a cada quinze. Em um terminal, Ctrl-C sai em vez de
+esperar.
 
 *a outra máquina tem um ttb mais antigo* aparece quando algo precisa de um mais novo lá: instale-o de novo e reinicie o
 servidor dele com `ttb server restart` naquela máquina.

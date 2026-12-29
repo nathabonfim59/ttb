@@ -6,6 +6,8 @@ namespace ttb.server
 const LATE: u64 = 131072
 /// Bytes in one message, so that a slow link shows something several times a second.
 const PIECE: u64 = 32768
+/// Pieces of a scrollback that are packed at a time.
+const PACKS: u64 = 2
 /// What may wait for a client before it is left behind, on another machine and on this one.
 const WAITS_FAR: u64 = 262144
 const WAITS_NEAR: u64 = 4194304
@@ -21,6 +23,33 @@ fn Daemon.sized(mut d: Daemon, at: u64, rows: u64, cols: u64) needs { ttb.sys.Sy
     d.panes[at].term.resize(rows, cols)
     d.panes[at].made = d.mark()
     if !d.panes[at].lost { d.panes[at].pty.resize(win_size(rows, cols)) }
+}
+
+/// After so long without output a scrollback is packed, once it was written to disk.
+const COOLS: u64 = 5000 * MS
+
+/// Before the last `rows` rows of its scrollback are read.
+fn Pane.warm(mut p: Pane, rows: u64) needs { std.sys.Clock } {
+    p.term.unpack(rows)
+    p.packed = false
+    p.read_at = std.sys.Clock.now()
+}
+
+/// Packs the scrollback of one terminal that has been quiet, a little at a time, as nothing else happens meanwhile.
+/// Whether there is more to do at once.
+fn pack_some(mut d: Daemon) -> bool needs { ttb.sys.Sys, std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    for p in mut d.panes {
+        if p.packed || p.dirty || now < std.num.max(p.fed_at, p.read_at) + COOLS { continue }
+        p.packed = !p.term.pack(PACKS)
+        d.unpaid = true
+        return true
+    }
+    if d.unpaid {
+        d.unpaid = false
+        ttb.sys.give_back()
+    }
+    false
 }
 
 fn Pane.keep(mut p: Pane, b: [u8]) {
@@ -41,15 +70,22 @@ fn pass_output(mut d: Daemon, i: u64, b: [u8]) needs { std.sys.Clock } {
     let from: u64 = d.panes[i].fed
     d.panes[i].keep(b)
     d.panes[i].fed_at = std.sys.Clock.now()
+    d.panes[i].packed = false
     let (id, ws) = (d.panes[i].id, d.panes[i].ws)
     let lines: Vec<str> = []
+    let now: u64 = d.panes[i].fed_at
     for c in mut d.conns {
+        if c.flow.on && c.pane != id {
+            if c.ws != 0 && c.ws == ws { c.pass(id, from, b, now) }
+            continue
+        }
         if c.pane != id && (c.ws == 0 || c.ws != ws || !c.wants(id)) { continue }
         if lines.is_empty() {
             let at: u64 = 0
             while at < b.len() {
                 let end: u64 = std.num.min(at + PIECE, b.len())
-                lines.push("{\"event\":\"output\",\"pane\":$id,\"at\":${from + end},\"data\":\"${std.enc.base64_str(b[at..end], .Standard)}\"}")
+                let (line, _) = output_line(id, from + end, b[at..end])
+                lines.push(line)
                 at = end
             }
         }
@@ -84,12 +120,47 @@ fn sync(mut d: Daemon, conn: u64, v: std.json.Value) -> str needs { ttb.sys.Sys,
     let (rows, cols) = size_of(v)
     d.sized(at, rows, cols)
     let id: u64 = d.panes[at].id
-    d.conns[conn].behind.retain { b => b.0 != id }
-    let head: str = "{\"pane\":$id,\"made\":${d.panes[at].made},\"at\":${d.panes[at].fed}"
-    if num(v, "made") == Option.Some(d.panes[at].made) && num(v, "at") is .Some(has) && d.panes[at].since(has) is .Some(b) { return "$head,\"data\":\"${std.enc.base64_str(b, .Standard)}\"}" }
-    let t: view ttb.vt.Term = d.panes[at].term
-    let last: u64 = num(v, "last") ?? t.old()
-    "$head,\"short\":${last < t.old()},\"text\":${std.json.encode(t.replay_part(last))}}"
+    d.conns[conn].sees_all(id)
+    d.panes[at].warm(num(v, "last") ?? std.u64.MAX)
+    let has: Option<(u64, u64)> = if num(v, "made") is .Some(made) && num(v, "at") is .Some(to) { .Some((made, to)) } else { .None }
+    d.panes[at].lacking(has, num(v, "last"))
+}
+
+/// Nothing of a pane waits for a client any more.
+fn Conn.sees_all(mut c: Conn, pane: u64) {
+    c.behind.retain { b => b.0 != pane }
+    c.flow.held.retain { h => h.pane != pane }
+}
+
+/// What a client lacks of a pane that has it up to the place in `has` of the terminal with that number.
+fn Pane.lacking(p: Pane, has: Option<(u64, u64)>, last: Option<u64>) -> str {
+    let head: str = "{\"pane\":${p.id},\"rows\":${p.term.rows},\"cols\":${p.term.cols},\"made\":${p.made},\"at\":${p.fed}"
+    if has is .Some(h) && h.0 == p.made && p.since(h.1) is .Some(b) { return "$head,\"data\":\"${std.enc.base64_str(b, .Standard)}\"}" }
+    let rows: u64 = last ?? p.term.old()
+    "$head,\"short\":${rows < p.term.old()},\"text\":${std.json.encode(p.term.replay_part(rows))}}"
+}
+
+/// The terminals of the tab in front for a client that shows them next, at the size they have, so that it needn't
+/// ask for them. It gets their output from here on. `have` says what it has already: pane, number and place.
+fn screens(mut d: Daemon, conn: u64, s: u64, v: std.json.Value) -> str needs { std.sys.Clock } {
+    let ids: Vec<u64> = []
+    for t in d.spaces[s].tabs { if t.id == d.spaces[s].active { t.root.panes(mut ids) } }
+    let all: Vec<str> = []
+    for p in mut d.panes {
+        if !ids.contains(p.id) { continue }
+        let has: Option<(u64, u64)> = .None
+        if v.get_view("have") is .Some(xs) { for i in 0..xs.len() {
+            let .Some(x) = xs.at_view(i) else { break }
+            let n: Vec<u64> = []
+            for k in 0..x.len() { if x.at_view(k) is .Some(one) { n.push(one.as_u64() ?? 0) } }
+            if n.len() == 3 && n[0] == p.id { has = .Some((n[1], n[2])) }
+        } }
+        p.warm(num(v, "last") ?? std.u64.MAX)
+        all.push(p.lacking(has, num(v, "last")))
+    }
+    for id in ids { d.conns[conn].sees_all(id) }
+    d.conns[conn].shows = .Some(ids)
+    "[${std.text.join(all, ",")}]"
 }
 
 /// The number of each terminal of a workspace.

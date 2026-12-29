@@ -81,6 +81,29 @@ pub fn Term.resize(mut t: Term, rows: u64, cols: u64) {
 
 pub fn Term.clear_history(mut t: Term) { t.e.clear_scrollback() }
 
+/// Packs a little of the scrollback nobody has looked at, at most `pages` pieces of it; whether more is left to do.
+/// Its rows can't be read until `unpack` was asked for them.
+pub fn Term.pack(mut t: Term, pages: u64) -> bool { t.e.compress_cold_scrollback(pages).has_more }
+
+/// Makes the last `rows` rows of the scrollback readable again.
+pub fn Term.unpack(mut t: Term, rows: u64) {
+    if t.e.primary.pages.cold_count == 0 { return }
+    let old: u64 = t.old()
+    let was: u64 = std.u64.MAX
+    for i in old - std.num.min(rows, old)..old {
+        let id: u64 = t.e.primary.pages.locate(i).page_id.to_u64()
+        if id == was { continue }
+        was = id
+        t.e.primary.pages.materialize_page(id)
+    }
+}
+
+/// How many bytes the scrollback saves by being packed.
+pub fn Term.saved(t: Term) -> u64 { t.e.scrollback_stats().saved_bytes }
+
+/// The program said that the picture on the screen isn't finished (mode 2026).
+pub fn Term.drawing(t: Term) -> bool { t.e.modes().sync_output }
+
 /// Rows of scrollback above the screen; a line is counted from the oldest of them.
 pub fn Term.old(t: Term) -> u64 { t.e.primary.scrollback_len() }
 
@@ -202,6 +225,8 @@ fn read_row(s: vt.Screen, at: u64, mut links: Vec<str>) -> Row {
     let cells: Vec<Cell> = Vec.with_capacity(s.cols)
     if at >= s.pages.total_rows { return blank_row(s.cols) }
     let loc: vt.RowLoc = s.pages.locate(at)
+    // Whoever reads in the scrollback of a terminal that packs it has said so. See `unpack`.
+    if s.pages.cold_count > 0 && s.pages.pages[loc.page_id.to_u64()].is_cold() { return blank_row(s.cols) }
     let p: view vt.Page = s.pages.pages[loc.page_id.to_u64()]
     let known: u16 = 0
     let known_style: vt.Style = p.styles.get(0)

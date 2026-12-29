@@ -82,9 +82,8 @@ pub fn ago(secs: u64) -> str {
     if secs < 60 { "now" } else if secs < 3600 { "${secs / 60} min" } else if secs < 86400 { "${secs / 3600} h" } else if secs < 86400 * 60 { "${secs / 86400} d" } else { "${secs / (86400 * 30)} mo" }
 }
 
-/// The shell in the pane waits at a prompt, what its history file holds, when that ran, and which file.
-fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>, Map<str, u64>, str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => return (false, [], Map.new(), "") }
+/// The shell in a pane and the file with its history, from what `pane.state` said; "" where I know of none.
+fn past_file(st: std.json.Value) -> (str, str) needs { ttb.sys.Sys, std.sys.Host } {
     let shell: str = ttb.server.leaf(ttb.server.text(st, "shell"))
     let path: str = match shell {
         "bash" => "~/.bash_history",
@@ -93,12 +92,67 @@ fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>, Map<str, u64>, str) needs 
         "nu" => "~/.config/nushell/history.txt",
         "pwsh" | "powershell" if std.os.windows() => "${ttb.sys.slashes(std.sys.Env.var("APPDATA") ?? "")}/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
         "pwsh" => "~/.local/share/powershell/PSReadLine/ConsoleHost_history.txt",
-        _ => return (false, [], Map.new(), ""),
+        _ => return (shell, ""),
     }
     if ttb.server.text(st, "history") != "" { path = ttb.server.text(st, "history") }
-    let ready: bool = ttb.server.flag(st, "at_prompt") && ttb.server.flag(st, "free")
-    let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(path)}}") catch { Fail { .. } => return (ready, [], Map.new(), path) }
+    (shell, path)
+}
+
+/// The shell's history as it was read from another machine.
+struct PastFile {
+    path: str = ""
+    raw: Vec<u8> = []
+    /// From here on only what was added is asked for, 0 when all is.
+    from: u64 = 0
+    /// The server there can only send all of it.
+    whole: bool = false
+}
+
+/// So many bytes that are here already come again, to see that the file only grew.
+const PAST_SEAM: u64 = 64
+/// After so much more, less is asked for again.
+const PAST_MORE: u64 = 32768
+
+/// What to ask to read a history file. Of one on another machine that was read before it's only the end.
+fn Ui.past_ask(u: Ui, far: bool, path: str) -> (str, str) {
+    if far && !u.past_kept.whole && u.past_kept.path == path && u.past_kept.from > 0 { return ("file.part", "{\"path\":${std.json.encode(path)},\"at\":${u.past_kept.from - PAST_SEAM},\"len\":16777216}") }
+    ("file.read", "{\"path\":${std.json.encode(path)}}")
+}
+
+/// Puts what was read to what is here. False when the file isn't the one from before with more at its end.
+fn Ui.past_joins(mut u: Ui, tail: Vec<u8>) -> bool {
+    let from: u64 = u.past_kept.from - PAST_SEAM
+    if tail.len() < PAST_SEAM || tail.slice(0, PAST_SEAM) != u.past_kept.raw.slice(from, from + PAST_SEAM) { return false }
+    let all: Vec<u8> = u.past_kept.raw.slice(0, from)
+    all.append_move(tail.clone())
+    if tail.len() > PAST_MORE { u.past_kept.from = all.len() }
+    u.past_kept.raw = all
+    true
+}
+
+/// The bytes of a history file.
+fn Ui.past_bytes(mut u: Ui, mut l: Link, path: str) -> Vec<u8> needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let (method, params) = u.past_ask(l.far, path)
+    if method == "file.part" {
+        let r: std.json.Value = l.call(method, params) catch { Fail { msg, code, lost } => {
+            if lost { fail Fail { msg, code, lost } }
+            u.past_kept.whole = msg.contains("unknown request")
+            .Null
+        } }
+        if u.past_joins(std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(r, "data")), .Standard) catch { _ => [] }) { return u.past_kept.raw.clone() }
+    }
+    let r: std.json.Value = l.call("file.read", "{\"path\":${std.json.encode(path)}}")?
     let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(ttb.server.text(r, "data")), .Standard) catch { _ => [] }
+    if l.far { u.past_kept = PastFile { path: path.clone(), raw: raw.clone(), from: if raw.len() >= PAST_SEAM { raw.len() } else { 0 }, whole: u.past_kept.whole } }
+    raw
+}
+
+/// The shell in the pane waits at a prompt, what its history file holds, when that ran, and which file.
+fn Ui.past_of(mut u: Ui, mut l: Link, st: std.json.Value) -> (bool, Vec<str>, Map<str, u64>, str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let (shell, path) = past_file(st)
+    if path == "" { return (false, [], Map.new(), "") }
+    let ready: bool = ttb.server.flag(st, "at_prompt") && ttb.server.flag(st, "free")
+    let raw: Vec<u8> = u.past_bytes(mut l, path) catch { Fail { .. } => return (ready, [], Map.new(), path) }
     let said: str = std.text.from_utf8_lossy(raw)
     (ready, past_commands(if shell == "powershell" { "pwsh" } else { shell }, said), past_times(shell, said), path)
 }
@@ -106,7 +160,8 @@ fn Ui.past_of(u: Ui, mut l: Link) -> (bool, Vec<str>, Map<str, u64>, str) needs 
 /// Opens the search when the pane waits at a prompt; false hands the key to the program.
 fn Ui.past(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.conf.history_search { return false }
-    let (ready, lines, times, file) = u.past_of(mut l)?
+    let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}") catch { Fail { .. } => return false }
+    let (ready, lines, times, file) = u.past_of(mut l, st)?
     if !ready { return false }
     let all: Vec<Hit> = []
     let cwd: str = ""

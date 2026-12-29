@@ -15,16 +15,35 @@ struct View {
     at: u64 = 0
     /// It gets all that is printed. One that doesn't is brought up to date when it shows again.
     live: bool = true
-    /// Its scrollback isn't whole yet.
+    /// Its scrollback isn't whole yet, and whether more was asked for since it came.
     short: bool = false
+    grown: bool = false
     /// When something last came for it.
     heard: u64 = 0
+}
+
+/// A program that shows said that its picture isn't finished. That is waited for, but not long, so that no half of
+/// one is seen and nothing is painted twice.
+pub fn Ui.unfinished(mut u: Ui, now: u64) -> bool {
+    if !u.views.any({ v => v.term.drawing() }) {
+        u.drawn_from = 0
+        return false
+    }
+    if u.drawn_from == 0 { u.drawn_from = now }
+    now < u.drawn_from + 100 * MS
 }
 
 fn View.back(v: View) -> bool { v.scroll > 0 || v.part > 0 }
 
 struct Ui {
     ws: str
+    /// The question for more of a scrollback that is out, 0 for none.
+    filling: u64 = 0
+    /// Since when a program that shows isn't done with its picture.
+    drawn_from: u64 = 0
+    past_kept: PastFile = PastFile {}
+    /// The workspace was changed from here, so it is read again at once.
+    reads_again: bool = false
     /// The machine it is on, "" for this computer.
     pub host: str = ""
     others: Vec<Other> = []
@@ -460,7 +479,7 @@ pub fn attach(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys
 }
 
 fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Host } fails { Fail } {
-    let first: std.json.Value = l.call("attach", l.showing(ws, false, "take"))?
+    let first: std.json.Value = l.began(l.begin(ws, false), ws, false)?
     let (rows, cols) = ttb.sys.tty_size(1)
     let u: Ui = ui(first, rows, cols)
     u.host = l.host.clone()
@@ -471,6 +490,7 @@ fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
             steps(mut l, mut u)?
             u.hush_nvim()
             u.end_tail()
+            u.end_forwards(l)
             return
         } catch { Fail { msg, code, lost } => Fail { msg, code, lost } }
         if why.lost && l.renewed() {
@@ -481,6 +501,7 @@ fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
         if !why.lost || !l.far {
             u.hush_nvim()
             u.end_tail()
+            u.end_forwards(l)
             fail why
         }
         fresh = false
@@ -509,9 +530,11 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
         }
         let relayout: bool = false
         for v in std.mem.replace(mut l.events, []) { if on_event(mut u, v) { relayout = true } }
+        if std.mem.replace(mut u.reads_again, false) { relayout = true }
         if relayout && !refresh(mut u, mut l)? { return }
         u.tick(mut l) catch { e => u.survive(e)? }
-        draw(mut u)
+        let waits: bool = u.unfinished(std.sys.Clock.now())
+        if !waits { draw(mut u) }
         if u.ring {
             u.ring = false
             write_tty("\x07")
@@ -522,7 +545,7 @@ fn steps(mut l: Link, mut u: Ui) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
             // A negative one is passed over.
             ttb.sys.PollFd { fd: u.nv_fd(), events: ttb.sys.POLLIN, revents: 0 },
         ]
-        if l.events.is_empty() { let _ = ttb.sys.wait(mut fds, u.nap(250)) }
+        if l.events.is_empty() { let _ = ttb.sys.wait(mut fds, u.nap(if waits { 10 } else { 250 })) }
         if fds[0].revents != 0 {
             let got: std.bytes.Bytes = std.bytes.Bytes.new()
             if ttb.sys.read_some(0, mut got, 65536) is .Closed { return }
@@ -565,10 +588,12 @@ fn refresh(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } f
     if u.gone { return false }
     // Another workspace than before was gone to by somebody; the same one is only read again.
     let claim: str = if "${ttb.server.num(u.space, "id") ?? 0}" == u.ws { "keep" } else { "take" }
-    u.space = l.call("attach", l.showing(u.ws, u.windowed, claim)) catch { Fail { msg, code, lost } => {
+    u.space = l.attach(l.showing(u.ws, u.windowed, claim, u.has_views())) catch { Fail { msg, code, lost } => {
         if lost { fail Fail { msg, code, lost } }
         return false
     } }
+    // What was announced before the answer is in it.
+    l.events.retain { v => ttb.server.text(v, "event") != "layout" || (ttb.server.num(v, "ws") is .Some(ws) && "$ws" != u.ws) }
     u.marked()
     let count: u64 = if u.space.get_view("tabs") is .Some(t) { t.len() } else { 0 }
     if count == 0 { return false }
@@ -656,6 +681,7 @@ fn arrange(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { F
 /// Takes one event in; true when the layout has to be read again.
 fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
     let kind: str = ttb.server.text(v, "event")
+    if kind == "" && u.filling != 0 && ttb.server.num(v, "id") == Option.Some(u.filling) { u.filled(v) }
     if kind == "output" {
         let id: u64 = ttb.server.num(v, "pane") ?? 0
         if !u.views.any({ w => w.id == id }) { return false }
@@ -696,6 +722,7 @@ fn on_event(mut u: Ui, v: std.json.Value) -> bool needs { std.sys.Host } {
         if went > 0 { u.marks_rise(id, went, was, left, cleared) }
         for x in told { u.take(id, x) }
     }
+    if kind == "screen" { u.take_screen(v) }
     if kind == "agent" && ttb.server.text(v, "status") == "waiting" { u.step_aside(ttb.server.num(v, "pane") ?? 0) }
     if kind == "behind" {
         for w in mut u.views { if Option.Some(w.id) == ttb.server.num(v, "pane") { w.live = false } }

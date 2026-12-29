@@ -97,6 +97,40 @@ fn control_for(args: Vec<str>) -> (str, bool) needs { ttb.sys.Sys, std.sys.Host 
     if dir == "" { ("", false) } else { ("$dir/ssh-${std.sys.Clock.now() / 1000000}", true) }
 }
 
+/// Where a login to a machine is kept for a moment, for whoever goes there next. "" when there is no place for it.
+fn shared_control(dir: str, args: Vec<str>) -> str {
+    if dir == "" || std.os.windows() { return "" }
+    let h: u64 = 14695981039346656037
+    for b in std.bytes.of_str(std.text.join(args, "\n")) { h = hashed(h, b.to_u64()) }
+    // No longer than the name of one of our own, as a path to a socket can't be long.
+    "$dir/by-${h % 10000000000000}"
+}
+
+@overflow(wrap)
+fn hashed(h: u64, b: u64) -> u64 { (h ^ b) * 1099511628211 }
+
+/// The control socket of a login that somebody made to look at the machine a moment ago, "" when there is none.
+fn shared_now(args: Vec<str>) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let there: str = shared_control(control_dir(), args)
+    if there != "" && stands(there) && ttb.sys.finish(["ssh", "-S", there.clone(), "-O", "check", "ttb"], "/", [], 2000).code == 0 { there } else { "" }
+}
+
+/// How long a login stays after its last use.
+const STAYS: str = "120"
+
+/// Runs `ssh` with these arguments over a login that others can use as well, for as long as that stays. Who shares
+/// connections in the configuration keeps doing it that way. It asks for that itself, so nobody waits for it here.
+fn sharing(dir: str, to: Vec<str>, argv: Vec<str>) -> Vec<str> {
+    let at: str = shared_control(dir, to)
+    if at == "" { return argv.clone() }
+    let out: Vec<str> = ["/bin/sh", "-c", "at=$$1; shift; if ssh -G \"$$@\" 2>/dev/null | grep -i '^controlpath ' | grep -qv ' none$$'; then exec ssh \"$$@\"; fi; exec ssh -oControlMaster=auto -oControlPath=\"$$at\" -oControlPersist=$STAYS \"$$@\"", "ssh", at]
+    for a in argv[1..argv.len()] { out.push(a.clone()) }
+    out
+}
+
+/// Takes the ports of the other machine down where its connection stays after the window; with one of our own they end.
+pub fn Ui.end_forwards(mut u: Ui, l: Link) needs { ttb.sys.Sys, std.sys.Host } { if !l.control_ours { for f in mut u.forwards { if f.far && f.on && stands(f.via) { let _ = forward_ask(mut f, "cancel") } } } }
+
 /// The control socket an `ssh` command line names itself.
 pub fn control_of(argv: Vec<str>) -> str {
     for i in 0..argv.len() {
@@ -203,6 +237,7 @@ fn Ui.bring(mut u: Ui, port: u64, to: str, name: str, via: str, far: bool, auto:
 /// Forwards what the programs of a remote workspace began to listen on, and lets go of what ended.
 fn Ui.watch_ports(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let now: u64 = std.sys.Clock.now() / MS
+    l.expects("ports", [("ports", "{}")])
     if now < u.ports_at + PORTS_EVERY || !l.soon("ports") { return }
     u.ports_at = now
     u.look_at_ports(mut l, now) catch { e => {
