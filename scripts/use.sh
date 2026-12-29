@@ -2,7 +2,7 @@
 # What `ttb use` chose, for programs that run each command in a shell of its own. Usage: scripts/use.sh bin/ttb
 set -uo pipefail
 t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/conf" "$dir/far" "$dir/bin"
-export t dir TTB_SOCKET="$dir/s.sock" SHELL=/bin/bash TTB_CONFIG_DIR="$dir/conf"; unset TTB_PANE TTB_WS TTB_USED TTB_MACHINE
+export t dir TTB_SOCKET="$dir/s.sock" SHELL="${WITH_SHELL:-/bin/bash}" TTB_CONFIG_DIR="$dir/conf"; unset TTB_PANE TTB_WS TTB_USED TTB_MACHINE
 trap 'timeout 9 "$t" server stop >/dev/null 2>&1; TTB_SOCKET="$dir/far/s.sock" timeout 9 "$t" server stop >/dev/null 2>&1; rm -rf "$dir"' EXIT
 bad=0
 check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
@@ -25,6 +25,23 @@ ttb ws tree
 L
 ); check "a new workspace is chosen, and its pane" "$said" '"name":"one","pane":'
 check "a line runs there without a name" "$said" from-42
+# Also in the bash that macOS has, which is from 2007.
+old=$(agent <<'L'
+ttb new / --name old --use
+ttb exec -- '(echo in-$((3 * 5)))'
+ttb exec -- 'false'; echo "code $?"
+ttb exec -- 'for i in 1 2; do echo n$i; done; echo "$_ $?"'
+ttb send '' --enter; sleep 0.4; ttb exec -- 'echo after-$((2 + 1))'
+ttb send 'sleep 2' --enter; sleep 0.7; ttb exec -- 'echo no'
+ttb wait --until free --timeout 9; ttb exec -- 'echo again-$((4 + 4))'
+ttb ws rm old
+L
+); check "a line in parentheses" "$old" in-15
+check "its exit code" "$old" "code 1"
+check "a loop" "$old" $'n1\nn2\nn2 0'
+check "after an empty line" "$old" after-3
+check "a pane with a command going is busy" "$old" "is busy"
+check "and free after it" "$old" again-8
 p=$(timeout 9 "$t" ls --json | python3 -Ic 'import json,sys; print(json.load(sys.stdin)["workspaces"][0]["tabs"][0]["active"])')
 check "then the pane that was split off" "$said" "one %$p"
 timeout 9 "$t" new / --name two >/dev/null

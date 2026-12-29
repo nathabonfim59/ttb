@@ -4,6 +4,7 @@
 
 - What a window does with groups, tabs and panes also goes from the command line, so that a script or an agent can arrange the sidebar without a window: `ttb group` makes groups, names, colors, moves, folds and deletes them and sets their folder; `ttb tab` has `group`, `select`, `wake`, `closed` and `reopen`, and `ttb pane` has `focus`, `move`, `swap`, `resize`, `clear`, `restart` and `handled`. The skill for agents explains them: install it again with `ttb skill install`.
 - `ttb use WS` or `ttb use %PANE` chooses what the next commands mean when they name nothing, with `-m` the machine too. It holds for the program that runs them, so an agent chooses once although each of its commands gets a new shell, and two agents don't get in each other's way. `ttb new`, `split` and `tab new` take `--use` to choose what they made, and `--export` prints the choice as variables for one shell.
+- Fixed: in the bash that comes with macOS, `ttb exec` printed nothing of what the line put out, and a pane with a command running counted as free.
 - `--group` takes the name of a group too, not only its id.
 - Fixed: tabs in the folder of a group only joined it once a window or terminal showed the workspace. `ttb tab ls` and `ttb group ls` see to it now.
 - A workspace on another machine opens in about half the time, and another tab there shows after one message to the machine and back instead of more than two: its terminals come along with the answer, and what the sidebar, the ports and the suggestions read is asked for together, after the window shows.
