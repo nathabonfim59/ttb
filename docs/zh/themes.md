@@ -33,6 +33,11 @@ ansi:
 ```yaml
 background: { top: "#0d1117", bottom: "#161b22" }   # 或 left 和 right
 selection: "#264f78"
+frame: "#26282b"       # 终端周围
+marked: "#43454a"      # 列表中选中的行
+lines: "#393b41"       # 分隔线
+# 关键字、字符串、注释、数字、类型、函数、属性
+code: ["#cf8e6d", "#6aab73", "#7a7e85", "#2aacb8", "#a6bb77", "#6aa2d7", "#c77dbb"]
 opacity: 0.95
 background_image:
   path: "~/Pictures/wall.jpg"

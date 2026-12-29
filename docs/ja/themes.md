@@ -33,6 +33,11 @@ ansi:
 ```yaml
 background: { top: "#0d1117", bottom: "#161b22" }   # または left と right
 selection: "#264f78"
+frame: "#26282b"       # ターミナルの周り
+marked: "#43454a"      # リストで選択中の行
+lines: "#393b41"       # 区切り線
+# キーワード、文字列、コメント、数値、型、関数、プロパティ
+code: ["#cf8e6d", "#6aab73", "#7a7e85", "#2aacb8", "#a6bb77", "#6aa2d7", "#c77dbb"]
 opacity: 0.95
 background_image:
   path: "~/Pictures/wall.jpg"

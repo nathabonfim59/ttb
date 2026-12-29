@@ -33,6 +33,11 @@ These are optional:
 ```yaml
 background: { top: "#0d1117", bottom: "#161b22" }   # or left and right
 selection: "#264f78"
+frame: "#26282b"       # around the terminals
+marked: "#43454a"      # the marked row of a list
+lines: "#393b41"       # between things
+# keywords, strings, comments, numbers, types, functions, properties
+code: ["#cf8e6d", "#6aab73", "#7a7e85", "#2aacb8", "#a6bb77", "#6aa2d7", "#c77dbb"]
 opacity: 0.95
 background_image:
   path: "~/Pictures/wall.jpg"

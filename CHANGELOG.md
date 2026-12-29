@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Two more themes, *JetBrains Dark* and *JetBrains Light*, with the colors of [JetBrains Themes for Zed](https://github.com/artemevsevev/zed-theme-jetbrains).
+- A theme file can say what is around the terminals (`frame`), what a marked row and the lines look like (`marked`, `lines`), and the colors of code (`code`). Themes without them look as before.
 
 ## 0.3.2 (2026-12-29)
 

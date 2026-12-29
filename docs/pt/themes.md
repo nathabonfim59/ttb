@@ -36,6 +36,11 @@ Estes são opcionais:
 ```yaml
 background: { top: "#0d1117", bottom: "#161b22" }   # ou left e right
 selection: "#264f78"
+frame: "#26282b"       # em volta dos terminais
+marked: "#43454a"      # a linha marcada de uma lista
+lines: "#393b41"       # entre as partes
+# palavras-chave, strings, comentários, números, tipos, funções, propriedades
+code: ["#cf8e6d", "#6aab73", "#7a7e85", "#2aacb8", "#a6bb77", "#6aa2d7", "#c77dbb"]
 opacity: 0.95
 background_image:
   path: "~/Pictures/wall.jpg"

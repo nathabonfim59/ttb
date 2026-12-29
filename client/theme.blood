@@ -13,6 +13,13 @@ pub struct Theme {
     pub back2: Option<u32> = .None
     pub sideways: bool = false
     pub select: Option<u32> = .None
+    /// What is around the terminals. With it the other surfaces are mixed from the text alone, without the accent.
+    pub frame: Option<u32> = .None
+    /// The marked row of a list, and the lines between things.
+    pub marked: Option<u32> = .None
+    pub lines: Option<u32> = .None
+    /// Code: keywords, strings, comments, numbers, types, functions and properties. Without them it has the sixteen.
+    pub code: Vec<u32> = []
     pub opacity: Option<f64> = .None
     /// A picture behind everything.
     pub image: str = ""
@@ -29,7 +36,7 @@ fn unquoted(s: str) -> str {
     t[0..at].trim().clone()
 }
 
-/// Id, name, then background, foreground, accent and the sixteen colors.
+/// Id, name, then background, foreground, accent and the sixteen colors, and what else a theme says by its key in a file.
 const THEMES: str = """
 dark|Dark|15171c d6dae2 7fb4ca 23262e e06b74 8fbf7f d9b26a 6ea3e0 b58ad6 5fb8b8 c3c8d2 5b6170 f0868e a9d698 ebc886 8dbbf0 caa5e6 7fd0d0 f1f3f7
 light|Light|fbfbfa 2b2f36 2f6f9f 2b2f36 b3303b 3d7a35 8a6100 2f62b0 84489f 1f7a7a 6d737d 8b919b c94651 4d8d44 9c7212 4374c4 985bb3 2f8c8c 4a4f58
@@ -44,8 +51,8 @@ catppuccin_latte|Catppuccin Latte|eff1f5 4c4f69 8839ef 5c5f77 d20f39 40a02b df8e
 rose_pine|Rosé Pine|191724 e0def4 c4a7e7 26233a eb6f92 31748f f6c177 9ccfd8 c4a7e7 ebbcba e0def4 6e6a86 eb6f92 31748f f6c177 9ccfd8 c4a7e7 ebbcba e0def4
 rose_pine_dawn|Rosé Pine Dawn|faf4ed 575279 907aa9 f2e9e1 b4637a 286983 ea9d34 56949f 907aa9 d7827e 575279 9893a5 b4637a 286983 ea9d34 56949f 907aa9 d7827e 575279
 tokyo_night|Tokyo Night|1a1b26 c0caf5 7aa2f7 15161e f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff a9b1d6 414868 f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff c0caf5
-jetbrains_dark|JetBrains Dark|1e1f22 bcbec4 3474f0 878787 f27481 6bcc62 e0ce70 5594fa c092fa 47ccbd ced0d6 8c8e93 ff6b7a 67ff59 ffec1a 3399ff d970ff 40ffe9 ffffff
-jetbrains_light|JetBrains Light|ffffff 000000 3573f0 000000 c93645 357d1f 817600 225cd6 6e32e5 007a80 6e6f73 6c707e ce434f 268426 7b6c00 0071b9 ac48ce 1f7f74 6e6e71
+jetbrains_dark|JetBrains Dark|1e1f22 bcbec4 3474f0 878787 f27481 6bcc62 e0ce70 5594fa c092fa 47ccbd ced0d6 8c8e93 ff6b7a 67ff59 ffec1a 3399ff d970ff 40ffe9 ffffff|cursor=ced0d6 selection=214283 frame=26282b marked=43454a lines=393b41 code=cf8e6d,6aab73,7a7e85,2aacb8,a6bb77,6aa2d7,c77dbb
+jetbrains_light|JetBrains Light|ffffff 000000 3573f0 000000 c93645 357d1f 817600 225cd6 6e32e5 007a80 6e6f73 6c707e ce434f 268426 7b6c00 0071b9 ac48ce 1f7f74 6e6e71|cursor=000000 selection=a6d2ff frame=f7f8fa marked=dfe1e5 lines=ebecf0 code=0033b3,067d17,8c8c8c,1750eb,a04908,00627a,871094
 """
 
 fn hex(s: str) -> Option<u32> {
@@ -59,12 +66,29 @@ pub fn built_in() -> Vec<Theme> {
     let out: Vec<Theme> = []
     for l in THEMES.trim().lines() {
         let f: Vec<str> = l.split("|")
-        if f.len() != 3 { continue }
+        if f.len() < 3 { continue }
         let c: Vec<u32> = []
         for x in f[2].split(" ") { c.push(hex(x) ?? 0) }
-        out.push(Theme { id: f[0].clone(), name: f[1].clone(), back: c[0], front: c[1], accent: c[2], cursor: c[2], ansi: c.slice(3, 19) })
+        let t: Theme = Theme { id: f[0].clone(), name: f[1].clone(), back: c[0], front: c[1], accent: c[2], cursor: c[2], ansi: c.slice(3, 19) }
+        if f.len() > 3 { for x in f[3].split(" ") {
+            let two: Vec<str> = x.split("=")
+            if two[0] == "code" { for one in two[1].split(",") { t.code.push(hex(one) ?? 0) } } else if two[0] == "cursor" { t.cursor = hex(two[1]) ?? t.accent } else { let _ = t.says(two[0], hex(two[1])) }
+        } }
+        out.push(t)
     }
     out
+}
+
+/// Sets one of the colors that a theme may leave out. Answers whether there is one of that name.
+fn Theme.says(mut t: Theme, key: str, c: Option<u32>) -> bool {
+    match key {
+        "selection" => t.select = c,
+        "frame" => t.frame = c,
+        "marked" => t.marked = c,
+        "lines" => t.lines = c,
+        _ => return false,
+    }
+    true
 }
 
 /// A theme file, or why it can't be used.
@@ -86,9 +110,16 @@ pub fn theme_from(id: str, text: str) -> Result<Theme, str> {
         }
         inside = key == "background_image"
         if key == "opacity" { t.opacity = .Some(std.num.clamp(std.num.parse_f64(unquoted(value)) catch { _ => return .Err("opacity isn't a number") }, 0.2, 1.0)) }
-        if key == "selection" {
-            let .Some(c) = hex(value) else { return .Err("selection isn't #rrggbb") }
-            t.select = .Some(c)
+        if key == "selection" || key == "frame" || key == "marked" || key == "lines" {
+            let .Some(c) = hex(value) else { return .Err("$key isn't #rrggbb") }
+            let _ = t.says(key, .Some(c))
+        }
+        if key == "code" {
+            for x in value.replace("[", "").replace("]", "").split(",") {
+                let .Some(c) = hex(x) else { return .Err("code has a color that isn't #rrggbb") }
+                t.code.push(c)
+            }
+            if t.code.len() != 7 { return .Err("code needs seven colors") }
         }
         if key == "normal" || key == "bright" {
             for x in value.replace("[", "").replace("]", "").split(",") {
@@ -213,11 +244,14 @@ pub fn clear_on(c: u32, back: u32, front: u32, least: f64) -> u32 {
 }
 
 /// What surfaces and lines are mixed with: the theme's text with much of its accent, so that they have its hue.
-pub fn tone_of(t: Theme) -> u32 { mixed(t.front, t.accent, TINT_HUE.to_f64() / 100.0) }
+/// One that says what its frame looks like has surfaces without it.
+pub fn tone_of(t: Theme) -> u32 { if t.frame.is_some() { t.front } else { mixed(t.front, t.accent, TINT_HUE.to_f64() / 100.0) } }
 
 /// What a marked row lies on: the theme's own color for what is selected, or its accent, as strong as
 /// the text on it, small text too, stays readable.
 pub fn held_of(t: Theme, muted: u32) -> u32 {
+    // Quieter text steps towards the theme's text there.
+    if t.marked is .Some(c) { if contrast(t.front, c) >= 4.5 { return c } }
     let goal: u32 = t.select ?? mixed(t.back, t.accent, TINT_HELD.to_f64() / 100.0)
     let part: u64 = 10
     while part > 3 {
