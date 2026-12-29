@@ -115,6 +115,9 @@ try {
   '{"hook_event_name":"SessionEnd","session_id":"m1"}' | & $t hook claude; $env:TTB_PANE = $null; Set-Clipboard none
   Keys $C $S 0x44; Check "ctrl-shift-d splits" (T ls --json) '"Split"'
   Keys $C $S 0x54; Check "ctrl-shift-t makes a tab" @(Panes).Count 3
+  # Enter counts once, also when the window has slept for a while until it comes.
+  Start-Sleep 1; $n = ([regex]::Matches((All), 'PS C:')).Count; foreach ($ms in 420, 440, 460, 480, 500, 440, 460, 480) { [U]::Chord(@(13)); Start-Sleep -Milliseconds $ms }
+  Start-Sleep 1; Check "a key counts once" "= $(([regex]::Matches((All), 'PS C:')).Count - $n)" '= 8'
   Start-Sleep 1; Line 'echo copy-me; Start-Sleep 1; Clear-Host; echo word-one'
   Start-Sleep 1; Keys $C $S 0x50; [U]::Type('theme'); Start-Sleep -Milliseconds 500; Shot search; Keys 13; [U]::Type('nord'); Start-Sleep -Milliseconds 500; Keys 13; Start-Sleep 1
   Check "search everywhere changes the theme" (Get-Content -Raw "$dir\conf\config.json") '"theme_preset": "nord"'

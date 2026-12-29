@@ -10,7 +10,7 @@
 - The scrollback of another machine comes without holding up the window: the last 2000 rows once it is quiet, the rest when somebody scrolls back or searches. The shell's history is read once, and after a command only what was added.
 - Windows that lost a machine no longer all try to connect again at the same moment.
 - A window whose workspace is in use elsewhere is no longer sent what its terminals print.
-- Fixed: on Windows and macOS a key could count twice when the computer was busy, such as Enter in a list, which then also picked the first row of the next one.
+- Fixed: on Windows and macOS keys such as Enter, Backspace and the arrows could count twice after a short pause, or when the computer was busy. Enter in a list then also picked a row of the next one.
 
 ## 0.3.1 (2026-12-28)
 
