@@ -5,7 +5,7 @@
 
 ![テーマの一覧。Dark、Light、Harbor、Dracula、Nord、Gruvbox Dark など。](../assets/manual/themes-light.webp "「テーマを変更…」には、内蔵テーマと自分のテーマが並びます。")
 
-Dark、Light、Harbor、Dracula、Nord、Gruvbox Dark、One Dark Pro、One Light、Catppuccin Mocha、Catppuccin Latte、Rosé Pine、Rosé Pine Dawn、Tokyo Night の 13 種類があります。
+Dark、Light、Harbor、Dracula、Nord、Gruvbox Dark、One Dark Pro、One Light、Catppuccin Mocha、Catppuccin Latte、Rosé Pine、Rosé Pine Dawn、Tokyo Night、JetBrains Dark、JetBrains Light の 15 種類があります。
 
 ## 昼は明るく、夜は暗く
 {: #light-by-day-dark-by-night}

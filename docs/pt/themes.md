@@ -6,8 +6,8 @@ anterior.
 
 ![A lista de temas: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark e mais.](../assets/manual/themes-light.webp "Mudar tema… lista os embutidos, e os seus junto com eles.")
 
-São 13: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin Latte,
-Rosé Pine, Rosé Pine Dawn e Tokyo Night.
+São 15: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin Latte,
+Rosé Pine, Rosé Pine Dawn, Tokyo Night, JetBrains Dark e JetBrains Light.
 
 ## Claro de dia, escuro de noite
 {: #light-by-day-dark-by-night}

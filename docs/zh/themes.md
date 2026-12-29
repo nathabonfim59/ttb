@@ -5,7 +5,7 @@
 
 ![主题列表：Dark、Light、Harbor、Dracula、Nord、Gruvbox Dark 等。](../assets/manual/themes-light.webp "“更换主题…”列出内置主题，你自己的也在其中。")
 
-共有 13 个：Dark、Light、Harbor、Dracula、Nord、Gruvbox Dark、One Dark Pro、One Light、Catppuccin Mocha、Catppuccin Latte、Rosé Pine、Rosé Pine Dawn 和 Tokyo Night。
+共有 15 个：Dark、Light、Harbor、Dracula、Nord、Gruvbox Dark、One Dark Pro、One Light、Catppuccin Mocha、Catppuccin Latte、Rosé Pine、Rosé Pine Dawn、Tokyo Night、JetBrains Dark 和 JetBrains Light。
 
 ## 白天浅色，晚上深色
 {: #light-by-day-dark-by-night}

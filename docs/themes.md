@@ -5,8 +5,8 @@ the one before.
 
 ![The list of themes: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark and more.](assets/manual/themes-light.webp "Change Theme… lists the built-in ones, and yours with them.")
 
-There are 13: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin
-Latte, Rosé Pine, Rosé Pine Dawn and Tokyo Night.
+There are 15: Dark, Light, Harbor, Dracula, Nord, Gruvbox Dark, One Dark Pro, One Light, Catppuccin Mocha, Catppuccin
+Latte, Rosé Pine, Rosé Pine Dawn, Tokyo Night, JetBrains Dark and JetBrains Light.
 
 ## Light by day, dark by night
 
