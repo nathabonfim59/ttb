@@ -22,6 +22,7 @@
 | `ttb ls` | os espaços de trabalho e quem os mostra |
 | `ttb new [PATH] [--name NAME] [--open]` | um espaço de trabalho com um shell |
 | `ttb scope` | o espaço de trabalho, o grupo, a aba e o painel em que isto roda |
+| `ttb use [WS ou %PANE]` | [escolhe](scripts.md#choose-once) a que os próximos comandos se referem; `none` esquece |
 
 ## Rodar e ler
 {: #run-and-read}
@@ -45,7 +46,14 @@
 | `ttb split [%PANE] --v` ou `--h` | um painel abaixo, ou à direita; `--ratio 0.3` para a parte dele |
 | `ttb ws tree`, `new`, `rename`, `stop`, `rm`, `detach` | espaços de trabalho; `stop` faz um hibernar, `rm` encerra os shells |
 | `ttb tab ls`, `new`, `rename`, `move`, `sleep`, `close` | abas |
+| `ttb tab group @TAB... GROUP` | põe abas em um grupo; `none` as tira |
+| `ttb tab select`, `wake`, `closed`, `reopen` | traz uma aba para a frente, acorda, lista as fechadas, reabre uma |
+| `ttb group ls`, `new`, `rename`, `move`, `fold`, `unfold`, `rm` | os grupos da [barra lateral](sidebar.md#pinned-groups), pelo nome ou id |
+| `ttb group color GROUP COLOR` | `red`, `yellow`, `green`, `cyan`, `blue`, `magenta`, uma como `7fb4ca`, ou `none` |
+| `ttb group folder GROUP DIR` | as abas dessa pasta entram sozinhas; `none` acaba com isso |
 | `ttb pane ls`, `state`, `close` | painéis |
+| `ttb pane focus`, `swap`, `resize`, `clear`, `restart`, `handled` | o que uma janela faz com painéis |
+| `ttb pane move %PANE [--to %PANE --side SIDE]` | para o lado `left`, `right`, `up` ou `down` de outro painel, ou para uma aba própria |
 
 ## Agentes e worktrees
 {: #agents-and-worktrees}

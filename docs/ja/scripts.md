@@ -40,6 +40,22 @@ ttb events                           # 起きたことすべて。一行に一�
 
 すべては[コマンド](commands.md)にあります。
 
+## 一度だけ選ぶ
+{: #choose-once}
+
+一か所で作業するスクリプトやエージェントは、毎回名前を書かなくて済みます。
+
+```sh
+ttb new ~/src/api --name api --use
+ttb exec -- make test
+ttb use api
+ttb use none
+```
+
+選んだものは、コマンドを実行するプログラムのもので、それが終わると消えます。エージェントのコマンドがそれぞれ新しいシェルで動いても残り、二つのエージェントは別々に選べます。コマンドに書いたペイン、`--ws`、`-m` が優先されます。`--use` は `split` と `tab new` でも使え、`ttb use WS -m MACHINE` はマシンも選びます。
+
+一つのシェルだけなら、`eval "$(ttb use api --export)"` が変数を設定します。
+
 ## Run、exec、send の使い分け
 {: #run-exec-or-send}
 

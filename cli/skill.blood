@@ -6,23 +6,35 @@ const MARKER: str = ".installed-by-ttb"
 const SKILL: str = """
 ---
 name: ttb
-description: Drive the ttb terminal workbench from the shell. Use it to run something long or interactive in its own pane, read another pane, wait for a command or a coding agent, or give a task its own git worktree. If $$TTB_PANE is set, you are inside ttb already.
+description: Drive the ttb terminal workbench from the shell. Use it to run something long or interactive in its own pane, read another pane, wait for a command or a coding agent, give a task its own git worktree, or arrange tabs, panes and the colored groups of the sidebar. If $$TTB_PANE is set, you are inside ttb already.
 ---
 
 # ttb
 
 `ttb doctor` says whether a server runs and whether you are inside a pane. If no server runs, ask before you start one. `--json` works on every command.
 
-Panes are `%4`, tabs `@7`, workspaces a name or number. Ids never change. Inside a pane, leaving the pane out means your own.
+Panes are `%4`, tabs `@7`, workspaces a name or number. Ids never change. Inside a pane, leaving the pane out means your own, until you choose another.
+
+## Choose once where you work
+
+```sh
+ttb new ~/src/api --name api --use     # makes a workspace and chooses its pane
+ttb exec -- make test                  # runs there
+ttb split --v --use                    # the new pane is the one meant from now on
+ttb use api                            # or a workspace, or `ttb use %4`; `-m HOST` chooses the machine along
+ttb use                                # says what is chosen; `ttb use none` forgets it
+```
+
+The choice belongs to your process, so it holds although each of your commands gets a new shell, and ends with you. A variable like `P=$$(ttb split --v)` doesn't: it is gone in your next command. Other agents have their own. Your subagents may share your process and with it the choice: when several work at once, name the pane, `--ws` or `-m` in each command, which always goes first. Look with `ttb use` before you type if you aren't sure. In a script, `eval "$$(ttb use api --export)"` does it for that shell only.
 
 ## Run something
 
 ```sh
 ttb run -- make test                    # own terminal, streams, exits with its code
 ttb exec %4 --timeout 600 -- 'make && ./run'   # at the prompt of an open shell: output and exit code
-P=$$(ttb split --v)                      # a pane below yours, for a server or a REPL
-ttb send "$$P" 'npm run dev' --enter
-ttb capture "$$P" --tail 20
+ttb split --v --use                     # a pane below yours, for a server or a REPL
+ttb send 'npm run dev' --enter          # goes there, as it is chosen now
+ttb capture --tail 20
 ```
 
 `exec` needs bash, zsh or fish sitting at a prompt. Through `ssh` it usually can't see the far prompt: use `send`, print a marker, and `capture` until the marker shows.
@@ -32,8 +44,8 @@ ttb capture "$$P" --tail 20
 ## Wait
 
 ```sh
-ttb wait "$$P" --until free --changed --timeout 900   # the command I just sent has finished
-ttb wait "$$P" --until waiting,done --timeout 1800    # the agent there needs me, or is done
+ttb wait --until free --changed --timeout 900      # the command I just sent has finished
+ttb wait %4 --until waiting,done --timeout 1800    # the agent there needs me, or is done
 ```
 
 0 means the state was reached, 124 that time ran out, 1 that the pane ended first.
@@ -46,6 +58,20 @@ ttb worktree new --agent claude --task "fix the flaky login test" --json
 
 The task gets its own checkout, branch and tab. Tell the agent to commit, wait for it, and read the result from git, not from its screen. `ttb worktree rm NAME` saves a copy under `refs/ttb/trash/NAME` before it removes anything.
 
+## Arrange the sidebar
+
+```sh
+ttb group ls --json                              # id, name, color, folder, folded, tabs
+ttb group new api --color blue --tab @7 --tab @9 # with these tabs in it; prints its id
+ttb group new --folder ~/src/api                 # tabs in that folder join by themselves
+ttb group color api 7fb4ca                       # or red, yellow, green, cyan, blue, magenta, none
+ttb tab group @7 @9 api                          # `none` takes them out
+ttb group move api 0 && ttb group fold api
+ttb pane move %4 --to %2 --side right            # without --to, into a tab of its own
+```
+
+A group goes by its name or its id. No window has to be open; those that are show it at once.
+
 `ttb skill show commands` has every command with its options and JSON, `ttb skill show tasks` more on handing over work.
 
 ## Leave the user's work alone
@@ -53,6 +79,7 @@ The task gets its own checkout, branch and tab. Tell the agent to commit, wait f
 - Type only into panes you opened, and close only those.
 - Never run `pane close --orphans`, `server stop` or `server restart`: they end work that isn't yours.
 - Close your own panes when you are done.
+- Move, group, fold, rename or bring to the front only your own tabs, unless the user asked for the rest to be arranged. `tab select` and `pane focus` change what they are looking at.
 """
 
 const COMMANDS: str = """
@@ -65,6 +92,7 @@ const COMMANDS: str = """
 | `ttb PATH` | `path`, `delivered` (a window took it), `launched` (one was started) |
 | `ls` | `workspaces`: `id`, `name`, `active_tab`, `attached`, `clients`, `holder`, `tabs`, `groups` |
 | `new` | `id`, `tab`, `pane`, `opened` |
+| `use` | `workspace`, `name`, `pane`, `machine`; null for what isn't chosen |
 | `run` | last line: `pane`, `exit`, `exit_code_known`, `kept` |
 | `exec` | `pane`, `exit`, `output` |
 | `split` | `pane` |
@@ -78,6 +106,13 @@ const COMMANDS: str = """
 | `tab ls` | `workspace`, `tabs`: `id`, `name`, `label`, `agent`, `group`, `panes`, `hibernated` |
 | `tab new` | `tab`, `pane` |
 | `tab close`, `tab rename`, `tab move` | `closed`; `tab`, `name`; `tab`, `to` |
+| `tab group` | `tabs`, `group` (null for none) |
+| `tab select`, `tab wake` | `tab` |
+| `tab closed`, `tab reopen` | `tabs`: `tab`, `label`, `cwd`, `panes`; `tab`, `pane` |
+| `group ls` | `workspace`, `groups`: `id`, `name`, `color`, `folder`, `folded`, `tabs` |
+| `group rm`, and the other `group` verbs | `removed`; `group` |
+| `pane move` | `tab`, and `pane` when it got a tab of its own |
+| `pane focus`, `swap`, `resize`, `clear`, `restart`, `handled` | `pane`, `tab` |
 | `pane ls` | `panes`; with `--all` also `orphans` |
 | `pane close` | `closed`, and `failed` with exit code 1 when some stayed |
 | `worktree new` | `path`, `branch`, `base`, `tab`, `pane`, `setup`, `port`, `copied`, `command` |
@@ -93,7 +128,7 @@ const TASKS: str = """
 # Handing over a task
 
 1. Write the task so that it stands alone: the goal, the files that matter, how to check it, and "commit when you are done".
-2. Start it: `ttb worktree new NAME --agent claude --task "..." --json`. Keep `path`, `branch` and `pane` from the answer. `--group ID` puts the tab in a group of the sidebar.
+2. Start it: `ttb worktree new NAME --agent claude --task "..." --json`. Keep `path`, `branch` and `pane` from the answer. `--group NAME` puts the tab in a group of the sidebar.
 3. Wait: `ttb wait %PANE --until waiting,done --timeout 1800`.
    - `waiting`: read the question with `ttb capture %PANE --tail 30`. Answer only what the user already decided; pass on the rest.
    - `done`: look at `git log` and `git diff` of the branch. The agent's own summary is a claim, not a result.

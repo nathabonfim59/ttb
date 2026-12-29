@@ -19,6 +19,7 @@
 | `ttb ls` | ワークスペースと、それを表示しているもの |
 | `ttb new [PATH] [--name NAME] [--open]` | シェルの付いたワークスペース |
 | `ttb scope` | これが動いているワークスペース、グループ、タブ、ペイン |
+| `ttb use [WS か %PANE]` | 以後のコマンドの対象を[選ぶ](scripts.md#choose-once)。`none` で取り消す |
 
 ## 実行する、読む
 {: #run-and-read}
@@ -42,7 +43,14 @@
 | `ttb split [%PANE] --v` または `--h` | 下か右のペイン。`--ratio 0.3` で割合 |
 | `ttb ws tree`、`new`、`rename`、`stop`、`rm`、`detach` | ワークスペース。`stop` は休止、`rm` はシェルを終える |
 | `ttb tab ls`、`new`、`rename`、`move`、`sleep`、`close` | タブ |
+| `ttb tab group @TAB... GROUP` | タブをグループに入れる。`none` で外す |
+| `ttb tab select`、`wake`、`closed`、`reopen` | タブを前に出す、起こす、閉じたタブの一覧、閉じたタブを戻す |
+| `ttb group ls`、`new`、`rename`、`move`、`fold`、`unfold`、`rm` | [サイドバー](sidebar.md#pinned-groups)のグループ。名前か ID で指定 |
+| `ttb group color GROUP COLOR` | `red`、`yellow`、`green`、`cyan`、`blue`、`magenta`、`7fb4ca` のような色、または `none` |
+| `ttb group folder GROUP DIR` | そのフォルダーのタブが自動で加わる。`none` でやめる |
 | `ttb pane ls`、`state`、`close` | ペイン |
+| `ttb pane focus`、`swap`、`resize`、`clear`、`restart`、`handled` | ウィンドウがペインに対して行うこと |
+| `ttb pane move %PANE [--to %PANE --side SIDE]` | 別のペインの `left`、`right`、`up`、`down` の側へ、または自分だけのタブへ |
 
 ## エージェントとワークツリー
 {: #agents-and-worktrees}

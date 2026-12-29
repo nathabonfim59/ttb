@@ -1,0 +1,184 @@
+/// `ttb use`: a workspace, pane and machine that the next commands mean when they name none. An agent runs each command
+/// in a shell of its own, where a variable would be gone by the next, so the choice belongs to the program above those.
+namespace ttb.cli
+
+/// What was chosen. A pane of 0 is none.
+struct Chosen {
+    machine: str = ""
+    ws: u64 = 0
+    pane: u64 = 0
+}
+
+/// Says that the variables come from a choice, and which. In a pane made later they are others, so it says nothing there.
+fn mark(c: Chosen) -> str { "${c.ws}/${if c.pane == 0 { "" } else { "${c.pane}" }}" }
+
+fn marked_now() -> bool needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("TTB_USED") is .Some(m) && m == "${std.sys.Env.var("TTB_WS") ?? ""}/${std.sys.Env.var("TTB_PANE") ?? ""}"
+}
+
+/// Whether a command line only runs one thing and is over then, like `sh -c` or `timeout`.
+pub fn passing(argv: Vec<str>) -> bool {
+    if argv.is_empty() { return false }
+    let name: str = std.text.ascii_lower_str(ttb.client.last_part(argv[0]))
+    if name.starts_with("-") { name = name[1..name.len()].clone() }
+    match name {
+        "timeout" | "env" | "sudo" | "doas" | "nice" | "nohup" | "setsid" | "stdbuf" | "time" | "xargs" => return true,
+        "sh" | "bash" | "dash" | "zsh" | "fish" | "ksh" | "ash" | "busybox" | "pwsh" | "powershell" | "cmd" => {},
+        _ => return false,
+    }
+    // Its options are words, and take words. With a file it is a program like any other.
+    if name == "pwsh" || name == "powershell" {
+        for a in argv.slice(1, argv.len()) {
+            let o: str = std.text.ascii_lower_str(a)
+            if o == "-file" || o == "-f" { return false }
+            if o == "-c" || o == "-e" || o == "-ec" || o.starts_with("-com") || o.starts_with("-enc") { return true }
+        }
+        return false
+    }
+    let i: u64 = 1
+    while i < argv.len() {
+        let a: str = std.text.ascii_lower_str(argv[i])
+        i += 1
+        if name == "busybox" && i == 2 && !a.starts_with("-") { continue }
+        if name == "cmd" && a == "/c" { return true }
+        if a == "-o" || a == "+o" {
+            i += 1
+            continue
+        }
+        if a == "--command" || (a.starts_with("-") && !a.starts_with("--") && a.contains("c")) { return true }
+        if !a.starts_with("-") && !a.starts_with("/") { return false }
+    }
+    false
+}
+
+/// The programs above this one, the nearest first.
+fn above() -> Vec<i32> needs { ttb.sys.Sys, std.sys.Host } {
+    let all: Vec<ttb.sys.Proc> = ttb.sys.processes()
+    let out: Vec<i32> = []
+    let at: i32 = ttb.sys.me()
+    for _ in 0..64 {
+        let up: i32 = 0
+        for p in all { if p.pid == at { up = p.parent } }
+        if up <= 1 || out.contains(up) { break }
+        out.push(up)
+        at = up
+    }
+    out
+}
+
+/// The program a choice is for: the first above this one that stays. Not one that all the others are below as well.
+fn chooser() -> i32 needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    for pid in above() {
+        let argv: Vec<str> = ttb.sys.command_line(pid)
+        if passing(argv) { continue }
+        let name: str = if argv.is_empty() { "" } else { ttb.client.last_part(argv[0]) }
+        let shared: bool = name == "" || name == "ttb" || ["systemd", "init", "launchd", "sshd", "sshd-session", "sshd:", "tmux", "tmux:", "screen", "cron", "crond"].any({ x => name == x || name.starts_with("$x ") })
+        if shared { break }
+        return pid
+    }
+    fail ttb.client.Fail { msg: "nothing that stays runs this, so there is nobody to remember it for: `eval \"$$(ttb use WS --export)\"` sets it in one shell" }
+}
+
+/// Where a program's choice is kept, "" when there is no place that is only the user's.
+fn chosen_file(pid: i32) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let dir: str = ttb.client.control_dir()
+    if dir == "" { "" } else { "$dir/use-$pid" }
+}
+
+/// What the nearest program above this one chose. The time it began tells it from a later one with its number.
+fn chosen() -> Option<Chosen> needs { ttb.sys.Sys, std.sys.Host } {
+    let dir: str = ttb.client.control_dir()
+    if dir == "" || !(std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }).any({ e => e.name.starts_with("use-") }) { return .None }
+    for pid in above() {
+        let raw: str = std.sys.Fs.read_text("$dir/use-$pid") catch { _ => continue }
+        let v: std.json.Value = std.json.Value.parse(raw) ?? .Null
+        if ttb.server.text(v, "began") != "${ttb.sys.began(pid)}" { continue }
+        return .Some(Chosen { machine: ttb.server.text(v, "machine"), ws: ttb.server.num(v, "ws") ?? 0, pane: ttb.server.num(v, "pane") ?? 0 })
+    }
+    .None
+}
+
+/// Remembers it for the program that runs these commands, and forgets those of programs that are gone.
+fn choose(c: Chosen) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let pid: i32 = chooser()?
+    let file: str = chosen_file(pid)
+    if file == "" { fail ttb.client.Fail { msg: "there is no private folder to remember it in" } }
+    let dir: str = std.path.parent(file) ?? ""
+    for e in std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] } {
+        if !e.name.starts_with("use-") { continue }
+        if number(e.name[4..e.name.len()].clone()) is .Some(n) && !ttb.sys.is_alive(n.to_i32()) { std.sys.Fs.remove("$dir/${e.name}") catch { std.sys.IoError { .. } => {} } }
+    }
+    let line: str = "{\"began\":\"${ttb.sys.began(pid)}\",\"machine\":${q(c.machine)},\"ws\":${c.ws},\"pane\":${c.pane}}"
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(line)) catch { std.sys.IoError { .. } => fail ttb.client.Fail { msg: "can't write $file" } }
+}
+
+/// Whether a choice says something to a verb. Not to those that are about where they run themselves.
+fn heeds(verb: str) -> bool {
+    match verb {
+        "ls" | "new" | "run" | "exec" | "split" | "send" | "capture" | "wait" | "events" | "agents" | "procs" | "ws" | "group" | "tab" | "pane" | "worktree" | "use" => true,
+        _ => false,
+    }
+}
+
+/// Starts this command again with what was chosen, where that says something it doesn't.
+fn with_chosen(verb: str, args: Vec<str>) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    if !heeds(verb) || marked_now() { return }
+    let .Some(c) = chosen() else { return }
+    let here: str = std.sys.Env.var("TTB_MACHINE") ?? ""
+    // Another machine has other workspaces, and worktrees are made on this one only.
+    if here != "" && here != c.machine { return }
+    if c.machine != "" && verb == "worktree" { return }
+    let argv: Vec<str> = [ttb.client.own_program()]
+    for a in args { argv.push(a.clone()) }
+    let env: Vec<str> = ["TTB_WS=${c.ws}", "TTB_USED=${mark(c)}"]
+    if c.pane != 0 { env.push("TTB_PANE=${c.pane}") }
+    if c.machine != "" { env.push("TTB_MACHINE=${c.machine}") }
+    for (k, v) in std.sys.Env.vars() { if k != "TTB_WS" && k != "TTB_PANE" && k != "TTB_MACHINE" && k != "TTB_USED" { env.push("$k=$v") } }
+    let exe: str = argv[0].clone()
+    ttb.sys.replace(exe, argv, env)
+    fail ttb.client.Fail { msg: "can't start myself again" }
+}
+
+/// `ttb use none`, which needs no server.
+fn use_none(json: bool) needs { ttb.sys.Sys, std.sys.Host } {
+    let dir: str = ttb.client.control_dir()
+    if dir != "" { for pid in above() { if std.sys.Fs.exists("$dir/use-$pid") ?? false { std.sys.Fs.remove("$dir/use-$pid") catch { std.sys.IoError { .. } => {} } } } }
+    if json { say("{\"workspace\":null,\"name\":null,\"pane\":null,\"machine\":null}") }
+}
+
+/// Chooses a workspace or pane, or without one says what is chosen.
+fn use_it(mut l: ttb.client.Link, w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let key: str = w.word(1)
+    let machine: str = std.sys.Env.var("TTB_MACHINE") ?? ""
+    let (ws, pane) = (std.sys.Env.var("TTB_WS") ?? "", number(std.sys.Env.var("TTB_PANE") ?? "") ?? 0)
+    let panes: Vec<std.json.Value> = items(l.call("pane.list", "{}")?, "panes")
+    if key.starts_with("%") {
+        pane = pane_of(key)?
+        ws = owner_of(panes, pane)
+        if ws == "" { fail ttb.client.Fail { msg: "no pane %$pane" } }
+    } else if key != "" { ws = key.clone() }
+    let x: std.json.Value = ws_of(mut l, ws)?
+    let c: Chosen = Chosen { machine: machine.clone(), ws: ttb.server.num(x, "id") ?? 0, pane }
+    // A pane from before goes along only when it is of this workspace.
+    if owner_of(panes, pane) != "${c.ws}" { c.pane = 0 }
+    if w.has("--export") {
+        say("export TTB_WS=${c.ws} TTB_USED=${mark(c)}${if machine == "" { "" } else { " TTB_MACHINE=${shell_quote(machine)}" }}${if c.pane == 0 { "; unset TTB_PANE" } else { " TTB_PANE=${c.pane}" }}")
+        return
+    }
+    if key != "" { choose(c)? }
+    let name: str = ttb.server.text(x, "name")
+    if json { say("{\"workspace\":${c.ws},\"name\":${q(name)},\"pane\":${if c.pane == 0 { "null" } else { "${c.pane}" }},\"machine\":${if machine == "" { "null" } else { q(machine) }}}") } else { say("$name${if c.pane == 0 { ", no pane" } else { " %${c.pane}" }}${if machine == "" { "" } else { " on $machine" }}") }
+}
+
+/// The workspace of a pane as a word, "" for a pane that isn't there.
+fn owner_of(panes: Vec<std.json.Value>, pane: u64) -> str {
+    for p in panes { if ttb.server.num(p, "pane") == Option.Some(pane) { return "${ttb.server.num(p, "workspace") ?? 0}" } }
+    ""
+}
+
+/// Chooses a pane that a command with `--use` just made.
+fn use_made(mut l: ttb.client.Link, w: Words, pane: u64) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    if !w.has("--use") { return }
+    let ws: u64 = number(owner_of(items(l.call("pane.list", "{}")?, "panes"), pane)) ?? 0
+    choose(Chosen { machine: std.sys.Env.var("TTB_MACHINE") ?? "", ws, pane })?
+}

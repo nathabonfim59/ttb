@@ -30,6 +30,15 @@ use=$(r procs "%$p" --json); mem=$(grep -o '"rss_kb":[0-9]*' <<<"$use" | head -1
 check "what its programs take" "$([ "${mem:-0}" -gt 10000 ] && [ "$mem" -lt 4000000 ] && [ "${ms:-0}" -gt 20 ] && [ "$ms" -lt 600000 ] && echo sane || echo "$use")" sane
 q=$(r split "%$p" --h); check "split" "$q" %
 check "split shows in the tree" "$(r ls --json)" '"Split"'
+# A program that runs each command in a shell of its own, as an agent does.
+cat > "$dir/agent.ps1" <<'A'
+param($ttb, $bash)
+foreach ($line in 'use demo', 'use --json', 'group new made --color blue', 'group ls') { & $bash -c "'$ttb' $line 2>&1; true" }
+A
+said=$(timeout 60 powershell -NoProfile -ExecutionPolicy Bypass -File "$wdir/agent.ps1" "$(cygpath -m "$t")" "$(cygpath -m "$(which bash)")" 2>&1)
+check "what an agent chose holds for its next shell" "$said" '"name":"demo"'
+check "and a group is made there" "$said" $'\tmade\tblue\t'
+check "but not for others" "$(r use)" "nothing is chosen"
 check "run streams output" "$(r run -- cmd /c 'echo hi& exit 7')" hi
 r run -- cmd /c 'exit 7' >/dev/null; check "run passes the exit code" "$?" 7
 check "é and 漢字 come through" "$(r run -- "$(cygpath -m "$(which bash)")" -c 'printf "é 漢字\n"')" "é 漢字"
