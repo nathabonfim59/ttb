@@ -47,6 +47,7 @@ struct Tree {
     /// The file in front when that was last looked at.
     front: str = ""
     naming: Naming = Naming {}
+    took: Took = Took {}
     /// The folders at the top that the rows below them are in.
     held: Held = Held {}
     caret: Option<(u64, u64)> = .None
@@ -93,6 +94,7 @@ fn Ui.file_rows(mut u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<Pane
         return
     }
     let n: Naming = u.panel.tree.naming.clone()
+    let gone: str = if u.panel.tree.took.cut && u.panel.tree.took.host == l.host { u.panel.tree.took.path.clone() } else { "" }
     let seen: u64 = 0
     // What is new stands first in its folder, near to where it was asked for.
     if n.on && n.act != "FileRename" && n.dir == dir {
@@ -113,7 +115,7 @@ fn Ui.file_rows(mut u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<Pane
         let mark: str = u.panel.tree.marks.lookup(within(dir, name)) ?? ""
         let open: bool = u.panel.unfolded.contains(path)
         let act: str = if n.on && n.path == path { "naming" } else { "folder" }
-        rows.push(PanelRow { label: "${if open { "▾" } else { "▸" }} $way", detail: if mark == "" { "" } else { "•" }, color: if mark == "" { 0 } else { mark_color(mark) }, depth, act, arg: path.clone() })
+        rows.push(PanelRow { label: "${if open { "▾" } else { "▸" }} $way", detail: if mark == "" { "" } else { "•" }, color: if path == gone { quiet } else if mark == "" { 0 } else { mark_color(mark) }, depth, act, arg: path.clone() })
         if open { u.file_rows(mut l, path, depth + 1, mut rows) }
     }
     for name in x.files {
@@ -126,7 +128,7 @@ fn Ui.file_rows(mut u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<Pane
         let path: str = within(dir, name)
         let mark: str = u.panel.tree.marks.lookup(path) ?? ""
         let act: str = if n.on && n.path == path { "naming" } else { "file" }
-        rows.push(PanelRow { label: name.clone(), color: if mark == "" { 0 } else { mark_color(mark) }, detail: mark, depth, act, arg: path })
+        rows.push(PanelRow { label: name.clone(), color: if path == gone { quiet } else if mark == "" { 0 } else { mark_color(mark) }, detail: mark, depth, act, arg: path })
     }
     if seen > 0 { return }
     if unseen == 0 { rows.push(PanelRow { label: "Empty", depth, color: quiet, arg: dir.clone() }) } else { rows.push(if u.paints() { PanelRow { label: "Only hidden files", depth, color: quiet, hint: ". show them", arg: dir.clone() } } else { PanelRow { label: "Only hidden files: . shows them", depth, color: quiet, arg: dir.clone() } }) }
@@ -476,14 +478,16 @@ fn Ui.make_file(mut u: Ui, mut l: Link, act: str, name: str, path: str) -> bool 
         _ => {
             let to: str = if ttb.sys.rooted(name) { name.clone() } else { within(std.path.parent(path) ?? "/", name) }
             if !u.on_file(mut l, ["sh", "-c", MOVE, "sh", path.clone(), to.clone()], "now $name")? { return false }
-            // What was open in it is open under its new name.
-            for p in mut u.panel.unfolded { if p == path { p = to.clone() } else if p.starts_with("$path/") { p = "$to${p[path.len()..p.len()]}" } }
+            u.now_called(path, to)
             u.tree_again(mut l, false)
             let _ = u.pick_path(to)
         },
     }
     true
 }
+
+/// What was open in a folder is open under its new name.
+fn Ui.now_called(mut u: Ui, path: str, to: str) { for p in mut u.panel.unfolded { if p == path { p = to.clone() } else if p.starts_with("$path/") { p = "$to${p[path.len()..p.len()]}" } } }
 
 /// Moves a file without replacing one, not even a link that leads nowhere or what came there a moment ago. Where
 /// large and small letters are the same, a name can change from one to the other.

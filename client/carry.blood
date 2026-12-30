@@ -20,6 +20,10 @@ struct Job {
     linked: bool = false
     /// The same for the machine they go on to from there, when the pane is in `ssh` there.
     onward: Vec<str> = []
+    /// For what was pasted in the tree: what it was, where it goes, and the row that was picked then.
+    took: Took = Took {}
+    lands: str = ""
+    back: str = ""
 }
 
 struct Carry {
@@ -311,9 +315,7 @@ fn Ui.carry_in(mut u: Ui, mut l: Link, how: str) needs { ttb.sys.Sys, std.sys.Ho
     let argv: Vec<str> = ["sh", "-c", BRING, "sh", how.clone(), dir.clone()]
     if !l.far {
         for p in paths { argv.push(p.clone()) }
-        let env: Vec<str> = []
-        for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
-        let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/" }) catch { e => {
+        let c: ttb.sys.Child = behind(argv) catch { e => {
             u.note = e.text()
             return
         } }
@@ -353,6 +355,13 @@ fn Ui.carry_in(mut u: Ui, mut l: Link, how: str) needs { ttb.sys.Sys, std.sys.Ho
     u.fill_panel(mut l)?
 }
 
+/// Starts a command that goes on while everything else does.
+fn behind(argv: Vec<str>) -> ttb.sys.Child needs { ttb.sys.Sys, std.sys.Host } fails { ttb.sys.SysError } {
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    ttb.sys.spawn(ttb.sys.Spawn { argv: argv.clone(), env, cwd: "/" })?
+}
+
 /// A new folder only we can read, where the shells are; "" when there can't be one.
 fn Ui.scratch(u: Ui, mut l: Link) -> str needs { ttb.sys.Sys, std.sys.Host } { if std.os.windows() && !l.far { near_scratch() } else { u.run(mut l, ["mktemp", "-d"], "/").out.trim() } }
 
@@ -380,6 +389,10 @@ fn Ui.watch_jobs(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
         let said: str = std.text.from_utf8_lossy(j.out.view_of()).trim()
         if j.staged != "" {
             u.staged_in(mut l, j, said)?
+            continue
+        }
+        if j.lands != "" {
+            u.landed(mut l, j.took, j.lands, j.back, said)?
             continue
         }
         for m in mut u.moves { if m.job == j.id && j.id != 0 && m.ended == "" { m.ended = if said == "ok" { "done" } else if said == "" { "it ended early" } else { said.replace("\n", " ") } } }

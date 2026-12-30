@@ -1,0 +1,179 @@
+/// Cut, copy and paste in the tree of files: what was taken, the name a copy gets beside the first one, and
+/// how it lands. Nothing that is there is ever replaced.
+namespace ttb.client
+
+/// The file or folder that was copied or cut in the tree, until something else is.
+struct Took {
+    path: str = ""
+    /// The machine it is on, "" for this one.
+    host: str = ""
+    cut: bool = false
+}
+
+/// Copies $1 to $2, or moves it when $3 is "cut". A copy is complete before it gets its name.
+const LAND: str = """
+exec 2>&1; there() { [ -e "$$1" ] || [ -L "$$1" ]; }
+put() { mv -n -- "$$1" "$$2"; if there "$$1"; then if there "$$2"; then echo "$$2 is already there"; fi; exit 1; fi; }
+if there "$$2"; then echo "$$2 is already there"; exit 1; fi
+if [ "$$3" = cut ]; then put "$$1" "$$2"; echo ok; exit 0; fi
+t=$$(mktemp -d "$${2%/*}/.ttb-XXXXXX") || exit 1; trap 'rm -rf "$$t"' EXIT
+cp -a -- "$$1" "$$t/new" || exit 1
+put "$$t/new" "$$2"
+echo ok
+"""
+
+/// The name for a copy in a folder that has `taken`: its own when that is free, else `a copy.txt`, `a copy 2.txt`
+/// and so on. Large and small letters count as the same, as they do on some disks.
+pub fn copy_name(name: str, folder: bool, taken: Vec<str>) -> str {
+    let low: Vec<str> = []
+    for t in taken { low.push(std.text.ascii_lower_str(t)) }
+    if !low.contains(std.text.ascii_lower_str(name)) { return name.clone() }
+    let at: u64 = if folder { name.len() } else { stem_of(name) }
+    let stem: str = name[0..at].clone()
+    let end: str = name[at..name.len()].clone()
+    let n: u64 = 1
+    // A copy of a copy counts on.
+    let digits: u64 = stem.len()
+    while digits > 0 && stem.byte(digits - 1) >= '0' && stem.byte(digits - 1) <= '9' { digits -= 1 }
+    let long: u64 = stem.len() - digits
+    if stem.len() > 5 && stem.ends_with(" copy") {
+        stem = stem[0..stem.len() - 5].clone()
+        n = 2
+    } else if long > 0 && long < 10 && digits > 6 && stem[0..digits].ends_with(" copy ") {
+        n = (std.num.parse_u64(stem[digits..stem.len()]) catch { _ => 1 }) + 1
+        stem = stem[0..digits - 6].clone()
+    }
+    loop {
+        let next: str = "$stem copy${if n < 2 { "" } else { " $n" }}$end"
+        if !low.contains(std.text.ascii_lower_str(next)) { return next }
+        n += 1
+    }
+}
+
+/// The folder that something taken goes into when it is pasted on `dir`: on itself it goes beside itself. `.None`
+/// when it would go into itself.
+pub fn pasted_into(path: str, dir: str) -> Option<str> { if dir == path { .Some(std.path.parent(path) ?? "/") } else if is_below(dir, path) { .None } else { .Some(dir.clone()) } }
+
+/// Whether the keys go to the tree of the workspace's own files, and not to a name in it.
+fn Ui.in_tree(u: Ui) -> bool { u.panel.focus && u.tree_there() && !u.panel.tree.naming.on && !u.finder.open && !u.find.open && !u.inbox.open }
+
+/// The action of Ctrl-C, Ctrl-X or Ctrl-V in the tree, "" for another key.
+fn tree_deed(c: u8) -> str { match c { 3 => "FileCopy", 24 => "FileCut", 22 => "FilePaste", _ => "" } }
+
+/// The path of the row that is picked in the tree, "" when it has none.
+fn Ui.picked_path(u: Ui) -> str {
+    if u.panel.tab != 1 || !u.panel.far.args.is_empty() || u.panel.at >= u.panel.rows.len() { return "" }
+    let r: view PanelRow = u.panel.rows[u.panel.at]
+    if r.act == "file" || r.act == "folder" { r.arg.clone() } else { "" }
+}
+
+/// Cuts, copies, pastes or duplicates; without a path it is about the row picked.
+fn Ui.double_act(mut u: Ui, mut l: Link, name: str, arg: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if name == "FilePaste" {
+        let took: Took = u.panel.tree.took.clone()
+        if took.path == "" { u.note = "No file was copied yet" } else if took.host != l.host { u.note = "${last_part(took.path)} is on another machine" } else { u.lay_down(mut l, took, if arg == "" { u.picked_dir() } else { arg.clone() })? }
+        return
+    }
+    let path: str = if arg == "" { u.picked_path() } else { arg.clone() }
+    if path == "" { return }
+    if name == "FileDuplicate" {
+        u.lay_down(mut l, Took { path: path.clone(), host: l.host.clone() }, std.path.parent(path) ?? "/")?
+        return
+    }
+    let cut: bool = name == "FileCut"
+    u.panel.tree.took = Took { path: path.clone(), host: l.host.clone(), cut }
+    // Other places take the path of a copy.
+    if !cut { u.to_copy = path.clone() }
+    u.note = if cut { "cut ${last_part(path)}" } else { "copied ${last_part(path)}" }
+    // What is cut is faint.
+    u.tree_again(mut l, false)
+}
+
+/// Forgets what was cut; false when nothing was.
+fn Ui.uncut(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.panel.tree.took.cut { return false }
+    u.panel.tree.took = Took {}
+    u.tree_again(mut l, false)
+    true
+}
+
+/// Puts what was taken into a folder. Here it goes on in the background, as it can be large.
+fn Ui.lay_down(mut u: Ui, mut l: Link, took: Took, dir: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let name: str = last_part(took.path)
+    let .Some(into) = pasted_into(took.path, dir) else {
+        u.note = "A folder can't go into itself"
+        return
+    }
+    if took.cut && into == (std.path.parent(took.path) ?? "/") {
+        let _ = u.uncut(mut l)
+        return
+    }
+    // The names that are taken are those of now.
+    let _ = u.panel.tree.lists.remove(into)
+    u.list_dir(mut l, into)
+    let x: Listed = u.panel.tree.lists.lookup(into) ?? Listed {}
+    if x.why != "" {
+        u.note = x.why.clone()
+        return
+    }
+    let taken: Vec<str> = x.dirs.clone()
+    for f in x.files { taken.push(f.clone()) }
+    if took.cut && taken.contains(name) {
+        u.note = "$name is already there"
+        return
+    }
+    let to: str = within(into, if took.cut { name.clone() } else { copy_name(name, u.kind_of(mut l, took.path) == "dir", taken) })
+    let back: str = u.picked_path()
+    if std.os.windows() && !l.far {
+        let why: str = double_by_hand(took.path, to, took.cut)
+        u.landed(mut l, took, to, back, if why == "" { "ok" } else { why })?
+        return
+    }
+    let argv: Vec<str> = ["sh", "-c", LAND, "sh", took.path.clone(), to.clone(), if took.cut { "cut" } else { "" }]
+    if l.far {
+        let r: ttb.sys.Done = u.run(mut l, argv, "/")
+        u.landed(mut l, took, to, back, "${r.out}${r.err}".trim())?
+        return
+    }
+    let c: ttb.sys.Child = behind(argv) catch { e => {
+        u.note = e.text()
+        return
+    } }
+    u.note = if took.cut { "Moving…" } else { "Copying…" }
+    u.carry.jobs.push(Job { child: c, out: std.bytes.Bytes.new(), done: "", took: took.clone(), lands: to, back })
+}
+
+/// It is where it was to go, or `said` is why not. Its row is picked, unless another one was in the meantime.
+fn Ui.landed(mut u: Ui, mut l: Link, took: Took, to: str, back: str, said: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let fine: bool = said == "ok"
+    if fine && took.cut {
+        if u.panel.tree.took.cut && u.panel.tree.took.path == took.path { u.panel.tree.took = Took {} }
+        u.now_called(took.path, to)
+    }
+    u.side_stale = true
+    let stays: bool = u.picked_path() == back
+    u.fill_panel(mut l)?
+    if fine && stays && u.tree_there() && !u.panel.tree.naming.on { u.show_path(mut l, to) }
+    u.note = if fine { "${if took.cut { "moved" } else { "made" }} ${last_part(to)}" } else if said == "" { "the copy ended early" } else { said.replace("\n", " ") }
+}
+
+/// The same without a shell: Windows has none.
+fn double_by_hand(from: str, to: str, cut: bool) -> str needs { std.sys.Host } {
+    if std.sys.Fs.exists(to) ?? false { return "$to is already there" }
+    if cut {
+        std.sys.Fs.rename(from, to) catch { std.sys.IoError { .. } => return "can't move $from" }
+        return ""
+    }
+    if copy_all(from, to, 0) { return "" }
+    std.sys.Fs.remove_tree(to) catch { std.sys.IoError { .. } => {} }
+    "can't copy $from"
+}
+
+fn copy_all(from: str, to: str, deep: u64) -> bool needs { std.sys.Host } {
+    if !ttb.server.is_dir(from) { return (try std.sys.Fs.copy_file(from, to)).is_ok() }
+    if deep > 100 { return false }
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(from) catch { std.sys.IoError { .. } => return false }
+    std.sys.Fs.make_dir_all(to) catch { std.sys.IoError { .. } => return false }
+    for e in all { if !copy_all(within(from, e.name), within(to, e.name), deep + 1) { return false } }
+    true
+}
