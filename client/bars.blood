@@ -56,6 +56,8 @@ pub struct FileBar {
     pub high: u64
     pub held: bool
     pub marks: Vec<BarMark>
+    /// Only the thumb, as lists have it.
+    pub thin: bool = false
 }
 
 /// Puts the marks of a kind for lines, which are in order, into the list. What touches the one before is one with it.
@@ -153,20 +155,13 @@ fn Ui.place_marks(mut u: Ui, high: u64) {
     u.doc.marks.placed = .Some(now)
 }
 
-/// The thumb: where it begins and how high it is. Nothing when all of the file shows.
-pub fn file_thumb(lines: u64, top: u64, shown: u64, high: u64, least: u64) -> (u64, u64) {
-    if lines <= shown || high == 0 { return (0, 0) }
-    let len: u64 = std.num.clamp(shown * high / lines, std.num.min(least, high), high)
-    (std.num.min(top, lines - shown) * (high - len) / (lines - shown), len)
-}
-
 /// Draws the bar of the text that is drawn, in the last columns of its `w`.
 fn Ui.draw_file_bar(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) {
     let high: u64 = u.bar_high()
     if w < 20 || high == 0 { return }
     u.place_marks(high)
     let fine: bool = u.magnified()
-    let (at, len) = file_thumb(u.doc.lines.len(), u.doc.top, h, high, if fine { u.px(THUMB_HIGH) } else { 1 })
+    let (at, len) = thumb_of(u.doc.lines.len(), u.doc.top, h, high, if fine { u.px(THUMB_HIGH) } else { 1 })
     let marks: Vec<BarMark> = u.doc.marks.places.clone()
     let held: bool = u.file_bar && u.doc.focus
     if fine {
@@ -174,7 +169,7 @@ fn Ui.draw_file_bar(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64
         return
     }
     let c: u64 = x + w - 1
-    for r in at..at + len { rows[r + 1].cells[c] = ttb.vt.Cell { ch: 0x2590, fg: if held { ACCENT } else { ttb.vt.PALETTE + 8 } } }
+    u.put_thumb(mut rows, 1, c, (at, len), held)
     for m in marks { for r in m.at..std.num.min(m.at + m.high, h) {
         let (sign, color): (u32, u32) = match m.kind {
             MARK_NEW => (0x258e, 2),
@@ -186,6 +181,18 @@ fn Ui.draw_file_bar(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64
         }
         rows[r + 1].cells[c] = ttb.vt.Cell { ch: sign, fg: ttb.vt.PALETTE + color, bg: if r >= at && r < at + len { ttb.vt.PALETTE + 8 } else { 0 } }
     } }
+}
+
+/// The thumb of a page or a diff, which has no marks to lie among.
+fn Ui.roll_page(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) {
+    let (n, top) = (u.doc.lines.len(), u.doc.top)
+    if !u.magnified() {
+        u.roll(mut rows, "page $x ${u.doc.path} ${u.doc.title}", n, top, h, 1, h + 1, x + w, false)
+        return
+    }
+    if !u.rolls("page $x ${u.doc.path} ${u.doc.title}", top, n) { return }
+    let (at, high) = thumb_of(n, top, h, u.bar_high(), u.px(THUMB_HIGH))
+    if high > 0 { u.bars.push(FileBar { end: if x + w >= u.doc_box().1 { 0 } else { x + w }, at, high, held: false, marks: [], thin: true }) }
 }
 
 /// How far down the bar of the file a place of the screen is, when it is on one.

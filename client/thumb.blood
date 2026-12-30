@@ -1,0 +1,152 @@
+/// The thumb of everything that scrolls: how much of it shows and where that is. Terminals, files, lists and
+/// boxes all have theirs from here: where it is, how it looks, and how long it stays. A file keeps its own in
+/// sight, as it lies among marks (`bars.blood`); all others show it while they move and a moment after.
+///
+/// What draws a list calls `roll` once its rows are there; nobody has to say that it was scrolled. That is done
+/// for every picture, so it has to cost nothing while nothing moves: what takes a walk over the whole list waits
+/// until `rolls` says that the thumb shows.
+namespace ttb.client
+
+/// How long it stays after the last move.
+const THUMB_STAYS: u64 = 1200 * MS
+
+/// Something that scrolls and shows now.
+struct Rolled {
+    what: str
+    /// The first row that shows, and how many there are.
+    top: u64 = 0
+    of: u64 = 0
+    /// Its thumb shows, until then; 0 from a move to the next picture.
+    on: bool = false
+    until: u64 = 0
+    /// It is in the picture that is being made.
+    seen: bool = true
+}
+
+/// The thumb of a list that the window paints.
+@derive(Eq)
+pub struct Thumb {
+    /// The rows of the screen that the list has, and the column after its last.
+    pub from: u64
+    pub to: u64
+    pub end: u64
+    /// In a box over everything else.
+    pub over: bool
+    /// How much there is, the first row that shows, and how many do.
+    all: u64
+    top: u64
+    shown: u64
+    /// Where it is, in pixels from the top of the grid, once every row has its place.
+    pub at: u64 = 0
+    pub high: u64 = 0
+}
+
+/// Where the thumb begins and how long it is, on a way `high` long. Nothing when all of it shows.
+pub fn thumb_of(all: u64, top: u64, shown: u64, high: u64, least: u64) -> (u64, u64) {
+    if all <= shown || high == 0 { return (0, 0) }
+    let len: u64 = std.num.clamp(shown * high / all, std.num.min(least, high), high)
+    (std.num.min(top, all - shown) * (high - len) / (all - shown), len)
+}
+
+/// Its color in cells.
+fn Ui.thumb_ink(u: Ui, held: bool) -> u32 {
+    if held { ACCENT } else if u.paints() { ttb.vt.RGB | u.thumb_color(false) } else { ttb.vt.PALETTE + 8 }
+}
+
+/// Its color where it is painted.
+pub fn Ui.thumb_color(u: Ui, held: bool) -> u32 { mixed(u.theme.back, tone_of(u.theme), (if held { TINT_THUMB_HELD } else { TINT_THUMB }).to_f64() / 100.0) }
+
+/// Draws it in cells, down a column from `row` on.
+fn Ui.put_thumb(u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, col: u64, place: (u64, u64), held: bool) {
+    for r in row + place.0..row + place.0 + place.1 { if r < rows.len() && col < rows[r].cells.len() { rows[r].cells[col] = ttb.vt.Cell { ch: 0x2590, fg: u.thumb_ink(held) } } }
+}
+
+/// Something was scrolled, so its thumb shows from now on.
+fn Ui.show_thumb(mut u: Ui, what: str) {
+    for x in mut u.rolled { if x.what == what {
+        x.on = true
+        x.until = 0
+        return
+    } }
+    u.rolled.push(Rolled { what: what.clone(), on: true })
+}
+
+/// Whether the thumb of something shows, which is in the picture then.
+fn Ui.has_thumb(mut u: Ui, what: str) -> bool {
+    for x in mut u.rolled { if x.what == what {
+        x.seen = true
+        if x.on && x.until == 0 { x.until = u.thumb_clock + THUMB_STAYS }
+        return x.on
+    } }
+    false
+}
+
+/// The same for what is at `top` of `of` rows now: it moved if it was elsewhere in the last picture. With
+/// other rows than then it is another list, and wasn't scrolled.
+fn Ui.rolls(mut u: Ui, what: str, top: u64, of: u64) -> bool {
+    for x in mut u.rolled { if x.what == what {
+        if x.of != of { x.on = false } else if x.top != top {
+            x.on = true
+            x.until = u.thumb_clock + THUMB_STAYS
+        }
+        x.top = top
+        x.of = of
+        x.seen = true
+        return x.on
+    } }
+    u.rolled.push(Rolled { what: what.clone(), top, of })
+    false
+}
+
+/// A list was drawn in the rows `from` up to `to`, before the column `end`: `shown` of `all`, from `top` on.
+/// Painted, `end` is where its rows end, and its thumb is in what they leave free there.
+fn Ui.roll(mut u: Ui, mut rows: Vec<ttb.vt.Row>, what: str, all: u64, top: u64, shown: u64, from: u64, to: u64, end: u64, over: bool) {
+    if u.rolls(what, top, all) { u.lay_thumb(mut rows, all, top, shown, from, to, end, over) }
+}
+
+/// The same once it is known that its thumb shows.
+fn Ui.lay_thumb(mut u: Ui, mut rows: Vec<ttb.vt.Row>, all: u64, top: u64, shown: u64, from: u64, to: u64, end: u64, over: bool) {
+    if to <= from || end == 0 || all <= shown { return }
+    if u.paints() && u.sizes.is_some() { u.thumbs.push(Thumb { from, to, end, over, all, top, shown }) } else { u.put_thumb(mut rows, from, end - 1, thumb_of(all, top, shown, to - from, 1), false) }
+}
+
+/// Before a picture is made: what isn't in it is forgotten after.
+fn Ui.begin_thumbs(mut u: Ui) {
+    u.thumbs.clear()
+    for x in mut u.rolled { x.seen = false }
+}
+
+/// Once every row has its place: finds that of the thumbs, too.
+fn Ui.settle_thumbs(mut u: Ui) {
+    u.rolled.retain { x => x.seen }
+    let all: Vec<Thumb> = std.mem.replace(mut u.thumbs, [])
+    for x in mut all {
+        let (_, first, _, _) = u.place_in(x.from, x.end - 1, x.over)
+        let (_, last, high, _) = u.place_in(x.to - 1, x.end - 1, x.over)
+        let (at, len) = thumb_of(x.all, x.top, x.shown, (last + high).saturating_sub(first), u.px(THUMB_HIGH))
+        x.at = first + at
+        x.high = len
+    }
+    u.thumbs = all
+}
+
+/// Lets each go a moment after its last move. The one that is held stays. Every turn of the loop comes by here
+/// before it draws, so what moves in the next picture has its time from `now`: nobody has to wake up for that.
+fn Ui.fade_thumbs(mut u: Ui, now: u64) {
+    u.thumb_clock = now
+    let held: str = if u.bar_held { pane_thumb(u.bar_pane) } else { "" }
+    for x in mut u.rolled {
+        if !x.on || x.until == 0 { continue }
+        if x.what == held { x.until = now + THUMB_STAYS } else if now > x.until { x.on = false }
+    }
+}
+
+/// How long until one of them goes, at most `ms`.
+fn Ui.thumbs_nap(u: Ui, ms: u64, now: u64) -> u64 {
+    let out: u64 = ms
+    if u.bar_held { return out }
+    for x in u.rolled { if x.on && x.until != 0 { out = std.num.min(out, x.until.saturating_sub(now) / MS + 1) } }
+    out
+}
+
+fn pane_thumb(pane: u64) -> str { "pane $pane" }
