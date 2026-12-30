@@ -3,6 +3,7 @@
 ## Unreleased
 
 - *Port Forward* has a switch for the direction, *Bring Here*, *Take There* or *SOCKS Proxy*, in place of long sentences that one had to go through one by one.
+- Fixed: turning the wheel over a full-screen program on another machine, such as Claude Code, waited for the answer of that machine at each step. A quick turn held up the window and went on for seconds afterwards.
 
 ## 0.3.3 (2026-12-29)
 

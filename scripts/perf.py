@@ -334,13 +334,27 @@ def far_beside(t):
     try: n.ask('stop')
     except Exception: pass
     r.close(); return out
+def far_wheel(t):
+    "The wheel turned for two seconds, 60 steps a second, over a full-screen program that asks for the mouse: until it had all of them."
+    r = Rig(t, FAR); r.s.ask('pane.resize', pane=r.pane, rows=40, cols=130); d = r.dir; near = lambda *a: subprocess.run([t, *a], env={**r.env, 'TTB_SOCKET': f'{d}/near/s.sock'}, cwd=d, capture_output=True, text=True, timeout=30).stdout
+    near('new', r.repo, '--name', 'outer'); n = Server(f'{d}/near/s.sock'); o = n.ask('ws.list')['workspaces'][0]['tabs'][0]['active']; n.ask('pane.resize', pane=o, rows=40, cols=160)
+    open(f'{d}/turns.py', 'w').write("import os,tty\ntty.setraw(0); os.write(1,b'\\x1b[?1049h\\x1b[?1000h\\x1b[?1006hturns=0;'); b=b''\nwhile True:\n    x=os.read(0,65536)\n    if not x: break\n    b+=x; os.write(1,b'\\x1b[Hturns=%d;' % b.count(b'\\x1b[<64;'))\n")
+    n.type(o, f'clear; env -u TTB_PANE -u TTB_WS TTB_MACHINE=box {t} attach one\r'); time.sleep(3); r.s.type(r.pane, f'clear; python3 -I {d}/turns.py\r')
+    turns = lambda: int((re.findall(r'turns=(\d+);', n.ask('pane.capture', pane=o)['text']) or [-1])[-1]); r.until(lambda: turns() == 0); t0 = time.perf_counter()
+    for i in range(120):
+        time.sleep(max(t0 + i / 60 - time.perf_counter(), 0)); n.type(o, '\x1b[<64;80;20M')
+    # A step is three rows, and a report for each.
+    end = time.perf_counter(); r.until(lambda: turns() >= 360, 40); out = {'goes on after ms': (time.perf_counter() - end) * 1000, 'turns': turns()}
+    try: n.ask('stop')
+    except Exception: pass
+    r.close(); return out
 def far_titles(t): return other_titles(t, FAR)
 def far_own_titles(t): return own_titles(t, FAR)
 def far_layouts(t): return layouts(t, FAR)
 def far_switch(t): return switch(t, FAR)
 def far_stop_flood(t): return stop_flood(t, FAR)
 
-ALL = [calm, spinner, typing, scrolling, flood, stop_flood, hidden_tab, other_titles, own_titles, layouts, switch, windows, many_panes, machines, far_start, far_typing, far_beside, far_document, far_titles, far_own_titles, far_layouts, far_switch, far_stop_flood]
+ALL = [calm, spinner, typing, scrolling, flood, stop_flood, hidden_tab, other_titles, own_titles, layouts, switch, windows, many_panes, machines, far_start, far_typing, far_beside, far_wheel, far_document, far_titles, far_own_titles, far_layouts, far_switch, far_stop_flood]
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a[0] == '--compare':
