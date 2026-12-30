@@ -173,31 +173,26 @@ fn Ui.draw_switcher(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         let used: u64 = put(mut rows, y + 1 + i, x + 4 + m * 2, w - 6 - m * 2, t.label, 0, attr)
         if t.branch != "" && used + 12 < w { put(mut rows, y + 1 + i, x + 6 + used + m * 2, w - 8 - used - m * 2, t.branch, 0, attr | ttb.vt.DIM) }
     }
+    let n: u64 = u.switching.len()
+    u.roll(mut rows, "switcher", n, first, shown, y + 1, y + 1 + shown, x + w, true)
 }
 
-/// The first row and the length of the scrollbar's thumb, for `rows` rows of which `old` more are
-/// above and `scroll` of them scrolled back.
-pub fn thumb(rows: u64, old: u64, scroll: u64) -> (u64, u64) {
-    if old == 0 || rows < 2 { return (0, rows) }
-    let len: u64 = std.num.clamp(rows * rows / (old + rows), 1, rows - 1)
-    ((old - std.num.min(scroll, old)) * (rows - len) / old, len)
-}
-
-fn Ui.draw_bar(u: Ui, mut rows: Vec<ttb.vt.Row>) {
-    for r in u.rects {
-        if r.pane != u.bar_pane || r.cols < 4 { continue }
+/// Draws the thumbs of the panes that were scrolled.
+fn Ui.draw_bar(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    for r in u.rects.clone() {
+        if r.cols < 4 || !u.has_thumb(pane_thumb(r.pane)) { continue }
         for v in u.views {
             if v.id != r.pane || v.term.old() == 0 { continue }
-            let (at, len) = thumb(r.rows, v.term.old(), v.scroll)
-            for i in at..at + len { rows[r.row + i].cells[r.col + r.cols - 1] = ttb.vt.Cell { ch: 0x2590, fg: if u.bar_held { ACCENT } else { ttb.vt.PALETTE + 8 } } }
+            let all: u64 = v.term.old() + r.rows
+            u.put_thumb(mut rows, r.row, r.col + r.cols - 1, thumb_of(all, v.term.old() - std.num.min(v.scroll, v.term.old()), r.rows, r.rows, 1), u.bar_held && u.bar_pane == r.pane)
         }
     }
 }
 
-/// Whether a spot is on the scrollbar that shows.
-fn Ui.on_bar(u: Ui, row: u64, col: u64) -> bool {
-    for r in u.rects { if r.pane == u.bar_pane && r.cols >= 4 && col + 1 == r.col + r.cols && row >= r.row && row < r.row + r.rows { return true } }
-    false
+/// The pane whose scrollbar is at a spot and shows.
+fn Ui.on_bar(u: Ui, row: u64, col: u64) -> Option<u64> {
+    for r in u.rects { if r.cols >= 4 && col + 1 == r.col + r.cols && row >= r.row && row < r.row + r.rows && u.rolled.any({ x => x.on && x.what == pane_thumb(r.pane) }) { return .Some(r.pane) } }
+    .None
 }
 
 fn Ui.pull_bar(mut u: Ui, row: u64) {
@@ -210,16 +205,7 @@ fn Ui.pull_bar(mut u: Ui, row: u64) {
             v.part = 0
         }
     }
-    u.bar_until = 0
-}
-
-/// Lets the scrollbar go a moment after the last move.
-fn Ui.fade_bar(mut u: Ui, now: u64) {
-    if u.bar_pane == 0 || u.bar_held { return }
-    if u.bar_until == 0 { u.bar_until = now + 1200 * MS } else if now > u.bar_until {
-        u.bar_pane = 0
-        u.bar_until = 0
-    }
+    u.show_thumb(pane_thumb(u.bar_pane))
 }
 
 /// Does a part of what is left of a turn of the wheel; true while more is to come.
@@ -234,15 +220,16 @@ pub fn Ui.glides(mut u: Ui) -> bool {
 /// Scrolls a pane by pixels.
 pub fn Ui.slide(mut u: Ui, pane: u64, up: bool, pixels: u64) {
     if u.cell_px == 0 { return }
+    let turned: bool = false
     for v in mut u.views {
         if v.id != pane || v.term.modes().alternate { continue }
-        u.bar_pane = pane
-        u.bar_until = 0
+        turned = true
         let at: u64 = v.scroll * u.cell_px + std.num.min(v.part, u.cell_px - 1)
         let to: u64 = if up { std.num.min(at + pixels, v.term.old() * u.cell_px) } else { at.saturating_sub(pixels) }
         v.scroll = to / u.cell_px
         v.part = to % u.cell_px
     }
+    if turned { u.show_thumb(pane_thumb(pane)) }
 }
 
 /// The pane under a spot when it scrolls by itself, not the program in it.

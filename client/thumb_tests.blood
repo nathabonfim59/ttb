@@ -1,0 +1,112 @@
+namespace ttb.client
+
+test "a thumb goes from end to end, and there is none where all of it shows" {
+    assert thumb_of(100, 80, 20, 20, 1) == (16, 4) && thumb_of(100, 0, 20, 20, 1) == (0, 4)
+    assert thumb_of(100020, 100000, 20, 20, 1) == (19, 1)
+    assert thumb_of(20, 0, 20, 20, 1) == (0, 0) && thumb_of(5, 0, 20, 20, 1) == (0, 0) && thumb_of(50, 0, 20, 0, 1) == (0, 0)
+    // It is never too short to see, and further than the end there is nothing.
+    assert thumb_of(9000, 9000, 20, 300, 24) == (276, 24)
+}
+
+fn long_tree(painted_too: bool) -> Ui {
+    let u: Ui = tree_window()
+    u.conf.painted = painted_too
+    u.panel.rows = []
+    for i in 0..100u64 { u.panel.rows.push(PanelRow { label: "f$i", act: "file", arg: "/p/f$i" }) }
+    u
+}
+
+test "a list shows its thumb while it is scrolled and a moment after" {
+    let u: Ui = long_tree(true)
+    let _ = compose(mut u)
+    assert u.thumbs.is_empty() && u.thumbs_nap(1000, 5) == 1000
+    u.fade_thumbs(5)
+    u.wheel_tree(false, 3)
+    let _ = compose(mut u)
+    assert u.thumbs.len() == 1 && u.thumbs[0].end == u.panel_end() && u.thumbs[0].high >= u.px(THUMB_HIGH)
+    let first: u64 = u.thumbs[0].at
+    // Nothing wakes up before it goes.
+    assert u.thumbs_nap(5000, 5) == THUMB_STAYS / MS + 1
+    u.wheel_tree(false, 1000)
+    let _ = compose(mut u)
+    let low: Thumb = u.thumbs[0].clone()
+    assert low.at > first
+    let (_, last, high, _) = u.place_in(low.to - 1, low.end - 1, false)
+    assert low.at + low.high == last + high
+    u.fade_thumbs(5)
+    u.fade_thumbs(5 + THUMB_STAYS)
+    let _ = compose(mut u)
+    assert u.thumbs.len() == 1
+    u.fade_thumbs(6 + THUMB_STAYS)
+    let _ = compose(mut u)
+    assert u.thumbs.is_empty() && u.thumbs_nap(1000, 5) == 1000
+}
+
+test "in a terminal it is in the last column of the list" {
+    let u: Ui = long_tree(false)
+    u.windowed = false
+    u.sizes = .None
+    let _ = compose(mut u)
+    u.wheel_tree(false, 1000)
+    let (rows, _) = compose(mut u)
+    assert u.thumbs.is_empty() && rows[u.rows - 2].cells[u.panel_end() - 1].ch == 0x2590 && rows[2].cells[u.panel_end() - 1].ch != 0x2590
+}
+
+test "another list in the same place wasn't scrolled" {
+    let u: Ui = long_tree(true)
+    let _ = compose(mut u)
+    u.wheel_tree(false, 30)
+    // Fewer rows than before: a folder was closed.
+    let _ = u.panel.rows.pop() catch { _ => PanelRow { label: "" } }
+    let _ = compose(mut u)
+    assert u.thumbs.is_empty()
+    // One that was away begins anew.
+    u.panel.open = false
+    let _ = compose(mut u)
+    assert !u.rolled.any({ x => x.what.starts_with("panel") })
+}
+
+test "the sidebar and a box have one too" {
+    let u: Ui = painted()
+    u.side = sections(20)
+    let _ = compose(mut u)
+    u.turn_side(false, 5)
+    let _ = compose(mut u)
+    assert u.thumbs.len() == 1 && u.thumbs[0].end == u.side_width() && !u.thumbs[0].over
+    let all: Vec<Hit> = []
+    for i in 0..60u64 { all.push(Hit { label: "row $i", act: "x", arg: "$i" }) }
+    u.finder = Finder { open: true, mode: "pick", title: "Rows", hits: all.clone(), all }
+    let _ = compose(mut u)
+    assert !u.thumbs.any({ x => x.over })
+    u.finder.at = 59
+    let _ = compose(mut u)
+    assert u.thumbs.any({ x => x.over && x.high > 0 })
+}
+
+test "a list that fits has none, also once it grew or the window did" {
+    let u: Ui = long_tree(true)
+    let all: Vec<PanelRow> = u.panel.rows.clone()
+    u.panel.rows = all.slice(0, 5)
+    u.fade_thumbs(5)
+    for _ in 0..3 {
+        u.wheel_tree(false, 3)
+        let _ = compose(mut u)
+        // No thumb, and nothing to wake up for.
+        assert u.thumbs.is_empty() && !u.rolled.any({ x => x.on }) && u.thumbs_nap(1000, 5) == 1000
+    }
+    // A folder was opened: there is more than fits, but nobody scrolled.
+    u.panel.rows = all
+    let _ = compose(mut u)
+    assert u.thumbs.is_empty() && !u.rolled.any({ x => x.on })
+    u.wheel_tree(false, 3)
+    let _ = compose(mut u)
+    assert u.thumbs.len() == 1
+    // In a higher window more of the list shows, so the thumb is longer; where all of it does there is none.
+    let was: u64 = u.thumbs[0].high
+    u.rows = 40
+    let _ = compose(mut u)
+    assert u.thumbs.len() == 1 && u.thumbs[0].high > was
+    u.rows = 120
+    let _ = compose(mut u)
+    assert u.thumbs.is_empty()
+}

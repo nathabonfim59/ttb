@@ -21,6 +21,8 @@ struct Skin {
     ring: u8 = 0
     /// The bars beside it.
     bars: Vec<ttb.client.FileBar> = []
+    /// The thumbs of lists.
+    thumbs: Vec<ttb.client.Thumb> = []
     /// The shape of the cursor there.
     shape: str = ""
     /// The card at a sign, where it is painted with its shadow (x, y, wide, high) and what is under that.
@@ -1314,8 +1316,16 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
         if !same && !first { for c in room.col..room.col + room.cols { if (rows[r].cells[c].ch == ttb.client.SEE) != (s.shown[r].cells[c].ch == ttb.client.SEE) { moved = true } } }
     }
     let (cw, ch) = (g.cell_w, g.cell_h)
+    // A thumb lies on the rows of its list: they are painted with it, and again when it goes. Lists beside each
+    // other share rows, so when one of these is painted the rows of all thumbs are.
+    let thumbs: Vec<ttb.client.Thumb> = std.mem.replace(mut u.thumbs, [])
+    let gone: Vec<ttb.client.Thumb> = std.mem.replace(mut s.thumbs, thumbs.clone())
+    let below_too: bool = thumbs.filter({ x => !x.over }) != gone.filter({ x => !x.over })
+    let again: bool = thumbs != gone
+    for x in thumbs { for r in x.from..std.num.min(x.to, turned.len()) { if turned[r] { again = true } } }
+    if again { for all in [thumbs.clone(), gone] { for x in all { for r in x.from..std.num.min(x.to, turned.len()) { turned[r] = true } } } }
     if !cards.is_empty() && !moved {
-        let stirred: bool = at != cv.low.cursor_was || u.peeks != cv.low.peeks_were || below.len() != cv.low.shown.len() || s.behind.len() != cv.p.px.len()
+        let stirred: bool = below_too || at != cv.low.cursor_was || u.peeks != cv.low.peeks_were || below.len() != cv.low.shown.len() || s.behind.len() != cv.p.px.len()
         if !stirred { for i in 0..below.len() { if below[i].cells != cv.low.shown[i].cells { stirred = true } } }
         // What a name behind a card says now can show beside it.
         if beneath.len() != s.beneath.len() { stirred = true } else { for r in 0..beneath.len() { if beneath[r].cells != s.beneath[r].cells { stirred = true } } }
@@ -1334,6 +1344,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
                         }
                     } }
                 }
+                cv.p.thumbs(thumbs, true, cw, u)
                 s.shown = rows
                 s.cursor_was = cursor
                 return span
@@ -1346,6 +1357,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
                 span = (std.num.min(span.0, from), std.num.max(span.1, to))
             }
             for k in cards { cv.p.card(mut s.text, g, u, rows, k, cursor, u.theme) }
+            cv.p.thumbs(thumbs, true, cw, u)
             s.shown = rows
             s.lanes = u.lanes.clone()
             s.cursor_was = cursor
@@ -1379,6 +1391,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
         let span: (u64, u64) = cv.p.around(mut s.text, mut g, mut u, o, bare, r, here)
         done = (std.num.min(done.0, span.0), std.num.max(done.1, span.1))
     } }
+    if moved || again { cv.p.thumbs(thumbs, false, cw, u) }
     if !deep.is_empty() {
         if !moved && !anew { for r in 1..u.rows - 1 { if turned[r] { anew = true } } }
         if moved || anew {
@@ -1469,6 +1482,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
             cv.p.shadow((PAD + k.col * cw).to_i64(), top.to_i64(), k.cols * cw, high, ttb.client.CORNER_BOX * u.unit, u.px(ttb.client.SHADOW_REACH), if bright { ttb.client.SHADOW_LIGHT } else { ttb.client.SHADOW_DARK }) }
         s.behind = cv.p.px.clone()
         for k in cards { cv.p.card(mut s.text, g, u, rows, k, cursor, u.theme) }
+        cv.p.thumbs(thumbs, true, cw, u)
     }
     if cards.is_empty() { s.behind = [] }
     s.shown = rows
@@ -1572,12 +1586,25 @@ fn doc_box_cols(deep: Vec<ttb.vt.Row>) -> u64 { if deep.is_empty() { 0 } else { 
 
 fn ledge_color(t: ttb.client.Theme) -> u32 { mixed(t.back, tint(t).tone, ttb.client.TINT_LEDGE) }
 
+/// A thumb, up to the pixel `end`.
+fn Picture.thumb(mut p: Picture, end: u64, y: u64, high: u64, u: ttb.client.Ui) {
+    let wide: u64 = std.num.max(u.px(ttb.client.THUMB_WIDE), 2)
+    p.round(end.saturating_sub(u.px(ttb.client.THUMB_OFF) + wide).to_i64(), y.to_i64(), wide, high, wide.to_f64() / 2.0, u.thumb_color(false), 255)
+}
+
+/// Those of the lists, or of the lists in boxes.
+fn Picture.thumbs(mut p: Picture, all: Vec<ttb.client.Thumb>, over: bool, cw: u64, u: ttb.client.Ui) { for x in all { if x.over == over && x.high > 0 { p.thumb(PAD + x.end * cw, PAD + x.at, x.high, u) } } }
+
 /// The bar beside a file, up to the column `end` and from the row `top` on: the thumb, then the marks, each kind
 /// in a place and a shape of its own.
 fn Picture.file_bar(mut p: Picture, b: ttb.client.FileBar, end: u64, top: u64, u: ttb.client.Ui) {
+    if b.thin {
+        p.thumb(end, top + b.at, b.high, u)
+        return
+    }
     let t: ttb.client.Theme = u.theme.clone()
     let x: u64 = end.saturating_sub(u.px(ttb.client.BAR_ROOM))
-    if b.high > 0 { p.block(x, (top + b.at).to_i64(), end - x, b.high, mixed(t.back, tint(t).tone, if b.held { ttb.client.TINT_THUMB_HELD } else { ttb.client.TINT_THUMB })) }
+    if b.high > 0 { p.block(x, (top + b.at).to_i64(), end - x, b.high, u.thumb_color(b.held)) }
     for m in b.marks {
         let (color, spot): (u32, (f64, f64, f64)) = match m.kind {
             ttb.client.MARK_NEW => (2, ttb.client.MARK_CHANGE),

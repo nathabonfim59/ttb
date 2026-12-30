@@ -73,7 +73,8 @@ echo '{}' > "$dir/conf/config.json"; sleep 2
 # More tabs than the sidebar has lines for: the wheel stops when the last is at the bottom.
 for _ in $(seq 30); do inner tab new --cwd "$dir/plain" >/dev/null; done
 inner tab rename "$(inner tab ls | grep -o '^@[0-9]*' | tail -1)" the-last >/dev/null; sleep 1.2
-bar() { screen | sed 's/│.*//'; }
+# What the list says, without the thumb that shows while it is scrolled.
+bar() { screen | sed 's/│.*//; s/▐/ /'; }
 check "the last of many tabs is in view, being in front" "$(bar)" the-last
 key "$(for _ in $(seq 60); do printf '\e[<64;5;5M'; done)"; sleep 0.5; top=$(bar); check "from the top it is below the end" "$(grep -c the-last <<<"$top")" 0
 key "$(for _ in $(seq 60); do printf '\e[<65;5;5M'; done)"; sleep 0.5; low=$(bar)
