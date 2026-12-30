@@ -1,0 +1,61 @@
+namespace ttb.client
+
+/// A commit for each "name parent parent", with "@" before the newest of the main branch and "*" before the one in use.
+fn drawn_lanes(all: Vec<str>) -> Vec<str> {
+    let cs: Vec<Commit> = []
+    for x in all {
+        let w: Vec<str> = x.split(" ")
+        let name: str = w[0].replace("@", "").replace("*", "")
+        cs.push(Commit { id: name.clone(), short: name.clone(), parents: w.slice(1, w.len()), author: "", at: 0, day: "", refs: [], head: w[0].contains("*"), trunk: w[0].contains("@"), subject: "" })
+    }
+    let rows: Vec<LaneRow> = lanes(cs)
+    let wide: u64 = lanes_wide(rows, 8)
+    let out: Vec<str> = []
+    for r in rows { out.push(lane_text(r, wide).trim()) }
+    out
+}
+
+test "reads commits as git gives them" {
+    let all: Vec<Commit> = commits_in("aaaa\x1faa\x1fbbbb cccc\x1fMe\x1f1767200000\x1f2026-01-02\x1fHEAD -> side, tag: v1, origin/side, origin/far\x1fa \x1f b\nbbbb\x1fbb\x1f\x1fMe\x1f5\x1f1970-01-01\x1forigin/main, origin/HEAD\x1f\nnoise\n")
+    assert all.len() == 2 && all[0].parents == ["bbbb", "cccc"] && all[0].at == 1767200000 && all[0].subject == "a \x1f b" && all[0].head && !all[0].trunk
+    assert all[0].refs == ["side", "v1", "origin/far"]
+    assert all[1].parents.is_empty() && all[1].trunk && !all[1].head && all[1].refs == ["origin/main"] && all[1].subject == ""
+    assert commits_in("").is_empty()
+}
+
+test "one line of commits is one lane" { assert drawn_lanes(["@*c b", "b a", "a"]) == ["●", "●", "●"] }
+
+test "a branch beside the main one ends where it began" {
+    assert drawn_lanes(["*s a", "@m a", "a"]) == ["●", "● │", "●─╯"]
+    // The first lane is the main one's also while it hasn't come yet.
+    assert drawn_lanes(["*t s", "s m", "@m a", "a"]) == ["●", "●", "●─╯", "●"]
+}
+
+test "a merge brings a line in, and one that is there is joined" {
+    assert drawn_lanes(["@*m a b", "b a", "a"]) == ["●─╮", "│ ●", "●─╯"]
+    assert drawn_lanes(["@m a", "s x a", "x a", "a"]) == ["●", "├─●", "│ ●", "●─╯"]
+}
+
+test "lines cross others and free lanes are used again" {
+    assert drawn_lanes(["@m a", "p a", "q b", "a b", "r b", "b"]) == ["●", "│ ●", "│ │ ●", "●─╯ │", "│ ● │", "●─┴─╯"]
+}
+
+test "without the main branch the first lane is free for all" { assert drawn_lanes(["*s b", "o b"]) == ["●", "│ ●"] }
+
+test "hues tell the main branch and the one in use from others" {
+    let cs: Vec<Commit> = commits_in("s\x1fs\x1fa\x1f\x1f0\x1f\x1fHEAD -> s\x1f\nm\x1fm\x1fa\x1f\x1f0\x1f\x1fmain\x1f\no\x1fo\x1fa\x1f\x1f0\x1f\x1f\x1f\na\x1fa\x1f\x1f\x1f0\x1f\x1f\x1f")
+    let rows: Vec<LaneRow> = lanes(cs)
+    assert rows[0].cells[1].hue == HUE_HEAD && rows[1].cells[0].hue == HUE_TRUNK && rows[2].cells[2].hue >= HUE_OTHER
+    assert rows[3].cells[0].over == rows[3].cells[2].hue || rows[3].cells[0].over == HUE_HEAD
+}
+
+test "more lanes than there is room for" {
+    let r: LaneRow = LaneRow { at: 5, cells: Vec.filled(6, LaneCell { sides: LANE_UP | LANE_DOWN }) }
+    assert lane_text(r, 3) == "│ │ ● " && lanes_wide([r], 3) == 3 && lanes_wide([], 3) == 1
+}
+
+test "lanes and commits have colors" {
+    let c: Vec<u32> = lane_tones("│ ● 1a2b3c4 x")
+    assert c.len() == 13 && c[0] != c[2] && c[1] == 0 && c[4] == ttb.vt.PALETTE + 3 && c[10] == c[4] && c[12] == 0
+    assert lane_tones("More…")[0] == 0
+}

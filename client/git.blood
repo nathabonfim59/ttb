@@ -7,6 +7,8 @@ struct History {
     all: bool = true
     filter: str = ""
     count: u64 = 300
+    /// The commit in each line of the page.
+    list: Vec<Commit> = []
 }
 
 /// What asks git for the changed files.
@@ -25,17 +27,6 @@ pub fn midway(file: str) -> (str, str) {
         "BISECT_LOG" => ("bisect", "Bisecting"),
         _ => ("", ""),
     }
-}
-
-/// The commit in a line of the history, "" when it has none.
-pub fn commit_in(line: str) -> str {
-    for w in line.split(" ") {
-        if w == "" || w == "*" || w == "|" || w == "/" || w == "\\" || w.starts_with("|") || w.starts_with("\\") { continue }
-        let hexy: bool = w.len() >= 7
-        for b in std.bytes.of_str(w) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { hexy = false } }
-        return if hexy { w.clone() } else { "" }
-    }
-    ""
 }
 
 fn Ui.change_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs { ttb.sys.Sys, std.sys.Host } {
@@ -84,8 +75,17 @@ fn Ui.change_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) 
     if every == 0 { rows.push(PanelRow { label: "Nothing changed" }) }
     rows.push(PanelRow { label: "${if u.conf.graph { "▾" } else { "▸" }} ${u.say("History")}", color: ACCENT, act: "history" })
     if !u.conf.graph { return }
-    let log: ttb.sys.Done = u.run(mut l, ["git", "log", "--graph", "-n", "40", "--format=%h %s%d"], u.panel.repo)
-    for x in log.out.lines() { rows.push(PanelRow { label: x.clone(), act: "commit", arg: commit_in(x) }) }
+    let all: Vec<Commit> = commits_in(u.run(mut l, commits_line(40), u.panel.repo).out)
+    let drawn: Vec<LaneRow> = lanes(all)
+    // The letters of the window have no even width, so lines of them wouldn't meet.
+    let wide: u64 = if u.paints() { 0 } else { lanes_wide(drawn, 6) }
+    let now: u64 = seconds_now()
+    for i in 0..all.len() {
+        let c: view Commit = all[i]
+        let mark: str = ""
+        for r in c.refs { if mark == "" && r != branch { mark = "[$r] " } }
+        rows.push(PanelRow { label: "${lane_text(drawn[i], wide)}$mark${c.subject}", detail: ago(now.saturating_sub(c.at)), act: "commit", arg: c.short.clone() })
+    }
     rows.push(PanelRow { label: "More…", act: "git", arg: "ScmToggleGraph" })
 }
 
@@ -445,7 +445,7 @@ fn Ui.last_commit(u: Ui, mut l: Link, root: str, s: Stand) -> str needs { ttb.sy
 
 fn Ui.show_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.find_repo(mut l)?
-    let argv: Vec<str> = ["git", "log", "--graph", "-n", "${u.history.count}", "--date=short", "--format=%h %ad %an: %s%d"]
+    let argv: Vec<str> = commits_line(u.history.count)
     if u.history.all { argv.push("--all") }
     if u.history.filter != "" { for a in ["-i", "-F", "--grep=${u.history.filter}"] { argv.push(a.clone()) } }
     let r: ttb.sys.Done = u.run(mut l, argv, u.panel.repo)
@@ -455,18 +455,27 @@ fn Ui.show_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } f
     }
     let row: u64 = if u.doc.kind == "log" { u.doc.row } else { 0 }
     let title: str = "History: ${if u.history.all { "all branches" } else { "this branch" }}${if u.history.filter == "" { "" } else { " with “${u.history.filter}”" }}"
-    let count: u64 = 0
-    for x in r.out.lines() { if commit_in(x) != "" { count += 1 } }
+    let all: Vec<Commit> = commits_in(r.out)
+    // What a filter leaves has gaps, so no line would be true.
+    let drawn: Vec<LaneRow> = if u.history.filter == "" { lanes(all) } else { [] }
+    let wide: u64 = lanes_wide(drawn, 12)
+    let text: str = ""
+    for i in 0..all.len() {
+        let c: view Commit = all[i]
+        text.push("${if drawn.is_empty() { "● " } else { lane_text(drawn[i], wide) }}${c.short} ${if c.refs.is_empty() { "" } else { "(${std.text.join(c.refs, ", ")}) " }}${c.subject} · ${c.author}, ${c.day}\n")
+    }
+    if all.len() >= u.history.count { text.push("More…\n") }
     u.put_by_doc()
-    u.doc = text_doc("log", title, "", "${r.out}${if count >= u.history.count { "More…\n" } else { "" }}")
+    u.doc = text_doc("log", title, "", text)
+    u.history.list = all
     u.doc.row = std.num.min(row, u.doc.lines.len().saturating_sub(1))
     u.panel.focus = false
 }
 
 /// Enter in the history, or one of its letters.
 fn Ui.history_key(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    let line: str = u.doc.lines[u.doc.row].clone()
-    let sha: str = commit_in(line)
+    let more: bool = !u.history.list.is_empty() && u.doc.row >= u.history.list.len()
+    let sha: str = if u.doc.row < u.history.list.len() { u.history.list[u.doc.row].short.clone() } else { "" }
     match s {
         "a" => {
             u.history.all = !u.history.all
@@ -478,7 +487,7 @@ fn Ui.history_key(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.H
             u.finder.query = u.history.filter.clone()
         },
         "m" => if sha != "" { u.commit_menu(sha) },
-        "" => if line == "More…" {
+        "" => if more {
             u.history.count += 500
             u.show_history(mut l)?
         } else if sha != "" { let _ = u.scm(mut l, "ScmShow", sha)? },
