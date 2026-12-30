@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: in the window, scrolling a full-screen program such as Claude Code left small dots at the left edge of the terminal. They were the edges of `●` signs that had been there.
+
 ## 0.3.4 (2026-12-30)
 
 - *Port Forward* has a switch for the direction, *Bring Here*, *Take There* or *SOCKS Proxy*, in place of long sentences that one had to go through one by one.
