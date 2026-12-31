@@ -142,7 +142,8 @@ if [ -n "$rootfs" ]; then
     r send "$q" "clear; & '$(cygpath -m "$t")' -m box attach ported" --enter; check "a workspace with ports" "$(until_shown ' ported ')" " ported "
     opens "a port of this computer is there" 28101 60; opens "one from there is here" 28103 60; check "the command line knows it" "$(r machine ports box | grep -c open)" 2
     r machine ports box off R 28101:28102 >/dev/null; closes "switched off it closes" 28101; r machine ports box on R 28101:28102 >/dev/null; opens "and opens again" 28101 60
-    serve 28104; held=$!; sleep 1; # The line at the bottom says it.
+    serve 28104; held=$!; opens "something has that port" 28104 40
+    # The line at the bottom says it.
     r machine ports box add 28104:28102 >/dev/null
     check "a taken port says so" "$(until_shown 'port 28104 is taken')" "port 28104 is taken"; kill $held; wait $held 2>/dev/null
     opens "and it opens once it is free" 28104 90
