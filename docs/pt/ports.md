@@ -11,6 +11,8 @@ Inicie um servidor em `:3000` em um espaço de trabalho remoto (`ttb -m devbox a
 `http://localhost:3000`, ou em outro número quando a 3000 está ocupada. A linha de status diz qual. A porta é liberada
 quando o programa termina. A configuração *Encaminhar portas de espaços de trabalho remotos* desliga isso.
 
+![Um espaço de trabalho remoto em devbox: python3 shop.py roda no painel e responde a pedidos. A página Info lista 3000 → localhost:3000, e a linha de status diz onde ele está.](../assets/manual/port-there-light.webp "O servidor roda em devbox. A linha de status diz onde ele está aqui.")
+
 ## Em uma aba de ssh
 {: #in-an-ssh-tab}
 
@@ -26,8 +28,12 @@ escutando lá. Nos dois casos, estas teclas funcionam nela:
 | `s` | mantê-lo: abre com toda conexão àquela máquina salva |
 | `y` | copiar o endereço que funciona daqui |
 
+![A página Info de uma aba de ssh: as portas 3000 e 5432 de devbox estão encaminhadas, em verde, e outras que escutam lá aparecem abaixo.](../assets/manual/port-ssh-light.webp "Uma aba de ssh com dois encaminhamentos, em verde. As outras portas só escutam lá.")
+
 *Adicionar encaminhamento…* na mesma página abre um formulário para quem não conhece as formas curtas. Uma porta basta;
 ela leva ao mesmo número lá.
+
+![O formulário de encaminhamento com a porta 15432, o destino localhost:5432 e a nota database.](../assets/manual/port-form-light.webp "A porta 5432 de lá vira a 15432 daqui.")
 
 Ctrl-clique em um endereço `localhost` escrito por um programa de lá encaminha a porta e o abre. Todos eles escutam só
 nesta máquina (`127.0.0.1`), a menos que você ponha outro endereço na frente: `0.0.0.0:8080:localhost:3000` permite que

@@ -159,6 +159,18 @@ above. Each row has a name and one short line that says what changes. Typing sea
 Sentences as people say them, without exclamation marks. Menus use "…" when they ask for more. An empty list says so and
 what to do. A mistake says what went wrong and what is still safe.
 
+## The site
+
+The pages in `docs/` follow the same rules, so that the site and the program look like one thing: a frame with the sidebar
+and a status bar, one round sheet with the text, muted small headings, caps for keys, cards, and one main action at a time.
+`docs/assets/site.css` has the sizes and makes its colors the way `gui/skin.blood` does. The themes in the site's status
+bar and its signs are those of the program: `.github/workflows/site.yml` brings them over when `client/theme.blood` or
+`client/look.blood` changes on main.
+
+Pictures are of the real program with made-up projects, each in dark and light: `scripts/site-pictures.sh`,
+`scripts/far-pictures.sh`, `scripts/work-pictures.sh`,
+`scripts/tab-pictures.sh`, `scripts/fork-pictures.sh`, `scripts/port-pictures.sh` and `scripts/docs-pictures.sh` take them. After a change to how something looks, take them again.
+
 ## Checking a change
 
 Look at it: `scripts/looks.sh bin/ttb pictures dark` and `light` take a picture of every screen. Check the smallest

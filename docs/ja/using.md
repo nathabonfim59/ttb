@@ -14,5 +14,5 @@
 - [ファイル](files.md)
 - [エディター](editor.md)
 - [Neovim](neovim.md)
-- [変更と履歴](changes.md)
+- [変更](changes.md)
 - [GitHub](github.md)
