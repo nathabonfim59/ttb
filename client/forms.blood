@@ -60,6 +60,42 @@ pub fn Finder.form_key(mut f: Finder, k: Key) -> Option<str> {
     .None
 }
 
+/// What `back` says of a list that a field of a form opened.
+const FIELD_LIST: str = "field-list"
+
+/// Whether a field has a list of its choices to open, as they don't all fit beside each other.
+fn Ui.field_lists(u: Ui, i: u64) -> bool {
+    if u.finder.mode != "form" || i >= u.finder.fields.len() || u.finder.fields[i].choices.is_empty() { return false }
+    let (from, room) = u.form_cols()
+    let few: Vec<(u64, u64, str)> = u.field_few(u.finder.fields[i], from, room)
+    few.is_empty() || few[few.len() - 1].2 == FIELD_MORE
+}
+
+/// Opens that list, with the form kept behind it.
+fn Ui.open_field(mut u: Ui, i: u64) {
+    u.finder.at = i
+    let f: Field = u.finder.fields[i].clone()
+    let hits: Vec<Hit> = []
+    let at: u64 = 0
+    for k in 0..f.choices.len() {
+        let own: bool = f.choices[k] == f.value
+        if own { at = k }
+        hits.push(Hit { label: u.say(f.choices[k]).clone(), detail: if own { u.say("in use").clone() } else { "" }, act: "FieldPick", arg: f.choices[k].clone() })
+    }
+    u.behind = [u.finder.clone()]
+    u.finder = Finder { open: true, mode: "pick", title: f.label.clone(), all: hits, back: FIELD_LIST }
+    u.filter_hits()
+    u.finder.at = at
+}
+
+/// Goes back to the form, with what was picked unless that is nothing.
+fn Ui.close_field(mut u: Ui, picked: Option<str>) {
+    if u.behind.is_empty() { return }
+    u.finder = u.behind[0].clone()
+    u.behind.clear()
+    if picked is .Some(v) { u.finder.fields[u.finder.at].value = v.clone() }
+}
+
 /// Where the fields begin, and how wide they are.
 fn Ui.form_cols(u: Ui) -> (u64, u64) {
     let (_, x, _, w) = u.finder_box()
@@ -105,17 +141,19 @@ fn Ui.draw_form(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         let few: Vec<(u64, u64, str)> = u.field_few(f.fields[i], c, room)
         if !few.is_empty() {
             for s in few {
-                put(mut rows, r, s.0, s.1 - s.0, " ${u.say(s.2)} ", 0, if s.2 == v { ttb.vt.INVERSE } else { 0 })
+                let own: bool = s.2 == v
+                put(mut rows, r, s.0, s.1 - s.0, " ${u.say(if s.2 == FIELD_MORE { "More…" } else { s.2 })} ", if own || u.paints() { 0 } else { ACCENT }, if own { ttb.vt.INVERSE } else { 0 })
                 u.hot(r, s.0, s.1)
+                if i == f.at && (own || cursor == (y, x)) { cursor = (r, if u.paints() { c } else { s.0 + 1 }) }
             }
-            tag(mut rows, r, few[0].0, few[few.len() - 1].1, TAG_FEW | (if i == f.at { STATE_RING } else { 0 }))
-            if i == f.at { cursor = (r, c) }
+            if u.paints() { tag(mut rows, r, few[0].0, few[few.len() - 1].1, TAG_FEW | (if i == f.at { STATE_RING } else { 0 })) }
             continue
         }
         for k in c..c + room { rows[r].cells[k].attr = ttb.vt.UNDERLINE }
-        put(mut rows, r, c, room, if typed { v } else { "‹ ${u.say(v)} ›" }, 0, ttb.vt.UNDERLINE)
+        put(mut rows, r, c, room, if typed { v } else { clipped(u.say(v), room.saturating_sub(3)) }, 0, ttb.vt.UNDERLINE)
+        if !typed { put(mut rows, r, c + room - 2, 1, if u.paints() { std.text.from_scalar(SIGN_DOWN) } else { "▾" }, if u.paints() { 0 } else { ACCENT }, ttb.vt.UNDERLINE) }
         if i == f.at && u.paints() { tag(mut rows, r, c, c + room, TAG_FIELD) }
-        // A click there takes the next choice.
+        // A click there opens the list of them.
         if !typed { u.hot(r, c, c + room) }
         if i == f.at {
             cursor = (r, std.num.min(c + written.caret, x + w - 2))
