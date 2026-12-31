@@ -10,7 +10,7 @@
 | 閉じたタブを開き直す | `T` | Alt-Shift-T |
 | 次のタブ、前のタブ | `n`、`p` | Ctrl-PageDown、Ctrl-PageUp |
 | 最近のタブ。ウィンドウでは Ctrl を押したまま一覧をたどる | | Ctrl-Tab、Ctrl-Shift-Tab |
-| タブ 1～9 | `1` … `9` | Alt-1 … Alt-9 |
+| [タブ 1～9](tabs.md#go-to-a-tab-by-its-number) | `1` … `9` | Alt-1 … Alt-9 |
 | 右に分割、下に分割 | `%`、`"` | Ctrl-Shift-D、Ctrl-Alt-Shift-D |
 | 次のペイン、前のペイン | `o`、`;` | Ctrl-Shift-]、Ctrl-Shift-[ |
 | ペインを拡大 | `z` | Ctrl-Shift-Enter |

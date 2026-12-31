@@ -11,7 +11,7 @@ Em um terminal, pressione **Ctrl-B**, solte e pressione a tecla. A janela tem at
 | Reabrir uma aba fechada | `T` | Alt-Shift-T |
 | Próxima aba, anterior | `n`, `p` | Ctrl-PageDown, Ctrl-PageUp |
 | Abas recentes; na janela, segure Ctrl para percorrer a lista | | Ctrl-Tab, Ctrl-Shift-Tab |
-| Aba 1 a 9 | `1` … `9` | Alt-1 … Alt-9 |
+| [Aba 1 a 9](tabs.md#go-to-a-tab-by-its-number) | `1` … `9` | Alt-1 … Alt-9 |
 | Dividir à direita, abaixo | `%`, `"` | Ctrl-Shift-D, Ctrl-Alt-Shift-D |
 | Próximo painel, anterior | `o`, `;` | Ctrl-Shift-], Ctrl-Shift-[ |
 | Ampliar um painel | `z` | Ctrl-Shift-Enter |

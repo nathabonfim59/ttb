@@ -97,6 +97,51 @@ test "the last tab of the sidebar shows however many lines are above it" {
     } } }
 }
 
+test "numbers are caps while their key is held, and the marked row stays whole" {
+    let u: Ui = painted()
+    u.side = [
+        SideRow { tab: 0, label: "shop", key: "a" },
+        SideRow { tab: 1, label: "One" },
+        SideRow { tab: 2, label: "Two", status: "working" },
+    ]
+    u.badges = 2
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(24, 120)
+    u.draw_side(mut rows)
+    assert rows[0].cells[37].bg == TAG_NUMBER && rows[0].cells[37].ch == 0x31
+    // On a row that is marked and on one that isn't, the cap lies on what the row has.
+    for attr in [ttb.vt.INVERSE, ttb.vt.INVERSE | ttb.vt.DIM, 0] {
+        for c in 0..39 { rows[1].cells[c].attr = attr }
+        u.put_number(mut rows, 1, 1, 4)
+        let c: ttb.vt.Cell = rows[1].cells[1]
+        assert c.ch == 0x34 && c.bg == TAG_NUMBER && c.fg == 0 && c.attr == (attr & ttb.vt.INVERSE) | ttb.vt.BOLD
+    }
+    // A terminal has no caps.
+    u.conf.painted = false
+    rows = ttb.vt.blank_rows(24, 120)
+    u.put_number(mut rows, 1, 1, 4)
+    assert rows[1].cells[1].bg == 0 && rows[1].cells[1].fg == ACCENT && rows[1].cells[1].attr == ttb.vt.BOLD
+}
+
+test "a tab on top has room for its number, and is as wide as before" {
+    let u: Ui = painted()
+    u.conf.tabs_top = true
+    u.space = std.json.Value.parse("{\"active_tab\":2,\"tabs\":[{\"id\":1,\"name\":\"Checkout steps\"},{\"id\":2,\"name\":\"Dev server\"}]}") ?? .Null
+    assert u.tab_ids() == [1, 2]
+    let was: Vec<(u64, u64, u64)> = u.chips()
+    u.badges = 3
+    assert u.chips() == was
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(24, 120)
+    u.draw_strip(mut rows)
+    for i in 0..2u64 {
+        let at: u64 = was[i].1 + 1
+        assert rows[0].cells[at].bg == TAG_NUMBER && rows[0].cells[at].ch == 0x31 + i.to_u32()
+        assert rows[0].cells[at + 1].bg == TAG_NUMBER && rows[0].cells[at + 3].ch > 32
+        // Two empty cells keep the name apart from the tab after it.
+        assert rows[0].cells[was[i].2 - 1].ch <= 32 && rows[0].cells[was[i].2].ch <= 32
+    }
+    assert rows[0].text().contains("Checkout steps") && rows[0].text().contains("Dev server")
+}
+
 test "the sidebar scrolls until its last row is at the bottom, and back" {
     let u: Ui = painted()
     u.side = sections(12)
