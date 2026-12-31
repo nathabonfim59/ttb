@@ -369,6 +369,9 @@ fn Window.past(w: Window, u: ttb.client.Ui, f: Face, cv: Canvas) -> i64 {
     0
 }
 
+/// The pixel the pointer is on, inside the margin.
+fn Window.finger(w: Window, cv: Canvas) -> (u64, u64) { ((w.x.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD), (w.y.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD)) }
+
 /// Carries out what the pointer and the shortcuts asked for.
 fn Window.act(mut w: Window, mut u: ttb.client.Ui, mut l: ttb.client.Link, f: Face, cv: Canvas, mut clicks: (u64, u64, u64, u32)) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let (x, y, scale) = (w.x, w.y, cv.scale)
@@ -380,7 +383,7 @@ fn Window.act(mut w: Window, mut u: ttb.client.Ui, mut l: ttb.client.Link, f: Fa
         w.x = a.1
         w.y = a.2
         let (row, col) = w.spot(u, f, cv)
-        u.finger = .Some(((w.x.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD), (w.y.max(0.0) * cv.scale.to_f64()).to_u64().saturating_sub(PAD)))
+        u.finger = .Some(w.finger(cv))
         match a.0 {
             .Press(b) => {
                 let now: u64 = std.sys.Clock.now()
@@ -1163,7 +1166,8 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             let was: (f64, f64) = (w.x, w.y)
             w.x = at.0
             w.y = at.1
-            u.held_over(.Some(w.spot(u, f, cv)))
+            u.finger = .Some(w.finger(cv))
+            u.held_over(.Some(w.spot(u, f, cv)), w.holds_own())
             w.x = was.0
             w.y = was.1
         } else { u.held_over(.None) }
@@ -1219,6 +1223,12 @@ fn Window.steps(mut w: Window, mut l: ttb.client.Link, mut u: ttb.client.Ui, mut
             let bytes: Vec<u8> = std.bytes.of_str(std.mem.replace(mut w.typed, ""))
             // Ctrl-Enter in a list; no program ever sees it as that.
             if (u.finder.open || u.commits_here()) && bytes.len() == 1 && bytes[0] == 13 && w.chiefly { bytes = [27, 13] }
+            // An X server leaves files on their way out to us, so Escape can take them back.
+            if bytes.len() == 1 && bytes[0] == 27 && !w.x11.is_empty() && w.x11[0].carry.active {
+                w.x11[0].take_back(mut w.conn)?
+                u.put_back()
+                continue
+            }
             stay = ttb.client.on_keys(mut u, mut l, bytes) catch { e => {
                 u.survive(e)?
                 true

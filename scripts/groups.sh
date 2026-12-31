@@ -36,6 +36,14 @@ key "$(printf '\e[<0;5;%dm' 1)"
 drag "$(line '◆ pinned')" "$(line '◆ Mine')"
 check "headers change places" "$([ "$(line '◆ pinned')" -lt "$(line '◆ Mine')" ] && echo yes)" yes
 check "an empty row stands between groups" "$(screen | sed -n "$(($(line '◆ Mine') - 1))p" | cut -c1-16 | tr -d ' ' | grep -c .)" 0
+# While a button is down the thing goes with the pointer, and Escape puts it back.
+hold() { key $'\e[<0;5;'"$1"M; key $'\e[<32;7;'"$2"M; }
+order=$(inner tab ls --json); from=$(line '  plain'); to=$(line '◆ pinned'); hold "$from" "$to"
+check "a tab that is held says where it goes" "$(screen)" "plain → pinned"; check "and marks it" "$(screen | sed -n "${to}p" | cut -c1-3)" "▌"
+key --key escape; check "Escape puts it back" "$(screen | grep -c '→ pinned')" 0; key $'\e[<0;7;'"$to"m; sleep 0.4; check "and nothing moved" "$([ "$order" = "$(inner tab ls --json)" ] && echo same)" same
+from=$(line '◆ Mine'); hold "$from" "$(line '◆ pinned')"; check "a group that is held shows where it lands" "$(screen | sed -n 1p)" "▔▔▔"; key $'\e[<32;7;'"$from"M; key $'\e[<0;7;'"$from"m; sleep 0.4
+check "back on itself it isn't folded" "$(screen | grep -c '▸ Mine')" 0
+drag "$(line '  pinned')" "$(line '  pinned')"
 # The same with nothing but the mouse: rows of a menu are clicked, a click beside it closes it.
 at() { local l; l=$(screen | grep -n -m1 -- "$1"); local n=${l%%:*} text=${l#*:}; local before=${text%%"$1"*}; key "$(printf '\e[<0;%d;%dM\e[<0;%d;%dm' $((${#before} + 2)) "$n" $((${#before} + 2)) "$n")"; sleep 0.5; }
 key $'\e[<2;5;'"$(line '  plain')"M; check "a right click shows a menu" "$(screen)" "Move to Group…"

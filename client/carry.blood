@@ -41,7 +41,9 @@ struct Carry {
     pub out: str = ""
     /// Files fetched from another machine to be dragged out.
     fetched: str = ""
-    /// The row files are held over.
+    /// The cell files are held over, the folder there that they would go into and its row.
+    at: Option<(u64, u64)> = .None
+    into: str = ""
     over: u64 = NOWHERE
     /// The pane they are held over, 0 for none.
     onto: u64 = 0
@@ -120,14 +122,18 @@ fn Ui.row_folder(u: Ui, row: u64) -> str {
 }
 
 /// Files or text are held over a cell; `.None` when they left.
-pub fn Ui.held_over(mut u: Ui, at: Option<(u64, u64)>) {
+/// `own` is false when they come from another program, so what was taken here before is no longer held.
+pub fn Ui.held_over(mut u: Ui, at: Option<(u64, u64)>, own: bool = true) {
     // The desktop knows nothing of what we move ourselves.
     if at.is_none() && u.carry.ours { return }
-    u.carry.over = NOWHERE
-    u.carry.onto = 0
+    u.held_outside()
     let .Some(a) = at else { return }
-    if !u.finder.open && !u.inbox.open { u.carry.onto = u.pane_below(a.0, a.1) }
-    if u.panel_width() > 0 && u.panel.tab == 1 && a.1 >= u.cols - u.panel_width() && a.0 >= 2 && u.above_status(a.0) { u.carry.over = u.panel_row(a.0) ?? u.panel.rows.len() }
+    if !own { u.carry.held = "" }
+    u.carry.at = at
+    if u.finder.open || u.inbox.open { return }
+    u.carry.onto = u.pane_below(a.0, a.1)
+    u.carry.into = u.folder_below(a.0, a.1)
+    if u.carry.into != "" { u.carry.over = u.row_of_folder(u.carry.into) }
 }
 
 /// The pane at a cell, 0 where something else is or lies over it.
@@ -167,6 +173,8 @@ pub fn Ui.keeps_it(mut u: Ui) { u.carry.ours = u.carry.held != "" }
 
 /// It is over nothing of ours, as the pointer left the window with it.
 pub fn Ui.held_outside(mut u: Ui) {
+    u.carry.at = .None
+    u.carry.into = ""
     u.carry.over = NOWHERE
     u.carry.onto = 0
 }
@@ -187,8 +195,7 @@ fn Ui.set_down(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, 
     let act: str = u.carry.held_act.clone()
     let host: str = u.carry.held_host.clone()
     u.carry.ours = false
-    u.carry.over = NOWHERE
-    u.carry.onto = 0
+    u.held_outside()
     let writes: bool = u.finder.open && u.finder.mode == "write"
     if !writes && (u.finder.open || u.inbox.open) { return }
     let to: u64 = u.pane_below(row, col)
@@ -207,7 +214,7 @@ fn Ui.set_down(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, 
     if u.above_status(row) && u.panel_width() > 0 && col >= u.cols - u.panel_width() && u.panel.tab == 1 {
         let dir: str = u.row_folder(row)
         // It is there already, or would go into itself.
-        if dir == path || dir == (std.path.parent(path) ?? "/") { return }
+        if !takes_in(dir, path) { return }
         if host == "" {
             u.carry.paths = [path]
             u.carry.dir = dir
@@ -245,8 +252,7 @@ fn Ui.drop_here(mut u: Ui, mut l: Link, paths: Vec<str>) needs { ttb.sys.Sys, st
 
 /// Something was dropped on a cell: files go where they were dropped, text to the terminal.
 pub fn Ui.dropped(mut u: Ui, mut l: Link, text: str, files: bool, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    u.carry.over = NOWHERE
-    u.carry.onto = 0
+    u.held_outside()
     let paths: Vec<str> = if files { dropped_files(text) } else { [] }
     // The desktop brings back what was taken from here.
     if files && u.carry.held != "" && dropped_files(u.carry.given) == paths {
