@@ -1,0 +1,67 @@
+namespace ttb.client
+
+test "reads the message and the files of a commit" {
+    let m: CommitMore = commit_more("A title\n\nand more\n\x1e\0\n3\t1\ta b.txt\0-\t-\tpic.png\05\t0\t\0old.txt\0new.txt\0")
+    assert m.text == "A title\n\nand more" && m.files.len() == 3
+    assert m.files[0].path == "a b.txt" && m.files[0].plus == "3" && m.files[0].minus == "1" && m.files[1].plus == "-"
+    assert m.files[2].path == "new.txt" && m.files[2].old == "old.txt" && m.files[2].plus == "5"
+    assert commit_more("only a message\n\x1e").files.is_empty() && commit_more("").text == ""
+}
+
+test "what is to pull and to push comes first" {
+    let all: Vec<Commit> = commits_in("a\x1fa\x1fc\x1f\x1f0\x1f\x1f\x1f1\nb\x1fb\x1fc\x1f\x1f0\x1f\x1f\x1f2\nc\x1fc\x1f\x1f\x1f0\x1f\x1f\x1f3")
+    let got: str = ""
+    for x in by_side(all, ["b"], ["a"]) { got.push("${x.0}${x.1.id} ") }
+    assert got == "0b 1a 2c "
+}
+
+test "a cell with lines is found again, whatever state it is in" {
+    for dot in [0u32, 1, 2] { for hue in [0u8, 3] {
+        let c: LaneCell = LaneCell { sides: LANE_UP | LANE_RIGHT, hue, over: 2 }
+        let .Some(x) = lane_in(lane_tag(c, dot) | STATE_OVER) else { assert false }
+        assert x.0 == c && x.1 == dot
+    } }
+    assert lane_in(TAG_GUIDE).is_none() && lane_in(0).is_none() && lane_in(TAG_REF).is_none()
+}
+
+test "lines go on through the rows between two commits" {
+    let r: LaneRow = LaneRow { at: 1, cells: [LaneCell { sides: LANE_UP | LANE_DOWN }, LaneCell { sides: LANE_DOWN, hue: 1 }] }
+    let (up, down) = (passing(r, LANE_UP), passing(r, LANE_DOWN))
+    assert up[0].sides == LANE_UP | LANE_DOWN && up[1].sides == 0 && down[1].sides == LANE_UP | LANE_DOWN && down[1].hue == 1
+}
+
+test "a row of the history has its message, its name and its age" {
+    for painted in [false, true] {
+        let u: Ui = Ui { ws: "1", rows: 20, cols: 120, space: .Null, theme: built_in()[0].clone() }
+        u.windowed = painted
+        u.conf.painted = painted
+        u.panel.open = true
+        u.panel.tab = 3
+        u.panel.past.wide = 2
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(20, 120)
+        let x: u64 = u.cols - u.panel_width() + 1
+        let row: PanelRow = PanelRow { label: "A message that is much longer than there is room for", detail: "3 d", mark: "v1.0", others: 1, act: "commit", arg: "abc", strands: Strands { cells: [LaneCell { sides: LANE_DOWN }], at: 0, hollow: true }, past: true }
+        u.draw_past(mut rows, 5, x, row, 0)
+        let said: str = ""
+        for c in rows[5].cells { said.push(if c.ch == 0 { " " } else { std.text.from_scalar(c.ch) }) }
+        assert said.contains("A message") && said.contains("…") && said.contains("v1.0 +1") && said.contains("3 d")
+        assert said.contains("○") == !painted
+        assert rows[5].cells.any({ c => lane_in(c.bg).is_some() }) == painted
+        // A file keeps the end of its path, and both numbers.
+        u.draw_past(mut rows, 6, x, PanelRow { label: "a/very/long/way/down/to/the/last/of/all/files.txt", detail: "+12 −3", act: "commit-file", past: true }, 0)
+        said = ""
+        for c in rows[6].cells { said.push(if c.ch == 0 { " " } else { std.text.from_scalar(c.ch) }) }
+        assert said.contains("files.txt") && said.contains("+12 −3")
+    }
+}
+
+test "the card has the message, who and how much" {
+    let m: CommitMore = CommitMore { text: "Title\n\nMore of it", files: [CommitFile { path: "a", old: "", plus: "2", minus: "1" }, CommitFile { path: "b", old: "", plus: "-", minus: "-" }] }
+    assert past_card(PanelRow { label: "Title" }, m, "Me  abc", "2 files") == ["Title", "", "More of it", "", "Me  abc", "2 files  +2 −1"]
+    assert past_card(PanelRow { label: "Title" }, CommitMore { text: "", files: [] }, "Me", "") == ["Title", "", "Me"]
+}
+
+test "a message flows, but its lists and last lines don't" {
+    assert flowing("Title\n\nOne line that\ngoes on.\n- a\n- b\n\nFixes: 12\nCo: me") == "Title\n\nOne line that goes on.\n- a\n- b\n\nFixes: 12\nCo: me"
+    assert flowing("1. one\n2. two\nthree") == "1. one\n2. two three" && flowing("") == ""
+}

@@ -75,17 +75,7 @@ fn Ui.change_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) 
     if every == 0 { rows.push(PanelRow { label: "Nothing changed" }) }
     rows.push(PanelRow { label: "${if u.conf.graph { "▾" } else { "▸" }} ${u.say("History")}", color: ACCENT, act: "history" })
     if !u.conf.graph { return }
-    let all: Vec<Commit> = commits_in(u.run(mut l, commits_line(40), u.panel.repo).out)
-    let drawn: Vec<LaneRow> = lanes(all)
-    // The letters of the window have no even width, so lines of them wouldn't meet.
-    let wide: u64 = if u.paints() { 0 } else { lanes_wide(drawn, 6) }
-    let now: u64 = seconds_now()
-    for i in 0..all.len() {
-        let c: view Commit = all[i]
-        let mark: str = ""
-        for r in c.refs { if mark == "" && r != branch { mark = "[$r] " } }
-        rows.push(PanelRow { label: "${lane_text(drawn[i], wide)}$mark${c.subject}", detail: ago(now.saturating_sub(c.at)), act: "commit", arg: c.short.clone() })
-    }
+    u.past_rows(mut l, branch, mut rows)
     rows.push(PanelRow { label: "More…", act: "git", arg: "ScmToggleGraph" })
 }
 
@@ -138,7 +128,12 @@ fn Ui.change_menu(mut u: Ui, act: str, arg: str) {
             if act == "group" { for x in [("Commit All…", "ScmCommitAll"), ("Stash All", "ScmStash"), ("Discard All Changes…", "ScmDiscardAll")] { all.push((x.0.clone(), x.1.clone(), "")) } }
             u.menu(if act == "group" { match arg { "merge" => "Merge Changes", "new" => "New Files", _ => "Changes" } } else { path_shown(halves(arg).1) }, all)
         },
-        "commit" => if arg != "" { u.commit_menu(arg) },
+        "commit" | "commit-all" => if arg != "" { u.commit_menu(arg) },
+        "commit-file" => {
+            let f: Vec<str> = arg.split("\t")
+            let path: str = f[1].clone()
+            u.menu(path_shown(path), [("Open Changes", "ScmShow", arg.clone()), ("Open", "ScmOpen", path.clone()), ("Copy Path", "CopyThis", path)])
+        },
         _ => u.page_menu(),
     }
 }
@@ -292,17 +287,7 @@ fn Ui.scm(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.S
             u.to_copy = if r.code == 0 { r.out.trim() } else { arg.clone() }
             u.note = "copied ${u.to_copy}"
         },
-        "ScmShow" => {
-            let r: ttb.sys.Done = u.run(mut l, diff_line("show", ["--stat", "--patch", arg.clone()]), u.panel.repo)
-            if r.code == 0 {
-                u.open_diff(arg, r.out)
-                if u.doc.is_diff() {
-                    u.doc.root = u.panel.repo.clone()
-                    u.learn_diff(mut l)
-                }
-                u.panel.focus = false
-            } else { u.note = "git: ${r.err.trim()}" }
-        },
+        "ScmShow" => u.show_commit(mut l, arg),
         "ScmPush" | "ScmPull" | "ScmFetch" | "ScmSync" => {
             u.find_repo(mut l)?
             let root: str = u.panel.repo.clone()

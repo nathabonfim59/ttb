@@ -1,0 +1,338 @@
+/// The history below the changed files: the commits of this branch, those to push and to pull first, the files of a
+/// commit in place, and a card with the rest of what is known of it.
+namespace ttb.client
+
+/// How many commits there are, and how many lanes at most; how many files a commit shows.
+const PAST_COUNT: u64 = 40
+const PAST_LANES: u64 = 6
+const PAST_FILES: u64 = 100
+/// The card of a commit: its width, how many lines of the message it has, and how long the pointer rests before.
+const PAST_CARD: u64 = 48
+const PAST_LINES: u64 = 9
+const PAST_REST: u64 = 500
+
+/// The lines in a row of the panel. `at` is the lane with the dot, NOWHERE without one; a hollow dot is a commit that
+/// isn't on both sides yet.
+struct Strands {
+    cells: Vec<LaneCell> = []
+    at: u64 = NOWHERE
+    hollow: bool = false
+}
+
+/// A file that a commit changed. `old` is its name before, "" when it kept it.
+pub struct CommitFile { pub path: str, pub old: str, pub plus: str, pub minus: str }
+
+/// What a row doesn't say of a commit: all of its message, and its files.
+pub struct CommitMore { pub text: str, pub files: Vec<CommitFile> }
+
+struct Past {
+    /// The repository and its branches as they were when the commits were read: these, and their lanes.
+    repo: str = ""
+    key: str = ""
+    list: Vec<(u8, Commit)> = []
+    drawn: Vec<LaneRow> = []
+    /// Those whose files show.
+    open: Vec<str> = []
+    more: Map<str, CommitMore> = Map.new()
+    wide: u64 = 1
+    /// The commit under the pointer, since when, and what its card says.
+    on: str = ""
+    since: u64 = 0
+    told: Vec<str> = []
+}
+
+fn more_line(sha: str) -> Vec<str> { ["git", "show", "--no-show-signature", "--first-parent", "-m", "-M", "--numstat", "-z", "--format=%B%x1e", sha.clone()] }
+
+/// Reads what `more_line` asked for.
+pub fn commit_more(out: str) -> CommitMore {
+    let cut: u64 = out.find("\x1e") catch { NotFound { .. } => return CommitMore { text: out.trim(), files: [] } }
+    let files: Vec<CommitFile> = []
+    let parts: Vec<str> = out[cut + 1..out.len()].clone().split("\0")
+    let i: u64 = 0
+    while i < parts.len() {
+        let f: Vec<str> = parts[i].split("\t")
+        i += 1
+        if f.len() < 3 { continue }
+        let (plus, minus) = (f[0].trim(), f[1].clone())
+        let path: str = std.text.join(f.slice(2, f.len()), "\t")
+        // One that was renamed has both names after it.
+        if path == "" && i + 1 < parts.len() {
+            files.push(CommitFile { path: parts[i + 1].clone(), old: parts[i].clone(), plus, minus })
+            i += 2
+        } else { files.push(CommitFile { path, old: "", plus, minus }) }
+    }
+    CommitMore { text: out[0..cut].trim(), files }
+}
+
+/// Commits that are only there, and those that are only here, by their ids.
+fn Ui.unshared(u: Ui, mut l: Link) -> (Vec<str>, Vec<str>) needs { ttb.sys.Sys, std.sys.Host } {
+    let (pull, push): (Vec<str>, Vec<str>) = ([], [])
+    if u.panel.upstream {
+        if u.panel.ahead + u.panel.behind == 0 { return (pull, push) }
+        for x in u.run(mut l, ["git", "rev-list", "--left-right", "@{upstream}...HEAD"], u.panel.repo).out.lines() {
+            if x.starts_with("<") { pull.push(x[1..x.len()].clone()) } else if x.starts_with(">") { push.push(x[1..x.len()].clone()) }
+        }
+        return (pull, push)
+    }
+    // A branch that nobody has yet: what no other place has. Without any other place there is nothing to push.
+    if u.run(mut l, ["git", "for-each-ref", "--count=1", "refs/remotes"], u.panel.repo).out.trim() == "" { return (pull, push) }
+    for x in u.run(mut l, ["git", "rev-list", "HEAD", "--not", "--remotes"], u.panel.repo).out.lines() { if x != "" { push.push(x.clone()) } }
+    (pull, push)
+}
+
+/// The lines that come into a row from above, or that go on below it.
+fn passing(r: LaneRow, side: u8) -> Vec<LaneCell> {
+    let out: Vec<LaneCell> = []
+    for c in r.cells { out.push(LaneCell { sides: if c.sides & side != 0 { LANE_UP | LANE_DOWN } else { 0 }, hue: c.hue }) }
+    out
+}
+
+/// The commits in the order they are shown: those to pull, those to push, and the rest. None of the first two comes
+/// before one of the other, so parents still follow.
+fn by_side(all: Vec<Commit>, pull: Vec<str>, push: Vec<str>) -> Vec<(u8, Commit)> {
+    let out: Vec<(u8, Commit)> = []
+    for part in [0u8, 1, 2] { for c in all {
+        let mine: u8 = if pull.contains(c.id) { 0 } else if push.contains(c.id) { 1 } else { 2 }
+        if mine == part { out.push((part, c.clone())) }
+    } }
+    out
+}
+
+/// Reads the commits, unless no branch has moved since. The page is read every few seconds, and they rarely change.
+fn Ui.read_past_commits(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    let root: str = u.panel.repo.clone()
+    if u.panel.past.repo != root { u.panel.past = Past { repo: root.clone() } }
+    let refs: str = u.run(mut l, ["sh", "-c", "git show-ref --head | git hash-object --stdin"], root).out.trim()
+    let key: str = "$refs ${u.panel.upstream} ${u.panel.ahead} ${u.panel.behind}"
+    if refs != "" && key == u.panel.past.key { return }
+    let (pull, push) = u.unshared(mut l)
+    let argv: Vec<str> = commits_line(PAST_COUNT)
+    if !pull.is_empty() { for x in ["HEAD", "@{upstream}"] { argv.push(x.clone()) } }
+    argv.push("--")
+    let r: ttb.sys.Done = u.run(mut l, argv, root)
+    u.panel.past.list = by_side(commits_in(r.out), pull, push)
+    let all: Vec<Commit> = []
+    for x in u.panel.past.list { all.push(x.1.clone()) }
+    u.panel.past.drawn = lanes(all)
+    u.panel.past.wide = lanes_wide(u.panel.past.drawn, PAST_LANES)
+    u.panel.past.key = if r.code == 0 { key } else { "" }
+}
+
+fn Ui.past_rows(mut u: Ui, mut l: Link, branch: str, mut rows: Vec<PanelRow>) needs { ttb.sys.Sys, std.sys.Host } {
+    u.read_past_commits(mut l)
+    let parts: Vec<(u8, Commit)> = u.panel.past.list.clone()
+    let all: Vec<Commit> = []
+    let (pulls, pushes): (u64, u64) = (0, 0)
+    for x in parts {
+        all.push(x.1.clone())
+        if x.0 == 0 { pulls += 1 } else if x.0 == 1 { pushes += 1 }
+    }
+    // There may be more than are read.
+    if u.panel.upstream {
+        pulls = u.panel.behind
+        pushes = u.panel.ahead
+    }
+    let drawn: Vec<LaneRow> = u.panel.past.drawn.clone()
+    let now: u64 = seconds_now()
+    for i in 0..all.len() {
+        let c: view Commit = all[i]
+        let part: u8 = parts[i].0
+        if (i == 0 && part != 2) || (i > 0 && part != parts[i - 1].0) {
+            let said: str = match part { 0 => u.say("$pulls to pull").clone(), 1 => u.say("$pushes to push").clone(), _ => u.say("Pushed").clone() }
+            rows.push(PanelRow { label: said, color: ttb.vt.PALETTE + 8, act: "", strands: Strands { cells: passing(drawn[i], LANE_UP) }, past: true })
+        }
+        let mark: str = ""
+        let others: u64 = 0
+        for r in c.refs { if r != branch { if mark == "" { mark = r.clone() } else { others += 1 } } }
+        rows.push(PanelRow { label: c.subject.clone(), detail: ago(now.saturating_sub(c.at)), mark, others, who: "${c.author}  ${c.day}", act: "commit", arg: c.short.clone(), strands: Strands { cells: drawn[i].cells.clone(), at: drawn[i].at, hollow: part != 2 }, past: true })
+        if !u.panel.past.open.contains(c.short) { continue }
+        let below: Strands = Strands { cells: passing(drawn[i], LANE_DOWN) }
+        if !u.learn_commit(mut l, c.short) {
+            rows.push(PanelRow { label: u.note.clone(), color: ttb.vt.PALETTE + 1, strands: below, past: true })
+            continue
+        }
+        let .Some(m) = u.panel.past.more.lookup(c.short) else { continue }
+        if m.files.is_empty() { rows.push(PanelRow { label: u.say("No files changed").clone(), color: ttb.vt.PALETTE + 8, strands: below.clone(), past: true }) }
+        for k in 0..std.num.min(m.files.len(), PAST_FILES) {
+            let f: view CommitFile = m.files[k]
+            // Of what isn't text no lines are counted.
+            rows.push(PanelRow { label: path_shown(f.path), detail: if f.plus == "-" { "" } else if f.old != "" && f.plus == "0" && f.minus == "0" { u.say("renamed").clone() } else { "+${f.plus} −${f.minus}" }, act: "commit-file", arg: "${c.short}\t${f.path}\t${f.old}", strands: below.clone(), past: true })
+        }
+        if m.files.len() > PAST_FILES { rows.push(PanelRow { label: u.say("Open All Changes").clone(), detail: "${m.files.len()}", act: "commit-all", arg: c.short.clone(), strands: below, past: true }) }
+    }
+}
+
+/// Asks once for what isn't in the row of a commit; a commit never changes. False when git refused.
+fn Ui.learn_commit(mut u: Ui, mut l: Link, sha: str) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    if u.panel.past.more.contains(sha) { return true }
+    let r: ttb.sys.Done = u.run(mut l, more_line(sha), u.panel.repo)
+    if r.code != 0 {
+        u.note = "git: ${r.err.trim()}"
+        return false
+    }
+    u.panel.past.more.insert(sha.clone(), commit_more(r.out))
+    true
+}
+
+/// Shows the files of a commit below it, or puts them away.
+fn Ui.fold_commit(mut u: Ui, mut l: Link, sha: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.panel.past.open.contains(sha) { u.panel.past.open.retain { x => x != sha } } else { u.panel.past.open.push(sha.clone()) }
+    u.panel.past.told.clear()
+    u.fill_panel(mut l)?
+}
+
+/// The changes of a commit: all of them, or with "commit, path, old path" those of one file.
+fn Ui.show_commit(mut u: Ui, mut l: Link, arg: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let f: Vec<str> = arg.split("\t")
+    let argv: Vec<str> = if f.len() < 2 { diff_line("show", ["--stat", "--patch", arg.clone()]) } else { diff_line("show", ["--first-parent", "-m", "-M", "--format=", "--patch", f[0].clone(), "--", ":(top,literal)${f[1]}"]) }
+    if f.len() > 2 && f[2] != "" { argv.push(":(top,literal)${f[2]}") }
+    let r: ttb.sys.Done = u.run(mut l, argv, u.panel.repo)
+    if r.code != 0 {
+        u.note = "git: ${r.err.trim()}"
+        return
+    }
+    u.open_diff(if f.len() < 2 { arg.clone() } else { "${last_part(f[1])} · ${f[0]}" }, r.out)
+    if u.doc.is_diff() {
+        u.doc.root = u.panel.repo.clone()
+        u.learn_diff(mut l)
+    }
+    u.panel.focus = false
+}
+
+/// What is painted in place of a cell with lines: where they go, whose they are, and the dot on them.
+pub const TAG_LANES: u32 = 0x0320_0000
+pub fn lane_tag(c: LaneCell, dot: u32) -> u32 { TAG_LANES | c.sides.to_u32() | (dot << 4) | (c.hue.to_u32() << 6) | (c.over.to_u32() << 12) }
+
+/// Such a cell again, and its dot: 0 for none, 1 for a full one, 2 for a hollow one. None for other cells.
+pub fn lane_in(bg: u32) -> Option<(LaneCell, u32)> {
+    if bg >> 20 != TAG_LANES >> 20 { return .None }
+    .Some((LaneCell { sides: (bg & 15).to_u8(), hue: ((bg >> 6) & 3).to_u8(), over: ((bg >> 12) & 3).to_u8() }, (bg >> 4) & 3))
+}
+
+/// The color of a line in a terminal.
+fn hue_color(hue: u8) -> u32 { match hue { HUE_TRUNK => ttb.vt.PALETTE + 8, HUE_HEAD => ACCENT, HUE_OTHER => ttb.vt.PALETTE + 5, _ => ttb.vt.PALETTE + 6 } }
+
+/// A row of the history. The window paints its lines, a terminal has letters for them.
+fn Ui.draw_past(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, row: PanelRow, attr: u16) {
+    let painted: bool = u.paints()
+    let end: u64 = u.panel_end() - (if painted { 2 } else { 1 })
+    let wide: u64 = u.panel.past.wide
+    let left: u64 = x + (if painted { 2 } else { 1 })
+    let dot: u64 = if row.strands.at == NOWHERE { NOWHERE } else { std.num.min(row.strands.at, wide - 1) }
+    for k in 0..wide {
+        let c: LaneCell = if k < row.strands.cells.len() { row.strands.cells[k] } else { LaneCell {} }
+        if k + 1 == wide { c.sides &= ~LANE_RIGHT }
+        let at: u64 = left + k * 2
+        if painted {
+            if c.sides != 0 || k == dot { rows[y].cells[at].bg = lane_tag(c, if k != dot { 0 } else if row.strands.hollow { 2 } else { 1 }) }
+            continue
+        }
+        put(mut rows, y, at, 1, if k == dot { if row.strands.hollow { "○" } else { "●" } } else { LANE_SIGNS[(c.sides % 16).to_u64()] }, hue_color(c.hue), attr)
+        if c.sides & LANE_RIGHT != 0 { put(mut rows, y, at + 1, 1, "─", hue_color(c.over), attr) }
+    }
+    let c: u64 = left + wide * 2 + (if painted { 1 } else { 0 })
+    if end <= c + 4 { return }
+    if row.act == "" {
+        put(mut rows, y, c, end - c, clipped(row.label, end - c), if row.color == ttb.vt.PALETTE + 8 { 0 } else { row.color }, attr | ttb.vt.DIM)
+        return
+    }
+    let till: u64 = end
+    if row.act == "commit-file" {
+        let n: Vec<str> = row.detail.split(" ")
+        if n.len() == 2 {
+            let from: u64 = put_end(mut rows, y, end, n[1], ttb.vt.PALETTE + 1, attr | ttb.vt.DIM)
+            till = put_end(mut rows, y, from - 1, n[0], ttb.vt.PALETTE + 2, attr | ttb.vt.DIM) - 1
+            if painted { tag(mut rows, y, till + 1, end, TAG_NAMED) }
+        } else if row.detail != "" { till = put_end(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM) - 1 }
+        let room: u64 = till.saturating_sub(c)
+        put(mut rows, y, c, room, elided(row.label, room), 0, attr)
+        return
+    }
+    if row.detail != "" { till = put_end(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM) - 1 }
+    // The name of a branch or tag, where it leaves half of the row to the message.
+    if row.mark != "" && till > c + 20 {
+        let more: str = if row.others > 0 { " +${row.others}" } else { "" }
+        let word: str = "${clipped(row.mark, std.num.min((till - c) / 2, 18) - more.len())}$more"
+        let n: u64 = breadth(word) + 2
+        put(mut rows, y, till - n, n, if painted { " $word " } else { "[$word]" }, 0, if painted { attr } else { attr | ttb.vt.DIM })
+        if painted { tag(mut rows, y, till - n, till, TAG_REF) }
+        till -= n + 1
+    }
+    let _ = put(mut rows, y, c, till - c, clipped(row.label, till - c), 0, attr)
+}
+
+/// A message without the breaks that only keep its lines short. Lists, quotes, code and what stands after the text,
+/// such as `Fixes: 12`, keep theirs.
+fn flowing(text: str) -> str {
+    let out: str = ""
+    let whole: bool = true
+    for l in text.lines() {
+        let word: str = l.split(" ")[0].clone()
+        let own: bool = l == "" || l.starts_with(" ") || l.starts_with("\t") || l.starts_with("#") || l.starts_with(">") || word == "-" || word == "*" || word.ends_with(":") || word.ends_with(".") && (std.num.parse_u64(word[0..word.len() - 1]) ?? NOWHERE) != NOWHERE
+        if out != "" { out.push(if own || whole { "\n" } else { " " }) }
+        out.push(l)
+        whole = l == ""
+    }
+    out
+}
+
+/// The lines of the card: the message, who made it and when, how much it changed, and its names.
+fn past_card(c: PanelRow, m: CommitMore, about: str, count: str) -> Vec<str> {
+    let out: Vec<str> = wrapped(if m.text == "" { c.label.clone() } else { flowing(m.text) }, PAST_CARD, PAST_LINES)
+    let (plus, minus): (u64, u64) = (0, 0)
+    for f in m.files {
+        plus += std.num.parse_u64(f.plus) ?? 0
+        minus += std.num.parse_u64(f.minus) ?? 0
+    }
+    out.push("")
+    out.push(about.clone())
+    if !m.files.is_empty() { out.push("$count  +$plus −$minus") }
+    out
+}
+
+/// Shows the card of the commit under the pointer once it has rested there.
+fn Ui.tell_commit(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    let row: Option<PanelRow> = .None
+    if u.panel.tab == 3 && u.panel.open && !u.finder.open && !u.touch.held && u.panel_on is .Some(line) { if u.panel_row(line) is .Some(i) && i < u.panel.rows.len() && u.panel.rows[i].act == "commit" { row = .Some(u.panel.rows[i].clone()) } }
+    let on: str = if row is .Some(x) { x.arg.clone() } else { "" }
+    let now: u64 = std.sys.Clock.now()
+    if on != u.panel.past.on {
+        if !u.panel.past.told.is_empty() { u.stale = true }
+        u.panel.past.on = on
+        u.panel.past.since = now
+        u.panel.past.told.clear()
+        return
+    }
+    let .Some(x) = row else { return }
+    if !u.panel.past.told.is_empty() || u.panel.past.since == u64_far() || now < u.panel.past.since + PAST_REST * MS { return }
+    u.panel.past.since = u64_far()
+    // Another machine isn't waited for: the card says what is known.
+    if !l.far { let _ = u.learn_commit(mut l, x.arg) }
+    let more: CommitMore = u.panel.past.more.lookup(x.arg) ?? CommitMore { text: "", files: [] }
+    u.panel.past.told = past_card(x, more, "${x.who}  ${x.arg}", if more.files.len() == 1 { u.say("1 file").clone() } else { u.say("${more.files.len()} files").clone() })
+    u.stale = true
+}
+
+/// The card, beside the panel, so that it never covers the list.
+fn Ui.draw_commit_card(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    let .Some(line) = u.panel_on else { return }
+    if u.panel.past.told.is_empty() || u.finder.open || u.inbox.open || !u.paints() { return }
+    let all: Vec<str> = u.panel.past.told.clone()
+    let wide: u64 = 0
+    for t in all { wide = std.num.max(wide, breadth(t)) }
+    let (w, h) = (wide + 4, all.len() + 2)
+    let right: u64 = u.cols - u.panel_width()
+    if right < w + 1 || h + 1 > u.rows { return }
+    // The rows of the panel are higher than those of the grid.
+    let top: u64 = 0
+    for k in u.lanes { if !k.over && k.col <= right + 1 && right + 1 < k.col + k.cols && line >= k.row && line - k.row < k.kinds.len() { top = k.tops[line - k.row] } }
+    let y: u64 = std.num.min(top / std.num.max(u.grid_top(1), 1), u.rows - 1 - h)
+    let x: u64 = right - w
+    u.frame(mut rows, y, x, h, w, "")
+    let said: bool = false
+    for i in 0..all.len() {
+        // The message ends at the empty line that is there last.
+        if all[i] == "" && !all.slice(i + 1, all.len()).contains("") { said = true }
+        put(mut rows, y + 1 + i, x + 2, w - 4, all[i], 0, if i == 0 { ttb.vt.BOLD } else if said { ttb.vt.DIM } else { 0 })
+    }
+}

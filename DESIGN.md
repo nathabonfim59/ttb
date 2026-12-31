@@ -53,6 +53,7 @@ that they have the hue of the theme and aren't gray. A test holds every built-in
 | Marks: the sign of the page in use, a changed setting, news | accent, with some of the text color where it is too weak | 3:1 |
 | Tile of a group | accent, or the color chosen for it, made clear the same way | 3:1 |
 | Changed line of a diff / the words that changed in it | 14 % / 37 % to the theme's red or green | 4.5:1 for all code on it, which moves towards the text color where it has to |
+| Lines between commits | the main branch muted, the branch in use the accent, others the theme's magenta and cyan in turn; red, green and yellow stay for states | 3:1 |
 | Line between rows / between terminals | 13 % / 17 % to tone | |
 
 ## Text
@@ -76,6 +77,10 @@ every row.
 
 A control stands in the middle of its row, also when the row has two lines. The mark of a row stays 6 px clear of its list, and 4 px clear of the edge of its card. Rows answer to the pointer at
 once, without a fade.
+
+In a list of commits the lines come first, two cells for each branch, and never break between rows. A dot is a commit,
+a hollow one isn't on both sides yet. Names of branches and tags stand in a frame before the age; there is one at most,
+with `+2` for the others, so that the message keeps its place.
 
 ## Corners
 

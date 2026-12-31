@@ -71,7 +71,12 @@ folder, or `s` on it, stages all of it.
 
 ## History
 
-`h` on this page, or *Commit History* in Search Everywhere, shows the commits.
+*History* below the changed files shows the last commits of this branch, and stays open or closed as you left it. What
+is still to pull and to push comes first, with hollow dots. A click on a commit, or Enter, shows its files below it, and
+a click on one of those shows what the commit changed in it. `o` shows all changes of a commit at once. In the window,
+resting the pointer on a commit shows its whole message, who made it and how much it changed.
+
+`h` on this page, or *Commit History* in Search Everywhere, shows the commits on a page of their own.
 
 Enter shows a commit, `a` switches between all branches and this one, `/` filters by message. `m` offers a commit's
 menu: check it out, branch from it, cherry-pick, revert, reset the branch to it, or copy its SHA. A hard reset asks

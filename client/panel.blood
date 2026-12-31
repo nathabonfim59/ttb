@@ -25,6 +25,12 @@ struct PanelRow {
     /// On the Changes page: the box of the row, and the entry of `stands` it is about.
     box: u8 = 0
     nr: u64 = NOWHERE
+    /// In the history: its lines, a branch or tag there and how many more, and who made the commit and when.
+    past: bool = false
+    strands: Strands = Strands {}
+    mark: str = ""
+    others: u64 = 0
+    who: str = ""
 }
 
 struct Panel {
@@ -52,6 +58,7 @@ struct Panel {
     other_for: u64 = 0
     other: str = ""
     tree: Tree = Tree {}
+    past: Past = Past {}
     /// The changed files, as git tells them.
     stands: Vec<Stand> = []
     staged: u64 = 0
@@ -297,7 +304,11 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
             u.panel.only = ""
             u.fill_panel(mut l)?
         },
-        "commit" => if arg != "" { let _ = u.scm(mut l, "ScmShow", arg)? },
+        "commit" => u.fold_commit(mut l, arg)?,
+        "commit-file" | "commit-all" => {
+            u.show_commit(mut l, arg)
+            if !u.touch.keyed && u.doc.is_diff() { u.panel.focus = true }
+        },
         // An action, with what it is about after a space.
         "git" => {
             let w: Vec<str> = arg.split(" ")
@@ -369,7 +380,7 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
             _ => {},
         }
         // The diff of a file goes along to the next one.
-        if (k is .Up || k is .Down) && u.panel.at != was && u.doc.is_diff() && u.panel.tab == 3 && u.panel.rows[u.panel.at].act == "change" { u.panel.walked = std.sys.Clock.now() + 60 * MS }
+        if (k is .Up || k is .Down) && u.panel.at != was && u.doc.is_diff() && u.panel.tab == 3 && (u.panel.rows[u.panel.at].act == "change" || u.panel.rows[u.panel.at].act == "commit-file") { u.panel.walked = std.sys.Clock.now() + 60 * MS }
     }
 }
 
@@ -377,8 +388,14 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
 fn Ui.follow_walk(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.panel.walked == 0 || std.sys.Clock.now() < u.panel.walked { return }
     u.panel.walked = 0
-    if u.panel.tab != 3 || !u.panel.focus || u.panel.at >= u.panel.rows.len() || u.panel.rows[u.panel.at].act != "change" || !u.doc.is_diff() { return }
+    if u.panel.tab != 3 || !u.panel.focus || u.panel.at >= u.panel.rows.len() || !u.doc.is_diff() { return }
     let path: str = u.panel.rows[u.panel.at].arg.clone()
+    if u.panel.rows[u.panel.at].act == "commit-file" {
+        u.show_commit(mut l, path)
+        u.panel.focus = true
+        return
+    }
+    if u.panel.rows[u.panel.at].act != "change" { return }
     // A file in conflict has no diff to go along.
     if u.panel.stand(path) is .Some(s) && s.group == "merge" { return }
     u.diff_file(mut l, path)?
@@ -417,6 +434,7 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.
         "/" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmFind", "")? },
         "t" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmToggleTree", "")? },
         "m" if u.panel.tab == 3 => u.change_menu(act, arg),
+        "o" if act == "commit" || act == "commit-file" => u.show_commit(mut l, arg),
         "a" if u.panel.tab == 3 => { let _ = u.scm(mut l, "ScmStageAll", "")? },
         "C" if u.panel.tab == 3 => u.commit_kinds(),
         "w" if u.panel.tab == 3 => u.read_said(),
@@ -617,6 +635,11 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         if on || rests { for k in x..u.panel_end() { rows[r + 2].cells[k].attr = attr } }
         if u.panel.rows[i].act == "hub-find" {
             u.draw_hub_field(mut rows, r + 2, x, on)
+            continue
+        }
+        if u.panel.rows[i].past {
+            let row: PanelRow = u.panel.rows[i].clone()
+            u.draw_past(mut rows, r + 2, x, row, attr)
             continue
         }
         let boxed: str = box_text(u.panel.rows[i].box)

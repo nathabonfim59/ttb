@@ -33,6 +33,9 @@ key --key escape; act 'commit history'; key m; key 'revert' --enter; sleep 0.3; 
 page; key --key escape; echo '{"scm_graph_expanded": true}' > "$dir/conf/config.json"; sleep 1.3; page; check "the page has a history too" "$(screen)" "▾ History"
 n=$(screen | grep -n 'Revert "pick' | head -1 | cut -d: -f1); down $((n - 5)); key m; key 'hard' --enter; check "a hard reset asks" "$(screen)" "Later commits leave"; key --key escape
 down 0; page; n=$(screen | grep -n '● .*picked' | head -1 | cut -d: -f1); down $((n - 5)); key m; key 'hard' --enter; key --key down; key --key enter; check "and moves the branch" "$(git log -1 --format=%s)" picked
+down 0; page; n=$(screen | grep -n '[●○][ │]* picked' | head -1 | cut -d: -f1); down $((n - 5)); key --key enter; sleep 0.4; check "enter shows the files of a commit" "$(screen | grep -A1 '[●○][ │]* picked' | tail -1)" "p.txt"; check "and how much changed in them" "$(screen | grep 'p\.txt')" "+1 −0"
+key --key down; key --key enter; sleep 0.5; s=$(screen); check "a file shows what the commit did to it" "$s" "p.txt · "; check "with its lines" "$(grep -c '+ *pick' <<<"$s")" 1; act 'close file'
+down 0; page; n=$(screen | grep -n '[●○][ │]* picked' | head -1 | cut -d: -f1); down $((n - 5)); key --key enter; sleep 0.4; check "enter again puts them away" "$(screen | grep -c 'p\.txt')" 0
 page; n=$(screen | grep -n 'first' | tail -1 | cut -d: -f1); down $((n - 5)); key m; key 'branch here' --enter; key 'old-one' --enter; check "a branch from a commit" "$(git branch --show-current) $(git log -1 --format=%s)" "old-one first"
 check "nobody crashed" "$(screen)" "old-one"
 exit $bad
