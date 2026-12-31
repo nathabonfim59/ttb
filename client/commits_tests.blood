@@ -1,0 +1,134 @@
+namespace ttb.client
+
+fn some_commits() -> Vec<Commit> {
+    commits_in("aaaa1111\x1faaaa\x1fbbbb1111\x1fAda\x1f1767175200\x1f2025-12-31 11:00\x1f2025-12-30 09:00\x1fHEAD -> main, tag: v1\x1fThe newest\nbbbb1111\x1fbbbb\x1fcccc1111\x1fBob\x1f1767088800\x1f2025-12-30 11:00\x1f2025-12-30 11:00\x1f\x1fThe one before\ncccc1111\x1fcccc\x1f\x1fAda\x1f1767085200\x1f2025-12-30 10:00\x1f2025-12-30 10:00\x1fside\x1fThe first")
+}
+
+/// A window or a terminal with the page of those commits in front.
+fn commits_page(painted: bool, cols: u64) -> Ui {
+    let u: Ui = Ui { ws: "1", rows: 40, cols, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = painted
+    u.conf.painted = painted
+    u.unit = 1.0
+    if painted { u.sizes = .Some((8, 32, 8, 17)) }
+    u.fill = .Some(true)
+    u.history.root = "/r"
+    u.history.list = some_commits()
+    u.history.drawn = lanes(u.history.list)
+    u.history.rows = [HistoryRow { day: "Today", at: 0 }, HistoryRow { at: 0 }, HistoryRow { day: "Yesterday", at: 1 }, HistoryRow { at: 1 }, HistoryRow { at: 2 }]
+    u.history_doc(0)
+    u.history.more.insert("aaaa", CommitMore { text: "The newest\n\nWhy it was done.", files: [CommitFile { path: "src/a.txt", old: "", plus: "3", minus: "1" }, CommitFile { path: "b.png", old: "", plus: "-", minus: "-" }] })
+    u
+}
+
+fn page_said(rows: Vec<ttb.vt.Row>) -> str {
+    let out: str = ""
+    for r in rows {
+        for c in r.cells { if c.width != 0 { out.push(if c.ch == 0 { " " } else { std.text.from_scalar(c.ch) }) } }
+        out.push("\n")
+    }
+    out
+}
+
+test "a search is taken apart" {
+    assert search_line("tax of  \"the shop\"").0 == ["-i", "-F", "--all-match", "--grep=tax", "--grep=of", "--grep=the shop"]
+    let (ways, paths) = search_line("author:\"Ada L\" file:src/a code:fn( :x http://y author:")
+    assert ways == ["-i", "-F", "--all-match", "--author=Ada L", "-Sfn(", "--grep=:x", "--grep=http://y"] && paths == [":(top,icase)*src/a*"]
+    assert search_line(" ").0.is_empty() && search_line("file:a").0.is_empty()
+    assert like_sha("1a2B3c") && !like_sha("abc") && !like_sha("added") == false && !like_sha("a tax")
+}
+
+test "days as git writes them" {
+    assert date_text(0) == "1970-01-01" && date_text(20453) == "2025-12-31" && date_text(19782) == "2024-02-29" && date_text(20454) == "2026-01-01"
+    let c: Commit = some_commits()[0].clone()
+    assert days_now(c, c.at) == ("2025-12-31", "2025-12-30")
+    // Just before midnight UTC it is the next day where the clock is an hour ahead.
+    assert days_now(c, 1767223800).0 == "2026-01-01"
+    c.made = "2025-12-31 02:00"
+    assert days_now(c, 1767175200 + 14 * 3600).0 == "2025-12-31"
+}
+
+test "each day stands above its commits" {
+    let all: Vec<Commit> = some_commits()
+    all.push(all[2].clone())
+    let got: str = ""
+    for r in history_rows(all, 1767175200) { got.push("${r.day}${r.at} ") }
+    assert got == "Today0 0 Yesterday1 1 2 3 " && history_rows([], 5).is_empty()
+    // With hardly more than one a day, the day is beside each.
+    assert history_rows(some_commits(), 1767175200).len() == 3 && !many_a_day(some_commits())
+}
+
+test "what a file was called" { assert file_names("a\x1fa\x1f\x1f\x1f0\x1f\x1f\x1f\x1fs\n\nnew.txt\nb\x1fb\x1f\x1f\x1f0\x1f\x1f\x1f\x1fs\n\n\"o\\303\\274.txt\"\n") == ["new.txt", "oü.txt"] }
+
+test "the page has the list, and the details beside or below it" {
+    let missing: Vec<str> = []
+    for painted in [false, true] { for cols in [130u64, 70] {
+        let u: Ui = commits_page(painted, cols)
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, cols)
+        let (x, w) = u.doc_box()
+        let _ = u.draw_history(mut rows, x, w, 38)
+        let s: str = page_said(rows)
+        for t in ["Today", "Yesterday", "The newest", "The one before", "11:00", "v1", "This Branch", "All Branches", "Author", "Ada", "2025-12-31 11:00", "Written", "2025-12-30 09:00", "Why it was done.", "2 files", "+3 −1", "src/a.txt", "b.png", "Open Changes", "Copy SHA"] { if !s.contains(t) { missing.push("$t in $painted $cols") } }
+        assert u.history.spots.len() == 3 && u.history.lines.len() == 2 && u.lanes.len() == (if !painted { 0 } else if cols == 130 { 2 } else { 1 })
+        assert (u.history.list_end < x + w) == (cols == 130)
+        // No row is on another one.
+        if cols == 70 { for a in u.history.lines { assert !u.history.spots.any({ s => s.0 == a.0 }) } }
+    } }
+    assert missing.is_empty()
+}
+
+test "a page with little room is only the list" {
+    for h in [1u64, 2, 3, 6, 12] { for w in [5u64, 14, 30, 100] {
+        let u: Ui = commits_page(false, 120)
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, 120)
+        let _ = u.draw_history(mut rows, 0, w, h)
+        for r in h + 1..40 { for c in rows[r].cells { assert c.ch == 0 || c.ch == 32 } }
+    } }
+}
+
+test "the one picked is in sight, and the wheel leaves it alone" {
+    let u: Ui = commits_page(false, 130)
+    let all: Vec<Commit> = []
+    for i in 0..200u64 {
+        let c: Commit = some_commits()[0].clone()
+        c.id = "$i"
+        all.push(c)
+    }
+    u.history.list = all.clone()
+    u.history.drawn = []
+    u.history.rows = history_rows(all, 1767175200)
+    u.history_doc(0)
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, 130)
+    u.pick_commit(150)
+    let _ = u.draw_history(mut rows, 0, 130, 38)
+    assert u.history.spots.any({ s => s.1 == 150 })
+    let top: u64 = u.history.top
+    u.wheel_history(10, 5, true, 60)
+    let _ = u.draw_history(mut rows, 0, 130, 38)
+    assert u.history.top == top - 60 && u.doc.row == 150 && !u.history.spots.any({ s => s.1 == 150 })
+    u.pick_commit(999)
+    let _ = u.draw_history(mut rows, 0, 130, 38)
+    assert u.doc.row == 199 && u.history.spots.any({ s => s.1 == 199 })
+}
+
+test "a diff that was opened on the page leads back to it" {
+    let u: Ui = commits_page(false, 130)
+    u.history.back_to = 2
+    u.open_diff("cccc", "")
+    u.history.under = "cccc"
+    u.close_doc()
+    assert u.history_there() && u.doc.row == 2 && u.doc.lines.len() == 3
+    u.open_diff("other", "")
+    u.history.under = "cccc"
+    u.close_doc()
+    assert !u.doc.open
+}
+
+test "branches that are in the main one are known" {
+    let d: Landed = Landed {}
+    assert d.take("main m1\nref t1 refs/heads/a\nref t1 refs/remotes/origin/a\nref t2 refs/heads/b\nref t3 refs/heads/c\nleft\ndid t1\ntip t1 p1 000\ndid t2\ntip t2 p2 000\non p1 c1\non p9 c9\n")
+    assert d.folded() == (["refs/heads/a", "refs/remotes/origin/a"], 1) && d.into.lookup("t1") == Option.Some("c1") && d.apart == ["t2"]
+    // The main branch went on: those that weren't in it are compared again.
+    assert !d.take("main m2\nref t2 refs/heads/b\ndid t2\ntip t2 p2 000\non p2 c2\n") && d.folded() == (["refs/heads/b"], 1) && d.apart.is_empty()
+    assert d.line()[4] == "m2" && d.line()[5] == "t1 t2"
+}

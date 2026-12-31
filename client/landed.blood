@@ -1,0 +1,85 @@
+/// Which branches are in the main one already although git doesn't know it: a pull request that was squashed is another
+/// commit than those of its branch. The changes of each branch as a whole are compared with those of the commits on
+/// the main branch. That takes a while, so it is asked for once the list shows, and kept for as long as the branch
+/// stays where it is.
+namespace ttb.client
+
+struct Landed {
+    root: str = ""
+    /// The main branch as it was last compared with, and the branches: their commit and their whole name.
+    trunk: str = ""
+    refs: Vec<(str, str)> = []
+    /// The commit that has the changes of a branch, by the commit the branch is at, and those that none has.
+    into: Map<str, str> = Map.new()
+    apart: Vec<str> = []
+    /// The branches it was compared for, and those it is being compared for.
+    key: str = ""
+    asking: str = ""
+}
+
+/// Only the lines that changed are compared (-U0): those around them can be others on the main branch by then.
+/// Prints the main branch (the one here when it is ahead), all others with their commits, and what `git patch-id` makes of their changes. A few at a
+/// time: `left` says that there are more. Its arguments are the main branch of the last time, the commits whose answer
+/// stays, and those whose answer holds as long as the main branch is that one.
+const LANDED: str = r"k=\ $2\ ; t=; for r in refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master; do t=$(git rev-parse -q --verify $r^{commit}) && break; done; [ $t ] || exit 0; for r in main master; do l=$(git rev-parse -q --verify refs/heads/$r^{commit}) && git merge-base --is-ancestor $t $l && t=$l && break; done; echo main $t; [ x$1 = x$t ] && k=$k$3\ ; n=0; b=; c=; set -- $(git for-each-ref --sort=-committerdate --count=500 --no-merged=$t '--format=%(objectname) %(refname)' refs/heads refs/remotes); while [ $# -gt 1 ]; do x=$1; echo ref $1 $2; shift 2; case $k in *\ $x\ *) continue;; esac; if [ $n -ge 60 ]; then echo left; k=$k$x\ ; continue; fi; k=$k$x\ ; m=$(git merge-base $t $x) || { echo did $x; continue; }; n=$((n+1)); b=$b\ $m; c=$c\ $x:$m; done; [ $n -gt 0 ] || exit 0; o=$(git merge-base --octopus $b); [ $o ] || exit 0; for y in $c; do x=${y%:*}; echo did $x; git diff-tree -p -U0 --full-index ${y#*:} $x | git patch-id --stable | sed s/^/tip\ $x\ /; done; git rev-list --first-parent --no-merges -n 1000 $t ^$o | git diff-tree --stdin -p -U0 --full-index | git patch-id --stable | sed s/^/on\ /"
+
+fn Landed.line(d: Landed) -> Vec<str> { ["sh", "-c", LANDED.clone(), "sh", if d.trunk == "" { "-" } else { d.trunk.clone() }, std.text.join(d.into.keys_view().to_vec(), " "), std.text.join(d.apart, " ")] }
+
+/// Takes what that printed; whether there are more to compare.
+fn Landed.take(mut d: Landed, out: str) -> bool {
+    let on: Map<str, str> = Map.new()
+    let tips: Vec<(str, str)> = []
+    let did: Vec<str> = []
+    let refs: Vec<(str, str)> = []
+    let left: bool = false
+    for l in out.lines() {
+        let f: Vec<str> = l.split(" ")
+        if f.len() == 2 && f[0] == "main" && d.trunk != f[1] {
+            d.trunk = f[1].clone()
+            d.apart.clear()
+        } else if f.len() == 3 && f[0] == "ref" { refs.push((f[1].clone(), f[2].clone())) } else if f.len() == 3 && f[0] == "on" { on.insert(f[1].clone(), f[2].clone()) } else if f.len() > 2 && f[0] == "tip" { tips.push((f[1].clone(), f[2].clone())) } else if f.len() == 2 && f[0] == "did" { did.push(f[1].clone()) } else if l == "left" { left = true }
+    }
+    d.refs = refs
+    for t in tips { if on.lookup(t.1) is .Some(c) { d.into.insert(t.0.clone(), c) } }
+    for t in did { if !d.into.contains(t) && !d.apart.contains(t) { d.apart.push(t.clone()) } }
+    left && !did.is_empty()
+}
+
+/// The whole names of the branches that are in the main one, and how many there are; one that is at the same place
+/// here and elsewhere counts once.
+fn Landed.folded(d: Landed) -> (Vec<str>, u64) {
+    let names: Vec<str> = []
+    let tips: Vec<str> = []
+    for r in d.refs { if d.into.contains(r.0) {
+        names.push(r.1.clone())
+        if !tips.contains(r.0) { tips.push(r.0.clone()) }
+    } }
+    (names, tips.len())
+}
+
+/// Compares the branches once the page shows, and again when one of them moved. True when others are folded now.
+fn Ui.compare_branches(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    if u.history.file != "" || !u.history.all || u.history.key == "" { return false }
+    if u.landed.root != u.history.root { u.landed = Landed { root: u.history.root.clone() } }
+    if u.landed.key == u.history.key { return false }
+    let argv: Vec<str> = u.landed.line()
+    let asks: str = exec_of(argv, u.landed.root)
+    if u.landed.asking != u.history.key {
+        u.landed.asking = u.history.key.clone()
+        l.plans("landed", [("exec", asks.clone())])
+    }
+    if !l.soon("landed") { return false }
+    // It took too long: then all of them show.
+    if !l.has("exec", asks) {
+        l.over()
+        u.landed.key = u.history.key.clone()
+        return false
+    }
+    let was: Vec<str> = u.landed.folded().0
+    let r: ttb.sys.Done = u.run(mut l, argv, u.landed.root)
+    l.over()
+    u.landed.asking = ""
+    if !u.landed.take(r.out) { u.landed.key = u.history.key.clone() }
+    u.stale = true
+    was != u.landed.folded().0
+}

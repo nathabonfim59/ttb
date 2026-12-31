@@ -1,0 +1,878 @@
+/// The page of all commits: a field to search them, the list with its lines, and what is known of the one picked beside
+/// it, or below it where there is less room. With a file it has only the commits that changed it.
+namespace ttb.client
+
+/// How many commits are read at first; at the end of the list twice as many are.
+const HISTORY_FIRST: u64 = 300
+const HISTORY_LANES: u64 = 10
+/// Columns from which the details are beside the list, and how wide they are.
+const HISTORY_BESIDE: u64 = 96
+const DETAIL_LEAST: u64 = 42
+const DETAIL_MOST: u64 = 62
+/// Rows of the page below which there are no details.
+const DETAIL_FROM: u64 = 14
+/// Milliseconds after the last letter until it is searched, that a commit stays picked until its files are read, and
+/// between two looks at whether a branch moved.
+const HISTORY_PAUSE: u64 = 350
+const HISTORY_REST: u64 = 80
+const HISTORY_LOOK: u64 = 3000
+
+/// A row of the list: a commit by its place, or the day above those that follow.
+struct HistoryRow {
+    day: str = ""
+    at: u64 = 0
+}
+
+/// A line of the details. With `act` it is a file, whose place among them is `nr`.
+struct DetailLine {
+    text: str = ""
+    /// What the text is, in front of it.
+    about: str = ""
+    bold: bool = false
+    act: str = ""
+    nr: u64 = NOWHERE
+    detail: str = ""
+}
+
+struct History {
+    /// The repository, and the file in it that the page is about; "" for all of them.
+    root: str = ""
+    file: str = ""
+    /// Every branch, not only this one, and also those that are in the main one already.
+    all: bool = true
+    merged: bool = false
+    count: u64 = HISTORY_FIRST
+    /// There are no others.
+    whole: bool = false
+    /// What is searched for, whether keys go there, when to search, and what the list is the answer to.
+    query: str = ""
+    pen: Pen = Pen {}
+    field: bool = false
+    due: u64 = 0
+    found: str = ""
+    /// git is asked for this, since when.
+    asking: str = ""
+    since: u64 = 0
+    /// The branches as they were when the list was read, and when that was last compared.
+    key: str = ""
+    looked: u64 = 0
+    list: Vec<Commit> = []
+    /// What the file was called in each of them.
+    names: Vec<str> = []
+    drawn: Vec<LaneRow> = []
+    wide: u64 = 1
+    rows: Vec<HistoryRow> = []
+    /// Today, where git runs, and whether days stand above their commits rather than beside each.
+    today: str = ""
+    days: bool = true
+    top: u64 = 0
+    /// How many rows showed, and whether the one picked has to be among them.
+    shown: u64 = 1
+    reveal: bool = true
+    /// What is known of commits, the one that is asked for, and when it was picked.
+    more: Map<str, CommitMore> = Map.new()
+    wants: str = ""
+    picked_at: u64 = 0
+    asked: str = ""
+    /// Keys go to the files of the commit: which one, and the first line of the details that shows.
+    inside: bool = false
+    file_at: u64 = 0
+    detail_top: u64 = 0
+    detail_shown: u64 = 1
+    /// The title of the diff that was opened from here, and where one was: closing it leads back.
+    under: str = ""
+    back_to: u64 = 0
+    /// Where it was drawn: each row of the list and of the details that a press does something with.
+    spots: Vec<(u64, u64)> = []
+    lines: Vec<(u64, str, u64)> = []
+    field_row: u64 = 0
+    list_end: u64 = 0
+    caret: Option<(u64, u64)> = .None
+}
+
+/// The words of a search; those in quotes are one.
+fn sought_words(q: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: str = ""
+    let quoted: bool = false
+    for c in q.chars() {
+        if c == '"' { quoted = !quoted } else if c == ' ' && !quoted {
+            if word != "" { out.push(word.clone()) }
+            word = ""
+        } else { word.push(std.text.from_scalar(c)) }
+    }
+    if word != "" { out.push(word) }
+    out
+}
+
+/// What a search is for git: its options, and the paths. Without a word in front the messages are searched.
+pub fn search_line(q: str) -> (Vec<str>, Vec<str>) {
+    let (ways, paths): (Vec<str>, Vec<str>) = ([], [])
+    for w in sought_words(q) {
+        let at: u64 = w.find(":") catch { NotFound { .. } => 0 }
+        let rest: str = w[at + (if at > 0 { 1 } else { 0 })..w.len()].clone()
+        match w[0..at].clone() {
+            "author" => if rest != "" { ways.push("--author=$rest") },
+            "file" => if rest != "" { paths.push(":(top,icase)*$rest*") },
+            "code" => if rest != "" { ways.push("-S$rest") },
+            _ => ways.push("--grep=$w"),
+        }
+    }
+    if !ways.is_empty() {
+        let out: Vec<str> = ["-i", "-F", "--all-match"]
+        for w in ways { out.push(w.clone()) }
+        ways = out
+    }
+    (ways, paths)
+}
+
+/// A search that can be the SHA of a commit.
+fn like_sha(q: str) -> bool {
+    let s: str = q.trim()
+    if s.len() < 4 || s.len() > 64 { return false }
+    for c in s.chars() { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F') { return false } }
+    true
+}
+
+/// What the page asks git for.
+fn Ui.history_line(u: Ui) -> Vec<str> {
+    let h: view History = u.history
+    let (ways, paths) = search_line(h.query)
+    let argv: Vec<str> = commits_line(h.count)
+    for w in ways { argv.push(w.clone()) }
+    if h.file != "" {
+        let _ = try argv.insert(1, "--literal-pathspecs")
+        for x in ["--follow", "--name-only", "HEAD", "--", h.file.clone()] { argv.push(x.clone()) }
+        return argv
+    }
+    if h.all {
+        // What git and others keep for themselves isn't history.
+        for x in ["refs/stash", "refs/notes/*", "refs/prefetch/*"] { argv.push("--exclude=$x") }
+        if !h.merged && u.landed.root == h.root { for x in u.landed.folded().0 { argv.push("--exclude=$x") } }
+        argv.push("--all")
+        // The branch in use shows also when it is in the main one.
+        argv.push("HEAD")
+    } else { argv.push("HEAD") }
+    argv.push("--")
+    for p in paths { argv.push(p.clone()) }
+    argv
+}
+
+/// The commit that a search names by its SHA, asked for in the same way.
+fn Ui.named_line(u: Ui) -> Vec<str> {
+    let argv: Vec<str> = commits_line(1)
+    argv.push("${u.history.query.trim()}^{commit}")
+    argv.push("--")
+    argv
+}
+
+/// What a file was called in each commit: git writes its name below the commit.
+fn file_names(out: str) -> Vec<str> {
+    let all: Vec<str> = []
+    for l in out.lines() {
+        if l.split(PART).len() >= COMMIT_PARTS { all.push("") } else if l != "" && !all.is_empty() { if all[all.len() - 1] == "" { all[all.len() - 1] = plain_path(l) } }
+    }
+    all
+}
+
+/// A day since 1970 as git writes it.
+pub fn date_text(days: u64) -> str {
+    let z: u64 = days + 719468
+    let of: u64 = z % 146097
+    let year: u64 = (of - of / 1460 + of / 36524 - of / 146096) / 365
+    let day: u64 = of - (365 * year + year / 4 - year / 100)
+    let m: u64 = (5 * day + 2) / 153
+    let month: u64 = if m < 10 { m + 3 } else { m - 9 }
+    let d: u64 = day - (153 * m + 2) / 5 + 1
+    let y: u64 = year + z / 146097 * 400 + (if month <= 2 { 1 } else { 0 })
+    "$y-${if month < 10 { "0" } else { "" }}$month-${if d < 10 { "0" } else { "" }}$d"
+}
+
+/// Today and yesterday where git runs. How far that is from UTC is seen by a commit, which has both times.
+fn days_now(c: Commit, now: u64) -> (str, str) {
+    if c.made.len() < 16 { return ("", "") }
+    let there: u64 = (std.num.parse_u64(c.made[11..13]) ?? 0) * 60 + (std.num.parse_u64(c.made[14..16]) ?? 0)
+    let ahead: u64 = (there + 1440 - c.at / 60 % 1440) % 1440
+    // No place is more than 14 hours before UTC, and none more than 12 behind it.
+    let local: u64 = if ahead > 840 { now.saturating_sub((1440 - ahead) * 60) } else { now + ahead * 60 }
+    (date_text(local / 86400), date_text((local / 86400).saturating_sub(1)))
+}
+
+/// Whether the newest commits are so many a day that the day stands above them.
+fn many_a_day(all: Vec<Commit>) -> bool {
+    let n: u64 = std.num.min(all.len(), 100)
+    let days: u64 = 0
+    for i in 0..n { if i == 0 { days += 1 } else if all[i].made.split(" ")[0] != all[i - 1].made.split(" ")[0] { days += 1 } }
+    days * 2 <= n
+}
+
+/// The rows of the list: each day above its commits, when there are many a day.
+fn history_rows(all: Vec<Commit>, now: u64) -> Vec<HistoryRow> {
+    let out: Vec<HistoryRow> = []
+    if !many_a_day(all) {
+        for i in 0..all.len() { out.push(HistoryRow { at: i }) }
+        return out
+    }
+    if all.is_empty() { return out }
+    let (today, before) = days_now(all[0], now)
+    let last: str = ""
+    for i in 0..all.len() {
+        let day: str = all[i].made.split(" ")[0].clone()
+        if day != last { out.push(HistoryRow { day: if day == today { "Today" } else if day == before { "Yesterday" } else { day.clone() }, at: i }) }
+        last = day
+        out.push(HistoryRow { at: i })
+    }
+    out
+}
+
+/// The row of a commit.
+fn History.row_of(h: History, at: u64) -> u64 {
+    for i in 0..h.rows.len() { if h.rows[i].day == "" && h.rows[i].at == at { return i } }
+    0
+}
+
+/// The details beside the list start at this column.
+pub fn Ui.between_lists(u: Ui, col: u64) -> bool { u.history.lines.len() + u.history.spots.len() > 0 && col == u.history.list_end && col < u.doc_place().0 + u.doc_place().1 }
+
+/// The page is in front, for the one who paints it.
+pub fn Ui.lists_commits(u: Ui) -> bool { u.history_there() }
+
+fn Ui.history_there(u: Ui) -> bool { u.doc.open && u.doc.kind == "log" }
+
+/// The commit picked, when there is one.
+fn Ui.history_commit(u: Ui) -> Option<Commit> { if u.history_there() && u.doc.row < u.history.list.len() { .Some(u.history.list[u.doc.row].clone()) } else { .None } }
+
+/// Puts the page into the document, with a line for each commit.
+fn Ui.history_doc(mut u: Ui, row: u64) {
+    let focus: bool = !u.history_there() || u.doc.focus
+    let lines: Vec<str> = []
+    for c in u.history.list { lines.push("${c.short} ${c.subject} · ${c.author}, ${c.day}") }
+    if lines.is_empty() { lines.push("") }
+    let title: str = if u.history.file == "" { u.say("History").clone() } else { u.say("History of ${last_part(u.history.file)}").clone() }
+    u.doc = Doc { open: true, kind: "log", title, lines, focus }
+    u.doc.row = std.num.min(row, u.doc.lines.len() - 1)
+}
+
+/// Takes the commits that git found. The one that was picked stays picked and where it was on the page.
+fn Ui.take_history(mut u: Ui, out: str, named: str) needs { std.sys.Host } {
+    let was: str = if u.history_commit() is .Some(c) { c.id.clone() } else { "" }
+    let off: u64 = u.history.row_of(u.doc.row).saturating_sub(u.history.top)
+    let row: u64 = if u.history_there() { u.doc.row } else { 0 }
+    let all: Vec<Commit> = commits_in(out)
+    u.history.whole = all.len() < u.history.count
+    u.history.names = if u.history.file == "" { [] } else { file_names(out) }
+    if u.history.file == "" { for c in commits_in(named) {
+        all.retain { x => x.id != c.id }
+        all.insert(0, c.clone()) catch { _ => {} }
+    } }
+    u.history.found = u.history.query.clone()
+    // What a search leaves has gaps, so no line would be true.
+    u.history.drawn = if u.history.found.trim() == "" && u.history.file == "" { lanes(all) } else { [] }
+    u.history.rows = history_rows(all, seconds_now())
+    u.history.days = many_a_day(all)
+    u.history.today = if all.is_empty() { "" } else { days_now(all[0], seconds_now()).0 }
+    for i in 0..all.len() { if all[i].id == was { row = i } }
+    let found: bool = row < all.len() && all[row].id == was
+    if !found && was != "" { row = 0 }
+    u.history.list = all
+    u.history_doc(row)
+    if found { u.history.top = u.history.row_of(row).saturating_sub(off) } else {
+        u.history.top = 0
+        u.history.detail_top = 0
+        u.history.file_at = 0
+        u.history.inside = false
+    }
+    u.history.reveal = true
+    u.stale = true
+}
+
+const REFS_LINE: str = "git show-ref --head | git hash-object --stdin"
+
+/// Reads the page and waits for it. False when git refused.
+fn Ui.read_history(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = u.history_line()
+    let r: ttb.sys.Done = u.run(mut l, argv, u.history.root)
+    if r.code != 0 {
+        u.note = "git: ${r.err.trim()}"
+        return false
+    }
+    u.history.asking = ""
+    u.history.due = 0
+    let named: str = if like_sha(u.history.query) { u.run(mut l, u.named_line(), u.history.root).out } else { "" }
+    u.take_history(r.out, named)
+    true
+}
+
+/// Opens the page for all commits of a repository or for those of a file in it.
+fn Ui.show_history(mut u: Ui, mut l: Link, root: str, file: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.doc.open && u.doc.dirty && !u.doc.stays() {
+        u.note = "${u.doc.title} has unsaved changes"
+        return
+    }
+    let was: History = std.mem.replace(mut u.history, History { root: root.clone(), file: file.clone() })
+    u.history.key = u.run(mut l, ["sh", "-c", REFS_LINE.clone()], root).out.trim()
+    u.history.looked = std.sys.Clock.now()
+    let shown: Doc = Doc {}
+    if u.doc.stays() { u.put_by_doc() } else { shown = std.mem.replace(mut u.doc, Doc {}) }
+    if !u.read_history(mut l) {
+        u.history = was
+        if shown.open { u.doc = move shown } else { u.close_doc() }
+        return
+    }
+    u.doc.focus = true
+    u.panel.focus = false
+}
+
+/// The commits that changed a file, whatever it was called then.
+fn Ui.file_history(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if path == "" {
+        u.note = "no file is open"
+        return
+    }
+    let r: ttb.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel", "--show-prefix"], std.path.parent(path) ?? "/")
+    let said: Vec<str> = r.out.lines()
+    // The folder of a deleted file can be gone too.
+    let (root, file): (str, str) = if r.code == 0 && !said.is_empty() { (said[0].clone(), "${if said.len() > 1 { said[1].clone() } else { "" }}${ttb.server.leaf(path)}") } else if u.panel.repo != "" && path.starts_with("${u.panel.repo}/") { (u.panel.repo.clone(), path[u.panel.repo.len() + 1..path.len()].clone()) } else { ("", "") }
+    if root == "" {
+        u.note = "$path isn't in a git repository"
+        return
+    }
+    u.show_history(mut l, root, file)
+}
+
+/// Back to the page from a diff that was opened there.
+fn Ui.back_to_history(mut u: Ui) -> bool {
+    if u.history.under == "" || !u.doc.is_diff() || u.doc.title != u.history.under { return false }
+    u.history.under = ""
+    let row: u64 = u.history.back_to
+    u.history_doc(row)
+    u.history.reveal = true
+    true
+}
+
+/// What is done from the page's menus is done in its repository.
+fn Ui.in_history_repo(mut u: Ui) {
+    if u.history.root == "" || u.panel.repo == u.history.root { return }
+    u.panel.repo = u.history.root.clone()
+    u.panel.other = u.history.root.clone()
+    u.panel.other_for = u.active
+}
+
+/// Reads what the page needs, without holding up the window: the answer to a search, the files of the commit picked,
+/// more commits at the end, and all of it again when a branch moved.
+fn Ui.tend_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.history_there() { return }
+    let now: u64 = std.sys.Clock.now()
+    let root: str = u.history.root.clone()
+    if u.history.due != 0 && now >= u.history.due {
+        u.history.due = 0
+        u.history.count = HISTORY_FIRST
+        u.search_history(mut l)
+    }
+    if u.history.asking != "" && l.soon("history") {
+        let argv: Vec<str> = u.history_line()
+        if l.has("exec", exec_of(argv, root)) {
+            let r: ttb.sys.Done = u.run(mut l, argv, root)
+            let named: str = if like_sha(u.history.query) { u.run(mut l, u.named_line(), root).out } else { "" }
+            if r.code == 0 { u.take_history(r.out, named) } else { u.note = "git: ${r.err.trim()}" }
+        } else { u.note = "git takes too long for this search" }
+        l.over()
+        u.history.asking = ""
+        u.stale = true
+    }
+    if u.history.asking != "" || u.history.due != 0 { return }
+    u.learn_picked(mut l, now)
+    if !u.history.whole && !u.history.list.is_empty() && u.history.top + u.history.shown + 5 >= u.history.rows.len() {
+        u.history.count *= 2
+        // A search goes on for longer than it takes to read a list.
+        if u.history.query.trim() != "" { u.search_history(mut l) } else if !u.read_history(mut l) { u.history.whole = true }
+        return
+    }
+    if u.compare_branches(mut l) && !u.history.merged { let _ = u.read_history(mut l) }
+    if now < u.history.looked + HISTORY_LOOK * MS || !l.soon("history refs") { return }
+    u.history.looked = now
+    let key: str = u.run(mut l, ["sh", "-c", REFS_LINE.clone()], root).out.trim()
+    l.over()
+    if key == "" || key == u.history.key { return }
+    u.history.key = key
+    if u.history.query.trim() != "" { u.search_history(mut l) } else { let _ = u.read_history(mut l) }
+}
+
+/// Sends the search; its answer is taken when it is here.
+fn Ui.search_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    let asks: Vec<(str, str)> = [("exec", exec_of(u.history_line(), u.history.root))]
+    if like_sha(u.history.query) { asks.push(("exec", exec_of(u.named_line(), u.history.root))) }
+    l.plans("history", asks)
+    if u.history.asking == "" { u.history.since = std.sys.Clock.now() }
+    u.history.asking = "history"
+}
+
+/// Asks for the message and the files of the commit picked once it stays picked: with the arrow keys one goes past many.
+fn Ui.learn_picked(mut u: Ui, mut l: Link, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
+    let .Some(c) = u.history_commit() else { return }
+    if u.history.more.contains(c.short) { return }
+    if u.history.wants != c.short {
+        u.history.wants = c.short.clone()
+        u.history.picked_at = now
+        return
+    }
+    if now < u.history.picked_at + HISTORY_REST * MS { return }
+    if u.history.asked != c.short {
+        u.history.asked = c.short.clone()
+        l.plans("history commit", [("exec", exec_of(more_line(c.short), u.history.root))])
+    }
+    if !l.soon("history commit") { return }
+    let r: ttb.sys.Done = u.run(mut l, more_line(c.short), u.history.root)
+    l.over()
+    u.history.asked = ""
+    u.history.more.insert(c.short.clone(), if r.code == 0 { commit_more(r.out) } else { CommitMore { text: c.subject.clone(), files: [] } })
+    u.stale = true
+}
+
+/// How long until the page has something to do, at most `most`.
+fn Ui.history_nap(u: Ui, most: u64, now: u64) -> u64 {
+    let ms: u64 = most
+    if !u.history_there() { return ms }
+    if u.history.due != 0 { return std.num.min(ms, u.history.due.saturating_sub(now) / MS + 1) }
+    // An answer can come along with that to another question, and then nothing wakes the window for it.
+    if u.history.asking != "" || u.history.asked != "" { return std.num.min(ms, 15) }
+    if u.landed.asking != "" { ms = std.num.min(ms, 100) }
+    let .Some(c) = u.history_commit() else { return ms }
+    if u.history.more.contains(c.short) { return ms }
+    std.num.min(ms, if u.history.wants == c.short { (u.history.picked_at + HISTORY_REST * MS).saturating_sub(now) / MS + 1 } else { 1 })
+}
+
+// What it looks like.
+
+/// The lines about a commit, as wide as there is room for.
+fn Ui.detail_lines(u: Ui, c: Commit, room: u64, tight: bool) -> Vec<DetailLine> {
+    let out: Vec<DetailLine> = []
+    for t in wrapped(c.subject, room, 4) { out.push(DetailLine { text: t.clone(), bold: true }) }
+    if !tight { out.push(DetailLine {}) }
+    let parents: Vec<str> = []
+    for p in c.parents { parents.push(p[0..std.num.min(c.short.len(), p.len())].clone()) }
+    let facts: Vec<(str, str)> = [("Author", c.author.clone()), ("When", if c.made == "" { c.wrote.clone() } else { c.made.clone() }), ("Commit", c.short.clone())]
+    // It was made anew later, as when a branch was rebased.
+    if c.made != "" && !c.made.starts_with(c.day) { facts.insert(2, ("Written", c.wrote.clone())) catch { _ => {} } }
+    if !parents.is_empty() { facts.push((if parents.len() == 1 { "Parent" } else { "Parents" }, std.text.join(parents, ", "))) }
+    if !c.refs.is_empty() { facts.push(("Names", std.text.join(c.refs, ", "))) }
+    if u.landed.root == u.history.root && u.landed.into.lookup(c.id) is .Some(x) {
+        let what: str = x[0..std.num.min(c.short.len(), x.len())].clone()
+        for y in u.history.list { if y.id == x { what = "$what ${y.subject}" } }
+        facts.push(("Now in", what))
+    }
+    for f in facts { out.push(DetailLine { about: f.0, text: f.1 }) }
+    out.push(DetailLine { act: "deeds" })
+    let .Some(m) = u.history.more.lookup(c.short) else { return out }
+    let cut: u64 = m.text.find("\n\n") catch { NotFound { .. } => m.text.len() }
+    let body: str = m.text[cut..m.text.len()].trim()
+    if body != "" { for t in wrapped(flowing(body), room, 200) { out.push(DetailLine { text: t.clone() }) } }
+    if body != "" && !tight { out.push(DetailLine {}) }
+    let (plus, minus): (u64, u64) = (0, 0)
+    for f in m.files {
+        plus += std.num.parse_u64(f.plus) ?? 0
+        minus += std.num.parse_u64(f.minus) ?? 0
+    }
+    let n: u64 = m.files.len()
+    out.push(DetailLine { text: if n == 0 { u.say("No files changed").clone() } else if n == 1 { u.say("1 file").clone() } else { u.say("$n files").clone() }, bold: true, detail: if n == 0 { "" } else { "+$plus −$minus" } })
+    for k in 0..n { out.push(DetailLine { text: path_shown(m.files[k].path), act: "file", nr: k, detail: file_counts(u, m.files[k]) }) }
+    out
+}
+
+/// How much of a file changed. Of what isn't text no lines are counted.
+fn file_counts(u: Ui, f: CommitFile) -> str { if f.plus == "-" { "" } else if f.old != "" && f.plus == "0" && f.minus == "0" { u.say("renamed").clone() } else { "+${f.plus} −${f.minus}" } }
+
+/// The files of the commit picked.
+fn Ui.picked_files(u: Ui) -> Vec<CommitFile> {
+    let .Some(c) = u.history_commit() else { return [] }
+    let .Some(m) = u.history.more.lookup(c.short) else { return [] }
+    m.files.clone()
+}
+
+/// Draws the page; answers where the cursor is.
+fn Ui.draw_history(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) -> (u64, u64) {
+    let painted: bool = u.paints() && u.sizes.is_some()
+    u.history.spots.clear()
+    u.history.lines.clear()
+    u.history.caret = .None
+    if h < 3 || w < 12 { return (1, x) }
+    let beside: bool = w >= HISTORY_BESIDE
+    let side: u64 = if beside { std.num.clamp(w * 2 / 5, DETAIL_LEAST, DETAIL_MOST) } else { w }
+    let left: u64 = if beside { w - side } else { w }
+    let own: bool = u.history.file == ""
+    // Rows are at least as high as those of the grid, or there would be more of them than it has.
+    let kind: u8 = if u.sizes is .Some(s) { if s.1 > u.px(TREE_HIGH) { LINE_ROW } else { LINE_TREE } } else { LINE_TREE }
+    let head: u64 = if beside || !own { 1 } else { 2 }
+    let kinds: Vec<u8> = [LINE_PANEL]
+    while kinds.len() < head { kinds.push(kind) }
+    let high: u64 = u.grid_top(u.rows).saturating_sub(u.grid_top(1))
+    let used: u64 = 0
+    for k in kinds { used += u.px(line_high(k)) }
+    let fit: u64 = if painted { std.num.min(high.saturating_sub(used) / std.num.max(u.px(line_high(kind)), 1), h.saturating_sub(head)) } else { h.saturating_sub(head) }
+    // Below the list the details have half of it, and a line above them.
+    let below: u64 = if !beside && fit >= DETAIL_FROM { std.num.max(fit / 2, 6) } else { 0 }
+    let many: u64 = if below > 0 { fit - below - 1 } else { fit }
+    for _ in 0..many { kinds.push(kind) }
+    if below > 0 { kinds.push(LINE_GAP) }
+    while kinds.len() < h { kinds.push(kind) }
+    if painted {
+        u.lay_lane(1, x, left, kinds, false)
+        if beside {
+            let other: Vec<u8> = [LINE_PANEL]
+            while other.len() < h { other.push(kind) }
+            u.lay_lane(1, x + left, side, other, false)
+        }
+    }
+    u.draw_history_field(mut rows, x, left)
+    if own { u.draw_history_ways(mut rows, if beside { 1 } else { 2 }, if beside { x + left } else { x }, side, beside) }
+    u.draw_commits(mut rows, 1 + head, x, left, many)
+    if beside {
+        if !painted { for r in 1..=h { rows[r].cells[x + left - 1] = ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } } }
+        let from: u64 = if own { 3 } else { 1 }
+        u.draw_details(mut rows, from, x + left, side, std.num.min(if own { fit.saturating_sub(1) } else { fit + 1 }, h + 1 - from))
+    } else if below > 0 {
+        let y: u64 = 1 + head + many
+        if painted { rows[y].cells[x + 1].bg = TAG_LEDGE } else { for c in x..x + w { rows[y].cells[c] = ttb.vt.Cell { ch: 0x2500, attr: ttb.vt.DIM } } }
+        u.draw_details(mut rows, y + 1, x, w, below)
+    }
+    u.history.caret ?? (1, x)
+}
+
+/// The field at the top.
+fn Ui.draw_history_field(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
+    let painted: bool = u.paints()
+    let c: u64 = x + (if painted { 6 } else { 3 })
+    let end: u64 = x + w - (if painted { 3 } else { 2 })
+    u.history.field_row = 1
+    u.history.list_end = x + w
+    if c + 4 > end { return }
+    if painted { for k in x + 3..c { rows[1].cells[k].attr = ttb.vt.UNDERLINE } }
+    put(mut rows, 1, if painted { x + 3 } else { x + 1 }, 1, if painted { std.text.from_scalar(SIGN_FIND) } else { "/" }, 0, ttb.vt.DIM | (if painted { ttb.vt.UNDERLINE } else { 0 }))
+    let q: str = u.history.query.clone()
+    let shown: Written = u.history.pen.show(q, false, 1, c, end - c)
+    for k in c..end { rows[1].cells[k].attr = ttb.vt.UNDERLINE }
+    if q == "" { put(mut rows, 1, c, end - c, clipped(u.say("Message or SHA, author:, file: or code:"), end - c), 0, ttb.vt.DIM | ttb.vt.UNDERLINE) } else { put(mut rows, 1, c, end - c, shown.text, 0, ttb.vt.UNDERLINE) }
+    u.show_picked_text(mut rows, 1, c, shown)
+    if !u.history.field || !u.doc.focus || u.panel.focus { return }
+    if painted { tag(mut rows, 1, x + 3, x + 4, TAG_FIELD) }
+    u.history.caret = .Some((1, std.num.min(c + shown.caret, end)))
+}
+
+/// Which branches show: this one or all, and whether those that are in the main one do.
+fn Ui.draw_history_ways(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, two: bool) {
+    let painted: bool = u.paints()
+    let end: u64 = x + w - 2
+    let at: u64 = x + (if painted { 3 } else { 1 })
+    let words: [str; 2] = [" ${u.say("This Branch")} ", " ${u.say("All Branches")} "]
+    let from: u64 = at
+    for k in 0..2u64 {
+        let on: bool = u.history.all == (k == 1)
+        let n: u64 = put(mut rows, y, at, end.saturating_sub(at), words[k], if on || painted { 0 } else { ACCENT }, if on { ttb.vt.INVERSE } else { 0 })
+        if !on { u.buttons.push(Button { row: y, from: at, to: at + n, keys: "a", name: words[k].trim() }) }
+        at += n
+    }
+    if painted { tag(mut rows, y, from, at, TAG_FEW) }
+    let n: u64 = if u.landed.root == u.history.root { u.landed.folded().1 } else { 0 }
+    if !u.history.all || n == 0 { return }
+    let row: u64 = if two { y + 1 } else { y }
+    let word: str = u.say("$n merged").clone()
+    let wide: u64 = breadth(word) + 6
+    let start: u64 = if two { from } else { end.saturating_sub(wide) }
+    if start < at + 2 && !two || start + wide > end + 1 { return }
+    let stop: u64 = if two { end } else { start + wide }
+    put(mut rows, row, start, stop - start, word, 0, if painted { ttb.vt.DIM } else { 0 })
+    if painted {
+        put(mut rows, row, stop - 4, 4, "    ", 0, 0)
+        tag(mut rows, row, stop - 4, stop, if u.history.merged { TAG_ON } else { TAG_OFF })
+    } else { put(mut rows, row, start + breadth(word) + 1, 5, if u.history.merged { "[on]" } else { "[off]" }, ACCENT, 0) }
+    u.buttons.push(Button { row, from: start, to: stop, keys: "b", name: u.say("Merged Branches").clone() })
+}
+
+/// The list: `many` rows from `y` on.
+fn Ui.draw_commits(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, many: u64) {
+    let painted: bool = u.paints()
+    let n: u64 = u.history.rows.len()
+    u.history.shown = std.num.max(many, 1)
+    if u.history.list.is_empty() {
+        let slow: bool = u.history.asking != "" || u.history.due != 0
+        if many > 1 { put(mut rows, y + 1, x + 3, w - 5, u.say(if slow { "Searching…" } else if u.history.found.trim() != "" { "No commit matches" } else if u.history.file != "" { "No commit has this file yet" } else { "No commits" }), 0, ttb.vt.DIM) }
+        return
+    }
+    if u.history.reveal {
+        let at: u64 = u.history.row_of(u.doc.row)
+        // The day above the first commit is seen with it.
+        let first: u64 = if at > 0 { if u.history.rows[at - 1].day != "" { at - 1 } else { at } } else { at }
+        if first < u.history.top { u.history.top = first }
+        if at >= u.history.top + u.history.shown { u.history.top = at + 1 - u.history.shown }
+        u.history.reveal = false
+    }
+    u.history.top = std.num.min(u.history.top, n.saturating_sub(u.history.shown))
+    // As many lanes as the rows that show have.
+    let seen: Vec<LaneRow> = []
+    for k in 0..std.num.min(many, n - u.history.top) { if u.history.rows[u.history.top + k].at < u.history.drawn.len() { seen.push(u.history.drawn[u.history.rows[u.history.top + k].at].clone()) } }
+    u.history.wide = lanes_wide(seen, HISTORY_LANES)
+    let end: u64 = x + w - (if painted { 3 } else if w + x < u.cols { 2 } else { 1 })
+    let keyed: bool = u.doc.focus && !u.panel.focus && !u.history.inside && !u.history.field
+    for k in 0..std.num.min(many, n - u.history.top) {
+        let r: u64 = y + k
+        let it: HistoryRow = u.history.rows[u.history.top + k].clone()
+        let i: u64 = it.at
+        let c: Commit = u.history.list[i].clone()
+        let lines: Vec<LaneCell> = if i < u.history.drawn.len() { u.history.drawn[i].cells.clone() } else { [] }
+        if it.day != "" {
+            let above: Vec<LaneCell> = if i < u.history.drawn.len() { passing(u.history.drawn[i], LANE_UP) } else { [] }
+            u.draw_strand(mut rows, r, x, end, u.history.wide, PanelRow { label: u.say(it.day).clone(), color: ttb.vt.PALETTE + 8, strands: Strands { cells: above }, past: true }, 0)
+            continue
+        }
+        u.history.spots.push((r, i))
+        let over: bool = u.touched(r, x, x + w) && !u.finder.open
+        let on: bool = i == u.doc.row
+        let attr: u16 = if on && (painted || keyed) || over { ttb.vt.INVERSE } else if on { ttb.vt.BOLD } else { 0 }
+        for col in x..(if painted { x + w - 1 } else { end }) { rows[r].cells[col].attr = attr }
+        if painted && attr != 0 { rows[r].cells[x].bg = if on && keyed && u.touch.keyed { TAG_KEYED } else if on && !keyed { TAG_REST } else if on { 0 } else { TAG_OVER } }
+        let (mark, others) = first_name(c.refs)
+        u.draw_strand(mut rows, r, x, end, u.history.wide, PanelRow { label: c.subject.clone(), detail: if c.made.len() < 16 { "" } else if u.history.days || c.made.starts_with(u.history.today) { c.made[11..16].clone() } else { c.made[0..10].clone() }, mark, others, act: "commit", arg: c.short.clone(), strands: Strands { cells: lines, at: if i < u.history.drawn.len() { u.history.drawn[i].at } else { 0 } }, past: true }, attr)
+    }
+    u.roll(mut rows, "commits ${u.history.root} ${u.history.file}", n, u.history.top, u.history.shown, y, y + many, x + w - (if painted { 1 } else { 0 }), false)
+}
+
+/// The first of the names on a commit, and how many others it has.
+fn first_name(refs: Vec<str>) -> (str, u64) { if refs.is_empty() { ("", 0) } else { (refs[0].clone(), refs.len() - 1) } }
+
+/// What is known of the commit picked, in `many` rows from `y` on.
+fn Ui.draw_details(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, many: u64) {
+    let .Some(c) = u.history_commit() else { return }
+    let painted: bool = u.paints()
+    let left: u64 = x + (if painted { 3 } else { 1 })
+    let end: u64 = x + w - (if painted { 3 } else { 1 })
+    if left + 12 > end { return }
+    let all: Vec<DetailLine> = u.detail_lines(c, end - left, w == u.history.list_end - x)
+    u.history.detail_shown = std.num.max(many, 1)
+    let files: u64 = 0
+    for l in all { if l.act == "file" { files += 1 } }
+    u.history.file_at = std.num.min(u.history.file_at, files.saturating_sub(1))
+    if u.history.inside && files > 0 {
+        let at: u64 = all.len() - files + u.history.file_at
+        if at < u.history.detail_top { u.history.detail_top = at }
+        if at >= u.history.detail_top + many { u.history.detail_top = at + 1 - many }
+    }
+    u.history.detail_top = std.num.min(u.history.detail_top, all.len().saturating_sub(many))
+    let labels: u64 = 0
+    for l in all { labels = std.num.max(labels, breadth(u.say(l.about)) + 2) }
+    for k in 0..std.num.min(many, all.len() - u.history.detail_top) {
+        let l: DetailLine = all[u.history.detail_top + k].clone()
+        let r: u64 = y + k
+        if l.act == "deeds" {
+            u.draw_commit_deeds(mut rows, r, left, end)
+            continue
+        }
+        let attr: u16 = if l.bold { ttb.vt.BOLD } else { 0 }
+        let from: u64 = left
+        if l.about != "" {
+            put(mut rows, r, left, labels, u.say(l.about), 0, ttb.vt.DIM)
+            from += labels
+        }
+        let till: u64 = end
+        if l.act == "file" {
+            u.history.lines.push((r, "file", l.nr))
+            let on: bool = u.history.inside && l.nr == u.history.file_at && u.doc.focus && !u.panel.focus
+            let over: bool = u.touched(r, x, x + w) && !u.finder.open
+            if on || over {
+                attr |= ttb.vt.INVERSE
+                for col in x + (if painted { 1 } else { 0 })..x + w - (if painted { 1 } else { 0 }) { rows[r].cells[col].attr = attr }
+                if painted { rows[r].cells[x + 1].bg = if on && u.touch.keyed { TAG_KEYED } else if on { 0 } else { TAG_OVER } }
+            }
+        }
+        let n: Vec<str> = l.detail.split(" ")
+        if n.len() == 2 {
+            let a: u64 = put_end(mut rows, r, end, n[1], ttb.vt.PALETTE + 1, attr | ttb.vt.DIM)
+            till = put_end(mut rows, r, a - 1, n[0], ttb.vt.PALETTE + 2, attr | ttb.vt.DIM) - 1
+            if painted { tag(mut rows, r, till + 1, end, TAG_NAMED) }
+        } else if l.detail != "" { till = put_end(mut rows, r, end, l.detail, 0, attr | ttb.vt.DIM) - 1 }
+        let room: u64 = till.saturating_sub(from)
+        put(mut rows, r, from, room, if l.act == "file" { elided(l.text, room) } else { clipped(l.text, room) }, 0, attr)
+    }
+    u.roll(mut rows, "commit ${c.short}", all.len(), u.history.detail_top, many, y, y + many, x + w - (if painted { 1 } else { 0 }), false)
+}
+
+/// The buttons for the commit picked. They type the keys that do the same.
+fn Ui.draw_commit_deeds(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, end: u64) {
+    let c: u64 = x
+    for b in [("Open Changes", "o"), ("Copy SHA", "y"), ("More", "m")] {
+        let word: str = u.say(b.0).clone()
+        let n: u64 = breadth(word) + 2
+        if c + n > end { return }
+        put(mut rows, y, c, n, " $word ", if u.paints() { 0 } else { ACCENT }, if u.paints() { 0 } else { ttb.vt.BOLD })
+        if u.paints() { tag(mut rows, y, c, c + n, TAG_BUTTON) }
+        u.buttons.push(Button { row: y, from: c, to: c + n, keys: b.1.clone(), name: word })
+        c += n + 1
+    }
+}
+
+// What one does there.
+
+/// Picks a commit.
+fn Ui.pick_commit(mut u: Ui, at: u64) {
+    if u.history.list.is_empty() { return }
+    let to: u64 = std.num.min(at, u.history.list.len() - 1)
+    if to != u.doc.row {
+        u.history.detail_top = 0
+        u.history.file_at = 0
+    }
+    u.doc.row = to
+    u.history.reveal = true
+}
+
+/// Shows other branches than before.
+fn Ui.turn_history(mut u: Ui, mut l: Link, key: str) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.history.file != "" { return }
+    if key == "a" { u.history.all = !u.history.all } else if !u.history.all { return } else { u.history.merged = !u.history.merged }
+    u.history.count = HISTORY_FIRST
+    if u.history.query.trim() != "" { u.search_history(mut l) } else { let _ = u.read_history(mut l) }
+}
+
+/// Another search, or none.
+fn Ui.clear_search(mut u: Ui) needs { std.sys.Host } {
+    u.history.query = ""
+    u.history.pen = Pen {}
+    u.history.due = std.sys.Clock.now()
+}
+
+/// The changes of the commit picked: those of the file that the page is about, or all of them.
+fn Ui.open_commit(mut u: Ui, mut l: Link, whole: bool) needs { ttb.sys.Sys, std.sys.Host } {
+    let .Some(c) = u.history_commit() else { return }
+    if whole || u.history.file == "" || u.doc.row >= u.history.names.len() {
+        u.show_commit(mut l, c.short)
+        return
+    }
+    let path: str = u.history.names[u.doc.row].clone()
+    let old: str = ""
+    for f in u.picked_files() { if f.path == path { old = f.old.clone() } }
+    u.show_commit(mut l, "${c.short}\t$path\t$old")
+}
+
+fn Ui.open_commit_file(mut u: Ui, mut l: Link, nr: u64) needs { ttb.sys.Sys, std.sys.Host } {
+    let .Some(c) = u.history_commit() else { return }
+    let files: Vec<CommitFile> = u.picked_files()
+    if nr < files.len() { u.show_commit(mut l, "${c.short}\t${files[nr].path}\t${files[nr].old}") }
+}
+
+/// Keys of the page; reads the next one of `b`.
+fn Ui.history_keys(mut u: Ui, mut l: Link, b: [u8], mut i: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.history.field {
+        let q: str = u.history.query.clone()
+        let copied: str = ""
+        let did: u8 = u.history.pen.take(mut q, mut copied, b, mut i)
+        if copied != "" { u.to_copy = copied }
+        if did == PEN_PASTE && u.windowed { u.asked.push("PasteText") }
+        if did == PEN_CHANGED {
+            u.history.query = q
+            u.history.due = std.sys.Clock.now() + HISTORY_PAUSE * MS
+        }
+        if did != PEN_NOT { return }
+    }
+    let page: u64 = std.num.max(u.history.shown, 3) - 1
+    let long: str = special(b, mut i)
+    if long != "" {
+        let last: u64 = u.history.list.len().saturating_sub(1)
+        match long {
+            "home" => u.pick_commit(0),
+            "end" => u.pick_commit(last),
+            "pageup" => u.pick_commit(u.doc.row.saturating_sub(page)),
+            "pagedown" => u.pick_commit(u.doc.row + page),
+            _ => {},
+        }
+        return
+    }
+    let files: u64 = u.picked_files().len()
+    let k: Key = next_key(b, mut i)
+    match k {
+        .Enter if u.history.field => {
+            u.history.field = false
+            if u.history.due != 0 { u.history.due = std.sys.Clock.now() }
+        },
+        .Down | .Tab if u.history.field => u.history.field = false,
+        .Escape if u.history.field => {
+            u.history.field = false
+            if u.history.query != "" { u.clear_search() }
+        },
+        _ if u.history.field => {},
+        .Up if u.history.inside => if u.history.file_at == 0 { u.history.detail_top = 0 } else { u.history.file_at -= 1 },
+        .Down if u.history.inside => u.history.file_at = std.num.min(u.history.file_at + 1, files.saturating_sub(1)),
+        .Up => if u.doc.row == 0 { u.history.field = true } else { u.pick_commit(u.doc.row - 1) },
+        .Down => u.pick_commit(u.doc.row + 1),
+        .Tab => u.history.inside = !u.history.inside && files > 0,
+        .Right => u.history.inside = files > 0,
+        .Left | .BackTab => u.history.inside = false,
+        .Enter => if u.history.inside { u.open_commit_file(mut l, u.history.file_at) } else { u.open_commit(mut l, false) },
+        .Escape => if u.history.inside { u.history.inside = false } else if u.history.query != "" { u.clear_search() } else { u.close_doc() },
+        .Text(s) => match s {
+            "q" => u.close_doc(),
+            "a" | "b" => u.turn_history(mut l, s),
+            "/" => {
+                u.history.field = true
+                u.history.inside = false
+            },
+            "o" => u.open_commit(mut l, true),
+            "m" => u.history_menu(),
+            "y" => if u.history_commit() is .Some(c) {
+                u.to_copy = c.id.clone()
+                u.note = "copied ${c.id}"
+            },
+            _ => {},
+        },
+        _ => {},
+    }
+}
+
+/// The menu of the commit picked, or of the file.
+fn Ui.history_menu(mut u: Ui) {
+    let .Some(c) = u.history_commit() else { return }
+    u.in_history_repo()
+    let files: Vec<CommitFile> = u.picked_files()
+    if u.history.inside && u.history.file_at < files.len() { u.change_menu("commit-file", "${c.short}\t${files[u.history.file_at].path}\t${files[u.history.file_at].old}") } else { u.commit_menu(c.short) }
+}
+
+/// A press on the page.
+fn Ui.press_history(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: u32) needs { ttb.sys.Sys, std.sys.Host } {
+    u.history.field = row == u.history.field_row && col < u.history.list_end
+    if u.history.field {
+        let q: str = u.history.query.clone()
+        if button == 0 { u.history.pen.press(q, false, col.saturating_sub(u.history.pen.place.1), count) }
+        return
+    }
+    let below: bool = false
+    for x in u.history.lines.clone() { if x.0 == row && (col >= u.history.list_end || !u.history.spots.any({ s => s.0 == row })) {
+        below = true
+        u.history.inside = true
+        u.history.file_at = x.2
+    } }
+    if below {
+        if button == 2 { u.history_menu() } else if button == 0 && count == 1 { u.open_commit_file(mut l, u.history.file_at) }
+        return
+    }
+    if col >= u.history.list_end { return }
+    for s in u.history.spots.clone() { if s.0 == row {
+        u.history.inside = false
+        u.pick_commit(s.1)
+        if button == 2 { u.history_menu() } else if button == 0 && count == 2 { u.open_commit(mut l, false) }
+    } }
+}
+
+/// Turns the wheel over it: the part under the pointer moves, and what is picked stays picked.
+fn Ui.wheel_history(mut u: Ui, row: u64, col: u64, up: bool, by: u64) {
+    let last: u64 = 0
+    for s in u.history.spots { last = std.num.max(last, s.0) }
+    if col >= u.history.list_end || (row > last && last > 0) {
+        u.history.detail_top = if up { u.history.detail_top.saturating_sub(by) } else { u.history.detail_top + by }
+        u.history.inside = false
+        return
+    }
+    u.history.top = if up { u.history.top.saturating_sub(by) } else { std.num.min(u.history.top + by, u.history.rows.len().saturating_sub(u.history.shown)) }
+}
+
+/// Whether a press there does something, for the look of the pointer.
+fn Ui.over_history(u: Ui, row: u64, col: u64) -> str {
+    if row == u.history.field_row && col < u.history.list_end { return BEAM }
+    if col < u.history.list_end && u.history.spots.any({ s => s.0 == row }) || u.history.lines.any({ x => x.0 == row }) && (col >= u.history.list_end || !u.history.spots.any({ s => s.0 == row })) { HAND } else { ARROW }
+}
