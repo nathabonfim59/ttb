@@ -1,5 +1,13 @@
 # Changelog
 
+## Not released yet
+
+- A module *Worktrees*, off at first, adds a page to the panel with every checkout of the repository: which agents are in it, what isn't committed, what is to push, and whether its work was merged, also when it was squashed. A click opens a row with its tabs, Enter shows its history. When a repository has five worktrees or more, ttb offers it once.
+- *Clean Up…* removes the worktrees that are finished, after showing which and why, and *Undo* brings them back. What was removed stays on the page and can be restored with what wasn't committed.
+- With the module, the history has rows for what isn't committed in each worktree, their names, and *Clean Up* where one was merged. *Changes* says when other worktrees have changes, and the menu of branches leads to the worktree that has one.
+- `ttb worktree ls` says how far each is, `rm` takes any worktree, and `clean` and `restore` are new.
+- Fixed: a notice at the lower right lost its edge and background in the window when an open page had text right above its corner.
+
 ## 0.3.7 (2026-12-31)
 
 - Claude Code shows the pictures it reads and gets in a terminal of ttb (2.1.353 or newer, started anew). It asks for the name of the terminal and shows them only where it knows that; ttb gives one it knows now, with its own after it. Before, programs heard the name of a library.

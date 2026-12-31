@@ -8,6 +8,7 @@ The panel at the right shows what belongs to the pane in front: its processes, t
 | [Files](files.md) | Ctrl-Shift-E | Ctrl-B `e` |
 | [Search](search.md#in-files) | *Right Panel: Search* | Ctrl-B `f` |
 | [Changes](changes.md) | Ctrl-Shift-G | Ctrl-B `g` |
+| [Worktrees](worktrees.md#the-page-of-all-worktrees), while its module is on | *Right Panel: Worktrees* | |
 | [GitHub](github.md) | *Right Panel: GitHub* | Ctrl-B `G` |
 
 The same key again closes it. Ctrl-Shift-J only shows or hides the panel, on the page it had.

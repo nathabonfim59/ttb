@@ -1,0 +1,176 @@
+namespace ttb.client
+
+const SHOP: str = "main\taaa1\tmain\ntree\t2\t/r/fix\tccc1\tfix\t\t\t300\t2\t1\t\tbbb1\t\t0\t\t-\t\t 2 files changed, 9 insertions(+), 1 deletion(-)\t0\nin\t2\tccc1\nin\t2\tddd1\ntree\t0\t/r\taaa1\tmain\t\t\t100\t0\t0\t\taaa1\t\t1\t 1 file changed, 3 insertions(+)\t2\t\t\t0\nfile\t0\ta b.txt\ntree\t1\t/r/new\taaa1\tnew\t\t\t100\t0\t0\t\taaa1\t1\t0\t\t-\t\t\t1\nlost\t1\t.env\ntree\t3\t/r/old\teee1\told\t\t\t90\t1\t4\tfff1\tbbb0\t\t0\t\t0\t\t\t0\ngone\trefs/ttb/trash/task\t9991\t500\ttask\t/r/task\torigin/task\ngone\trefs/ttb59/trash/before\t9992\t400\t\n"
+
+fn tree_pane(pane: u64, tab: u64, cwd: str) -> std.json.Value { std.json.Value.parse("{\"pane\":$pane,\"tab\":$tab,\"workspace\":1,\"title\":\"sh\",\"cwd\":\"$cwd\"}") ?? .Null }
+
+fn tree_agent(pane: u64, agent: str, status: str) -> std.json.Value { std.json.Value.parse("{\"pane\":$pane,\"agent\":\"$agent\",\"status\":\"$status\"}") ?? .Null }
+
+test "what git says of the worktrees is read whichever is first" {
+    let t: TreeList = trees_in(SHOP)
+    let names: Vec<str> = []
+    for x in t.list { names.push(x.name()) }
+    assert t.trunk == "aaa1" && names == ["r", "new", "fix", "old"] && t.list[0].main && !t.list[1].main
+    assert t.list[0].files == ["a b.txt"] && t.list[0].counts == "+3" && t.list[0].push == Option.Some(2u64) && t.list[2].push.is_none()
+    assert t.list[1].young && t.list[1].loses == [".env"] && t.list[2].part_of == ["ccc1", "ddd1"] && t.list[2].own == 2
+    assert t.gone.len() == 2 && t.gone[0].path == "/r/task" && t.gone[0].branch == "task" && t.gone[1].name == "before" && t.gone[1].path == ""
+}
+
+test "a worktree is done with when its work is in the main branch and nobody is there" {
+    let t: TreeList = trees_in(SHOP)
+    let done: fn(TreeList) -> Vec<str> = done_in
+    // One that was made just now isn't, although it has nothing yet.
+    assert done(t) == ["old"]
+    // Squashed: only the changes say so, also those of a branch that has this one in it.
+    let d: Landed = Landed {}
+    d.into.insert("ddd1", "abc9")
+    t.settle(d)
+    assert t.list[2].into == "abc9" && done(t) == ["fix", "old"]
+    t.seat([tree_pane(4, 7, "/r/fix/src"), tree_pane(5, 8, "/r"), tree_pane(6, 9, "/r/fixed")], [], Map.new())
+    assert done(t) == ["old"] && t.list[2].tabs.len() == 1 && t.list[0].tabs.len() == 2
+    for x in mut t.list { x.locked = true }
+    assert done(t).is_empty()
+}
+
+fn done_in(t: TreeList) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in t.list { if x.finished() { out.push(x.name()) } }
+    out
+}
+
+test "several agents in one worktree are said by kind, the one that needs somebody first" {
+    let t: TreeList = trees_in(SHOP)
+    t.seat([tree_pane(1, 1, "/r/fix"), tree_pane(2, 2, "/r/fix"), tree_pane(3, 3, "/r/fix"), tree_pane(4, 3, "/r/fix"), tree_pane(5, 5, "/r/fix")], [tree_agent(1, "claude", "working"), tree_agent(2, "codex", "waiting"), tree_agent(3, "claude", "done"), tree_agent(5, "codex", "exited")], Map.new())
+    let x: Worktree = t.list[2].clone()
+    assert kinds_of(x.tabs) == [("codex", 1u64), ("claude", 2u64)] && x.tabs[0].status == "waiting"
+    // A shell beside an agent in its tab isn't said, one in a tab of its own is.
+    assert x.tabs.len() == 4
+    assert cap_said("codex", 1) == "X" && cap_said("claude", 3) == "C3" && cap_said("claude", 12) == "C9+"
+}
+
+test "the pull request is in what the commit says" {
+    assert pull_in("Add coupons (#211)") == "#211" && pull_in("Merge pull request #198 from x/coupons") == "#198"
+    assert pull_in("Fix (again)") == "" && pull_in("Merge branch 'x'") == "" && pull_in("(#12) first") == ""
+    assert says_in("abc\t12\tone\ttwo\nzz\n") == [("abc", 12u64, "one two")]
+    assert room_said(900) == "900 KB" && room_said(2048) == "2 MB" && room_said(1363149) == "1.3 GB"
+}
+
+fn trees_window(painted: bool) -> Ui {
+    let u: Ui = Ui { ws: "1", rows: 40, cols: 130, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = painted
+    u.conf.painted = painted
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    u.panel.open = true
+    u.panel.focus = true
+    u.panel.repo = "/r"
+    u.panel.tab = TREE_TAB
+    u.conf.trees = true
+    u.trees.root = "/r"
+    u.trees.read = true
+    u.trees.now = 7300
+    let t: TreeList = trees_in(SHOP)
+    t.seat([tree_pane(1, 1, "/r/fix"), tree_pane(2, 2, "/r/fix"), tree_pane(3, 3, "/r/fix")], [tree_agent(1, "claude", "working"), tree_agent(2, "claude", "waiting"), tree_agent(3, "codex", "working")], Map.new())
+    u.trees.known = t
+    u.trees.says.insert("fff1", (100, "Old things (#7)"))
+    u.tree_rows()
+    u
+}
+
+fn page_text(mut u: Ui) -> str {
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, 130)
+    u.buttons.clear()
+    let _ = u.draw_panel(mut rows)
+    let out: str = ""
+    for r in rows { out.push("${r.text()}\n") }
+    out
+}
+
+test "the page has those in use, those that are done with, and what was removed" {
+    for painted in [true, false] {
+        let u: Ui = trees_window(painted)
+        let s: str = page_text(mut u)
+        for x in ["In use", "Main checkout", "1 asks, 2 work", "2 commits", "Finished", "merged as #7 · 2 h ago", "Removed", "Clean Up…"] { assert s.contains(x) }
+        // The one that waits for somebody is first, and the first row that can be picked is.
+        assert u.panel.rows[u.panel.at].act == "tree" && u.panel.rows[u.panel.at].arg == "/r/fix"
+        assert !s.contains("task") && !s.contains("9991")
+        u.trees.old = true
+        u.tree_rows()
+        assert page_text(mut u).contains("task")
+    }
+}
+
+test "a row opens in place with its tabs and what can be done, and at most five of them" {
+    let u: Ui = trees_window(true)
+    u.unfold_tree("/r/fix")
+    let s: str = page_text(mut u)
+    for x in ["Claude Code, asks", "Codex, works", "New Tab Here…", "2 agents work in this folder", "+9 −1", "History"] { assert s.contains(x) }
+    // Nothing removes what isn't done with but its menu.
+    assert !s.contains(" Remove ") && u.panel.rows[u.panel.at].arg == "/r/fix"
+    let one: TreeTab = u.trees.known.list[2].tabs[0].clone()
+    for i in 10..15u64 { u.trees.known.list[2].tabs.push(TreeTab { tab: i, ws: "1", pane: i, label: "more $i", agent: one.agent.clone(), status: "done" }) }
+    u.tree_rows()
+    let tabs: u64 = 0
+    for r in u.panel.rows { if r.act == "tree-tab" { tabs += 1 } }
+    assert tabs == TREE_TABS && page_text(mut u).contains("3 more")
+    u.unfold_tree("/r/old")
+    assert page_text(mut u).contains(" Remove ")
+    u.unfold_tree("/r/old")
+    assert u.trees.open == ""
+}
+
+test "without its module nothing of it shows" {
+    let u: Ui = trees_window(true)
+    u.conf.trees = false
+    u.panel.tab = 0
+    u.panel.rows.clear()
+    assert u.views() == [0u64, 1, 2, 3, 4] && u.changed_elsewhere() == 0 && u.trees_notice().is_none()
+    assert !u.deeds().any({ a => of_trees(a.name) }) && u.tree_of_pull("1").is_none()
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, 130)
+    let _ = u.draw_panel(mut rows)
+    for r in rows { for c in r.cells { assert c.base() != SIGN_TREES } }
+    u.conf.trees = true
+    assert u.views() == [0u64, 1, 2, 3, 5, 4] && u.deeds().any({ a => of_trees(a.name) }) && u.changed_elsewhere() == 0
+    u.panel.repo = "/r/fix"
+    assert u.changed_elsewhere() == 1
+}
+
+test "the question whether to turn it on comes with its answers" {
+    let u: Ui = trees_window(true)
+    u.conf.trees = false
+    u.trees.hint = .Some(("/r", 9u64))
+    let .Some(n) = u.trees_notice() else { assert false }
+    assert n.title == "9 worktrees" && n.yes.1 == "WorktreesOn" && n.more != ""
+    u.trees.done = .Some(Tidied { paths: ["/r/old"], names: ["old"] })
+    let .Some(d) = u.trees_notice() else { assert false }
+    assert d.title == "Removed old" && d.yes.1 == "WorktreesUndo" && d.more == ""
+}
+
+test "the history has rows for what isn't committed and says where a worktree came in" {
+    let u: Ui = trees_window(true)
+    u.history.root = "/r"
+    let all: Vec<Commit> = commits_in("fff1\x1ffff\x1fbbb0\x1fAda\x1f1\x1f\x1f\x1f\x1fOld things (#7)\nccc1\x1fccc\x1faaa1\x1fAda\x1f1\x1f\x1f\x1ffix\x1fFix it\naaa1\x1faaa\x1fbbb1\x1fAda\x1f1\x1f\x1f\x1fHEAD -> main\x1fBase\n")
+    u.with_trees(mut all)
+    assert all.len() == 4 && all[2].kind == PAST_LOOSE && all[2].subject == "Not committed: a b.txt" && all[2].parents == ["aaa1"] && all[2].head
+    assert all[1].tree == "/r/fix" && u.tree_mark(all[1]).0.ends_with(" fix") && u.tree_mark(all[1]).1 == 0 && u.tree_mark(all[0]).0.ends_with(" old")
+    assert u.landed_at("fff1").len() == 1 && lanes(all).len() == 4
+    // Alone it has only its own, from the commit it began at.
+    u.history.tree = TreePast { key: "/r/fix", name: "fix", base: "aaa1" }
+    let own: Vec<Commit> = commits_in("ccc1\x1fccc\x1faaa1\x1fAda\x1f1\x1f\x1f\x1ffix\x1fFix it\naaa1\x1faaa\x1fbbb1\x1fAda\x1f1\x1f\x1f\x1fmain\x1fBase\n")
+    u.with_trees(mut own)
+    assert own.len() == 2 && own[1].kind == PAST_START && own[1].subject == "From main: Base" && own[1].parents.is_empty() && u.landed_at("fff1").is_empty()
+}
+
+test "the box ticks those that lose nothing" {
+    let u: Ui = trees_window(true)
+    u.trees.box = Tidy { rows: [TidyRow { path: "/r/old", name: "old", why: "merged", safe: true, landed: true, on: true }, TidyRow { path: "/r/fix", name: "fix", why: "2 commits", safe: false, landed: false, on: false }], at: 4 }
+    u.finder = Finder { open: true, mode: "tidy", title: "Clean Up Worktrees" }
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, 130)
+    assert u.draw_finder(mut rows).is_none()
+    let said: str = ""
+    for r in rows { said.push("${r.text()}\n") }
+    assert said.contains("Remove 1") && said.contains("2 commits") && u.buttons.len() == 5
+    u.tidy_tick(1)
+    u.tidy_tick(2)
+    assert u.trees.box.picked() == 2 && !u.trees.box.branches
+}

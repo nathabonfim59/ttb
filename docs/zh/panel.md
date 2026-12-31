@@ -9,6 +9,7 @@
 | [文件](files.md) | Ctrl-Shift-E | Ctrl-B `e` |
 | [搜索](search.md#in-files) | “右侧面板：搜索” | Ctrl-B `f` |
 | [更改](changes.md) | Ctrl-Shift-G | Ctrl-B `g` |
+| [工作树](worktrees.md#the-page-of-all-worktrees)（模块打开时） | “右侧面板：工作树” | |
 | [GitHub](github.md) | “右侧面板：GitHub” | Ctrl-B `G` |
 
 再按一次同样的键就关闭它。Ctrl-Shift-J 只显示或隐藏面板，页面保持不变。

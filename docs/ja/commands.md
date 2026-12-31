@@ -60,7 +60,7 @@
 | `ttb agents` | 動いているエージェントと、していること |
 | `ttb hooks ls`、`install`、`remove` | [正確な状態](hooks.md) |
 | `ttb skill install`、`show` | これらのコマンドを[エージェントに教える](scripts.md#the-skill) |
-| `ttb worktree new`、`ls`、`rm` | [作業ごとのチェックアウト](worktrees.md#on-the-command-line) |
+| `ttb worktree new`、`ls`、`rm`、`clean`、`restore` | [作業ごとのチェックアウト](worktrees.md#on-the-command-line) |
 
 ## マシンとスマートフォン
 {: #machines-and-the-phone}

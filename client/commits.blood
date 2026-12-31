@@ -58,6 +58,9 @@ struct History {
     list: Vec<Commit> = []
     /// What the file was called in each of them.
     names: Vec<str> = []
+    /// The worktree that the page is about, and the commit to pick once it is there.
+    tree: TreePast = TreePast {}
+    goal: str = ""
     drawn: Vec<LaneRow> = []
     wide: u64 = 1
     rows: Vec<HistoryRow> = []
@@ -136,6 +139,7 @@ fn like_sha(q: str) -> bool {
 /// What the page asks git for.
 fn Ui.history_line(u: Ui) -> Vec<str> {
     let h: view History = u.history
+    if h.tree.key != "" { return h.tree.line(u.trees.known.trunk, h.count, search_line(h.query)) }
     let (ways, paths) = search_line(h.query)
     let argv: Vec<str> = commits_line(h.count)
     for w in ways { argv.push(w.clone()) }
@@ -147,6 +151,8 @@ fn Ui.history_line(u: Ui) -> Vec<str> {
     if h.all {
         // What git and others keep for themselves isn't history.
         for x in ["refs/stash", "refs/notes/*", "refs/prefetch/*"] { argv.push("--exclude=$x") }
+        // Removed worktrees have a page to be found in.
+        if u.conf.trees { for x in ["refs/ttb/*", "refs/ttb59/*"] { argv.push("--exclude=$x") } }
         if !h.merged && u.landed.root == h.root { for x in u.landed.folded().0 { argv.push("--exclude=$x") } }
         argv.push("--all")
         // The branch in use shows also when it is in the main one.
@@ -247,7 +253,7 @@ fn Ui.history_doc(mut u: Ui, row: u64) {
     let lines: Vec<str> = []
     for c in u.history.list { lines.push("${c.short} ${c.subject} · ${c.author}, ${c.day}") }
     if lines.is_empty() { lines.push("") }
-    let title: str = if u.history.file == "" { u.say("History").clone() } else { u.say("History of ${last_part(u.history.file)}").clone() }
+    let title: str = if u.history.tree.key != "" { u.say("History of ${u.history.tree.name}").clone() } else if u.history.file == "" { u.say("History").clone() } else { u.say("History of ${last_part(u.history.file)}").clone() }
     u.doc = Doc { open: true, kind: "log", title, lines, focus }
     u.doc.row = std.num.min(row, u.doc.lines.len() - 1)
 }
@@ -268,6 +274,7 @@ fn Ui.take_history(mut u: Ui, out: str, named: str, now: u64) {
         all.retain { x => x.id != c.id }
         all.insert(0, c.clone()) catch { _ => {} }
     } }
+    u.with_trees(mut all)
     u.history.found = u.history.query.clone()
     // What a search leaves has gaps, so no line would be true.
     u.history.drawn = if u.history.found.trim() == "" && u.history.file == "" { lanes(all) } else { [] }
@@ -277,6 +284,11 @@ fn Ui.take_history(mut u: Ui, out: str, named: str, now: u64) {
     for i in 0..all.len() { if all[i].id == was { row = i } }
     let found: bool = row < all.len() && all[row].id == was
     if !found && was != "" { row = 0 }
+    if u.history.goal != "" { for i in 0..all.len() { if all[i].id == u.history.goal {
+        row = i
+        found = false
+        u.history.goal = ""
+    } } }
     u.history.list = all
     u.history_doc(row)
     u.history.reveal = seen || !found
@@ -375,6 +387,20 @@ fn Ui.tend_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     }
     u.learn_picked(mut l, now)
     if u.history.asking != "" || u.history.due != 0 { return }
+    if u.conf.trees && u.trees.read && u.history.tree.turn != u.trees.turn {
+        u.history.tree.turn = u.trees.turn
+        // What isn't committed may be other files now.
+        for c in u.history.list { if c.kind == PAST_LOOSE { let _ = u.history.more.remove(c.short) } }
+        if u.tree_at(u.history.tree.key) is .Some(t) {
+            u.history.tree.head = t.head.clone()
+            if !t.main {
+                u.history.tree.base = t.base.clone()
+                u.history.tree.into = t.into.clone()
+            }
+        }
+        u.ask_history(mut l)
+        return
+    }
     if !u.history.whole && !u.history.list.is_empty() && u.history.top + u.history.shown + 5 >= u.history.rows.len() {
         u.history.count *= 2
         u.ask_history(mut l)
@@ -414,10 +440,12 @@ fn Ui.learn_picked(mut u: Ui, mut l: Link, now: u64) needs { ttb.sys.Sys, std.sy
     if now < u.history.picked_at + HISTORY_REST * MS { return }
     if u.history.asked != c.short {
         u.history.asked = c.short.clone()
-        l.plans("history commit", [("exec", exec_of(more_line(c.short), u.history.root))])
+        let (argv, root) = u.more_asks(c)
+        l.plans("history commit", [("exec", exec_of(argv, root))])
     }
     if !l.soon("history commit") { return }
-    let r: ttb.sys.Done = u.run(mut l, more_line(c.short), u.history.root)
+    let (argv, root) = u.more_asks(c)
+    let r: ttb.sys.Done = u.run(mut l, argv, root)
     l.over()
     u.history.asked = ""
     u.history.more.insert(c.short.clone(), if r.code == 0 { commit_more(r.out) } else { CommitMore { text: c.subject.clone(), files: [] } })
@@ -444,6 +472,7 @@ fn Ui.detail_lines(u: Ui, c: Commit, room: u64, tight: bool) -> Vec<DetailLine> 
     let out: Vec<DetailLine> = []
     for t in wrapped(c.subject, room, 4) { out.push(DetailLine { text: t.clone(), bold: true }) }
     if !tight { out.push(DetailLine {}) }
+    if c.kind == PAST_LOOSE { return u.loose_lines(c) }
     let parents: Vec<str> = []
     for p in c.parents { parents.push(p[0..std.num.min(c.short.len(), p.len())].clone()) }
     let facts: Vec<(str, str)> = [("Author", c.author.clone()), ("When", if c.made == "" { c.wrote.clone() } else { c.made.clone() }), ("Commit", c.short.clone())]
@@ -519,7 +548,7 @@ fn Ui.draw_history(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64)
         }
     }
     u.draw_history_field(mut rows, x, left)
-    if own { u.draw_history_ways(mut rows, if beside { 1 } else { 2 }, if beside { x + left } else { x }, side, beside) }
+    if own && u.history.tree.key != "" { u.draw_tree_ways(mut rows, if beside { 1 } else { 2 }, if beside { x + left } else { x }, side, beside) } else if own { u.draw_history_ways(mut rows, if beside { 1 } else { 2 }, if beside { x + left } else { x }, side, beside) }
     u.draw_commits(mut rows, 1 + head, x, left, many)
     if beside {
         if !painted { for r in 1..=h { rows[r].cells[x + left - 1] = ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } } }
@@ -628,8 +657,11 @@ fn Ui.draw_commits(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64,
         let attr: u16 = if on && (painted || keyed) || over { ttb.vt.INVERSE } else if on { ttb.vt.BOLD } else { 0 }
         for col in x..(if painted { x + w - 1 } else { end }) { rows[r].cells[col].attr = attr }
         if painted && attr != 0 { rows[r].cells[x].bg = if on && keyed && u.touch.keyed { TAG_KEYED } else if on && !keyed { TAG_REST } else if on { 0 } else { TAG_OVER } }
-        let (mark, others) = first_name(c.refs)
-        u.draw_strand(mut rows, r, from, end, u.history.wide, PanelRow { label: c.subject.clone(), detail: if c.made.len() < 16 { "" } else if u.history.days || c.made.starts_with(u.history.today) { c.made[11..16].clone() } else { c.made[0..10].clone() }, mark, others, act: "commit", arg: c.short.clone(), strands: Strands { cells: lines, at: if i < u.history.drawn.len() { u.history.drawn[i].at } else { 0 } }, past: true }, attr)
+        let (mark, others) = u.tree_mark(c)
+        let when: str = if c.made.len() < 16 { "" } else if u.history.days || c.made.starts_with(u.history.today) { c.made[11..16].clone() } else { c.made[0..10].clone() }
+        let (stop, time) = u.draw_landed(mut rows, r, from, end, c, when, attr)
+        u.draw_strand(mut rows, r, from, stop, u.history.wide, PanelRow { label: c.subject.clone(), detail: time, mark, others, act: "commit", arg: c.short.clone(), strands: Strands { cells: lines, at: if i < u.history.drawn.len() { u.history.drawn[i].at } else { 0 }, hollow: c.kind == PAST_LOOSE || c.kind == PAST_KEPT }, past: true }, attr)
+        if c.tree != "" && u.history.tree.key == "" { u.touch_tree_mark(rows, r, from, stop, c.tree) }
     }
     u.roll(mut rows, "commits ${u.history.root} ${u.history.file}", n, u.history.top, u.history.shown, y, y + many, x + w - (if painted { 1 } else { 0 }), false)
 }
@@ -695,7 +727,13 @@ fn Ui.draw_details(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64,
 /// The buttons for the commit picked. They type the keys that do the same.
 fn Ui.draw_commit_deeds(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, end: u64) {
     let c: u64 = x
-    for b in [("Open Changes", "o"), ("Copy SHA", "y"), ("More", "m")] {
+    let all: Vec<(str, str)> = [("Open Changes", "o"), ("Copy SHA", "y"), ("More", "m")]
+    if u.history_commit() is .Some(k) {
+        if k.kind == PAST_LOOSE { all = [("Open Changes", "o")] }
+        let of: str = u.tree_of_commit(k)
+        if of != "" { if u.tree_at(of) is .Some(t) { all.insert(1, (u.say("History of {}").replace("{}", clipped(u.tree_title(t), 18)), "w")) catch { _ => {} } } }
+    }
+    for b in all {
         let word: str = u.say(b.0).clone()
         let n: u64 = breadth(word) + 2
         if c + n > end { return }
@@ -722,7 +760,7 @@ fn Ui.pick_commit(mut u: Ui, at: u64) {
 
 /// Shows other branches than before.
 fn Ui.turn_history(mut u: Ui, mut l: Link, key: str) needs { ttb.sys.Sys, std.sys.Host } {
-    if u.history.file != "" { return }
+    if u.history.file != "" || u.history.tree.key != "" { return }
     if key == "a" { u.history.all = !u.history.all } else if !u.history.all { return } else { u.history.merged = !u.history.merged }
     u.history.count = HISTORY_FIRST
     u.ask_history(mut l)
@@ -738,6 +776,10 @@ fn Ui.clear_search(mut u: Ui) needs { std.sys.Host } {
 /// The changes of the commit picked: those of the file that the page is about, or all of them.
 fn Ui.open_commit(mut u: Ui, mut l: Link, whole: bool) needs { ttb.sys.Sys, std.sys.Host } {
     let .Some(c) = u.history_commit() else { return }
+    if c.kind == PAST_LOOSE {
+        u.show_loose(mut l, c, "")
+        return
+    }
     if whole || u.history.file == "" || u.doc.row >= u.history.names.len() {
         u.show_commit(mut l, c.short)
         return
@@ -751,11 +793,23 @@ fn Ui.open_commit(mut u: Ui, mut l: Link, whole: bool) needs { ttb.sys.Sys, std.
 fn Ui.open_commit_file(mut u: Ui, mut l: Link, nr: u64) needs { ttb.sys.Sys, std.sys.Host } {
     let .Some(c) = u.history_commit() else { return }
     let files: Vec<CommitFile> = u.picked_files()
-    if nr < files.len() { u.show_commit(mut l, "${c.short}\t${files[nr].path}\t${files[nr].old}") }
+    if nr < files.len() && c.kind == PAST_LOOSE { u.show_loose(mut l, c, files[nr].path) } else if nr < files.len() { u.show_commit(mut l, "${c.short}\t${files[nr].path}\t${files[nr].old}") }
 }
 
 /// Keys of the page; reads the next one of `b`.
 fn Ui.history_keys(mut u: Ui, mut l: Link, b: [u8], mut i: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    // What a click on something of a worktree sends: T to clean up what a commit brought, P to show one.
+    if i + 1 < b.len() && b[i] == 27 && (b[i + 1] == 'T' || b[i + 1] == 'P') {
+        let what: str = ""
+        let shows: bool = b[i + 1] == 'P'
+        i += 2
+        let from: u64 = i
+        while i < b.len() && b[i] != 9 { i += 1 }
+        what = std.text.from_utf8_lossy(b[from..i])
+        i += 1
+        if shows { u.point_at_tree(mut l, what)? } else { u.clean_landed(mut l, what)? }
+        return
+    }
     if u.history.field {
         let q: str = u.history.query.clone()
         let copied: str = ""
@@ -805,14 +859,14 @@ fn Ui.history_keys(mut u: Ui, mut l: Link, b: [u8], mut i: u64) needs { ttb.sys.
         .Escape => if u.history.inside { u.history.inside = false } else if u.history.query != "" { u.clear_search() } else { u.close_doc() },
         .Text(s) => match s {
             "q" => u.close_doc(),
-            "a" | "b" => u.turn_history(mut l, s),
+            "a" | "b" | "d" | "w" => if !u.tree_history_key(mut l, s)? && (s == "a" || s == "b") { u.turn_history(mut l, s) },
             "/" => {
                 u.history.field = true
                 u.history.inside = false
             },
             "o" => u.open_commit(mut l, true),
             "m" => u.history_menu(),
-            "y" => if u.history_commit() is .Some(c) {
+            "y" => if u.history_commit() is .Some(c) && c.kind != PAST_LOOSE {
                 u.to_copy = c.id.clone()
                 u.note = "copied ${c.id}"
             },
@@ -825,6 +879,10 @@ fn Ui.history_keys(mut u: Ui, mut l: Link, b: [u8], mut i: u64) needs { ttb.sys.
 /// The menu of the commit picked, or of the file.
 fn Ui.history_menu(mut u: Ui) {
     let .Some(c) = u.history_commit() else { return }
+    if c.kind == PAST_LOOSE {
+        u.tree_menu(c.tree_path())
+        return
+    }
     u.in_history_repo()
     let files: Vec<CommitFile> = u.picked_files()
     if u.history.inside && u.history.file_at < files.len() { u.change_menu("commit-file", "${c.short}\t${files[u.history.file_at].path}\t${files[u.history.file_at].old}") } else { u.commit_menu(c.short) }

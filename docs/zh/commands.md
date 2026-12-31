@@ -60,7 +60,7 @@
 | `ttb agents` | 运行中的智能体和它们在做什么 |
 | `ttb hooks ls`、`install`、`remove` | [准确的状态](hooks.md) |
 | `ttb skill install`、`show` | [教智能体](scripts.md#the-skill)使用这些命令 |
-| `ttb worktree new`、`ls`、`rm` | [每项任务一个工作树](worktrees.md#on-the-command-line) |
+| `ttb worktree new`、`ls`、`rm`、`clean`、`restore` | [每项任务一个工作树](worktrees.md#on-the-command-line) |
 
 ## 机器和手机
 {: #machines-and-the-phone}

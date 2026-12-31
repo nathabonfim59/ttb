@@ -1,0 +1,472 @@
+/// The page of the panel about worktrees: what happens in each, those whose work is done, and those that were removed.
+/// A row opens in place and lists the tabs that are in it.
+namespace ttb.client
+
+/// Where the page is among PANELS. In the row of pages it comes before GitHub.
+const TREE_TAB: u64 = 5
+/// So many tabs of a worktree are listed; the rest is behind a row that says how many more there are.
+const TREE_TABS: u64 = 5
+/// So many of the removed ones are listed.
+const TREES_OLD: u64 = 20
+
+/// `merged as #211 · 2 h ago`, or "" when it wasn't merged.
+fn Ui.landed_said(u: Ui, t: Worktree, now: u64) -> str {
+    if !t.landed() { return "" }
+    let (at, subject) = u.trees.says.lookup(t.into) ?? (0, "")
+    let n: str = pull_in(subject)
+    let said: str = if n == "" { u.say("merged").clone() } else { u.say("merged as {}").replace("{}", n) }
+    if at == 0 { said } else { "$said · ${u.say("{} ago").replace("{}", ago(now.saturating_sub(at)))}" }
+}
+
+/// What git is in the middle of there.
+fn midway_said(s: str) -> str { match s { "" => "", "MERGE_HEAD" => "merging", "CHERRY_PICK_HEAD" => "cherry-picking", "REVERT_HEAD" => "reverting", "BISECT_LOG" => "bisecting", _ => "rebasing" } }
+
+/// The second line of a row: what its agents do, what isn't committed or pushed, or how it ended.
+fn Ui.tree_about(u: Ui, t: Worktree, now: u64) -> str {
+    if u.at_errand(t.path) { return u.say("removing…").clone() }
+    let out: Vec<str> = []
+    let does: str = u.agents_do(t.tabs)
+    if does != "" { out.push(does) }
+    if t.gone { out.push(u.say("its folder is gone").clone()) }
+    if t.midway != "" { out.push(u.say(midway_said(t.midway)).clone()) }
+    if t.changed > 0 { out.push(u.say("{} changed").replace("{}", "${t.changed}")) }
+    if t.landed() { out.push(u.landed_said(t, now)) } else if t.main { if t.own > 0 && t.push.is_none() { out.push(u.say("{} commits").replace("{}", "${t.own}")) } } else if t.own == 0 && t.changed == 0 { out.push(u.say("no commits of its own").clone()) } else if t.own == 1 { out.push(u.say("1 commit").clone()) } else if t.own > 1 { out.push(u.say("{} commits").replace("{}", "${t.own}")) }
+    if t.push is .Some(n) && n > 0 && !t.landed() { out.push(u.say("{} to push").replace("{}", "$n")) }
+    if u.pull_of(t) is .Some(p) && !t.landed() { out.push("#${p.n}${u.pull_state(p.n)}") }
+    if t.locked { out.push(u.say("locked").clone()) }
+    if t.main && out.is_empty() { out.push(if t.branch == "" { u.say("no branch").clone() } else { t.branch.clone() }) }
+    std.text.join(out, " · ")
+}
+
+/// The open pull request of its branch, as the GitHub page knows it.
+fn Ui.pull_of(u: Ui, t: Worktree) -> Option<TreePull> {
+    if t.branch == "" || t.main || !u.conf.github { return .None }
+    for p in u.trees.pulls { if p.head == t.branch { return .Some(p.clone()) } }
+    .None
+}
+
+/// How the checks of a pull request are doing, after two dots.
+fn Ui.pull_state(u: Ui, n: u64) -> str {
+    for d in u.hub.verdicts { if d.n == n { let s: str = d.said().0
+        return if s == "" { "" } else { " $s" } } }
+    ""
+}
+
+fn Ui.tree_title(u: Ui, t: Worktree) -> str { if t.main { u.say("Main checkout").clone() } else { t.name() } }
+
+/// Those in use, the ones that need somebody first, and those that are done with.
+fn Ui.sorted_trees(u: Ui) -> (Vec<Worktree>, Vec<Worktree>) {
+    let (used, done): (Vec<Worktree>, Vec<Worktree>) = ([], [])
+    let only: str = std.text.ascii_lower_str(u.trees.only)
+    for t in u.trees.known.list {
+        if only != "" && !std.text.ascii_lower_str("${t.name()} ${t.branch}").contains(only) { continue }
+        if t.finished() { done.push(t.clone()) } else { used.push(t.clone()) }
+    }
+    used.sort_by { a, b => tree_rank(b).cmp(tree_rank(a)) }
+    done.sort_by { a, b => b.at.cmp(a.at) }
+    (used, done)
+}
+
+/// What its most urgent agent does comes first, then the main checkout, those with tabs, and the time of the last commit.
+fn tree_rank(t: Worktree) -> u64 { (if t.tabs.is_empty() { 0 } else { urgent(t.tabs[0].status) * 4 + 1 } + (if t.main { 2 } else { 0 })) * 100000000000 + t.at }
+
+fn Ui.size_of_trees(u: Ui, all: Vec<Worktree>) -> str {
+    let kb: u64 = 0
+    for t in all { kb += u.trees.sizes.lookup(t.path) ?? 0 }
+    if kb == 0 { "" } else { room_said(kb) }
+}
+
+/// `1.2 GB` from KB.
+pub fn room_said(kb: u64) -> str { if kb >= 1048576 { "${kb / 1048576}.${kb % 1048576 * 10 / 1048576} GB" } else if kb >= 1024 { "${kb / 1024} MB" } else { "$kb KB" } }
+
+/// Makes the rows anew; the one picked stays picked.
+fn Ui.tree_rows(mut u: Ui) {
+    let was: (str, str) = if u.panel.at < u.panel.rows.len() { (u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) } else { ("", "") }
+    let rows: Vec<PanelRow> = u.tree_list()
+    let at: u64 = NOWHERE
+    for i in 0..rows.len() { if at == NOWHERE && rows[i].act != "" && rows[i].act == was.0 && rows[i].arg == was.1 { at = i } }
+    // What was in a row that closed is found at that row.
+    for i in 0..rows.len() { if at == NOWHERE && rows[i].act == "tree" && was.1.split("\t")[0] == rows[i].arg { at = i } }
+    if at == NOWHERE { at = std.num.min(u.panel.at, rows.len().saturating_sub(1)) }
+    u.panel.rows = rows
+    u.panel.at = at
+    if at < u.panel.rows.len() && u.panel.rows[at].act == "" { u.step_tree(true) }
+}
+
+/// Goes to the next row that something can be done with.
+fn Ui.step_tree(mut u: Ui, down: bool) {
+    let at: u64 = u.panel.at
+    let n: u64 = u.panel.rows.len()
+    while if down { at + 1 < n } else { at > 0 } {
+        at = if down { at + 1 } else { at - 1 }
+        if u.panel.rows[at].act != "" {
+            u.panel.at = at
+            return
+        }
+    }
+    // Above the first one there may still be a heading.
+    if !down && u.panel.rows[u.panel.at].act != "" { u.panel.top = 0 }
+}
+
+fn quiet_row(label: str) -> PanelRow { PanelRow { label: label.clone(), color: ttb.vt.PALETTE + 8, depth: 1 } }
+
+fn Ui.tree_list(u: Ui) -> Vec<PanelRow> {
+    if u.panel.repo == "" { return [quiet_row(u.say("Not in a git repository"))] }
+    if !u.trees.read { return [quiet_row(u.say("Loading…"))] }
+    let now: u64 = u.trees.now
+    let out: Vec<PanelRow> = []
+    let (used, done) = u.sorted_trees()
+    if u.trees.only != "" { out.push(PanelRow { label: u.say("Only with {}").replace("{}", u.trees.only), detail: u.say("Show All").clone(), act: "trees-all" }) }
+    if !used.is_empty() { out.push(PanelRow { label: u.say("In use").clone(), detail: "${used.len()}", color: ACCENT }) }
+    for t in used { u.tree_row(mut out, t, now) }
+    if !done.is_empty() {
+        let size: str = u.size_of_trees(done)
+        out.push(PanelRow { label: u.say("Finished").clone(), detail: "${done.len()}${if size == "" { "" } else { " · $size" }}", color: ACCENT, hint: "clean" })
+        for t in done { u.tree_row(mut out, t, now) }
+        if !u.paints() { out.push(PanelRow { label: "  ${u.say("Clean Up…")}", act: "trees-clean" }) }
+    }
+    if u.trees.known.list.len() == 1 && u.trees.only == "" {
+        for l in wrapped(u.say("A worktree gives a task its own folder and branch, so that agents don't write over each other"), u.tree_page_room(), 4) { out.push(quiet_row(l)) }
+        out.push(PanelRow { label: u.say("New Worktree Tab…").clone(), act: "trees-new" })
+    }
+    if !u.trees.known.gone.is_empty() && u.trees.only == "" {
+        out.push(PanelRow { label: u.say("Removed").clone(), detail: "${u.trees.known.gone.len()}", act: "trees-old" })
+        if u.trees.old { for i in 0..std.num.min(u.trees.known.gone.len(), TREES_OLD) {
+            let g: Removed = u.trees.known.gone[i].clone()
+            out.push(PanelRow { label: g.name.clone(), detail: u.say("removed {} ago").replace("{}", ago(now.saturating_sub(g.at))), act: "tree-gone", arg: g.name.clone() })
+            if u.trees.open == "gone ${g.name}" { u.gone_rows(mut out, g) }
+        } }
+    }
+    out
+}
+
+fn Ui.tree_page_room(u: Ui) -> u64 { u.panel_width().saturating_sub(u.rail() + 8) }
+
+fn Ui.tree_row(u: Ui, mut out: Vec<PanelRow>, t: Worktree, now: u64) {
+    out.push(PanelRow { label: u.tree_title(t), detail: u.tree_about(t, now), act: "tree", arg: t.path.clone() })
+    if u.trees.open != t.path { return }
+    let most: u64 = if u.trees.every || t.tabs.len() <= TREE_TABS { t.tabs.len() } else { TREE_TABS }
+    for i in 0..most {
+        let x: TreeTab = t.tabs[i].clone()
+        let does: str = u.say(status_said(x.status)).clone()
+        out.push(PanelRow { label: x.label.clone(), detail: if x.agent == "" { u.say("Shell").clone() } else { "${agent_said(x.agent)}${if does == "" { "" } else { ", $does" }}" }, color: status_color(x.status), depth: 1, act: "tree-tab", arg: "${t.path}\t${x.ws} ${x.tab}\t${x.pane}" })
+    }
+    if most < t.tabs.len() { out.push(PanelRow { label: u.say("{} more").replace("{}", "${t.tabs.len() - most}"), depth: 1, act: "tree-every", arg: "${t.path}\tevery" }) }
+    if !t.gone { out.push(PanelRow { label: u.say("New Tab Here…").clone(), depth: 1, act: "tree-new", arg: "${t.path}\tnew" }) }
+    let busy: u64 = 0
+    for x in t.tabs { if x.status == "working" { busy += 1 } }
+    if busy > 1 { for l in wrapped(u.say("{} agents work in this folder and can write over each other").replace("{}", "$busy"), u.tree_page_room(), 3) { out.push(PanelRow { label: l.clone(), depth: 1, color: ttb.vt.PALETTE + 3, hint: "text" }) } }
+
+    if t.branch != "" && (t.main || t.branch != t.name()) { out.push(tree_pair(u.say("Branch"), t.branch, "tree-branch", t.path)) }
+    if u.pull_of(t) is .Some(p) { out.push(tree_pair(u.say("Pull request"), "#${p.n} ${p.title}", "tree-pull", "${t.path}\t${p.n}")) }
+    if t.own > 0 && !t.main {
+        let sum: str = counts_of(t.sum)
+        out.push(tree_pair(u.say("Commits"), "${t.own}${if sum == "" { "" } else { "  $sum" }}", "tree-past", t.path))
+    }
+    if t.changed > 0 {
+        let names: Vec<str> = []
+        for i in 0..std.num.min(t.files.len(), 2) { names.push(last_part(t.files[i])) }
+        let more: u64 = t.changed - std.num.min(t.changed, names.len())
+        out.push(tree_pair(u.say("Changes"), "${std.text.join(names, ", ")}${if more == 0 { "" } else { " +$more" }}", "tree-changes", t.path))
+    }
+    out.push(tree_pair(u.say("Folder"), t.path, "tree-folder", t.path))
+    if u.trees.sizes.lookup(t.path) is .Some(kb) && kb > 0 { out.push(tree_pair(u.say("Size"), room_said(kb), "tree-size", t.path)) }
+    if u.paints() { out.push(PanelRow { label: "", act: "tree-deeds", arg: "${t.path}\tdeeds" }) } else {
+        out.push(PanelRow { label: "  ${u.say("History")}", depth: 1, act: "tree-past", arg: "${t.path}\thistory" })
+        if t.finished() { out.push(PanelRow { label: "  ${u.say("Remove")}", depth: 1, act: "tree-remove", arg: "${t.path}\tremove" }) }
+    }
+}
+
+fn tree_pair(about: str, label: str, act: str, path: str) -> PanelRow { PanelRow { about: about.clone(), label: label.clone(), depth: 1, act: act.clone(), arg: if path.contains("\t") { path.clone() } else { "$path\t$act" } } }
+
+fn Ui.gone_rows(u: Ui, mut out: Vec<PanelRow>, g: Removed) {
+    if g.branch != "" && g.branch != g.name { out.push(tree_pair(u.say("Branch"), g.branch, "tree-gone-branch", "${g.name}\tbranch")) }
+    if g.path != "" { out.push(tree_pair(u.say("Folder"), g.path, "tree-gone-folder", "${g.name}\tfolder")) }
+    if u.paints() { out.push(PanelRow { label: "", act: "gone-deeds", arg: "${g.name}\tdeeds" }) } else {
+        out.push(PanelRow { label: "  ${u.say("History")}", depth: 1, act: "gone-past", arg: "${g.name}\thistory" })
+        out.push(PanelRow { label: "  ${u.say("Restore")}", depth: 1, act: "gone-restore", arg: "${g.name}\trestore" })
+    }
+}
+
+/// What the lines of an entry are, painted.
+fn tree_kinds(x: PanelRow, first: bool) -> Vec<u8> {
+    if x.act == "trees-old" || (x.act == "" && x.color == ACCENT) { return if first { [LINE_HEAD] } else { [LINE_GAP, LINE_HEAD] } }
+    if x.act == "tree" || x.act == "tree-gone" { return [LINE_UPPER, LINE_LOWER] }
+    if x.about != "" { return [LINE_PAIR] }
+    if x.act == "" { return [LINE_TEXT] }
+    [LINE_ROW]
+}
+
+/// Draws a line of the page, painted. Its mark is there already.
+fn Ui.draw_tree_page(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, row: PanelRow, kind: u8, on: bool, attr: u16) {
+    let end: u64 = u.panel_end() - 2
+    let left: u64 = x + 2
+    // One cell between a dot and a name is none in the window, where they would be one text.
+    let gap: u64 = if u.paints() { 3 } else { 2 }
+    let inset: u64 = left + gap
+    if kind == LINE_HEAD {
+        if row.act == "trees-old" { put(mut rows, y, end - 1, 1, std.text.from_scalar(if u.trees.old { SIGN_DOWN } else { SIGN_RIGHT }), 0, attr | ttb.vt.DIM) }
+        let n: u64 = put(mut rows, y, left, w - 9, row.label, 0, attr | ttb.vt.BOLD)
+        put(mut rows, y, left + n + 1, end.saturating_sub(left + n + 4), row.detail, 0, attr | ttb.vt.DIM)
+        if row.hint == "clean" {
+            let word: str = " ${u.say("Clean Up…")} "
+            let from: u64 = end + 1 - breadth(word)
+            if left + n + 1 + breadth(row.detail) + 2 < from { u.tree_button(mut rows, y, from, word, "\0WorktreesCleanUp", TAG_BUTTON) }
+        }
+        return
+    }
+    if kind == LINE_UPPER {
+        let stop: u64 = end
+        let status: str = ""
+        let held: bool = false
+        if row.act == "tree" && u.tree_at(row.arg) is .Some(t) {
+            held = !t.tabs.is_empty()
+            if held { status = t.tabs[0].status.clone() }
+            let all: Vec<(str, u64)> = kinds_of(t.tabs)
+            for i in 0..all.len() {
+                let k: (str, u64) = all[all.len() - 1 - i].clone()
+                let cap: str = cap_said(k.0, k.1)
+                if stop < left + 14 { break }
+                put(mut rows, y, stop - breadth(cap), breadth(cap), cap, 0, attr)
+                tag(mut rows, y, stop - breadth(cap), stop, TAG_LETTER)
+                stop -= breadth(cap) + 2
+            }
+        }
+        if held && status_said(status) != "" { put(mut rows, y, left, 1, "●", status_color(status), attr) }
+        let room: u64 = stop.saturating_sub(inset + 1)
+        put(mut rows, y, inset, room, elided(row.label, room), 0, if row.act == "tree" { attr } else { attr | ttb.vt.DIM })
+        return
+    }
+    if kind == LINE_LOWER {
+        // Whole parts of it, not half of one.
+        let said: str = row.detail.clone()
+        while breadth(said) > end - inset && said.contains(" · ") {
+            let parts: Vec<str> = said.split(" · ")
+            said = std.text.join(parts.slice(0, parts.len() - 1), " · ")
+        }
+        put(mut rows, y, inset, end - inset, clipped(said, end - inset), 0, attr | ttb.vt.DIM)
+        return
+    }
+    if row.act == "tree-deeds" || row.act == "gone-deeds" {
+        if on { for k in x..u.panel_end() { rows[y].cells[k].attr = 0 } }
+        let c: u64 = inset
+        let gone: bool = row.act == "gone-deeds"
+        let done: bool = if u.tree_at(row.arg.split("\t")[0]) is .Some(t) { t.finished() && !u.at_errand(t.path) } else { false }
+        c += u.tree_button(mut rows, y, c, " ${u.say("History")} ", "\0WorktreeHistory", TAG_MAIN) + 1
+        // Which one the keys are on.
+        if on && u.touch.keyed { mark_state(mut rows, y, inset, c - 1, STATE_RING) }
+        if gone { c += u.tree_button(mut rows, y, c, " ${u.say("Restore")} ", "\0WorktreeRestoreThis", TAG_BUTTON) + 1 } else if done { c += u.tree_button(mut rows, y, c, " ${u.say("Remove")} ", "\0WorktreeRemoveThis", TAG_BUTTON) + 1 }
+        if !gone && c + 3 < end {
+            let sign: str = " ${std.text.from_scalar(SIGN_MORE)} "
+            put(mut rows, y, c, 3, sign, 0, 0)
+            tag(mut rows, y, c, c + 3, TAG_BUTTON)
+            u.buttons.push(Button { row: y, from: c, to: c + 3, keys: "\0WorktreeMenu", name: u.say("More").clone(), sign: true })
+        }
+        return
+    }
+    if kind == LINE_TEXT {
+        put(mut rows, y, left + (if row.hint == "text" { gap } else { 0 }), end - inset, row.label, row.color % (ttb.vt.PALETTE + 8), attr | (if row.color == ttb.vt.PALETTE + 8 { ttb.vt.DIM } else { 0 }))
+        return
+    }
+    if row.about != "" {
+        let c: u64 = inset + std.num.min(u.tree_names(), w / 3) + 2
+        let _ = put(mut rows, y, inset, c - inset - 1, clipped(row.about, c - inset - 1), 0, attr)
+        tag(mut rows, y, inset, c - 1, TAG_QUIET)
+        let room: u64 = end.saturating_sub(c)
+        put(mut rows, y, c, room, if row.act == "tree-folder" { elided(homely(row.label, u.home), room) } else { clipped(row.label, room) }, 0, attr)
+        return
+    }
+    if row.act == "trees-new" {
+        let _ = u.tree_button(mut rows, y, left, " ${row.label} ", "\0NewWorktreeTab", TAG_BUTTON)
+        return
+    }
+    if row.act == "trees-all" {
+        put(mut rows, y, left, w / 2, clipped(row.label, w / 2), 0, attr)
+        put_end(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM)
+        return
+    }
+    // A tab in it, how to make one, or that there are more.
+    let c: u64 = inset
+    if row.act == "tree-tab" && row.color != 0 { put(mut rows, y, c, 1, "●", row.color, attr) }
+    if row.act == "tree-new" { put(mut rows, y, c, 1, std.text.from_scalar(SIGN_PLUS), 0, attr) }
+    let more: u64 = if row.detail == "" { 0 } else { std.num.min(breadth(row.detail), w / 2) + 2 }
+    let room: u64 = end.saturating_sub(c + gap + more)
+    put(mut rows, y, c + gap, room, elided(row.label, room), 0, attr)
+    if row.detail != "" { let _ = put_end(mut rows, y, end, clipped(row.detail, more - 2), 0, attr | ttb.vt.DIM) }
+}
+
+/// `C`, or `C3` for three of them.
+pub fn cap_said(agent: str, n: u64) -> str { "${agent_letter(agent)}${if n < 2 { "" } else if n > 9 { "9+" } else { "$n" }}" }
+
+/// How wide the names of what is said about a worktree are.
+fn Ui.tree_names(u: Ui) -> u64 {
+    let n: u64 = 6
+    for x in u.panel.rows { n = std.num.max(n, breadth(x.about)) }
+    n
+}
+
+fn Ui.tree_button(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, c: u64, word: str, keys: str, what: u32) -> u64 {
+    let n: u64 = breadth(word)
+    put(mut rows, y, c, n, word, 0, 0)
+    tag(mut rows, y, c, c + n, what)
+    u.buttons.push(Button { row: y, from: c, to: c + n, keys: keys.clone(), name: word.trim() })
+    n
+}
+
+/// The worktree that the row picked is about, or the one that is open: its folder, or for a removed one its name.
+fn Ui.tree_picked(u: Ui) -> str {
+    if u.panel.focus && u.panel.tab == TREE_TAB && u.panel.at < u.panel.rows.len() {
+        let x: view PanelRow = u.panel.rows[u.panel.at]
+        if x.act.starts_with("tree-gone") || x.act.starts_with("gone-") { return "gone ${x.arg.split("\t")[0]}" }
+        if x.act == "tree" || x.act.starts_with("tree-") { return x.arg.split("\t")[0].clone() }
+    }
+    u.trees.open.clone()
+}
+
+/// Opens a row in place, or closes it.
+fn Ui.unfold_tree(mut u: Ui, key: str) {
+    u.trees.open = if u.trees.open == key { "" } else { key.clone() }
+    u.trees.every = false
+    u.tree_rows()
+}
+
+/// Enter on a row, or a click on one of those that are only for that.
+fn Ui.open_tree_row(mut u: Ui, mut l: Link, act: str, arg: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = arg.split("\t")
+    match act {
+        "tree" | "tree-past" | "tree-deeds" => { let _ = u.act(mut l, "WorktreeHistory", f[0])? },
+        "tree-gone" | "gone-past" | "gone-deeds" => { let _ = u.act(mut l, "WorktreeHistory", "gone ${f[0]}")? },
+        "tree-tab" => if f.len() == 3 { u.go_to_pane(mut l, f[1], f[2])? },
+        "tree-every" => {
+            u.trees.every = true
+            u.tree_rows()
+        },
+        "tree-new" => u.tab_menu(l, f[0]),
+        "tree-branch" => if u.tree_at(f[0]) is .Some(t) {
+            u.to_copy = t.branch.clone()
+            u.note = "copied ${t.branch}"
+        },
+        "tree-gone-branch" => if u.removed_at(f[0]) is .Some(g) {
+            u.to_copy = g.branch.clone()
+            u.note = "copied ${g.branch}"
+        },
+        "tree-pull" => if f.len() == 2 { u.ask_item(About { kind: "pull", slug: u.hub.slug(), n: f[1].clone() }) },
+        "tree-changes" => { let _ = u.act(mut l, "WorktreeChanges", f[0])? },
+        "tree-folder" => u.menu(f[0], [("Copy Path", "CopyThis", f[0].clone()), ("New Tab Here", "NewTabAt", f[0].clone()), ("Open with the System", "OpenOutside", f[0].clone())]),
+        "tree-remove" => { let _ = u.act(mut l, "WorktreeRemoveThis", f[0])? },
+        "gone-restore" => { let _ = u.act(mut l, "WorktreeRestoreThis", f[0])? },
+        "trees-clean" => { let _ = u.act(mut l, "WorktreesCleanUp", "")? },
+        "trees-new" => { let _ = u.act(mut l, "NewWorktreeTab", "")? },
+        "trees-old" => {
+            u.trees.old = !u.trees.old
+            u.tree_rows()
+        },
+        "trees-all" => {
+            u.trees.only = ""
+            u.tree_rows()
+        },
+        _ => {},
+    }
+}
+
+/// Goes to a tab and into the pane in it.
+fn Ui.go_to_pane(mut u: Ui, mut l: Link, place: str, pane: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let _ = u.act(mut l, "GoTab", place)?
+    let _ = l.call("pane.focus", "{\"pane\":$pane}") catch { Fail { .. } => .Null }
+}
+
+/// Which program a new tab in a worktree begins with.
+fn Ui.tab_menu(mut u: Ui, l: Link, path: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let ways: Vec<(str, str, str)> = [("Shell", "WorktreeTab", "$path\t")]
+    for a in u.agents_here(l) { ways.push((agent_said(a), "WorktreeTab", "$path\t$a")) }
+    u.menu("New Tab Here…", ways)
+}
+
+/// What can be done with a worktree.
+fn Ui.tree_menu(mut u: Ui, key: str) {
+    if key.starts_with("gone ") {
+        let name: str = key["gone ".len()..key.len()].clone()
+        u.menu(name, [("History", "WorktreeHistory", key.clone()), ("Restore", "WorktreeRestoreThis", name.clone())])
+        return
+    }
+    let .Some(t) = u.tree_at(key) else { return }
+    let all: Vec<(str, str, str)> = [("History", "WorktreeHistory", key.clone())]
+    if t.tabs.len() > 1 { all.push(("Go to Tab…", "WorktreeGoTab", key.clone())) } else if t.tabs.len() == 1 { all.push(("Go to Its Tab", "WorktreeGoTab", key.clone())) }
+    if !t.gone { all.push(("New Tab Here…", "WorktreeTabs", key.clone())) }
+    if !t.main && !t.gone && (t.changed > 0 || t.own > 0) {
+        all.push(("All Its Changes", "WorktreeDiff", key.clone()))
+        if !t.landed() && t.path != u.panel.repo { all.push(("Bring Its Changes Here", "WorktreeBring", key.clone())) }
+    }
+    if t.landed() { all.push(("Show Where It Was Merged", "WorktreeMerged", key.clone())) }
+    all.push(("Copy Path", "CopyThis", key.clone()))
+    if !t.main { all.push(("Remove…", "WorktreeRemoveThis", key.clone())) }
+    u.menu(u.tree_title(t), all)
+}
+
+/// The keys of the page that aren't letters; false for those that mean what they do in every page.
+fn Ui.tree_key(mut u: Ui, k: Key) -> bool {
+    match k {
+        .Up => u.step_tree(false),
+        .Down => u.step_tree(true),
+        .Escape if u.trees.only != "" => {
+            u.trees.only = ""
+            u.tree_rows()
+        },
+        .Right => {
+            let key: str = u.tree_picked()
+            if key != "" && u.trees.open != key { u.unfold_tree(key) }
+        },
+        .Left if u.trees.open != "" && u.tree_picked() == u.trees.open => {
+            let key: str = u.trees.open.clone()
+            u.unfold_tree(key)
+        },
+        _ => return false,
+    }
+    true
+}
+
+fn Ui.tree_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let key: str = u.tree_picked()
+    let name: str = match s {
+        "r" => {
+            u.trees.due = true
+            u.trees.sizes.clear()
+            u.fill_panel(mut l)?
+            return
+        },
+        "/" => "WorktreesFilter",
+        "n" => "NewWorktreeTab",
+        "c" => "WorktreesCleanUp",
+        " " => {
+            if key != "" { u.unfold_tree(key) }
+            return
+        },
+        "g" => "WorktreeGoTab",
+        "d" => "WorktreeDiff",
+        "x" => "WorktreeRemoveThis",
+        "m" => "WorktreeMenu",
+        _ => return,
+    }
+    if s == "/" || s == "n" || s == "c" {
+        let _ = u.act(mut l, name, "")?
+        return
+    }
+    if key == "" || (key.starts_with("gone ") && s != "m") { return }
+    let _ = u.act(mut l, name, key)?
+}
+
+/// A press on a row: on a worktree it opens in place, twice shows its history.
+fn Ui.tree_click(mut u: Ui, mut l: Link, button: u32, at: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let x: PanelRow = u.panel.rows[at].clone()
+    if button == 2 {
+        let key: str = u.tree_picked()
+        if key != "" && x.act != "" { u.tree_menu(key) }
+        return
+    }
+    if button != 0 || x.act == "tree-deeds" || x.act == "gone-deeds" || x.act == "trees-new" { return }
+    if x.act == "tree" || x.act == "tree-gone" {
+        if u.touch.clicks == 2 { u.open_tree_row(mut l, x.act, x.arg)? } else if u.touch.clicks < 2 { u.unfold_tree(if x.act == "tree" { x.arg.clone() } else { "gone ${x.arg}" }) }
+        return
+    }
+    u.open_tree_row(mut l, x.act, x.arg)?
+}

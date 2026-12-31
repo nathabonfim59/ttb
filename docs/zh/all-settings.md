@@ -168,6 +168,8 @@
 | 键 | 默认值 | |
 |---|---|---|
 | `module_github` | `true` | 面板中的 [GitHub](github.md) 标签 |
+| `module_worktrees` | `false` | 面板中的[工作树](worktrees.md#the-page-of-all-worktrees)页面 |
+| `worktrees_hint` | | `false` 表示不再提示这个模块；选择“暂不”时，ttb 会在这里记下仓库当时有多少工作树 |
 | `module_tailscale` | `false` | Tailscale 网络中的[手机](phone.md#with-tailscale)和[机器](remote.md#machines-in-your-tailscale-network) |
 | `module_lsp` | `false` | 用于编辑器中文件的[语言服务器](editor.md#language-servers)。没有这个键时，旧名称 `editor_lsp` 有效 |
 
