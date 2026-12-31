@@ -1,23 +1,25 @@
 // Ctrl+K: searches the manual by section, in the language of the page. The text comes from the pages themselves when the
 // dialog first opens.
 import { words as says, fill } from "./words.js"
+import { caps } from "./caps.js"
 const mac = /Mac|iPhone|iPad/.test(navigator.platform), make = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e }
-const button = document.getElementById("search"), key = button.querySelector("kbd")
-key.textContent = mac ? "⌘K" : "Ctrl K"; button.setAttribute("aria-keyshortcuts", mac ? "Meta+K" : "Control+K"); button.hidden = false
+const button = document.getElementById("search"), key = button.querySelector(".keys")
+key.replaceWith(caps(mac ? ["⌘", "K"] : ["Ctrl", "K"])); button.setAttribute("aria-keyshortcuts", mac ? "Meta+K" : "Control+K"); button.hidden = false
 
 const field = make("input", { type: "text", placeholder: says.search_docs, autocomplete: "off", spellcheck: false })
 const list = make("div", { id: "found" }), said = make("p", { className: "said" })
-const box = make("dialog", { className: "search" }, make("div", { className: "ask" }, field, make("button", { type: "button", textContent: says.close, onclick: () => box.close() })), list, said)
+const shut = make("button", { type: "button", onclick: () => box.close() }, caps(["Esc"])); shut.setAttribute("aria-label", says.close)
+const box = make("dialog", { className: "search" }, make("div", { className: "ask" }, button.querySelector("svg").cloneNode(true), field, shut), list, said)
 for (const [k, v] of Object.entries({ role: "combobox", "aria-label": says.search_docs, "aria-controls": "found", "aria-expanded": "true", "aria-autocomplete": "list" })) field.setAttribute(k, v)
 box.setAttribute("aria-label", says.search_docs); list.setAttribute("role", "listbox"); list.setAttribute("aria-label", says.results); said.setAttribute("role", "status")
 document.body.append(box)
 
 // Every page as its sections: { page, title, href, text }, the first one being what is above the first heading.
 let parts, loading
-const load = () => loading ??= Promise.all([...document.querySelectorAll("footer nav a")].filter(a => a.origin == location.origin).map(async a => {
+const load = () => loading ??= Promise.all([...document.querySelector("[data-pages]").querySelectorAll("a")].map(async a => {
   const r = await fetch(a.href); if (!r.ok) throw r.status
   const main = new DOMParser().parseFromString(await r.text(), "text/html").getElementById("text"), out = []
-  main.querySelectorAll(".here, .turn, h1").forEach(e => e.remove())
+  main.querySelectorAll(".here, .turn, .place, .groups, h1").forEach(e => e.remove())
   let part = { page: a.textContent, title: "", href: a.href, text: "" }; out.push(part)
   for (const e of main.children) {
     if (/^H[23]$/.test(e.tagName)) out.push(part = { page: a.textContent, title: e.textContent.trim(), href: `${a.href}#${e.id}`, text: "" })
@@ -89,11 +91,3 @@ addEventListener("keydown", e => {
   if (e.key.toLowerCase() != "k" || !(mac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) return
   e.preventDefault(); box.open ? box.close() : open()
 })
-
-// The menu of languages closes like other menus do.
-const langs = document.querySelector(".lang")
-if (langs) {
-  addEventListener("click", e => { if (!langs.contains(e.target)) langs.open = false })
-  langs.addEventListener("focusout", e => { if (e.relatedTarget && !langs.contains(e.relatedTarget)) langs.open = false })
-  langs.addEventListener("keydown", e => { if (e.key == "Escape" && langs.open) { langs.open = false; langs.firstElementChild.focus() } })
-}

@@ -1,8 +1,8 @@
-# Alterações e histórico
-{: #changes-and-history}
+# Alterações
+{: #changes}
 
 Ctrl-Shift-G, ou Ctrl-B `g`, mostra o que o git diz sobre o repositório do painel, em grupos: conflitos, arquivos
-alterados e arquivos novos. Acima deles fica a mensagem do próximo commit.
+alterados e arquivos novos. Acima deles fica a mensagem do próximo commit. Os commits ficam em [uma página própria](history.md).
 
 ![A página Alterações: a mensagem, o botão e os arquivos alterados com as suas caixas.](../assets/manual/changes-light.webp "A página Alterações. M é alterado, ? é novo para o git.")
 
@@ -73,15 +73,6 @@ até haver espaço de novo. Um clique no `+5 −1` de uma aba na barra lateral a
 
 `/` mostra só arquivos com um certo texto no caminho, e `t` põe os arquivos sob suas pastas, onde a caixa de
 uma pasta, ou `s` nela, prepara tudo o que há ali.
-
-## Histórico
-{: #history}
-
-`h` nesta página, ou *Histórico de commits* em Buscar em tudo, mostra os commits.
-
-Enter mostra um commit, `a` alterna entre todas as branches e esta, `/` filtra pela mensagem. `m` oferece o menu de um
-commit: fazer checkout dele, criar uma branch a partir dele, cherry-pick, revert, redefinir a branch para ele ou copiar
-o SHA. Uma redefinição Hard pergunta antes, porque perde alterações que não entraram em um commit.
 
 ## Quando algo atrapalha
 {: #when-something-is-in-the-way}

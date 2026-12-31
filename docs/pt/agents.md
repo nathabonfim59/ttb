@@ -73,8 +73,28 @@ uma sessão a retomam depois de um reinício do servidor ou do computador.
 Depois de um reinício do servidor, um agente que disse em que sessão está começa de novo sozinho; *Retomar agentes após
 reiniciar* desliga isso.
 
-**Bifurcar sessão do agente** abre em uma aba nova um segundo agente que sabe tudo o que o primeiro sabe. *Bifurcar
-sessão do agente à direita* e as ações parecidas o põem ao lado do painel. É bom para uma pergunta à parte. Precisa de
-hooks, e de um agente que saiba bifurcar; o ttb avisa quando não dá.
-
 Se uma sessão falta na lista, o agente a guarda em uma forma que o ttb não lê, ou a pasta dela não existe mais.
+
+## Bifurcar uma sessão
+{: #fork-a-session}
+
+Uma bifurcação é um segundo agente que sabe tudo o que o primeiro sabe e segue o próprio caminho a partir dali. É bom para
+uma pergunta à parte, ou para tentar outra solução, enquanto a primeira conversa fica como está.
+
+Clique com o botão direito na aba do agente e escolha **Bifurcar sessão do agente**. A bifurcação abre em uma aba nova
+depois daquela.
+
+![O menu da aba Currency column, cujo agente espera uma resposta, com Bifurcar sessão do agente escolhido.](../assets/manual/fork-menu-light.webp "O menu de uma aba com um agente.")
+
+- O botão direito no painel do agente oferece o mesmo, e *Bifurcar sessão do agente à direita* ou *abaixo* para ver os
+  dois. Buscar em tudo tem também *à esquerda* e *acima*.
+- Para bifurcar uma sessão anterior, tecle Ctrl-E nela em [Buscar em tudo](search.md) e escolha *Bifurcar*.
+
+![Dois agentes lado a lado com o mesmo começo. O da esquerda espera uma resposta, ao da direita foi feita outra pergunta.](../assets/manual/fork-light.webp "Bifurcada à direita: o primeiro agente ainda espera, o segundo responde a uma pergunta à parte.")
+
+Enquanto o agente está no meio de um turno, o ttb pergunta antes, pois a bifurcação só tem o que veio antes desse turno.
+Os dois agentes trabalham na mesma pasta; para alterações que não devem se misturar, dê a um deles
+[um checkout próprio](worktrees.md).
+
+Bifurcar precisa de [hooks](hooks.md), pelos quais o agente diz em que sessão está, e de um agente que saiba fazer isso:
+Claude Code, Codex, Grok, OpenCode, Pi, Oh My Pi, Qoder ou Trae. Com outros, o ttb avisa que não dá.

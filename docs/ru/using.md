@@ -14,5 +14,5 @@
 - [Файлы](files.md)
 - [Редактор](editor.md)
 - [Neovim](neovim.md)
-- [Изменения и история](changes.md)
+- [Изменения](changes.md)
 - [GitHub](github.md)

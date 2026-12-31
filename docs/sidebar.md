@@ -34,8 +34,8 @@ Ctrl and a click pick more tabs, Shift and a click all up to there; a right clic
 - A click on the `+5 −1` of a tab shows all its changes in one diff. When all tabs of a group are on one branch, the
   window says it once below the group's name, and a click on it does the same.
 - Drag a tab over the upper half of another to put it before that one, over the lower half to put it after. A line
-  shows where it lands, and Escape puts it back. Held over a tab for three seconds, it goes [into a
-  split](tabs.md#dragging) of that one. Middle click closes a tab.
+  shows where it lands, and Escape puts it back. Held over a tab for three seconds, it goes
+  [into a split](tabs.md#dragging) of that one. Middle click closes a tab.
 - Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread. Below the
   tabs a right click offers a new tab or group.
 - **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent

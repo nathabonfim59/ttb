@@ -37,7 +37,9 @@ juntas.
 - Clique em um cabeçalho para recolher o grupo, e no `+` no fim dele para abrir uma aba ali.
 - Um clique no `+5 −1` de uma aba mostra todas as alterações dela em um só diff. Quando todas as abas de um grupo estão
   na mesma branch, a janela a mostra uma vez abaixo do nome do grupo, e um clique ali faz o mesmo.
-- Arraste uma aba para cima de outra para tomar o lugar dela. O botão do meio fecha uma aba.
+- Arraste uma aba para a metade de cima de outra para pô-la antes dela, e para a metade de baixo para pô-la depois. Uma
+  linha mostra onde ela cai, e Escape a devolve. Parada sobre uma aba por três segundos, ela entra
+  [em uma divisão](tabs.md#dragging) daquela aba. O botão do meio fecha uma aba.
 - Clique com o botão direito em uma aba ou um cabeçalho para o resto: renomear, mover para um grupo, copiar a pasta,
   marcar como não lida. Abaixo das abas, o botão direito oferece uma nova aba ou um novo grupo.
 - **Terminal** e **Agentes**, na parte de baixo, alternam entre todas as abas e só os agentes em execução. Um clique em

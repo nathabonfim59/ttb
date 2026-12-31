@@ -14,5 +14,5 @@ Esta página virou várias. A [visão geral](overview.md) leva a todas. O que ha
 - [Arquivos](files.md)
 - [O editor](editor.md)
 - [Neovim](neovim.md)
-- [Alterações e histórico](changes.md)
+- [Alterações](changes.md)
 - [GitHub](github.md)
