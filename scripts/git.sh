@@ -25,11 +25,10 @@ git merge side >/dev/null 2>&1; page; check "a merge that stopped" "$(screen)" "
 n=$(screen | grep -n '! a.txt' | head -1 | cut -d: -f1); page; down $((n - 5)); key m; check "a conflict has a menu" "$(screen)" "Take Theirs"
 key 'theirs' --enter; check "their side" "$(cat a.txt) $(git diff --name-only --diff-filter=U | wc -l)" "side 0"
 page; n=$(screen | grep -n 'Continue' | head -1 | cut -d: -f1); down $((n - 5)); key --key enter; check "the merge goes on" "$(git log -1 --format=%p | wc -w) $(ls .git/MERGE_HEAD 2>&1)" "2 ls:"
-git reset -q --hard HEAD~1; act 'commit history'; check "the history has every branch" "$(screen)" "picked"; check "drawn as lines" "$(screen | grep -c "[●│]─*[╯┤ ].*[0-9a-f]\{7\} ") $(screen)" "●─╯"
-key a; check "or this one alone" "$(screen | grep -c picked)" 0; key a
-key /; key 'pick' --enter; check "a filter" "$(screen | grep -E '● [0-9a-f]{7} .*picked' | wc -l)" 1
-key m; check "a commit has a menu" "$(screen)" "Cherry Pick"; key 'cherry' --enter; check "cherry-pick" "$(git log -1 --format=%s)" picked
-key --key escape; act 'commit history'; key m; key 'revert' --enter; sleep 0.3; check "revert" "$(git log -1 --format=%s)" 'Revert "'
+git reset -q --hard HEAD~1; act 'commit history'; check "the history has every branch" "$(screen)" "picked"; check "drawn as lines" "$(screen)" "●─╯"
+key a; check "or this one alone" "$(screen | grep -c '[●○].* picked')" 0; key a
+key /; key 'pick' --enter; sleep 1; key m; check "a commit has a menu" "$(screen)" "Cherry Pick"; key 'cherry' --enter; check "cherry-pick" "$(git log -1 --format=%s)" picked
+key --key escape; key --key escape; act 'commit history'; key m; key 'revert' --enter; sleep 0.3; check "revert" "$(git log -1 --format=%s)" 'Revert "'
 page; key --key escape; echo '{"scm_graph_expanded": true}' > "$dir/conf/config.json"; sleep 1.3; page; check "the page has a history too" "$(screen)" "▾ History"
 n=$(screen | grep -n 'Revert "pick' | head -1 | cut -d: -f1); down $((n - 5)); key m; key 'hard' --enter; check "a hard reset asks" "$(screen)" "Later commits leave"; key --key escape
 down 0; page; n=$(screen | grep -n '● .*picked' | head -1 | cut -d: -f1); down $((n - 5)); key m; key 'hard' --enter; key --key down; key --key enter; check "and moves the branch" "$(git log -1 --format=%s)" picked

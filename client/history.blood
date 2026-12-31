@@ -181,20 +181,25 @@ fn Ui.fold_commit(mut u: Ui, mut l: Link, sha: str) needs { ttb.sys.Sys, std.sys
     u.fill_panel(mut l)?
 }
 
-/// The changes of a commit: all of them, or with "commit, path, old path" those of one file.
+/// The changes of a commit: all of them, or with "commit, path, old path" those of one file. Closing them leads back to
+/// the page of all commits when they were opened there.
 fn Ui.show_commit(mut u: Ui, mut l: Link, arg: str) needs { ttb.sys.Sys, std.sys.Host } {
     let f: Vec<str> = arg.split("\t")
     let argv: Vec<str> = if f.len() < 2 { diff_line("show", ["--stat", "--patch", arg.clone()]) } else { diff_line("show", ["--first-parent", "-m", "-M", "--format=", "--patch", f[0].clone(), "--", ":(top,literal)${f[1]}"]) }
     if f.len() > 2 && f[2] != "" { argv.push(":(top,literal)${f[2]}") }
-    let r: ttb.sys.Done = u.run(mut l, argv, u.panel.repo)
+    let from: bool = u.history_there()
+    let (root, row): (str, u64) = (if from { u.history.root.clone() } else { u.panel.repo.clone() }, u.doc.row)
+    let r: ttb.sys.Done = u.run(mut l, argv, root)
     if r.code != 0 {
         u.note = "git: ${r.err.trim()}"
         return
     }
     u.open_diff(if f.len() < 2 { arg.clone() } else { "${last_part(f[1])} · ${f[0]}" }, r.out)
     if u.doc.is_diff() {
-        u.doc.root = u.panel.repo.clone()
+        u.doc.root = root
         u.learn_diff(mut l)
+        u.history.under = if from { u.doc.title.clone() } else { "" }
+        u.history.back_to = row
     }
     u.panel.focus = false
 }
@@ -212,11 +217,13 @@ pub fn lane_in(bg: u32) -> Option<(LaneCell, u32)> {
 /// The color of a line in a terminal.
 fn hue_color(hue: u8) -> u32 { match hue { HUE_TRUNK => ttb.vt.PALETTE + 8, HUE_HEAD => ACCENT, HUE_OTHER => ttb.vt.PALETTE + 5, _ => ttb.vt.PALETTE + 6 } }
 
-/// A row of the history. The window paints its lines, a terminal has letters for them.
-fn Ui.draw_past(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, row: PanelRow, attr: u16) {
+/// A row of the history below the changed files.
+fn Ui.draw_past(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, row: PanelRow, attr: u16) { u.draw_strand(mut rows, y, x, u.panel_end() - (if u.paints() { 2 } else { 1 }), u.panel.past.wide, row, attr) }
+
+/// A row of a history, up to a column and with so many lanes. The window paints its lines, a terminal has letters for
+/// them.
+fn Ui.draw_strand(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, end: u64, wide: u64, row: PanelRow, attr: u16) {
     let painted: bool = u.paints()
-    let end: u64 = u.panel_end() - (if painted { 2 } else { 1 })
-    let wide: u64 = u.panel.past.wide
     let left: u64 = x + (if painted { 2 } else { 1 })
     let dot: u64 = if row.strands.at == NOWHERE { NOWHERE } else { std.num.min(row.strands.at, wide - 1) }
     for k in 0..wide {
@@ -227,7 +234,7 @@ fn Ui.draw_past(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, row: Panel
             if c.sides != 0 || k == dot { rows[y].cells[at].bg = lane_tag(c, if k != dot { 0 } else if row.strands.hollow { 2 } else { 1 }) }
             continue
         }
-        put(mut rows, y, at, 1, if k == dot { if row.strands.hollow { "○" } else { "●" } } else { LANE_SIGNS[(c.sides % 16).to_u64()] }, hue_color(c.hue), attr)
+        put(mut rows, y, at, 1, if k == dot { if row.strands.hollow { "○" } else { "●" } } else { LANE_SIGNS[(c.sides % 16).to_u64()] }, if c.sides != 0 || k == dot { hue_color(c.hue) } else { 0 }, attr)
         if c.sides & LANE_RIGHT != 0 { put(mut rows, y, at + 1, 1, "─", hue_color(c.over), attr) }
     }
     let c: u64 = left + wide * 2 + (if painted { 1 } else { 0 })
@@ -240,15 +247,15 @@ fn Ui.draw_past(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, row: Panel
     if row.act == "commit-file" {
         let n: Vec<str> = row.detail.split(" ")
         if n.len() == 2 {
-            let from: u64 = put_end(mut rows, y, end, n[1], ttb.vt.PALETTE + 1, attr | ttb.vt.DIM)
-            till = put_end(mut rows, y, from - 1, n[0], ttb.vt.PALETTE + 2, attr | ttb.vt.DIM) - 1
+            let from: u64 = u.put_last(mut rows, y, end, n[1], ttb.vt.PALETTE + 1, attr | ttb.vt.DIM)
+            till = u.put_last(mut rows, y, from - 1, n[0], ttb.vt.PALETTE + 2, attr | ttb.vt.DIM) - 1
             if painted { tag(mut rows, y, till + 1, end, TAG_NAMED) }
-        } else if row.detail != "" { till = put_end(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM) - 1 }
+        } else if row.detail != "" { till = u.put_last(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM) - 1 }
         let room: u64 = till.saturating_sub(c)
         put(mut rows, y, c, room, elided(row.label, room), 0, attr)
         return
     }
-    if row.detail != "" { till = put_end(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM) - 1 }
+    if row.detail != "" { till = u.put_last(mut rows, y, end, row.detail, 0, attr | ttb.vt.DIM) - 1 }
     // The name of a branch or tag, where it leaves half of the row to the message.
     if row.mark != "" && till > c + 20 {
         let more: str = if row.others > 0 { " +${row.others}" } else { "" }

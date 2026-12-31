@@ -24,6 +24,7 @@ pre /; field "the find bar" "X▏ three"; key --key escape
 pre A; sleep 0.5; key /; field "the search of the inbox" "X▏ three"; key --key escape; pre A; sleep 0.4
 pre e; sleep 0.6; find a.txt; m 2 $((x + 1)) $y M; m 2 $((x + 1)) $y m; sleep 0.4; key 'rename' --enter; sleep 0.4; key --key C-u; key --key C-k; field "a name in the tree" "X three"; key --key escape; key --key escape
 pre G; for _ in $(seq 25); do [[ "$(screen)" == *"#7 Broken thing"* ]] && break; sleep 0.2; done; key /; field "the search of GitHub" "X three"; key --key escape; key --key escape
+git add a.txt; git -c user.name=t -c user.email=t@localhost commit -qm first; pre ' '; key 'commit history' --enter; sleep 1; key /; field "the search of all commits" "X three"; key --key C-u; key --key escape; key --key escape; sleep 0.3
 inner send $a --key C-c; sleep 0.2; inner send $a "$dir/bin/claude" --enter; sleep 0.5; TTB_SOCKET="$dir/in/s.sock" TTB_PANE=${a#%} "$t" hook claude <<<'{"hook_event_name":"UserPromptSubmit","session_id":"q1"}'; sleep 0.5
 pre M; field "a message to an agent" "X three"; key --key C-u
 # More lines than show: a drag past the upper edge goes on, one line at a time.
