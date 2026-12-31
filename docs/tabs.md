@@ -46,7 +46,7 @@ Shift-PageUp and Shift-PageDown go by pages. Typing goes back to the end. A pane
 ## Dragging
 
 - Drag the line between two panes to give one of them more room.
-- In the window, a pane shows a grip in the middle of its top row when the pointer is there: drag the pane by it. With
+- In the window, a pane shows a small button with three dots in the middle of its top row when the pointer is near: drag the pane by it. With
   Alt held, drag from anywhere in the pane, which works in a terminal too.
 - What you drag goes with the pointer as a small card, and Escape puts it back. The place it would land is tinted. Beside a pane it joins that row or column; in a pane's middle the two trade places;
   at the outer edge it gets that whole side.

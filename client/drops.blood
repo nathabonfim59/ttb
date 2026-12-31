@@ -135,7 +135,10 @@ fn Ui.draw_landing(u: Ui, mut rows: Vec<ttb.vt.Row>, landing: Option<Landing>) {
         for r in x.spots { for i in r.row..r.row + r.rows { for c in r.col..r.col + r.cols { if i < rows.len() && c < rows[i].cells.len() && rows[i].cells[c].ch != PIECE { rows[i].cells[c].bg = tint } } } }
         return
     }
-    for r in u.rects { if r.pane == u.grip && u.lifted == 0 && r.cols > 6 { for c in 0..3u64 { rows[r.row].cells[r.col + r.cols / 2 - 1 + c] = ttb.vt.Cell { ch: 0x2022, fg: ACCENT, attr: ttb.vt.INVERSE } } } }
+    if u.floats_grip() { return }
+    let .Some(g) = u.grip_shown() else { return }
+    let look: Look = look_of(u.theme, u.theme.back, TAG_BUTTON, g.state, false)
+    for r in u.rects { if r.pane == u.grip { for c in 0..GRIP_COLS { rows[r.row].cells[r.col + r.cols / 2 - GRIP_COLS / 2 + c] = ttb.vt.Cell { ch: if c == 0 || c + 1 == GRIP_COLS { 32 } else { 0x2022 }, fg: ttb.vt.RGB | look.text, bg: ttb.vt.RGB | look.fill } } } }
 }
 
 pub fn mixed(a: u32, b: u32, much: f64) -> u32 {
@@ -147,9 +150,34 @@ pub fn mixed(a: u32, b: u32, much: f64) -> u32 {
     out
 }
 
+/// How many cells of a pane's top row its grip takes.
+const GRIP_COLS: u64 = 5
+
+/// The grip of a pane where the window paints it: its first cell from that of the panes, how many it takes, and its state.
+@derive(Copy, Eq)
+pub struct Grip { pub row: u64, pub col: u64, pub cols: u64, pub state: u32 }
+
+/// Whether the grip is painted over the terminals and not in their cells.
+fn Ui.floats_grip(u: Ui) -> bool { u.paints() && u.apart() }
+
+/// The grip with the state of a button: at rest, under the pointer, or pressed until what it holds is moved.
+fn Ui.grip_shown(u: Ui) -> Option<Grip> {
+    if u.grip == 0 || u.finder.open || (u.lifted != 0 && (u.lifted != u.grip || u.touch.pulled)) { return .None }
+    let all: ttb.server.Rect = u.pane_area()
+    for r in u.rects { if r.pane == u.grip && r.cols > 6 {
+        let over: bool = if u.touch.at is .Some(p) { u.on_grip(p.0, p.1) } else { false }
+        let state: u32 = if u.lifted != 0 { STATE_DOWN } else if over { STATE_OVER } else { 0 }
+        return .Some(Grip { row: r.row.saturating_sub(all.row), col: (r.col + r.cols / 2 - GRIP_COLS / 2).saturating_sub(all.col), cols: GRIP_COLS, state })
+    } }
+    .None
+}
+
+/// The one to paint over the terminals.
+pub fn Ui.grip_button(u: Ui) -> Option<Grip> { if u.floats_grip() && !(u.doc.open && u.doc_room() == 0) { u.grip_shown() } else { .None } }
+
 /// Whether a spot is on the grip that shows.
 fn Ui.on_grip(u: Ui, row: u64, col: u64) -> bool {
-    for r in u.rects { if r.pane == u.grip && row == r.row && col + 1 >= r.col + r.cols / 2 && col <= r.col + r.cols / 2 + 1 { return true } }
+    for r in u.rects { if r.pane == u.grip && row == r.row && col + GRIP_COLS / 2 >= r.col + r.cols / 2 && col <= r.col + r.cols / 2 + GRIP_COLS / 2 { return true } }
     false
 }
 

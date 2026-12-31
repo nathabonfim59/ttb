@@ -165,7 +165,7 @@ halves() { local x y; x=$(wide "$cp"); y=$(wide "$dp"); if ((x + y + 1 >= full -
 check "both get half of the room" "$(halves)" halves
 # The grip in the middle of the right one's top row.
 r=($((area[0] + 16 + (area[2] - 16) * 3 / 4)) $((area[1] + 15)))
-pull "${r[@]}" "${b[@]}"; sleep 3.2; shot linger-split; check "a split opens a tab too" "= $(front)" "= ${ids[1]}"; up "${b[@]}"; shot linger-split-after; check "and goes into it" "= $(home "$dp")" "= ${ids[1]}"; check "the one it left has all the room again" "= $(wide "$cp")" "= $full"
+pull "${r[@]}" "${b[@]}"; sleep 3.2; shot linger-split; check "a split opens a tab too" "= $(front)" "= ${ids[1]}"; up "${b[@]}"; shot linger-split-after; check "and goes into it" "= $(home "$dp")" "= ${ids[1]}"; "$t" tab select "$c" >/dev/null; sleep 1; shot linger-left; check "the one it left has all the room again" "= $(wide "$cp") =" "= $full ="; "$t" tab select "${ids[1]}" >/dev/null; sleep 1
 # And back, let go of over the left half of the pane there.
 pull "${r[@]}" "${g[@]}"; sleep 3.2; x=$((area[0] + area[2] / 8)); y=$((area[1] + area[3] / 2)); on "${g[@]}" "$x" "$y"; shot linger-side; up "$x" "$y"; shot linger-side-after; check "it lands beside the pane it is let go of on" "$(home "$dp") $(halves)" "$c halves"
 "$t" tab close "$c" >/dev/null; sleep 1; check "the other tabs are as they were" "= $(order)" "= ${ids[1]} ${ids[0]} "

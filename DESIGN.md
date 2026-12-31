@@ -89,7 +89,7 @@ day; else each has its own date. Lines take only as many lanes as the rows that 
 ## Corners
 
 What lies inside something round is less round by its distance from the edge: a box or card has 8, a row or button in it
-4, what slides in a switch 2, a key 4. Only dots are circles.
+4, what slides in a switch 2, a key 4. Only dots are circles, and only the grip of a pane has ends like one.
 
 ## Controls
 
@@ -102,6 +102,7 @@ What lies inside something round is less round by its distance from the edge: a 
 | Something to do | a button with a verb; in the header of a file a small muted word without a surface, in that of the panel a sign with a tooltip; words stay where something is saved, committed or lost |
 | Files that are open | tabs: the one in front is part of the page, one that is only previewed is slanted; a line of 1 px between two in the back, one of 2 px in the accent where a dragged one lands |
 | Something dragged | a card like the one at a sign beside the pointer, with its letter, tile or sign, its name, and after an arrow where it goes when that has another name; a line of 2 px in the accent between the rows or tabs where it lands, an edge of 2 px in the accent around a group or folder that takes it, and a tint on panes. Where nothing would happen there is only the card. A tab that something is held over for 3 seconds opens, has that edge around its name, and shows the tint on its panes |
+| Taking hold of a pane | a plain button 18 px high with three dots and ends that are half circles, eight tenths opaque as it lies over text, in the middle of its top row, only while the pointer is near; it takes the states of a button and is gone once the pane is moved |
 | What the status bar says | each in a place of its own, so that a problem's text beside its count moves nothing; a notice goes after 8 seconds, but waits while the pointer is on it or the window is in the back |
 | Choosing files for a commit | a box of 15 px before the name: empty, ticked, or a dash for a part; those of folders and headings stand for all below them. The word for what a click does is on its card |
 | A text of several lines | a field with an edge that grows from 3 rows to 10; Enter makes a new line and Ctrl-Enter sends it, with a button below that says what will happen |
