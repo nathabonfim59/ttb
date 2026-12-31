@@ -18,16 +18,12 @@ jobs:
     timeout-minutes: 30
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - name: Install Blood
-        env: { BUILD: "${{ matrix.build }}" }
         run: |
           set -eu
-          v=0.0.23; a=blood-$v-$BUILD.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
-          mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
-          curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
-          grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
-          tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
+          scripts/install-blood.sh
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update -q; sudo apt-get install -qy clang-19 lld-19 zstd squashfs-tools rpm
             echo BLOOD_CC=clang-19 >> "$GITHUB_ENV"
@@ -36,7 +32,7 @@ jobs:
       - run: blood pkg fetch
       - run: blood build -o bin/ttb
       - run: ${{ matrix.pack }} bin/ttb dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "${{ matrix.build }}", path: dist }
   # Compiled on Linux, linked on Windows. The program for Linux goes along for WSL.
   windows-objects:
@@ -45,17 +41,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions: { contents: read }
-    env: { BUILD: linux-x86_64, CPU: "${{ matrix.cpu }}" }
+    env: { CPU: "${{ matrix.cpu }}" }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - name: Install Blood
         run: |
           set -eu
-          v=0.0.23; a=blood-$v-$BUILD.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
-          mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
-          curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
-          grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
-          tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
+          scripts/install-blood.sh
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update -q; sudo apt-get install -qy clang-19 lld-19 llvm-19 zstd
             echo BLOOD_CC=clang-19 >> "$GITHUB_ENV"
@@ -63,7 +56,7 @@ jobs:
       - run: scripts/release-version.sh "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME"
       - run: blood pkg fetch
       - run: scripts/windows-objects.sh objects
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "objects-${{ matrix.cpu }}", path: objects, compression-level: 1, retention-days: 1 }
   windows:
     needs: [build, windows-objects]
@@ -74,16 +67,17 @@ jobs:
     timeout-minutes: 20
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with: { name: "objects-${{ matrix.cpu }}", path: objects }
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with: { name: "linux-${{ matrix.cpu }}", path: linux }
       - run: scripts/windows-link.ps1 objects bin ${{ matrix.cpu }}
       - shell: bash
         run: mkdir one && tar -xzf linux/ttb-*-linux-${{ matrix.cpu }}.tar.gz -C one --strip-components=1
       - run: scripts/package-win.ps1 bin dist one/ttb ${{ matrix.cpu }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "windows-${{ matrix.cpu }}", path: dist }
   # Intel Macs: built on Apple silicon, because Blood has no build for Intel, then tried and packed on Intel
   # (see mac.yml). Only with the repository variable INTEL_MAC set to true, once mac.yml passes there. The
@@ -95,20 +89,15 @@ jobs:
     timeout-minutes: 30
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
       - name: Install Blood
-        run: |
-          set -eu
-          v=0.0.23; a=blood-$v-macos-arm64.tar.gz; b=https://github.com/anomalyco/blood/releases/download/v$v
-          mkdir -p "$RUNNER_TEMP/dl" "$HOME/blood" && cd "$RUNNER_TEMP/dl"
-          curl -fsSL "$b/$a" -o "$a"; curl -fsSL "$b/SHA256SUMS.txt" -o SHA256SUMS.txt
-          grep "  $a\$" SHA256SUMS.txt | shasum -a 256 -c -
-          tar -xzf "$a" -C "$HOME/blood"; echo "$HOME/blood" >> "$GITHUB_PATH"
+        run: scripts/install-blood.sh
       - run: scripts/release-version.sh "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME"
       - run: blood pkg fetch
       - run: blood build --target macos-x64 --lto full -o bin/ttb
       - run: test "$(lipo -archs bin/ttb)" = x86_64
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: objects-macos-x86_64, path: bin/ttb, retention-days: 1 }
   intel:
     needs: intel-build
@@ -117,8 +106,9 @@ jobs:
     timeout-minutes: 20
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with: { name: objects-macos-x86_64, path: bin }
       # Homebrew has no built packages for Intel Macs any more and compiles for 20 minutes. Only this is missing.
       - run: |
@@ -130,7 +120,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/tools/timeout"
       - run: bash scripts/smoke.sh bin/ttb
       - run: scripts/package-mac.sh bin/ttb dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: macos-x86_64, path: dist }
   publish:
     needs: [build, windows, intel]
@@ -140,8 +130,9 @@ jobs:
     timeout-minutes: 10
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with: { path: built }
       # Only what was passed on between the jobs.
       - run: rm -rf built/objects-*

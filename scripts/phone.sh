@@ -36,8 +36,10 @@ check "the token isn't kept" "$(grep -c "$token" "$dir/state/phones.json"; stat 
 all=$(get /api/all); check "workspaces" "$all" '"name":"desk"'; pane=$("$t" pane ls --all --json | grep -oE '"pane":[0-9]+' | head -1 | cut -d: -f2)
 get "/api/send?pane=$pane" --data-binary $'printf "\\033[31mred\\033[0m %s\\n" $((40+2))\r' >/dev/null; sleep 0.6
 one=$(get "/api/screen?pane=$pane"); check "what it types runs, in its colors" "$one" '["red",16777217,0,0],[" 42"'
-mark=$(grep -oE '"mark":"[0-9a-f]+' <<<"$one" | head -1 | cut -d'"' -f4); was=${EPOCHREALTIME/[.,]/}; (sleep 1; "$t" send "%$pane" 'echo later-$((1+1))' --enter) & 
-two=$(get "/api/screen?pane=$pane&seen=$mark"); took=$(((${EPOCHREALTIME/[.,]/} - was) / 1000)); check "a screen that stays the same is waited for" "$([ $took -gt 700 ] && [ $took -lt 6000 ] && echo waited || echo "$took ms")" waited; check "and comes when it changes" "$two" later
+# In milliseconds; the bash of macOS has no clock that fine.
+now() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
+mark=$(grep -oE '"mark":"[0-9a-f]+' <<<"$one" | head -1 | cut -d'"' -f4); was=$(now); (sleep 1; "$t" send "%$pane" 'echo later-$((1+1))' --enter) & 
+two=$(get "/api/screen?pane=$pane&seen=$mark"); took=$(($(now) - was)); check "a screen that stays the same is waited for" "$([ $took -gt 700 ] && [ $took -lt 6000 ] && echo waited || echo "$took ms")" waited; check "and comes when it changes" "$two" later
 get "/api/size?pane=$pane&rows=20&cols=44" -d '' >/dev/null; check "it can have the size of the phone" "$("$t" pane ls --all --json)" '"cols":44'
 check "files" "$(get "/api/files?path=$dir/work")" '"fresh.txt"'; check "one of them" "$(get "/api/file?path=$dir/work/fresh.txt")" "$(base64 < fresh.txt)"
 check "what has changed" "$(get "/api/changes?path=$dir/work")" '?? fresh.txt'; check "and how" "$(get "/api/diff?root=$dir/work&path=fresh.txt&new=1")" '+new line'
