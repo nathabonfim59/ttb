@@ -131,7 +131,7 @@ sleep 1.5; shot drag-after
 check "a file dragged out of Finder leaves its path" "$(all)" dropped-file.txt
 osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; osascript -e 'tell application "System Events" to set frontmost of process "ttb" to true' >/dev/null 2>&1; sleep 0.5; events 'keystroke "u" using control down'; sleep 0.3
 # What is dragged inside the window: a tab, back with Escape and before another one, and a file into a folder.
-events 'set size of window "ttb" of process "ttb" to {1150, 700}' >/dev/null; mkdir -p "$dir/tree/into"; echo kept > "$dir/tree/kept.txt"
+events 'set size of window "ttb" of process "ttb" to {1150, 700}' >/dev/null; mkdir -p "$dir/tree/into"; echo kept > "$dir/tree/kept.txt"; echo out > "$dir/tree/out.txt"
 order() { "$t" tab ls --json | grep -o '"id":[0-9]*' | cut -d: -f2 | tr '\n' ' '; }
 # The middle of what a reader finds by its name, on the screen, and going from one place to another with the button down.
 spot() { reader | grep -m1 "'$1" | sed 's/.* @//' | awk -F'[ ,]' '{ printf "%d %d", $1 + $3 / 2, $2 + $4 / 2 }'; }
@@ -152,7 +152,13 @@ pull "${b[@]}" $((a[0] + 20)) $((a[1] - 10)); shot drag-tab; events 'key code 53
 pull "${b[@]}" $((a[0] + 20)) $((a[1] - 10)); up $((a[0] + 20)) $((a[1] - 10)); check "a tab is dragged before another" "$(order)" "${ids[1]} ${ids[0]} "
 "$t" tab new --cwd "$dir/tree" >/dev/null; sleep 1.5; events 'keystroke "e" using {command down, shift down}'; sleep 2
 a=($(spot kept.txt)); b=($(spot '▸ into')); echo "kept.txt at ${a[*]}, into at ${b[*]}"
-pull "${a[@]}" "${b[@]}"; shot drag-file; up "${b[@]}"; sleep 1; shot drag-file-after; check "a file is dragged into a folder" "$(cat "$dir/tree/into/kept.txt" 2>&1) [$(ls "$dir/tree" | tr '\n' ' ')]" "kept [into kept.txt ]"
+pull "${a[@]}" "${b[@]}"; shot drag-file; up "${b[@]}"; sleep 1; shot drag-file-after; check "a file is dragged into a folder" "$(cat "$dir/tree/into/kept.txt" 2>&1) [$(ls "$dir/tree" | tr '\n' ' ')]" "kept [into kept.txt out.txt ]"
+# Out to the Finder, below this window.
+events 'set size of window "ttb" of process "ttb" to {1000, 380}' >/dev/null
+timeout 30 osascript -e 'tell application "Finder"' -e "open (POSIX file \"$dir/drag\" as alias)" -e 'delay 1' -e 'set bounds of front Finder window to {200, 430, 700, 700}' -e 'end tell' 2>&1; sleep 1
+events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1; a=($(spot out.txt)); echo "out.txt at ${a[*]}"
+pull "${a[@]}" 600 620; shot drag-out; up 600 620; sleep 1; shot drag-out-after; check "a file is dragged out to the Finder" "$(cat "$dir/drag/out.txt" 2>&1)" out
+osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1
 events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"
