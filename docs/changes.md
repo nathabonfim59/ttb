@@ -103,6 +103,9 @@ merged: ttb compares what a branch changed with the commits on the main branch. 
 switch shows them; the details then say which commit has their changes. A branch that was changed while it was merged
 stays in the list.
 
+In a project with very many commits git can take seconds for a list, and the page says *Loading…* meanwhile. `git
+commit-graph write --reachable`, once, makes that quick; it changes nothing about the commits.
+
 *File History* in the menu of a file, in *Files*, in the changes, in a commit or at the top of an open file, shows only
 the commits that changed that file, also from before it was renamed. Enter shows what a commit did to it, `o` all that
 the commit changed.

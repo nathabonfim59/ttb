@@ -50,9 +50,8 @@ struct History {
     field: bool = false
     due: u64 = 0
     found: str = ""
-    /// git is asked for this, since when.
+    /// git is asked for the list.
     asking: str = ""
-    since: u64 = 0
     /// The branches as they were when the list was read, and when that was last compared.
     key: str = ""
     looked: u64 = 0
@@ -294,37 +293,18 @@ fn Ui.take_history(mut u: Ui, out: str, named: str, now: u64) {
 
 const REFS_LINE: str = "git show-ref --head | git hash-object --stdin"
 
-/// Reads the page and waits for it. False when git refused.
-fn Ui.read_history(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
-    let argv: Vec<str> = u.history_line()
-    let r: ttb.sys.Done = u.run(mut l, argv, u.history.root)
-    if r.code != 0 {
-        u.note = "git: ${r.err.trim()}"
-        return false
-    }
-    u.history.asking = ""
-    u.history.due = 0
-    let named: str = if like_sha(u.history.query) { u.run(mut l, u.named_line(), u.history.root).out } else { "" }
-    u.take_history(r.out, named, seconds_now())
-    true
-}
-
 /// Opens the page for all commits of a repository or for those of a file in it.
 fn Ui.show_history(mut u: Ui, mut l: Link, root: str, file: str) needs { ttb.sys.Sys, std.sys.Host } {
     if u.doc.open && u.doc.dirty && !u.doc.stays() {
         u.note = "${u.doc.title} has unsaved changes"
         return
     }
-    let was: History = std.mem.replace(mut u.history, History { root: root.clone(), file: file.clone() })
+    u.history = History { root: root.clone(), file: file.clone() }
     u.history.key = u.run(mut l, ["sh", "-c", REFS_LINE.clone()], root).out.trim()
     u.history.looked = std.sys.Clock.now()
-    let shown: Doc = Doc {}
-    if u.doc.stays() { u.put_by_doc() } else { shown = std.mem.replace(mut u.doc, Doc {}) }
-    if !u.read_history(mut l) {
-        u.history = was
-        if shown.open { u.doc = move shown } else { u.close_doc() }
-        return
-    }
+    if u.doc.stays() { u.put_by_doc() } else { u.doc = Doc {} }
+    u.history_doc(0)
+    u.ask_history(mut l)
     u.doc.focus = true
     u.panel.focus = false
 }
@@ -373,43 +353,52 @@ fn Ui.tend_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     if u.history.due != 0 && now >= u.history.due {
         u.history.due = 0
         u.history.count = HISTORY_FIRST
-        u.search_history(mut l)
+        u.ask_history(mut l)
     }
-    if u.history.asking != "" && l.soon("history") {
+    // What is still being typed is asked for in a moment.
+    if u.history.asking != "" && u.history.due == 0 && l.soon("history") {
         let argv: Vec<str> = u.history_line()
         if l.has("exec", exec_of(argv, root)) {
             let r: ttb.sys.Done = u.run(mut l, argv, root)
             let named: str = if like_sha(u.history.query) { u.run(mut l, u.named_line(), root).out } else { "" }
-            if r.code == 0 { u.take_history(r.out, named, seconds_now()) } else { u.note = "git: ${r.err.trim()}" }
-        } else { u.note = "git takes too long for this search" }
+            if r.code == 0 { u.take_history(r.out, named, seconds_now()) } else {
+                u.note = "git: ${r.err.trim()}"
+                u.history.whole = true
+            }
+        } else {
+            u.note = "git takes too long for this"
+            u.history.whole = true
+        }
         l.over()
         u.history.asking = ""
         u.stale = true
     }
-    if u.history.asking != "" || u.history.due != 0 { return }
     u.learn_picked(mut l, now)
+    if u.history.asking != "" || u.history.due != 0 { return }
     if !u.history.whole && !u.history.list.is_empty() && u.history.top + u.history.shown + 5 >= u.history.rows.len() {
         u.history.count *= 2
-        // A search goes on for longer than it takes to read a list.
-        if u.history.query.trim() != "" { u.search_history(mut l) } else if !u.read_history(mut l) { u.history.whole = true }
+        u.ask_history(mut l)
         return
     }
-    if u.compare_branches(mut l) && !u.history.merged { let _ = u.read_history(mut l) }
+    if u.compare_branches(mut l) && !u.history.merged {
+        u.ask_history(mut l)
+        return
+    }
     if now < u.history.looked + HISTORY_LOOK * MS || !l.soon("history refs") { return }
     u.history.looked = now
     let key: str = u.run(mut l, ["sh", "-c", REFS_LINE.clone()], root).out.trim()
     l.over()
     if key == "" || key == u.history.key { return }
     u.history.key = key
-    if u.history.query.trim() != "" { u.search_history(mut l) } else { let _ = u.read_history(mut l) }
+    u.ask_history(mut l)
 }
 
-/// Sends the search; its answer is taken when it is here.
-fn Ui.search_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+/// Asks for the list as it is wanted now; what shows stays until the answer is here. Without a commit-graph git goes
+/// through all of a history before it says the first line, which takes seconds when that is long.
+fn Ui.ask_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     let asks: Vec<(str, str)> = [("exec", exec_of(u.history_line(), u.history.root))]
     if like_sha(u.history.query) { asks.push(("exec", exec_of(u.named_line(), u.history.root))) }
     l.plans("history", asks)
-    if u.history.asking == "" { u.history.since = std.sys.Clock.now() }
     u.history.asking = "history"
 }
 
@@ -601,7 +590,7 @@ fn Ui.draw_commits(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64,
     u.history.shown = std.num.max(many, 1)
     if u.history.list.is_empty() {
         let slow: bool = u.history.asking != "" || u.history.due != 0
-        if many > 1 { put(mut rows, y + 1, x + 3, w - 5, u.say(if slow { "Searching…" } else if u.history.found.trim() != "" { "No commit matches" } else if u.history.file != "" { "No commit has this file yet" } else { "No commits" }), 0, ttb.vt.DIM) }
+        if many > 1 { put(mut rows, y + 1, x + 3, w - 5, u.say(if slow { if u.history.query.trim() == "" { "Loading…" } else { "Searching…" } } else if u.history.found.trim() != "" { "No commit matches" } else if u.history.file != "" { "No commit has this file yet" } else { "No commits" }), 0, ttb.vt.DIM) }
         return
     }
     if u.history.reveal {
@@ -734,7 +723,7 @@ fn Ui.turn_history(mut u: Ui, mut l: Link, key: str) needs { ttb.sys.Sys, std.sy
     if u.history.file != "" { return }
     if key == "a" { u.history.all = !u.history.all } else if !u.history.all { return } else { u.history.merged = !u.history.merged }
     u.history.count = HISTORY_FIRST
-    if u.history.query.trim() != "" { u.search_history(mut l) } else { let _ = u.read_history(mut l) }
+    u.ask_history(mut l)
 }
 
 /// Another search, or none.
