@@ -67,11 +67,48 @@ fn backslashed(c: Vec<u32>, at: u64) -> str {
     if s.contains("\\ ") { s.replace("\\ ", " ") } else { "" }
 }
 
+fn in_name(c: u32) -> bool { (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+/// Which characters are the path that a variable gets in the word around `at`, as in `Run(S=/a/b; go)`.
+/// The name has to begin where a command may, so that `src/a=b.rs` stays whole. Nothing is (0, 0).
+pub fn given_range(c: Vec<u32>, at: u64) -> (u64, u64) {
+    let none: (u64, u64) = (0, 0)
+    if at >= c.len() || ends_link(c[at]) || is_url(link_text(c, at)) { return none }
+    let a: u64 = at
+    while a > 0 && !ends_link(c[a - 1]) && c[a - 1] != ';' { a -= 1 }
+    let b: u64 = at
+    while b < c.len() && !ends_link(c[b]) && c[b] != ';' { b += 1 }
+    // The last name that begins at the word's start or behind a bracket, and has `=` behind it.
+    let sign: Option<u64> = .None
+    for k in a..at + 1 {
+        if k > a && c[k - 1] != '(' && c[k - 1] != '{' && c[k - 1] != '[' && c[k - 1] != '$' { continue }
+        let e: u64 = k
+        while e < b && in_name(c[e]) { e += 1 }
+        if e > k && e + 1 < b && c[e] == '=' && c[e + 1] != '=' && !(c[k] >= '0' && c[k] <= '9') { sign = .Some(e) }
+    }
+    let .Some(i) = sign else { return none }
+    let (from, to) = link_range(c.slice(i + 1, b), 0)
+    let s: str = string_of(c, i + 1 + from, i + 1 + to)
+    if from == to || at >= i + 1 + to || is_url(s) || !(s.contains("/") || s.contains(".")) { return none }
+    (i + 1 + from, i + 1 + to)
+}
+
+/// Which characters a click at `at` is about.
+pub fn meant_range(c: Vec<u32>, at: u64) -> (u64, u64) {
+    let (a, b) = given_range(c, at)
+    if a < b { (a, b) } else { link_range(c, at) }
+}
+
 pub fn readings(c: Vec<u32>, at: u64) -> Vec<str> {
     if at >= c.len() { return [] }
     let out: Vec<str> = []
     let plain: str = link_text(c, at)
-    let all: Vec<str> = [plain.clone(), quoted(c, at), backslashed(c, at)]
+    let (a, b) = given_range(c, at)
+    let given: str = string_of(c, a, b)
+    // Nobody means a file `S=` with a whole path in it.
+    let all: Vec<str> = if from_top(given) { [given.clone(), plain.clone()] } else { [plain.clone(), given.clone()] }
+    all.push(quoted(c, at))
+    all.push(backslashed(c, at))
     // What `ls -F` and git put behind a name, and what stands in front of one.
     let bare: str = plain.clone()
     while bare.len() > 1 && (bare.ends_with("@") || bare.ends_with("*") || bare.ends_with("=")) { bare = bare[0..bare.len() - 1].clone() }

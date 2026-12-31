@@ -18,6 +18,10 @@
 - Everything that scrolls shows a faint scrollbar while it moves and for a moment after, so that one sees how far down one is: the panel's lists, the sidebar, menus and Search Everywhere, the settings, diffs and pages, the agents' views, long messages and the suggestions while typing. Before, only terminals and files had one.
 - Every field takes the pointer in the same way: a click, two for a word, three for all of it, and a drag. The find bar and the search of the inbox took none of it, and others only a single click.
 - Fixed: a drag after a double or triple click in a terminal, a file, a message or a field began anew at the pointer and lost the word or line. It goes on by whole words or lines now, up or down, and what the clicks took stays selected.
+- Ctrl-click opens a path that a variable gets, as in `Run(S=/a/b.txt)` or `N=1;S=/a/b.txt;go`, and only the path is underlined.
+- Ctrl-click on a folder outside the workspace shows it in *Files*, until one goes back to the terminal.
+- Fixed: Ctrl-click on a folder froze ttb when the right panel hadn't been open since the start.
+- Fixed: a path under the resting pointer was often marked only after up to a second. It takes about an eighth of one now.
 - Fixed: the sign that shows and hides the right panel stood a little to the left of the signs above it.
 
 ## 0.3.4 (2026-12-30)
