@@ -131,6 +131,22 @@ if [ -n "$rootfs" ]; then
     r send "$q" letmein --enter; sleep 1; check "and offered to be kept" "$(r capture "$q")" "Keep it in the keychain"
     r send "$q" y --enter; sleep 4; check "it lets one in" "$(r capture "$q")" WORKSPACE
     check "it was kept" "$(r -m pw ls)" WORKSPACE; check "and is forgotten" "$(r machine forget pw)" "forgot 1"
+    # Ports kept for a machine, each with an ssh of its own here. WSL has the same network, so both ends can be asked from here.
+    until_shown() { for _ in $(seq 80); do s=$(r capture "$q"); [[ "$s" == *"$1"* ]] && break; sleep 0.25; done; echo "$s"; }
+    page() { curl -s -m 3 "http://127.0.0.1:$1/page.txt" | tr -d '\r\n'; }
+    opens() { local got; for _ in $(seq $3); do got=$(page $2); [ "$got" = kept-page ] && break; sleep 0.5; done; check "$1" "$got" kept-page; }
+    closes() { local got; for _ in $(seq 40); do got=$(page $2); [ -z "$got" ] && break; sleep 0.5; done; check "$1" "[$got]" "[]"; }
+    serve() { python -m http.server "$1" --bind 127.0.0.1 --directory "$w/work" >/dev/null 2>&1 & }
+    echo kept-page > "$dir/work/page.txt"; serve 28102; web=$!; sleep 1; check "a program of this computer" "$(page 28102)" kept-page
+    r machine ports box add R 28101:28102 >/dev/null; r machine ports box add 28103:28102 >/dev/null; r -m box new /srv --name ported >/dev/null
+    r send "$q" "clear; & '$(cygpath -m "$t")' -m box attach ported" --enter; check "a workspace with ports" "$(until_shown ' ported ')" " ported "
+    opens "a port of this computer is there" 28101 60; opens "one from there is here" 28103 60; check "the command line knows it" "$(r machine ports box | grep -c open)" 2
+    r machine ports box off R 28101:28102 >/dev/null; closes "switched off it closes" 28101; r machine ports box on R 28101:28102 >/dev/null; opens "and opens again" 28101 60
+    serve 28104; held=$!; sleep 1; r machine ports box add 28104:28102 >/dev/null; r send "$q" --key C-b; r send "$q" i
+    check "a taken port says so" "$(until_shown 'port 28104 is taken')" "port 28104 is taken"; kill $held; wait $held 2>/dev/null
+    opens "and it opens once it is free" 28104 90
+    r send "$q" --key C-b; r send "$q" d; closes "they end with the window" 28101; closes "in both directions" 28103
+    kill $web 2>/dev/null; tasklist.exe | grep -ci 'ssh.exe'; r machine ports box rm R 28101:28102 >/dev/null; r machine ports box rm 28103 >/dev/null; r machine ports box rm 28104 >/dev/null
     # Its key changes, and its server starts anew: Windows' own ssh says so, and the known one is replaced.
     mkdir -p "$dir/my keys"; L 'rm -f /root/hk*; ssh-keygen -qt ed25519 -N "" -f /root/hk1; ssh-keygen -qt ed25519 -N "" -f /root/hk2' >/dev/null
     hk() { wsl.exe -d ttb -- sh -c "/usr/sbin/sshd -D -p 2223 -h /root/hk$1 -o UsePAM=no -o PermitRootLogin=yes -o PidFile=/root/hk.pid" >>"$dir/sshd" 2>&1 & held=$!; sleep 2; }

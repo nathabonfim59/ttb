@@ -3,8 +3,9 @@
 # come back with it. This needs a real ssh and an sshd, which runs as this user on a port of its own.
 # Usage: scripts/ports.sh bin/ttb
 set -uo pipefail
-t=$(realpath "$1"); sshd=$(PATH=$PATH:/usr/sbin command -v sshd) && command -v ssh >/dev/null && command -v ss >/dev/null || { echo "skip: there is no sshd, so nothing was checked"; exit 0; }
-dir=$(mktemp -d); chmod 700 "$dir"; mkdir -m 700 "$dir/far" "$dir/near" "$dir/bin" "$dir/there"; mkdir "$dir/conf"
+t=$(realpath "$1"); sshd=$(PATH=$PATH:/usr/sbin command -v sshd) && command -v ssh >/dev/null && { command -v ss || command -v lsof; } >/dev/null || { echo "skip: there is no sshd, so nothing was checked"; exit 0; }
+# The usual folder of a Mac has a name too long for sockets.
+dir=$(mktemp -d /tmp/ports.XXXXXX); chmod 700 "$dir"; mkdir -m 700 "$dir/far" "$dir/near" "$dir/bin" "$dir/there"; mkdir "$dir/conf"
 near() { SHELL=/bin/sh TTB_SOCKET="$dir/near/s.sock" timeout 20 "$t" "$@" 2>&1; }
 far() { SHELL=/bin/sh TTB_CONFIG_DIR="$dir/there" TTB_SOCKET="$dir/far/s.sock" timeout 20 "$t" "$@" 2>&1; }
 trap 'near server stop >/dev/null 2>&1; far server stop >/dev/null 2>&1; for s in "$dir"/near/by-* "$dir"/near/ssh-*; do ssh -S "$s" -O exit x 2>/dev/null; done; kill $(cat "$dir/sshd.pid") $web $blocker 2>/dev/null; sleep 0.3; rm -rf "$dir"' EXIT
@@ -16,7 +17,7 @@ key() { near send $p "$@"; sleep 0.4; }
 screen() { near capture $p; }
 pre() { near send $p --key C-b; key "$1"; }
 # Whether something listens on a port, waiting for it to be so.
-listens() { ss -Hltn "sport = :$1" | grep -q .; }
+if command -v ss >/dev/null; then listens() { ss -Hltn "sport = :$1" | grep -q .; }; else listens() { lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | grep -q .; }; fi
 opens() { for _ in $(seq ${3:-80}); do listens $2 && { echo "ok   $1"; return; }; sleep 0.1; done; echo "FAIL $1: nothing listens on $2"; near capture $p; bad=1; }
 closes() { for _ in $(seq 80); do listens $2 || { echo "ok   $1"; return; }; sleep 0.1; done; echo "FAIL $1: something still listens on $2"; near capture $p; bad=1; }
 base=$((20000 + RANDOM % 20000)); port=$base there=$((base + 1)) here=$((base + 2)) mine=$((base + 3)) all=$((base + 4))
