@@ -1,0 +1,219 @@
+/// The commits of a repository as data, and the lines between them: which lane each commit is on, and where the
+/// lines of the others go in its row. Nothing here draws or asks git; every row has a commit, none is only for lines.
+namespace ttb.client
+
+/// Between the parts of a commit. The message comes last, as it is the only one that could hold anything.
+const PART: str = "\x1f"
+
+pub struct Commit {
+    pub id: str
+    pub short: str
+    pub parents: Vec<str>
+    pub author: str
+    /// When it was made, in seconds since 1970, and the day it was written.
+    pub at: u64
+    pub day: str
+    /// The branches and tags on it, as people say them.
+    pub refs: Vec<str>
+    /// The branch in use is here, and the main one is.
+    pub head: bool
+    pub trunk: bool
+    pub subject: str
+}
+
+/// What asks git for the newest commits, so that `commits_in` can read them.
+pub fn commits_line(count: u64) -> Vec<str> {
+    ["git", "log", "--date-order", "--no-show-signature", "--decorate=short", "--date=short", "-n", "$count", "--format=%H%x1f%h%x1f%P%x1f%aN%x1f%ct%x1f%ad%x1f%D%x1f%s"]
+}
+
+pub fn commits_in(out: str) -> Vec<Commit> {
+    let all: Vec<Commit> = []
+    for line in out.lines() {
+        let f: Vec<str> = line.split(PART)
+        if f.len() < 8 { continue }
+        let parents: Vec<str> = []
+        for p in f[2].split(" ") { if p != "" { parents.push(p.clone()) } }
+        let given: Vec<str> = if f[6] == "" { [] } else { f[6].split(", ") }
+        let (head, trunk): (bool, bool) = (false, false)
+        for r in given {
+            if r == "HEAD" || r.starts_with("HEAD -> ") { head = true }
+            for m in ["main", "master", "HEAD -> main", "HEAD -> master", "origin/HEAD", "origin/main", "origin/master"] { if r == m { trunk = true } }
+        }
+        all.push(Commit { id: f[0].clone(), short: f[1].clone(), parents, author: f[3].clone(), at: std.num.parse_u64(f[4]) catch { _ => 0 }, day: f[5].clone(), refs: refs_said(given), head, trunk, subject: std.text.join(f.slice(7, f.len()), PART) })
+    }
+    all
+}
+
+/// The names on a commit without what git puts around them. A branch that is at the same place on origin is said once.
+fn refs_said(given: Vec<str>) -> Vec<str> {
+    let all: Vec<str> = []
+    for r in given {
+        let name: str = if r.starts_with("HEAD -> ") { r[8..r.len()].clone() } else if r.starts_with("tag: ") { r[5..r.len()].clone() } else { r.clone() }
+        if name != "HEAD" && !name.ends_with("/HEAD") { all.push(name) }
+    }
+    let out: Vec<str> = []
+    for name in all { if !(name.starts_with("origin/") && all.contains(name[7..name.len()].clone())) { out.push(name.clone()) } }
+    out
+}
+
+/// Where the line in a cell goes.
+pub const LANE_UP: u8 = 1
+pub const LANE_DOWN: u8 = 2
+pub const LANE_LEFT: u8 = 4
+pub const LANE_RIGHT: u8 = 8
+
+/// Whose line it is: the main branch, the one in use, or another one, of which two beside each other differ.
+pub const HUE_TRUNK: u8 = 0
+pub const HUE_HEAD: u8 = 1
+pub const HUE_OTHER: u8 = 2
+
+@derive(Copy, Eq)
+pub struct LaneCell {
+    /// Some of the four above; 0 where no line is.
+    pub sides: u8 = 0
+    pub hue: u8 = 0
+    /// Of the line that goes on to the cell at the right.
+    pub over: u8 = 0
+}
+
+/// The lines in the row of a commit, and the lane it is on.
+pub struct LaneRow {
+    pub at: u64
+    pub cells: Vec<LaneCell>
+}
+
+/// Marks a commit and all before it by their first parents.
+fn follow_first(all: Vec<Commit>, places: Map<str, u64>, from: u64, hue: u8, mut kinds: Vec<u8>) {
+    let i: u64 = from
+    while kinds[i] == HUE_OTHER {
+        kinds[i] = hue
+        if all[i].parents.is_empty() { return }
+        let .Some(k) = places.lookup(all[i].parents[0]) else { return }
+        i = k
+    }
+}
+
+/// The rows of these commits, of which each comes before its parents. The first lane is kept for the main branch
+/// when it is among them.
+pub fn lanes(all: Vec<Commit>) -> Vec<LaneRow> {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..all.len() { places.insert(all[i].id.clone(), i) }
+    let kinds: Vec<u8> = Vec.filled(all.len(), HUE_OTHER)
+    let trunk: bool = false
+    for i in 0..all.len() { if all[i].trunk && !trunk {
+        trunk = true
+        follow_first(all, places, i, HUE_TRUNK, mut kinds)
+    } }
+    for i in 0..all.len() { if all[i].head { follow_first(all, places, i, HUE_HEAD, mut kinds) } }
+    let first: u64 = if trunk { 1 } else { 0 }
+    // The commit that comes next on each lane, "" on a free one, and its hue.
+    let wait: Vec<str> = []
+    let hues: Vec<u8> = []
+    let others: u8 = 0
+    let out: Vec<LaneRow> = []
+    for i in 0..all.len() {
+        let c: view Commit = all[i]
+        let into: Vec<u64> = []
+        for k in 0..wait.len() { if wait[k] == c.id { into.push(k) } }
+        let at: u64 = if kinds[i] == HUE_TRUNK { 0 } else if !into.is_empty() { into[0] } else { free_lane(wait, wait, first) }
+        for k in into { if hues[k] == kinds[i] { at = k } }
+        while wait.len() <= at {
+            wait.push("")
+            hues.push(HUE_OTHER)
+        }
+        let before: Vec<str> = wait.clone()
+        let cells: Vec<LaneCell> = []
+        for k in 0..wait.len() { cells.push(LaneCell { sides: if wait[k] == "" { 0 } else if wait[k] == c.id { LANE_UP } else { LANE_UP | LANE_DOWN }, hue: hues[k] }) }
+        if kinds[i] != HUE_OTHER { hues[at] = kinds[i] } else if !into.contains(at) {
+            hues[at] = HUE_OTHER + others % 2
+            others = (others + 1) % 2
+        }
+        cells[at].hue = hues[at]
+        for k in into {
+            wait[k] = ""
+            if k != at { join_lanes(mut cells, k, at) }
+        }
+        for j in 0..c.parents.len() {
+            if j == 0 {
+                wait[at] = c.parents[0].clone()
+                cells[at].sides |= LANE_DOWN
+                continue
+            }
+            let to: u64 = NOWHERE
+            for k in 0..wait.len() { if to == NOWHERE && k != at && wait[k] == c.parents[j] { to = k } }
+            if to == NOWHERE {
+                to = free_lane(wait, before, first)
+                while wait.len() <= to {
+                    wait.push("")
+                    hues.push(HUE_OTHER)
+                    before.push("")
+                    cells.push(LaneCell {})
+                }
+                wait[to] = c.parents[j].clone()
+                hues[to] = HUE_OTHER + others % 2
+                others = (others + 1) % 2
+                cells[to].hue = hues[to]
+            }
+            cells[to].sides |= LANE_DOWN
+            join_lanes(mut cells, to, at)
+        }
+        while cells.len() > at + 1 && cells[cells.len() - 1].sides == 0 { let _ = cells.pop() catch { _ => LaneCell {} } }
+        while !wait.is_empty() && wait[wait.len() - 1] == "" {
+            let _ = wait.pop() catch { _ => "" }
+            let _ = hues.pop() catch { _ => 0 }
+        }
+        out.push(LaneRow { at, cells })
+    }
+    out
+}
+
+/// The first lane that nothing is on now, nor was above.
+fn free_lane(wait: Vec<str>, before: Vec<str>, first: u64) -> u64 {
+    let k: u64 = first
+    while k < wait.len() && (wait[k] != "" || k < before.len() && before[k] != "") { k += 1 }
+    k
+}
+
+/// A line from a lane to the commit in the same row.
+fn join_lanes(mut cells: Vec<LaneCell>, from: u64, at: u64) {
+    let hue: u8 = cells[from].hue
+    for k in std.num.min(from, at)..std.num.max(from, at) {
+        cells[k].sides |= LANE_RIGHT
+        cells[k].over = hue
+        cells[k + 1].sides |= LANE_LEFT
+    }
+}
+
+/// How many lanes the widest of the rows has, and at most that many.
+pub fn lanes_wide(rows: Vec<LaneRow>, most: u64) -> u64 {
+    let n: u64 = 1
+    for r in rows { n = std.num.max(n, r.cells.len()) }
+    std.num.min(n, most)
+}
+
+const LANE_SIGNS: [str; 16] = [" ", "│", "│", "│", "─", "╯", "╮", "┤", "─", "╰", "╭", "├", "─", "┴", "┬", "┼"]
+
+/// The lanes as letters, two columns for each. What is beyond the last one isn't shown, but the commit always is.
+pub fn lane_text(r: LaneRow, wide: u64) -> str {
+    let out: str = ""
+    for k in 0..wide {
+        let sides: u8 = if k < r.cells.len() { r.cells[k].sides } else { 0 }
+        out.push(if k == std.num.min(r.at, wide - 1) { "●" } else { LANE_SIGNS[(sides % 16).to_u64()] })
+        out.push(if sides & LANE_RIGHT != 0 && k + 1 < wide { "─" } else { " " })
+    }
+    out
+}
+
+/// A color for each character of a line of the history: its lanes by their column, then the commit.
+pub fn lane_tones(line: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    // The lanes, the commit, the rest.
+    let part: u64 = 0
+    for ch in line.chars() {
+        let c: u32 = ch
+        if part == 0 && c != ' ' && c != 0x25cf && !(c >= 0x2500 && c < 0x2580) { part = if out.is_empty() { 2 } else { 1 } }
+        if part == 1 && c == ' ' { part = 2 }
+        out.push(if part == 1 { ttb.vt.PALETTE + 3 } else if part == 2 || c == ' ' { 0 } else if out.len() < 2 { ttb.vt.PALETTE + 8 } else { ttb.vt.PALETTE + 4 + ((out.len() / 2 - 1) % 3).to_u32() })
+    }
+    out
+}

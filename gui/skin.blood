@@ -489,6 +489,8 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         let x: u64 = PAD + k * cw + a.px(ttb.client.ICON_SIZE / 2.0) - line / 2
         p.block(x, y.to_i64(), line, ch, if r.cells[k].bg == ttb.client.TAG_GUIDE { look.edge } else { mixed(t.back, look.tone, ttb.client.TINT_FOCUS) })
     } }
+    p.lanes(r, from, to, cw, a, lies, t)
+    p.refs(mut ui[1], r, from, to, cw, a, lies, mut done, t)
     // Below the folders that stay at the top of the tree.
     for k in from..to { if r.cells[k].bg == ttb.client.TAG_LEDGE { p.block(PAD + from * cw, (y + ch).to_i64() - line.to_i64(), (to - from) * cw, line, ledge_color(t)) } }
     // What has no box of its own gets one from the pointer.
@@ -961,6 +963,101 @@ fn Picture.strip(mut p: Picture, mut ui: Vec<Face>, given: ttb.vt.Row, from: u64
         // Before the first letter it stands clear of it.
         let before: bool = if cursor is .Some(k) { k < to && !plain(r.cells[k]) && (k == from || plain(r.cells[k - 1])) } else { false }
         p.block(std.num.max(x - (if before { line.to_i64() * 2 } else { 0 }), 0).to_u64(), mid - (high / 2).to_i64(), line * 2, high, t.accent)
+    }
+}
+
+/// The color of a line between commits: grey for the main branch, the accent for the one in use.
+fn lane_color(hue: u8, back: u32, t: ttb.client.Theme) -> u32 {
+    let look: Tint = tint(t)
+    match hue {
+        ttb.client.HUE_TRUNK => look.muted,
+        ttb.client.HUE_HEAD => ttb.client.clear_on(t.accent, back, t.front, 3.0),
+        ttb.client.HUE_OTHER => ttb.client.clear_on(t.ansi[5], back, t.front, 3.0),
+        _ => ttb.client.clear_on(t.ansi[6], back, t.front, 3.0),
+    }
+}
+
+/// Whether the line in a cell turns: it comes from above or below and goes to one side.
+fn turns(c: ttb.client.LaneCell, dot: u32) -> bool {
+    let (up, down) = (c.sides & ttb.client.LANE_UP != 0, c.sides & ttb.client.LANE_DOWN != 0)
+    dot == 0 && up != down && (c.sides & ttb.client.LANE_LEFT != 0) != (c.sides & ttb.client.LANE_RIGHT != 0)
+}
+
+/// The lines between commits, then the dots on them. Each lane has two cells and is in their middle.
+fn Picture.lanes(mut p: Picture, r: ttb.vt.Row, from: u64, to: u64, cw: u64, a: Place, lies: Vec<u32>, t: ttb.client.Theme) {
+    let thick: u64 = a.px(ttb.client.LANE_LINE)
+    let half: i64 = (thick / 2).to_i64()
+    let mid: i64 = (a.y + a.high / 2).to_i64()
+    let bend: u64 = std.num.min(cw, a.high / 2)
+    for k in from..to {
+        let .Some((c, dot)) = ttb.client.lane_in(r.cells[k].bg) else { continue }
+        let x: i64 = (PAD + k * cw + cw).to_i64()
+        let own: u32 = lane_color(c.hue, lies[k - from], t)
+        let turn: bool = turns(c, dot)
+        let off: i64 = if turn { bend.to_i64() } else { 0 }
+        if c.sides & ttb.client.LANE_UP != 0 { p.block((x - half).to_u64(), a.y.to_i64(), thick, (mid - off - a.y.to_i64()).to_u64() + (if turn { 0 } else { thick - half.to_u64() }), own) }
+        if c.sides & ttb.client.LANE_DOWN != 0 { p.block((x - half).to_u64(), mid + off - (if turn { 0 } else { half }), thick, ((a.y + a.high).to_i64() - mid - off).to_u64() + (if turn { 0 } else { half.to_u64() }), own) }
+        if turn { p.bend(x, mid, bend, thick, c.sides & ttb.client.LANE_RIGHT != 0, c.sides & ttb.client.LANE_UP != 0, own) }
+        if c.sides & ttb.client.LANE_RIGHT != 0 {
+            let next: bool = if k + 2 < to { if ttb.client.lane_in(r.cells[k + 2].bg) is .Some(n) { turns(n.0, n.1) } else { false } } else { false }
+            let start: i64 = x + off
+            let end: i64 = x + (cw * 2).to_i64() - (if next { bend.to_i64() } else { 0 })
+            if end > start { p.block(start.to_u64(), mid - half, (end - start).to_u64(), thick, lane_color(c.over, lies[k - from], t)) }
+        }
+    }
+    for k in from..to {
+        let .Some((c, dot)) = ttb.client.lane_in(r.cells[k].bg) else { continue }
+        if dot == 0 { continue }
+        let side: u64 = a.px(ttb.client.LANE_DOT)
+        let (x, y) = ((PAD + k * cw + cw).to_i64() - (side / 2).to_i64(), mid - (side / 2).to_i64())
+        let own: u32 = lane_color(c.hue, lies[k - from], t)
+        p.edged(x, y, side, side, side.to_f64() / 2.0, thick, if dot == 2 { lies[k - from] } else { own }, own)
+    }
+}
+
+/// A quarter of a circle, from a line that comes from above or below `x` to one that leaves to a side of it at `mid`.
+fn Picture.bend(mut p: Picture, x: i64, mid: i64, size: u64, thick: u64, right: bool, up: bool, color: u32) {
+    let r: f64 = size.to_f64()
+    let wide: f64 = thick.to_f64() / 2.0
+    // Both lines are `thick` wide from half of that before their middle.
+    let shift: f64 = wide - (thick / 2).to_f64()
+    let cx: f64 = x.to_f64() + shift + (if right { r } else { 0.0 - r })
+    let cy: f64 = mid.to_f64() + shift + (if up { 0.0 - r } else { r })
+    let most: i64 = (size + thick).to_i64()
+    for j in 0..size + thick { for i in 0..size + thick {
+        let px: i64 = if right { x + size.to_i64() - 1 - i.to_i64() } else { x - size.to_i64() + i.to_i64() }
+        let py: i64 = if up { mid - size.to_i64() + j.to_i64() } else { mid + size.to_i64() - 1 - j.to_i64() }
+        if i.to_i64() >= most || j.to_i64() >= most { continue }
+        let (dx, dy) = (px.to_f64() + 0.5 - cx, py.to_f64() + 0.5 - cy)
+        let d: f64 = ((dx * dx + dy * dy).sqrt() - r).abs() - wide
+        p.dot(px, py, color, ((0.5 - d).max(0.0).min(1.0) * 255.0).to_u32())
+    } }
+}
+
+/// The names of branches and tags, each in a small frame that ends where its cells do.
+fn Picture.refs(mut p: Picture, mut f: Face, r: ttb.vt.Row, from: u64, to: u64, cw: u64, a: Place, lies: Vec<u32>, mut done: Vec<bool>, t: ttb.client.Theme) {
+    let look: Tint = tint(t)
+    let mid: i64 = (a.y + a.high / 2).to_i64()
+    let k: u64 = from
+    while k < to {
+        if r.cells[k].bg != ttb.client.TAG_REF {
+            k += 1
+            continue
+        }
+        let start: u64 = k
+        let text: Vec<u32> = []
+        while k < to && r.cells[k].bg == ttb.client.TAG_REF {
+            done[k - from] = true
+            if r.cells[k].width != 0 && !(plain(r.cells[k]) && (k == start || k + 1 >= to || r.cells[k + 1].bg != ttb.client.TAG_REF)) { text.push(r.cells[k].base()) }
+            k += 1
+        }
+        let long: f64 = f.long(text, 0)
+        let wide: u64 = (long + ttb.client.REF_PAD * 2.0 * a.unit).ceil().to_u64()
+        let high: u64 = std.num.min(a.px(ttb.client.REF_HIGH), a.high)
+        let x: i64 = (PAD + k * cw).to_i64() - wide.to_i64()
+        let fill: u32 = lies[start - from]
+        p.edged(x, mid - (high / 2).to_i64(), wide, high, ttb.client.CORNER_KEY * a.unit, a.px(1.0), fill, mixed(fill, look.muted, 55))
+        p.word(mut f, text, x.to_f64() + ttb.client.REF_PAD * a.unit, mid + (f.size * 0.36).round().to_i64(), look.quiet_on(fill, t), 0)
     }
 }
 
