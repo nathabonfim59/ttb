@@ -511,8 +511,9 @@ fn Ui.diff_tree(mut u: Ui, mut l: Link, t: Worktree) needs { ttb.sys.Sys, std.sy
     u.open_diff("${u.tree_title(t)}: ${u.say("All Changes")}", r.out)
 }
 
-/// New files count too: they are added to an index of their own.
-const TREE_DIFF: str = r#"f=$(mktemp) || exit 1; d=$(git rev-parse --absolute-git-dir) && cp "$d/index" "$f" && GIT_INDEX_FILE=$f git add -A 2>/dev/null; GIT_INDEX_FILE=$f git diff --cached --no-color --no-ext-diff $2 "$1" --; rm -f "$f""#
+/// New files count too: they are added to an index of their own. It is beside the real one, as git on Windows has no
+/// `/tmp`, and would take an index it doesn't find for one without files.
+const TREE_DIFF: str = r#"d=$(git rev-parse --absolute-git-dir) && f=$d/ttb-look.$$ && cp "$d/index" "$f" || exit 1; export GIT_INDEX_FILE="$f"; git add -A 2>/dev/null; git diff --cached --no-color --no-ext-diff $2 "$1" --; rm -f "$f""#
 
 fn tree_diff(base: str) -> Vec<str> { ["sh", "-c", TREE_DIFF.clone(), "sh", base.clone(), "-M"] }
 
@@ -528,7 +529,7 @@ const TREE_HIDE: str = r#"e=$(git rev-parse --path-format=absolute --git-common-
 const TREE_OPEN: str = r#"e=$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude; grep -qs '^/.ttb/worktrees/$' "$e" || { mkdir -p "${e%/*}"; printf '\n/.ttb/worktrees/\n' >>"$e"; }; git worktree add --quiet "$1" "$2""#
 
 /// Puts the changes of a worktree into the checkout in front, not committed. All of them or none.
-const TREE_BRING: str = r#"f=$(mktemp) || exit 1; p=$(mktemp) || exit 1; d=$(git -C "$2" rev-parse --absolute-git-dir) && cp "$d/index" "$f" && GIT_INDEX_FILE=$f git -C "$2" add -A 2>/dev/null; GIT_INDEX_FILE=$f git -C "$2" diff --cached --no-color --no-ext-diff --binary "$1" -- >"$p"; git apply --whitespace=nowarn "$p"; c=$?; rm -f "$f" "$p"; exit $c"#
+const TREE_BRING: str = r#"d=$(git -C "$2" rev-parse --absolute-git-dir) && f=$d/ttb-look.$$ p=$d/ttb-bring.$$ && cp "$d/index" "$f" || exit 1; GIT_INDEX_FILE=$f git -C "$2" add -A 2>/dev/null && GIT_INDEX_FILE=$f git -C "$2" diff --cached --no-color --no-ext-diff --binary "$1" -- >"$p" && git apply --whitespace=nowarn "$p"; c=$?; rm -f "$f" "$p"; exit $c"#
 
 fn Ui.bring_tree(mut u: Ui, mut l: Link, t: Worktree) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     u.find_repo(mut l)?

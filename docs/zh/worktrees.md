@@ -73,7 +73,7 @@ ttb worktree clean --dry-run
 ttb worktree restore fix-login
 ```
 
-`ls` 说明每个工作树的状态：`merged`、`changed`（有更改）、`ahead`（有提交）或 `empty`。`clean` 移除已完成的；`--dry-run` 只列出是哪些。含有被忽略文件的会保留，除非加上 `--force`。这些命令不需要该模块。
+`ls` 说明每个工作树的状态：`merged`、`changed`（有更改）、`ahead`（有提交）或 `empty`。`clean` 移除已完成的；`--dry-run` 只列出是哪些。含有被忽略文件的会保留，除非加上 `--force`。在 Windows 上，被其他程序打开的工作树也会保留。这些命令不需要该模块。
 
 `--branch`、`--from` 和 `--setup` 对应对话框的其他字段。`--no-setup` 跳过下面的脚本。
 

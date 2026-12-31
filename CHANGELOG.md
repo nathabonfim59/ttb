@@ -7,6 +7,8 @@
 - With the module, the history has rows for what isn't committed in each worktree, their names, and *Clean Up* where one was merged. *Changes* says when other worktrees have changes, and the menu of branches leads to the worktree that has one.
 - `ttb worktree ls` says how far each is, `rm` takes any worktree, and `clean` and `restore` are new.
 - Fixed: a notice at the lower right lost its edge and background in the window when an open page had text right above its corner.
+- Fixed on Windows: removing a worktree that another program had open emptied its folder and then failed. Now it stays whole, and ttb says why.
+- `ttb worktree rm` takes a folder however it is written: from here, through a link, or with `\` on Windows.
 
 ## 0.3.7 (2026-12-31)
 

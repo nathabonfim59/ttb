@@ -3,31 +3,7 @@
 # must be allowed to control the computer and record the screen.
 # Usage: scripts/mac.sh bin/ttb [folder for pictures] [folder with the packages]
 set -uo pipefail
-t=$(realpath "$1"); pics=${2:-}; dist=${3:+$(realpath "$3")}; dir=$(cd "$(mktemp -d)" && pwd -P); chmod 700 "$dir"
-[ -n "$pics" ] && mkdir -p "$pics"
-export TTB_SOCKET="$dir/s.sock" SHELL=/bin/sh TTB_CONFIG_DIR="$dir/conf" TTB_UPDATE_URL=file:///nowhere
-win= app= there=
-trap '"$t" server stop >/dev/null 2>&1; kill $win $app 2>/dev/null; rm -rf "$dir"; [ -n "$there" ] && rm -rf "$there"' EXIT
-bad=0
-check() { if [[ "$2" == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3' in:"; echo "$2"; bad=1; fi; }
-events() { timeout 20 osascript -e "tell application \"System Events\" to $1" 2>&1; }
-text() { events "keystroke \"$1\""; }
-line() { text "$1"; events 'key code 36'; sleep "${2:-0.6}"; }
-shot() { [ -n "$pics" ] && timeout 20 screencapture -x "$pics/$1.png"; }
-# Mouse events, in points from the window's top left: kind (1 down, 2 up, 5 move, 6 drag), x, y.
-mouse() { timeout 20 osascript -l JavaScript - "$@" <<'J' 2>&1
-ObjC.import('CoreGraphics'); ObjC.import('unistd')
-function run(a) {
-  const p = Application('System Events').processes['ttb'].windows[0].position()
-  for (let i = 0; i + 2 < a.length; i += 3) {
-    const e = $.CGEventCreateMouseEvent($(), +a[i], { x: p[0] + +a[i + 1], y: p[1] + +a[i + 2] }, 0)
-    $.CGEventPost(0, e); $.usleep(60000)
-  }
-}
-J
-}
-panes() { "$t" pane ls --json | grep -o '"pane":[0-9]*' | cut -d: -f2; }
-all() { for q in $(panes); do "$t" capture "%$q"; done; }
+. "$(dirname "$0")/mac-hands.sh"
 "$t" window >"$dir/win.log" 2>&1 & win=$!
 sleep 4
 check "the window stays open" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up
@@ -76,7 +52,6 @@ check "a click goes to the other tab" "$("$t" ls --json | grep -o '"active_tab":
 events 'keystroke "1" using command down'; sleep 0.4
 # A screen reader's view, asked twice: the first question says that something listens.
 if [ -n "$win" ]; then
-    reader() { timeout 25 osascript -l JavaScript "$(dirname "$0")/reader.js" "$win" "$@" 2>&1; }
     reader >/dev/null; sleep 0.8; all=$(reader); echo "$all" | cut -c1-160 | head -30
     check "a reader finds the tabs" "$all" "AXList 'Tabs'"; check "and the terminal with its text" "$all" "AXTextArea"
     n=$(panes | wc -l); events 'keystroke "p" using command down'; sleep 0.5; text 'new tab'; sleep 0.6
@@ -133,8 +108,7 @@ osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; 
 # What is dragged inside the window: a tab, back with Escape and before another one, and a file into a folder.
 events 'set size of window "ttb" of process "ttb" to {1150, 700}' >/dev/null; mkdir -p "$dir/tree/into"; echo kept > "$dir/tree/kept.txt"; echo out > "$dir/tree/out.txt"
 order() { "$t" tab ls --json | grep -o '"id":[0-9]*' | cut -d: -f2 | tr '\n' ' '; }
-# The middle of what a reader finds by its name, on the screen, and going from one place to another with the button down.
-spot() { reader | grep -m1 "'$1" | sed 's/.* @//' | awk -F'[ ,]' '{ printf "%d %d", $1 + $3 / 2, $2 + $4 / 2 }'; }
+# Going from one place to another with the button down.
 pull() { timeout 20 osascript -l JavaScript - "$@" <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
 function run(a) {

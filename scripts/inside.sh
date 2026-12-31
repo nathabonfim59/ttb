@@ -1,6 +1,6 @@
 # For the checks of the terminal client: one ttb inside another, in $dir/repo. `key` types into the
 # inner one and `screen` is what it shows. Sourced with the program as the first argument.
-t=$(realpath "$1"); dir=$(mktemp -d); chmod 700 "$dir"; mkdir "$dir/home" "$dir/repo" "$dir/conf"
+t=$(realpath "$1"); dir=$(cd "$(mktemp -d)" && pwd -P); chmod 700 "$dir"; mkdir "$dir/home" "$dir/repo" "$dir/conf"
 export HOME="$dir/home" TTB_CONFIG_DIR="$dir/conf" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
 outer() { SHELL=/bin/sh TTB_SOCKET="$dir/out/s.sock" timeout 20 "$t" "$@" 2>&1; }
 inner() { TTB_SOCKET="$dir/in/s.sock" timeout 20 "$t" "$@" 2>&1; }
