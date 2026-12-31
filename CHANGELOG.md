@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Files and folders can be copied, cut and pasted in the tree of *Files*, with Ctrl-C, Ctrl-X and Ctrl-V (Cmd on a Mac) or from the menu, which has *Duplicate* too. Pasted where its name is taken, a copy becomes `name copy.md`; nothing is ever replaced. In a remote workspace this happens on its machine, however long it takes, and nothing is downloaded.
+- Fixed: a file that was open while it, or a folder it is in, got another name in the tree of *Files* was saved under its old name, which made that file again. It is saved where it is now, in Neovim too.
+- Fixed: saving in the editor put a new file in place of the old one. A link became an ordinary file, other names of the same file (hard links) kept the old text, and programs that had it open didn't see the change. It writes into the same file now. Changes by other programs to a file opened through a link are noticed too. On another machine this needs the new version there too.
 - Fixed: in the window, scrolling a full-screen program such as Claude Code left small dots at the left edge of the terminal. They were the edges of `●` signs that had been there.
 - The history draws branches as unbroken lines, with a commit in every row, where rows with nothing but strokes stood between them. The main branch keeps the first line. Below the changes, a commit has its message first and its age at the end instead of its SHA; on the page of all commits the message comes before author and date.
 - The history below the changed files shows what a commit changed without leaving it: a click on a commit lists its files, and a click on a file opens its changes. What is to pull and to push comes first, branches and tags have their names in small frames, and resting on a commit in the window shows all of its message.

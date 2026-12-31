@@ -47,6 +47,7 @@ struct Tree {
     /// The file in front when that was last looked at.
     front: str = ""
     naming: Naming = Naming {}
+    took: Took = Took {}
     /// The folders at the top that the rows below them are in.
     held: Held = Held {}
     caret: Option<(u64, u64)> = .None
@@ -93,6 +94,7 @@ fn Ui.file_rows(mut u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<Pane
         return
     }
     let n: Naming = u.panel.tree.naming.clone()
+    let gone: str = if u.panel.tree.took.cut && u.panel.tree.took.host == l.host { u.panel.tree.took.path.clone() } else { "" }
     let seen: u64 = 0
     // What is new stands first in its folder, near to where it was asked for.
     if n.on && n.act != "FileRename" && n.dir == dir {
@@ -113,7 +115,7 @@ fn Ui.file_rows(mut u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<Pane
         let mark: str = u.panel.tree.marks.lookup(within(dir, name)) ?? ""
         let open: bool = u.panel.unfolded.contains(path)
         let act: str = if n.on && n.path == path { "naming" } else { "folder" }
-        rows.push(PanelRow { label: "${if open { "▾" } else { "▸" }} $way", detail: if mark == "" { "" } else { "•" }, color: if mark == "" { 0 } else { mark_color(mark) }, depth, act, arg: path.clone() })
+        rows.push(PanelRow { label: "${if open { "▾" } else { "▸" }} $way", detail: if mark == "" { "" } else { "•" }, color: if path == gone { quiet } else if mark == "" { 0 } else { mark_color(mark) }, depth, act, arg: path.clone() })
         if open { u.file_rows(mut l, path, depth + 1, mut rows) }
     }
     for name in x.files {
@@ -126,7 +128,7 @@ fn Ui.file_rows(mut u: Ui, mut l: Link, dir: str, depth: u64, mut rows: Vec<Pane
         let path: str = within(dir, name)
         let mark: str = u.panel.tree.marks.lookup(path) ?? ""
         let act: str = if n.on && n.path == path { "naming" } else { "file" }
-        rows.push(PanelRow { label: name.clone(), color: if mark == "" { 0 } else { mark_color(mark) }, detail: mark, depth, act, arg: path })
+        rows.push(PanelRow { label: name.clone(), color: if path == gone { quiet } else if mark == "" { 0 } else { mark_color(mark) }, detail: mark, depth, act, arg: path })
     }
     if seen > 0 { return }
     if unseen == 0 { rows.push(PanelRow { label: "Empty", depth, color: quiet, arg: dir.clone() }) } else { rows.push(if u.paints() { PanelRow { label: "Only hidden files", depth, color: quiet, hint: ". show them", arg: dir.clone() } } else { PanelRow { label: "Only hidden files: . shows them", depth, color: quiet, arg: dir.clone() } }) }
@@ -476,13 +478,49 @@ fn Ui.make_file(mut u: Ui, mut l: Link, act: str, name: str, path: str) -> bool 
         _ => {
             let to: str = if ttb.sys.rooted(name) { name.clone() } else { within(std.path.parent(path) ?? "/", name) }
             if !u.on_file(mut l, ["sh", "-c", MOVE, "sh", path.clone(), to.clone()], "now $name")? { return false }
-            // What was open in it is open under its new name.
-            for p in mut u.panel.unfolded { if p == path { p = to.clone() } else if p.starts_with("$path/") { p = "$to${p[path.len()..p.len()]}" } }
+            u.now_called(path, to)
             u.tree_again(mut l, false)
             let _ = u.pick_path(to)
         },
     }
     true
+}
+
+/// Where a path leads once `from` is called `to`, `.None` when that changes nothing for it.
+pub fn renamed_path(path: str, from: str, to: str) -> Option<str> { if path == from { .Some(to.clone()) } else if is_below(path, from) { .Some("$to${path[from.len()..path.len()]}") } else { .None } }
+
+/// A file or folder has another name, or is somewhere else: folders that were open in the tree stay open, and
+/// files that are open are saved where they are now, not where they were.
+fn Ui.now_called(mut u: Ui, from: str, to: str) needs { std.sys.Clock } {
+    for p in mut u.panel.unfolded { if renamed_path(p, from, to) is .Some(x) { p = x } }
+    let base: str = if u.root() == "" { "" } else { "${u.root()}/" }
+    u.doc.now_called(from, to, base)
+    for d in mut u.files { d.now_called(from, to, base) }
+    for s in mut u.stash {
+        s.doc.now_called(from, to, base)
+        for d in mut s.files { d.now_called(from, to, base) }
+    }
+    // A buffer is known by the path when the file isn't one that `ssh` leads to.
+    let told: Vec<(u64, str)> = []
+    for b in mut u.nvim.bufs { if ttb.sys.rooted(b.key) && renamed_path(b.key, from, to) is .Some(x) {
+        b.key = x.clone()
+        told.push((b.buf, x))
+    } }
+    for (buf, path) in told { u.nvim.call("moved", path, "moved", [.Uint(buf), nv_str(path)]) }
+}
+
+/// The same for one that is open. Titles have the path from `base` on, and some say more after it.
+fn Doc.now_called(mut d: Doc, from: str, to: str, base: str) {
+    if !d.stays() || !d.far.is_empty() || d.hub != "" { return }
+    let .Some(path) = renamed_path(d.path, from, to) else { return }
+    for cut in [base.clone(), ""] {
+        if !d.path.starts_with(cut) { continue }
+        let was: str = d.path[cut.len()..d.path.len()].clone()
+        if !d.title.starts_with(was) { continue }
+        d.title = "${if cut != "" && path.starts_with(cut) { path[cut.len()..path.len()].clone() } else { path.clone() }}${d.title[was.len()..d.title.len()]}"
+        break
+    }
+    d.path = path
 }
 
 /// Moves a file without replacing one, not even a link that leads nowhere or what came there a moment ago. Where

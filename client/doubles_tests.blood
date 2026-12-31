@@ -1,0 +1,83 @@
+namespace ttb.client
+
+test "a copy gets a name of its own beside the first one" {
+    let taken: Vec<str> = ["CLAUDE.md", "a.test.ts", ".env", "Makefile", "b.txt", "b copy.txt", "c copy 2.txt", "docs", "v1.2"]
+    assert copy_name("new.txt", false, taken) == "new.txt"
+    assert copy_name("CLAUDE.md", false, taken) == "CLAUDE copy.md" && copy_name("a.test.ts", false, taken) == "a.test copy.ts"
+    assert copy_name(".env", false, taken) == ".env copy" && copy_name("Makefile", false, taken) == "Makefile copy"
+    assert copy_name("b.txt", false, taken) == "b copy 2.txt" && copy_name("b copy.txt", false, taken) == "b copy 2.txt" && copy_name("c copy 2.txt", false, taken) == "c copy 3.txt"
+    // The name of a folder has no ending.
+    assert copy_name("docs", true, taken) == "docs copy" && copy_name("v1.2", true, taken) == "v1.2 copy"
+    // Some disks take these for the same.
+    assert copy_name("claude.md", false, taken) == "claude copy.md"
+    assert copy_name("9.txt", false, ["9.txt"]) == "9 copy.txt" && copy_name(" copy", false, [" copy"]) == " copy copy"
+}
+
+test "pasted on itself it goes beside itself, and never into itself" {
+    assert pasted_into("/p/a", "/p/b") == .Some("/p/b") && pasted_into("/p/a", "/p/a") == .Some("/p") && pasted_into("/a", "/a") == .Some("/")
+    assert pasted_into("/p/a", "/p/a/b").is_none() && pasted_into("/p/a", "/p/ab") == .Some("/p/ab")
+}
+
+test "the keys of copy and paste are the tree's while it has the keys" {
+    let u: Ui = tree_window()
+    assert !u.in_tree() && u.meant("CopyText") == "CopyText" && u.meant("PasteText") == "PasteText"
+    u.panel.focus = true
+    u.panel.at = 4
+    assert u.in_tree() && u.picked_path() == "/p/c.ts"
+    assert u.meant("CopyText") == "FileCopy" && u.meant("PasteText") == "FilePaste" && u.meant("AlternatePaste") == "FilePaste" && u.meant("NewTab") == "NewTab"
+    // In a name they are for its text.
+    u.panel.tree.naming.on = true
+    assert u.meant("PasteText") == "PasteText"
+}
+
+test "the menu has paste once there is something to paste" {
+    let u: Ui = tree_window()
+    u.panel.focus = true
+    u.file_menu("file", "/p/c.ts")
+    let had: Vec<str> = []
+    for x in u.finder.all { had.push(x.act.clone()) }
+    assert had.contains("FileCut") && had.contains("FileCopy") && had.contains("FileDuplicate") && !had.contains("FilePaste")
+    u.panel.tree.took = Took { path: "/p/c.ts" }
+    u.file_menu("file", "/p/src/b.ts")
+    // All of it can be seen, down to what deletes.
+    u.rows = 30
+    assert u.finder.hushed() && u.box_shown().len() == u.box_lines().len()
+    let where: str = ""
+    for x in u.finder.all { if x.act == "FilePaste" { where = x.arg.clone() } }
+    assert where == "/p/src"
+    let key: str = if std.os.macos() { "cmd-c" } else { "ctrl-c" }
+    u.finder.open = false
+    assert u.menu_keys(bindings(.Null, false), "FileCopy", "/p/c.ts") == key
+}
+
+test "without a shell a folder is copied whole, moved, and never put over another" {
+    provide { std.sys.Host } {
+        let t: std.r#test.TempDir = std.r#test.TempDir.with_prefix("ttb-doubles")?
+        let dir: str = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all("$dir/a/in/empty")?
+        std.sys.write_text("$dir/a/in/x.txt", "x")?
+        assert double_by_hand("$dir/a", "$dir/a copy", false) == "" && std.sys.Fs.read_text("$dir/a copy/in/x.txt")? == "x" && ttb.server.is_dir("$dir/a copy/in/empty")
+        assert double_by_hand("$dir/a", "$dir/a copy", false) != "" && double_by_hand("$dir/a", "$dir/a copy", true) != "" && ttb.server.is_dir("$dir/a")
+        assert double_by_hand("$dir/a", "$dir/b", true) == "" && std.sys.Fs.read_text("$dir/b/in/x.txt")? == "x" && !ttb.server.is_dir("$dir/a")
+        assert double_by_hand("$dir/none", "$dir/c", false) != "" && !(std.sys.Fs.exists("$dir/c") ?? true)
+    }
+}
+
+test "files that are open go along when they get another name or place" {
+    provide { std.sys.Host } {
+        let u: Ui = tree_window()
+        u.doc = text_doc("file", "src/b.ts", "/p/src/b.ts", "b")
+        u.doc.dirty = true
+        u.files = [text_doc("file", "c.ts", "/p/c.ts", "c"), Doc { open: true, kind: "hex", title: "/p/src/x (3 bytes)", path: "/p/src/x" }, text_doc("file", "box:/p/src/b.ts", "/p/src/b.ts", "")]
+        u.files[2].far = ["box"]
+        u.panel.unfolded = ["/p/src", "/p/src/pay/in", "/p/srcs"]
+        u.now_called("/p/src", "/p/lib")
+        assert u.doc.path == "/p/lib/b.ts" && u.doc.title.ends_with("lib/b.ts") && !u.doc.title.contains("src") && u.doc.dirty
+        assert u.files[0].path == "/p/c.ts" && u.files[1].path == "/p/lib/x" && u.files[1].title == "/p/lib/x (3 bytes)"
+        // One of another machine has nothing to do with it.
+        assert u.files[2].path == "/p/src/b.ts" && u.files[2].title == "box:/p/src/b.ts"
+        assert u.panel.unfolded == ["/p/lib", "/p/lib/pay/in", "/p/srcs"]
+        assert renamed_path("/p/ab", "/p/a", "/p/c").is_none() && renamed_path("/p/a", "/p/a", "/p/c") == .Some("/p/c")
+    }
+}
