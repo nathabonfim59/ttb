@@ -515,6 +515,32 @@ pub fn choose(win: u64, menu: u64) -> u64 needs { Sys } {
     0
 }
 
+/// The files as Explorer hands them out itself, or 0. Other programs get them in every form they may ask for.
+fn files_object(ids: Vec<u64>) -> u64 needs { Sys } {
+    if std.os.target() is .Windows {
+        let all: Vec<u64> = [0]
+        if Sys.u_items(ids.len().to_u32(), ids, mut all.items.slice_mut(0, 1)) != 0 { return 0 }
+        defer { let_loose(all[0]) }
+        // The answer (3), BHID_DataObject (2), IID_IDataObject (2) and the object (1), then what is asked with, three
+        // words each: nothing, and where those last three are.
+        let m: Vec<u64> = [0, 0, 0, 0x455c_ed24_b8c0_bd9f, 0xc4e8_4f0c_39d5_e683, 0x0000_0000_0000_010e, 0x4600_0000_0000_00c0, 0, 21, 0, 0, 21, 0, 0, 21, 0, 0, 21, 0, 0]
+        let here: u64 = Sys.w_address(mut m.items.slice_mut(0, 20), NUL, 0)
+        m[12] = here + 24
+        m[15] = here + 40
+        m[18] = here + 56
+        // IShellItemArray::BindToHandler, the first after the three that every object has.
+        let r: i32 = Sys.u_ask(all[0], 24, 4, 3, 4, [21, 21, 21, 21], [here + 64, here + 88, here + 112, here + 136], mut m.items.slice_mut(0, 20))
+        if r == 0 && m[1] & 0xffff_ffff == 0 { return m[7] }
+    }
+    0
+}
+
+/// Says that an object isn't used any longer.
+fn let_loose(it: u64) needs { Sys } { if std.os.target() is .Windows {
+    let out: Vec<u64> = [0, 0, 0]
+    if it != 0 { let _ = Sys.u_ask(it, 16, 4, 3, 0, [0], [0], mut out.items.slice_mut(0, 3)) }
+} }
+
 /// Drags files out of the window; comes back when they were dropped.
 pub fn drag_out(win: u64, files: Vec<str>) needs { Sys } { if std.os.target() is .Windows {
     let _ = Sys.u_ole(0)
@@ -524,13 +550,12 @@ pub fn drag_out(win: u64, files: Vec<str>) needs { Sys } { if std.os.target() is
         if one != 0 { ids.push(one) }
     }
     if !ids.is_empty() {
-        let out: Vec<u64> = [0]
-        // IID_IDataObject.
-        let kind: Vec<u32> = [0x0000010e, 0, 0x000000c0, 0x46000000]
-        if Sys.u_files_object(0, ids.len().to_u32(), ids, 0, kind, mut out.items.slice_mut(0, 1)) == 0 {
+        let it: u64 = files_object(ids)
+        if it != 0 {
             let effect: Vec<u32> = [0]
             // Copying only.
-            let _ = Sys.u_drag(win, out[0], 0, 1, mut effect.items.slice_mut(0, 1))
+            let _ = Sys.u_drag(win, it, 0, 1, mut effect.items.slice_mut(0, 1))
+            let_loose(it)
         }
     }
     for i in ids { Sys.u_drop_item(i) }

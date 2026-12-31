@@ -158,7 +158,7 @@ events 'set size of window "ttb" of process "ttb" to {1000, 380}' >/dev/null
 timeout 30 osascript -e 'tell application "Finder"' -e "open (POSIX file \"$dir/drag\" as alias)" -e 'delay 1' -e 'set bounds of front Finder window to {200, 430, 700, 700}' -e 'end tell' 2>&1; sleep 1
 events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1; a=($(spot out.txt)); echo "out.txt at ${a[*]}"
 pull "${a[@]}" 600 620; shot drag-out; up 600 620; sleep 1; shot drag-out-after; check "a file is dragged out to the Finder" "$(cat "$dir/drag/out.txt" 2>&1)" out
-osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1
+osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1; "$t" tab close "$(order | awk '{ print $NF }')" >/dev/null; sleep 1
 events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"

@@ -93,6 +93,8 @@ try {
   foreach ($n in 1..10) {
     if ([U]::GetForegroundWindow() -eq $w) { break }
     "click $n to get in front of $([U]::GetForegroundWindow()) $((Get-Process -Id ([U]::FrontOwner()) -ErrorAction Ignore).Name)"; At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep 1
+    # A dialog of the machine's own settings stays in front whatever is clicked.
+    if ($env:CI) { Get-Process SystemProperties* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Continue }
   }
   Check "it is in front" ([U]::GetForegroundWindow() -eq $w) True
   Shot first
