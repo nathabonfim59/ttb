@@ -7,7 +7,7 @@ find 'rename tab'; shot ask; k Escape
 # Several fields.
 find 'new worktree tab'; sleep 0.6; shot form-worktree; k Escape
 # With more agents, and in a machine what fits beside each other and what is a list.
-for n in claude codex gemini; do printf '#!/bin/sh\n' > "$fake/bin/$n"; chmod +x "$fake/bin/$n"; done
+for n in claude codex opencode gemini; do printf '#!/bin/sh\n' > "$fake/bin/$n"; chmod +x "$fake/bin/$n"; done
 find 'new worktree tab'; sleep 0.6; k Down; k Down; k Down; shot form-agents; k Right; k Right; shot form-agents-next; k Escape
 find 'port forward'; sleep 0.6; k plus; sleep 0.5; k Return; sleep 0.4; shot form-port; k Escape; k Escape
 find 'ssh machines'; w 'add a'; k Return; sleep 0.4; shot form-machine; k ctrl+o; for _ in 1 2 3 4 5 6 7 8; do k Down; done; shot form-machine-all; k space; shot form-list; k Down; k Return; shot form-listed; k Escape; k Escape
