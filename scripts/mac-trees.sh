@@ -15,7 +15,7 @@ echo '{"module_worktrees": true, "module_github": false}' > "$dir/conf/config.js
 "$t" tab new --cwd "$far/busy" >/dev/null; "$t" tab new --cwd "$far/busy" >/dev/null; sleep 2
 act 'right panel: worktrees'; soon "the page has those that are done with" "Finished"; soon "and says how they ended" "merged as #211"; soon "with what isn't committed" "2 changed"; shot trees
 text /; text bus; events 'key code 36'; sleep 0.6; events 'key code 49'; soon "a row opens in place" "b.txt, new.txt"; shot trees-open
-events 'key code 36'; soon "Enter shows its history" "Not committed: b.txt, new.txt"; soon "with its commit" "busy one"; shot trees-history; events 'key code 53'; sleep 0.5
+events 'key code 36'; soon "Enter shows its history" "Not committed: b.txt, new.txt"; shot trees-history; check "without what only ttb needs" "$(reader | grep -c "loose /")" 0; events 'key code 125'; soon "and its commit" "busy one"; events 'key code 53'; sleep 0.5
 act 'clean up worktrees'; soon "the box says what goes" "Remove 2"; shot trees-clean; events 'key code 36'
 for _ in $(seq 30); do [ -d "$far/squashed" ] || [ -d "$far/merged" ] || break; sleep 0.3; done
 check "both are gone" "$(ls "$far" | tr '\n' ' ')" "busy quiet secret "; soon "it can be undone" "Undo"; shot trees-undo; click Undo

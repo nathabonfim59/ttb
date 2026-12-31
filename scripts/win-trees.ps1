@@ -19,7 +19,7 @@ try {
   foreach ($i in 1, 2) { T tab new --cwd "$far/busy" | Out-Null }; Start-Sleep 4
   Act 'right panel: worktrees'; Soon "the page has those that are done with" "Finished"; Soon "and says how they ended" "merged as #211"; Soon "with what isn't committed" "2 changed"; Shot trees
   [U]::Type('/bus'); Keys 13; Keys 0x20; Soon "a row opens in place" "b.txt, new.txt"; Shot trees-open
-  Keys 13; Soon "Enter shows its history" "Not committed: b.txt, new.txt"; Soon "with its commit" "busy one"; Shot trees-history; Keys 27
+  Keys 13; Soon "Enter shows its history" "Not committed: b.txt, new.txt"; Start-Sleep 1; Shot trees-history; Check "without what only ttb needs" (Read-All).Contains("loose C:") False; Keys 0x28; Soon "and its commit" "busy one"; Keys 27
   Act 'clean up worktrees'; Soon "the box says what goes" "Remove 2"; Shot trees-clean; Keys 13
   Until { !(Test-Path "$far/squashed") -and !(Test-Path "$far/merged") }
   Check "both are gone" "$(There)." "busy quiet secret."; Soon "it can be undone" "Undo"; Shot trees-undo
