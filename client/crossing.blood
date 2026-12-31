@@ -30,6 +30,9 @@ struct Crossing {
     look: bool = false
     /// For a window of its own; this one stays where it is.
     window: bool = false
+    /// The fingerprint that was agreed to in place of a known one, and for which name.
+    trusts: str = ""
+    trusts_name: str = ""
     /// Where `ssh` puts its questions, and the one being answered.
     ask_at: str = ""
     listener: i32 = -1
@@ -196,11 +199,16 @@ fn Ui.go_far(mut u: Ui, mut l: Link, host: str, ws: str, make: str) needs { ttb.
     }
     u.going.ws = ws.clone()
     u.going.make = make.clone()
+    u.hear_questions()
+    u.going.link.push(Link { fd: -1, far: true, host: host.clone(), ask: u.going.ask_at.clone(), io: ttb.sys.lines(MAX_LINE) })
+}
+
+/// Makes the place where `ssh` puts its questions.
+fn Ui.hear_questions(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
     let dir: str = control_dir()
     let at: str = if dir == "" { "quiet" } else { "$dir/ask-${std.sys.Clock.now() / 1000000}" }
     if dir != "" { u.going.listener = ttb.sys.unix_listen(at) catch { ttb.sys.SysError { .. } => -1 } }
     u.going.ask_at = if u.going.listener >= 0 { at } else { "quiet" }
-    u.going.link.push(Link { fd: -1, far: true, host: host.clone(), ask: u.going.ask_at.clone(), io: ttb.sys.lines(MAX_LINE) })
 }
 
 /// Gives up going elsewhere.
@@ -264,8 +272,20 @@ fn Ui.going_on(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails
     }
     if u.going.link[0].tries == 0 { return }
     let why: str = u.going.link[0].why.clone()
+    u.key = key_in(u.going.link[0].said, host)
+    for k in mut u.key {
+        k.ws = u.going.ws.clone()
+        k.make = u.going.make.clone()
+        k.look = u.going.look
+        k.window = u.going.window
+    }
     u.stay()
     u.finder.open = false
+    if !u.key.is_empty() {
+        u.ask_key()
+        u.note = ""
+        return
+    }
     if why.contains("not found") {
         u.menu("$host has no ttb yet", [("Install it in ~/.local/bin there", "InstallFar", host.clone()), ("Cancel", "KeepOpen", "")])
         u.note = "Only that one file is written, and no sudo is used"
@@ -297,6 +317,12 @@ fn Ui.question(mut u: Ui, host: str) needs { ttb.sys.Sys, std.sys.Host } {
         if ttb.server.flag(v, "secret") {
             u.ask(prompt.trim(), "SshAnswer")
             u.finder.secret = true
+            return
+        }
+        // The one just agreed to, and no other for this name.
+        if u.going.trusts != "" && prompt.contains("'${u.going.trusts_name}") {
+            u.going.keep = false
+            u.answer(if prompt.contains(u.going.trusts) { "yes" } else { "no" })
             return
         }
         // A machine seen for the first time: its key, to compare.

@@ -1,0 +1,50 @@
+namespace ttb.client
+
+const COMPLAINT: str = """
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+The fingerprint for the ED25519 key sent by the remote host is
+SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.
+Please contact your system administrator.
+Add correct host key in /home/sam/.ssh/known_hosts to get rid of this message.
+Offending ECDSA key in /home/sam/.ssh/known_hosts:226
+Host key for [devbox]:2222 has changed and you have requested strict checking.
+Host key verification failed.
+"""
+
+test "a key that isn't the known one is read from what ssh says" {
+    let .Some(k) = key_change(COMPLAINT) else { assert false; return }
+    assert k.name == "[devbox]:2222" && k.file == "/home/sam/.ssh/known_hosts" && k.kind == "ECDSA"
+    assert k.now == "ED25519" && k.sent == "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let .Some(w) = key_change(COMPLAINT.replace("/home/sam/.ssh/known_hosts:", "C:\\Users\\sam/.ssh/known_hosts:").replace("\n", "\r\n")) else { assert false; return }
+    assert w.file == "C:\\Users\\sam/.ssh/known_hosts" && w.name == "[devbox]:2222"
+}
+
+test "nothing is offered for anything less" {
+    assert key_change("Host key verification failed.").is_none()
+    assert key_change("sam@devbox: Permission denied (password).").is_none()
+    assert key_change(COMPLAINT.replace("SHA256:", "MD5:")).is_none()
+    assert key_change(COMPLAINT.replace("[devbox]:2222", "-oProxyCommand=x")).is_none()
+    assert key_change(COMPLAINT.replace("Offending ECDSA key in", "Matching key of")).is_none()
+}
+
+test "the known key is found by its kind" {
+    let out: str = "# Host box found: line 3 \nbox RSA SHA256:one \n# Host box found: line 4 \nbox ECDSA SHA256:two \n"
+    assert known_print(out, "ECDSA") == "ECDSA SHA256:two" && known_print(out, "ED25519") == "RSA SHA256:one" && known_print("", "RSA") == ""
+}
+
+test "the box for a lost machine has the main answer last, and one for the key only when that is why" {
+    let u: Ui = Ui { ws: "1", rows: 24, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.lost = Lost { on: true, why: "no route to host" }
+    u.lost_box("box")
+    assert u.finder.open && u.finder.hits.len() == 3 && u.finder.hits[u.finder.at].act == "LostTry" && u.finder.hits[u.finder.kept_at].act == "LostWait"
+    // Another attempt that fails doesn't move one from the answer one is at.
+    u.finder.at = 1
+    u.lost_box("box")
+    assert u.finder.at == 1
+    u.key = key_in(COMPLAINT, "box")
+    u.lost_box("box")
+    assert u.finder.hits.len() == 4 && u.finder.hits[2].act == "LostTry" && u.finder.hits[u.finder.at].act == "KeyAsk"
+}

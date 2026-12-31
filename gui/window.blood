@@ -761,19 +761,25 @@ pub fn run(mut l: ttb.client.Link, ws: str, shown: str, then: str) needs { ttb.s
             fail why
         }
         fresh = false
-        u.note = "Lost the connection. Trying again. ${why.msg.replace("\n", " ")}"
-        while w.open && !l.again() {
+        u.lose(why)
+        // Keys come as plain ones, for the box.
+        w.fancy = false
+        w.vim = false
+        w.recording = false
+        w.typed = ""
+        w.presses.clear()
+        w.acts.clear()
+        while w.open && !u.lost_turn(mut l) {
+            if w.on_mac() { w.mac[0].inner = true }
             w.paint(mut u, mut f, mut cv)?
             w.conn.flush()?
             let fds: Vec<ttb.sys.PollFd> = [ttb.sys.PollFd { fd: w.conn.fd, events: ttb.sys.POLLIN, revents: 0 }]
             if w.on_mac() { w.wait_mac(-1, 200)? } else if w.on_win() { w.wait_win(-1, 200) } else { let _ = ttb.sys.wait(mut fds, 200) }
             w.pump(std.sys.Clock.now())?
-            // Nothing takes keys now; only leaving works.
-            for name in std.mem.replace(mut w.todo, []) { if name == "Leave" { w.open = false } }
-            w.typed = ""
-            w.presses.clear()
-            w.held = .None
+            w.lost_input(mut u, mut l, f, cv)?
         }
+        // It went on with this computer.
+        if !l.far { fresh = true }
     }
     u.hush_nvim()
     u.end_tail()
@@ -792,6 +798,33 @@ pub fn run(mut l: ttb.client.Link, ws: str, shown: str, then: str) needs { ttb.s
     }
     w.voice.bus.close()
     w.desk.bus.close()
+}
+
+/// What was typed and clicked while the link is gone: only the box takes it, and leaving works.
+fn Window.lost_input(mut w: Window, mut u: ttb.client.Ui, mut l: ttb.client.Link, f: Face, cv: Canvas) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    w.held = .None
+    w.presses.clear()
+    for name in std.mem.replace(mut w.todo, []) {
+        if name == "Leave" || name == "CloseWindow" { w.open = false }
+        // A password can come from the clipboard.
+        if name == "PasteText" && u.finder.open { u.lost_keys(mut l, std.bytes.of_str("\x1b[200~${w.take()?}\x1b[201~"))? }
+    }
+    let was: (f64, f64) = (w.x, w.y)
+    for a in std.mem.replace(mut w.acts, []) {
+        w.x = a.1
+        w.y = a.2
+        let (row, col) = w.spot(u, f, cv)
+        match a.0 {
+            .Press(b) => if b == 0 { u.lost_click(mut l, row, col)? },
+            .Hover => w.look_as(u.pointer_over(row, col, false)),
+            _ => {},
+        }
+    }
+    w.x = was.0
+    w.y = was.1
+    let typed: str = std.mem.replace(mut w.typed, "")
+    u.lost_keys(mut l, std.bytes.of_str(typed))?
+    if u.leaving { w.open = false }
 }
 
 /// Brings the window to the front with the token the desktop gave for it.
