@@ -46,7 +46,7 @@ def page(file):
     # Code without what is said about it, which is translated.
     bare = [[re.sub(r"(^|\s+)# .*", "", l) for l in block] for block in code]
     # Hints such as `^S save` and the choice `no` are words of the program, so they are translated.
-    inline = [c for c in re.findall(r"`[^`\n]+`", body) if not re.match(r"`(\^S .*|no|não|нет|否|いいえ)`", c)]
+    inline = [c for c in re.findall(r"`[^`\n]+`", body) if not re.match(r"`(\^S .*|ttb use \[WS .*|no|não|нет|否|いいえ)`", c)]
     return dict(headings=heads, code=bare, tables=sum(bool(re.match(r"\s*\|[ -]+\|[ |-]*$", r)) for r in rows), rows=len(rows),
         pictures=re.findall(r"assets/manual/([\w-]+)", body), links=sorted(re.findall(r"\]\((?!\.\./)([^)\s]+)\)", body)), inline=sorted(inline))
 

@@ -73,10 +73,6 @@ ttb -m devbox attach           # the same on another machine, after `ttb machine
 - Layout, folders and screens come back after a crash or reboot
 - Agents: detection, live status (read from the screen without hooks), an inbox and a board, `wait --until done`, resume after a restart, fork, hooks for 25 agents
 
-## Credits
-
-ttb follows the ideas and command line of [tty59](https://github.com/nathabonfim59/tty59), a fork of
-[tty7](https://github.com/l0ng-ai/tty7) by l0ng-ai. It is a new implementation and shares no code with
-either.
+## License
 
 MIT, see [LICENSE](LICENSE). Notices for the Blood code in the binary are in [licenses](licenses).

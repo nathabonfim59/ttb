@@ -9,6 +9,8 @@ Start a server on `:3000` in a remote workspace (`ttb -m devbox attach`) and it 
 or on another number when 3000 is taken. The status line says which. It is let go of when the program ends. The setting
 *Forward ports of remote workspaces* switches this off.
 
+![A remote workspace on devbox: python3 shop.py runs in the pane and answers requests. The Info page lists 3000 → localhost:3000, and the status line says where it is.](assets/manual/port-there-light.webp "The server runs on devbox. The status line says where it is here.")
+
 ## In an ssh tab
 
 In a tab that runs `ssh`, nothing is forwarded by itself. The Info page of the panel (Ctrl-B `i`) lists what listens
@@ -23,8 +25,12 @@ over there. In both cases, these keys work on it:
 | `s` | keep it: opens with every connection to that saved machine |
 | `y` | copy the address that works from here |
 
+![The Info page of an ssh tab: ports 3000 and 5432 of devbox are forwarded, in green, and others that listen there are listed below.](assets/manual/port-ssh-light.webp "An ssh tab with two forwards, in green. The others only listen over there.")
+
 *Add a Forward…* on the same page opens a form for those who don't know the short forms. A port is enough; it leads to
 the same number there.
+
+![The form Port Forward with Bring Here, port 15432, the target localhost:5432 and the note database.](assets/manual/port-form-light.webp "Port 5432 over there becomes 15432 here.")
 
 Ctrl-click on a `localhost` address that a program over there printed forwards its port and opens it. All of these
 listen on this machine only (`127.0.0.1`), unless you put another address first: `0.0.0.0:8080:localhost:3000` lets

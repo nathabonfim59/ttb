@@ -34,6 +34,22 @@ Este manual tem seis partes. Está chegando agora? [Instale o ttb](install.md) e
 No último caso, cada painel recebe um shell novo na pasta antiga, e os agentes de código continuam a sessão quando o ttb
 a conhece. O que estava na tela volta, até 2.000 linhas. Isso é gravado a cada cinco segundos.
 
+### Programas que voltam
+{: #programs-that-come-back}
+
+Um programa pode dizer ao ttb como iniciá-lo de novo, pelo [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577). Depois de um
+reinício, ou quando a aba dele acorda, o ttb digita `ttb resume` no primeiro prompt do painel. Isso mostra o comando e se
+torna o programa, na pasta em que ele estava e como um job do seu shell. Em um painel aberto diretamente no programa, como
+com `ttb split --v -- nvim`, ele toma o lugar do shell, então o painel fecha quando você sai dele, como antes; o
+PowerShell e o prompt de comando não conseguem ceder o lugar assim e continuam ali. Um programa que você encerrou não
+volta, nem um que não pôde ser iniciado da última vez.
+
+Só programas que rodam no painel neste computador podem fazer isso: eles provam quem são com um segredo no ambiente
+(`OSC7577_TOKEN`). Um arquivo que você mostra ou uma máquina a que está conectado por `ssh` não podem. Mas o que roda como
+você no painel pode indicar qualquer comando. *Retomar programas após reiniciar* desliga tudo isso; a partir
+daí, painéis novos não recebem segredo. Como root nada volta, a não ser que `"restore_programs": true` esteja no
+[arquivo de configurações](settings.md).
+
 ## Onde encontrar o quê
 {: #where-to-find-what}
 
@@ -42,7 +58,7 @@ a conhece. O que estava na tela volta, até 2.000 linhas. Isso é gravado a cada
 - **A janela:** [abas e painéis](tabs.md), [a barra lateral](sidebar.md), como [encontrar qualquer coisa](search.md),
   [o prompt](prompt.md), e [cópia e links](copy.md).
 - **Arquivos e código:** [o painel lateral](panel.md), [arquivos](files.md), [o editor](editor.md) ou o seu próprio
-  [Neovim](neovim.md), [alterações](changes.md) no git, e o [GitHub](github.md).
+  [Neovim](neovim.md), [alterações](changes.md) e o [histórico](history.md) no git, e o [GitHub](github.md).
 - **Agentes:** [rodá-los](agents.md), [ver quem precisa de você](inbox.md), obter o [status exato](hooks.md), dar a cada
   tarefa [um checkout](worktrees.md), e deixar agentes e scripts [usarem o ttb](scripts.md).
 - **Outras máquinas:** [conectar](remote.md), [copiar arquivos](remote-files.md), [encaminhar portas](ports.md), manter

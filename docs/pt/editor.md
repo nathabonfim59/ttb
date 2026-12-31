@@ -11,7 +11,8 @@ ttb pode mostrar [o seu Neovim](neovim.md) no lugar dele.
 
 Um arquivo abre em um pequeno editor: Ctrl-S salva, Ctrl-Z e Ctrl-Y desfazem e refazem, Ctrl-F busca, Alt-Z quebra
 linhas longas. Shift com as setas, arrastar ou um clique duplo seleciona, com Ctrl por palavras, e Ctrl-A seleciona
-tudo; Ctrl-C copia, Ctrl-X recorta e digitar substitui.
+tudo; Ctrl-C copia, Ctrl-X recorta e digitar substitui. Segure o último de dois ou três cliques e arraste, e a seleção
+segue por palavras ou linhas.
 
 Quando outro programa muda o arquivo, ele é lido de novo; se você tinha digitado algo, é avisado, e salvar pergunta
 antes.

@@ -67,8 +67,25 @@ it after a restart of the server or the computer.
 After a restart of the server, an agent that said which session it is starts again by itself; *Resume agents after a
 restart* switches that off.
 
-**Fork Agent Session** opens a second agent that knows all the first one knows, in a new tab. *Fork Agent Session to the
-Right* and its siblings put it beside the pane. That is good for a question on the side. It needs hooks, and an agent
-that can fork; ttb says so when it can't.
-
 If a session is missing from the list, its agent keeps them in a form that ttb doesn't read, or its folder is gone.
+
+## Fork a session
+
+A fork is a second agent that knows all the first one knows and goes its own way from there. That is good for a question
+on the side, or to try another solution, while the first conversation stays as it is.
+
+Right-click the agent's tab and choose **Fork Agent Session**. The fork opens in a new tab after that one.
+
+![The menu of the tab Currency column, whose agent waits for an answer, with Fork Agent Session picked.](assets/manual/fork-menu-light.webp "The menu of a tab with an agent in it.")
+
+- A right click in the agent's pane offers the same, and *Fork Agent Session to the Right* or *Below* to have both in
+  view. Search Everywhere has *to the Left* and *Above* too.
+- To fork a past session, press Ctrl-E on it in [Search Everywhere](search.md) and choose *Fork*.
+
+![Two agents side by side with the same beginning. The left one waits for an answer, the right one was asked something else.](assets/manual/fork-light.webp "Forked to the right: the first agent still waits, the second one answers a question on the side.")
+
+While the agent is in the middle of a turn, ttb asks first, as the fork has only what came before that turn. Both agents
+work in the same folder; for changes that shouldn't meet, give one [a checkout of its own](worktrees.md).
+
+Forking needs [hooks](hooks.md), by which the agent says which session it is, and an agent that can do it: Claude Code, Codex, Grok, OpenCode, Pi, Oh My Pi, Qoder or
+Trae. With others ttb says that it can't.

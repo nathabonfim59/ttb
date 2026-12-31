@@ -14,10 +14,10 @@ Quando o painel está em `ssh`, a página Arquivos mostra [a outra máquina](rem
 - `m` ou o botão direito oferece novos arquivos e pastas, renomear, excluir e copiar o caminho.
 - Ctrl-C copia o arquivo ou a pasta da linha, Ctrl-X recorta e Ctrl-V cola, com Cmd no Mac; o menu também tem isso, e
   *Duplicar*. Em uma pasta, cola dentro dela; em um arquivo, ao lado dele. Se o nome já existe, a cópia vira
-  `nome copy.md`, depois `nome copy 2.md`. Em um espaço de trabalho remoto, tudo acontece naquela máquina. Escape esquece o que foi recortado. Depois de Ctrl-C, o caminho pode ser colado
+  `name copy.md`, depois `name copy 2.md`. Em um espaço de trabalho remoto, tudo acontece naquela máquina. Escape esquece o que foi recortado. Depois de Ctrl-C, o caminho pode ser colado
   em um terminal.
 - *Ir para o arquivo* lista primeiro os nomes, cada um com a sua pasta, e os usados há pouco no topo. Enter abre e Alt-Enter
-  abre ao lado do arquivo da frente; `nome:12` vai a uma linha.
+  abre ao lado do arquivo da frente; `name:12` vai a uma linha.
 - Um nome novo é digitado na própria linha. Abaixo dela aparece por que um nome não pode ser usado, Escape deixa tudo como
   estava, e nada do que já existe é substituído.
 - Pastas com uma única pasta dividem a linha com ela, como `src/checkout`; o que você faz ali vale para a última delas.
@@ -65,6 +65,8 @@ botão direito, *Baixar*, sim. `files_drag_downloads` permite arrastá-los para 
 
 Arraste um arquivo ou pasta da página Arquivos para um terminal para digitar o caminho dele, como é na máquina onde ele
 está. Arquivos soltos em um terminal de um espaço de trabalho remoto são copiados antes para aquela máquina, de qualquer tamanho.
+[Agentes](agents.md#pictures-and-files) diz para onde eles vão. Se o terminal está em `ssh` e Arquivos mostra os arquivos
+do próprio espaço de trabalho, o arquivo também é copiado antes para aquela máquina.
 
 ## Markdown e diagramas
 {: #markdown-and-diagrams}

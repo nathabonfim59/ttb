@@ -1,0 +1,28 @@
+# The site shows the program's own themes and signs. When they change on main, this writes them into docs/_data, from where
+# GitHub Pages builds the site.
+name: site
+on:
+  push:
+    branches: [main]
+    paths: [client/theme.blood, client/look.blood, scripts/site-data.py]
+  workflow_dispatch:
+permissions: { contents: write, pages: write }
+concurrency: site
+jobs:
+  data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main }
+      - run: python3 scripts/site-data.py
+      - name: Commit what changed and build the site
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -eu
+          if git diff --quiet -- docs/_data; then echo "The site is up to date"; exit; fi
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "The site has the themes and signs of the program" -- docs/_data
+          git pull --rebase; git push
+          # A push by a workflow may not start a build of the site.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"

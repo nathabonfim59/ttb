@@ -29,6 +29,8 @@ answer is *Keep it open*. *Ask before closing* in the settings makes it always a
 Ctrl-Shift-D puts a new shell to the right, Ctrl-Alt-Shift-D below. In a tab that is on another machine, or runs a shell
 that you picked, the new pane has the same.
 
+![A tab with three panes: a shell at the left, tests above a server's log at the right.](assets/manual/split-light.webp "One tab, three shells.")
+
 - Alt and an arrow go to the pane on that side. Going left and then right again ends where you began.
 - Ctrl-B and Shift with `H` `J` `K` `L`, or Ctrl and an arrow, move the edge. With the mouse, drag the line.
 - *Swap Pane Next* and *Swap Pane Previous*, Ctrl-B `}` and `{`, trade places.
@@ -58,6 +60,10 @@ Shift-PageUp and Shift-PageDown go by pages. Typing goes back to the end. A pane
   three seconds. That tab opens and the place is tinted: let go to take it, or drag on to the side of a pane you want.
   Escape brings back the tab you were in.
 
+![A pane is dragged: a small card goes with the pointer, and the lower half of the left pane is tinted.](assets/manual/drag-pane-light.webp "The pane would land in the tinted place, below the first one.")
+
+![The tab Coupon rounding is dragged into the open tab Dev server, whose right half is tinted.](assets/manual/drag-tab-light.webp "Held over Dev server until it opened, the tab would become its right half.")
+
 Without dragging, *Move Split to New Tab*, Ctrl-B `!`, *Move Split to Another Tab…* and *Move Tab into a Split…* in
 Search Everywhere do the same. They are in the menus of a pane and of a tab too.
 
@@ -66,6 +72,8 @@ Search Everywhere do the same. They are in the menus of a pane and of a tab too.
 **New Workspace…**, Ctrl-Shift-N, asks for a name and makes up one of two words if you give none. **Switch Workspace…**,
 Ctrl-Shift-O, lists them, and those of [other machines](remote-workspaces.md) with them. *Rename Workspace…* and *Delete
 Workspace…* are in Search Everywhere; deleting one ends its shells.
+
+![The list of workspaces over the window: website, writing and New Workspace.](assets/manual/workspaces-light.webp "Switch Workspace… lists the others. The one you are in isn't there.")
 
 A window shows one workspace. **New Window** in Search Everywhere opens another with a new workspace. **Open Workspace in Another Window** opens a second window, and so does Ctrl-Enter on
 a row of *Switch Workspace…*, also for one on another machine, for a machine to connect to and for a new workspace. [Another key](keys.md#change-them) can do it: the action

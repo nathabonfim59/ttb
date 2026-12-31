@@ -29,7 +29,7 @@ cd; clear; printf '\e[32msam@devbox\e[0m:\e[34m~/api\e[0m$ '
 exec -a ssh python3 devbox 'npm run migrate\nnpm test' 6
 T
 k alt+1; sleep 0.4; # Escape twice asks bash for completions.
-"$t" send "%${q[0]}" --key C-c; sleep 0.3; "$t" send "%${q[0]}" "bash ~/far" --enter; sleep 2; shot asking; sleep 5
+"$t" send "%${q[0]}" --key C-c; sleep 0.3; "$t" send "%${q[0]}" "bash ~/far" --enter; sleep 2; shot asking; sleep 21 # the notice goes by itself
 k alt+1; sleep 0.4; find 'go to file'; w 'total.ts'; sleep 0.8; k Return; sleep 1.2; k Down; k Down; k Down; shot editor
 # The same place with a Neovim, where one is installed.
 if command -v nvim >/dev/null; then
