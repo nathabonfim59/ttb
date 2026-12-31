@@ -21,6 +21,10 @@ for _ in $(seq 30); do [ -d "$far/squashed" ] || [ -d "$far/merged" ] || break; 
 check "both are gone" "$(ls "$far" | tr '\n' ' ')" "busy quiet secret "; soon "it can be undone" "Undo"; shot trees-undo; click Undo
 for _ in $(seq 30); do [ -d "$far/squashed" ] && [ -d "$far/merged" ] && break; sleep 0.3; done; sleep 1; shot trees-back
 check "and is" "$(ls "$far" | tr '\n' ' ')" "busy merged quiet secret squashed "; check "on their branches" "$(git -C "$far/squashed" branch --show-current)" squashed
+"$t" tab select "$("$t" tab ls --json | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)" >/dev/null; sleep 1.5
+act 'right panel: worktrees'; text d; soon "d shows all that one has" "busy: All Changes"; shot trees-diff; events 'key code 53'; sleep 0.5
+act 'right panel: worktrees'; text m; sleep 0.6; text bring; sleep 0.4; shot trees-bring; events 'key code 36'; sleep 2; shot trees-brought
+check "its changes can be brought here, all of them" "[$(git -C "$root" status --porcelain | tr '\n' ' ')]" "[ M b.txt ?? new.txt ]"
 check "a shell keeps one" "$("$t" worktree rm busy --force 2>&1)" "2 panes are still in there"
 check "unless it may be closed" "$("$t" worktree rm busy --force --close-panes 2>&1)" "removed $far/busy"; check "nothing stays behind" "$(ls "$far" | tr '\n' ' ')" "merged quiet secret squashed "
 cat "$dir/win.log"; exit $bad

@@ -29,8 +29,12 @@ away "on, the question is gone" "Turn On Worktrees"
 act 'right panel: worktrees'; soon "the page has those that are done with" "Finished"; soon "and says how they ended" "merged as #211"; check "and those in use" "$(screen)" "In use"; check "with what isn't committed" "$(screen)" "2 changed"
 key /; key bus; key --key enter; soon "it can be filtered" "Only with bus"; key ' '; soon "a row opens in place" "New Tab Here"; check "with its files" "$(screen)" "b.txt, new.txt"
 key --key enter; soon "Enter shows its history" "Not committed: b.txt, new.txt"; check "its commit" "$(screen)" "busy one"; check "and where it began" "$(screen)" "From main"
+soon "with its files and no others" "2 files"
 key a; soon "a leads to all branches" "This Branch"; soon "where a worktree has its name" "⌂ busy"; soon "and can be cleaned up where it was merged" "Clean Up"
-key /; key quiet; soon "one can search there" "quiet one"; key --key escape; key --key escape; key q; act 'clean up worktrees'; soon "the box says what goes" "Remove 2"; check "and what would be lost" "$(screen)" "only there: .env"; key --key enter
+key /; key quiet; soon "one can search there" "quiet one"; key --key escape; key --key escape; key q
+act 'right panel: worktrees'; key d; soon "d shows all that one has" "b.txt  +2"; check "new files too" "$(screen)" "new.txt"; check "and nothing is taken away" "$(screen | grep -c a.txt)" 0; key --key escape
+act 'right panel: worktrees'; key m; key bring; key --key enter; soon "its changes can be brought here" "are here, not committed"; check "all of them, and the rest stays" "$(git status --porcelain | tr '\n' ' ')" " M b.txt ?? new.txt "; check "with nothing left behind" "$(find "$root/.git" -name 'ttb-*' | wc -l)" 0; git checkout -q .; rm new.txt
+act 'clean up worktrees'; soon "the box says what goes" "Remove 2"; check "and what would be lost" "$(screen)" "only there: .env"; key --key enter
 soon "it is done and can be undone" "Undo"; check "both are gone" "$(git worktree list | grep -c 'squashed\|/merged')" 0; check "with their branches" "$(git branch --list squashed merged | wc -l)" 0; check "the others stay" "$(git worktree list | wc -l)" 4
 act 'restore worktree'; soon "what was removed can be chosen" "removed now ago"; key squashed; key --key enter; for _ in $(seq 40); do [ -d "$far/squashed" ] && break; sleep 0.1; done; sleep 0.5
 check "and is there again" "$(git -C "$far/squashed" log --format=%s -2 | tr '\n' ' ')" "two one"; check "on its branch" "$(git -C "$far/squashed" branch --show-current)" squashed

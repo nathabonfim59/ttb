@@ -26,6 +26,10 @@ try {
   $at = Spot Undo; "Undo at $at"; [U]::SetCursorPos($at[0], $at[1]) | Out-Null; [U]::Mouse(1, 0); [U]::Mouse(2, 0); [U]::Mouse(4, 0)
   Until { (Test-Path "$far/squashed") -and (Test-Path "$far/merged") }; Start-Sleep 2; Shot trees-back
   Check "and is" "$(There)." "busy merged quiet secret squashed."; Check "on their branches" (git -C "$far/squashed" branch --show-current) squashed
+  T tab select ([regex]::Match((T tab ls --json), '"id":(\d+)').Groups[1].Value) | Out-Null; Start-Sleep 2
+  Act 'right panel: worktrees'; [U]::Type('d'); Soon "d shows all that one has" "busy: All Changes"; Shot trees-diff; Keys 27
+  Act 'right panel: worktrees'; [U]::Type('m'); Start-Sleep 1; [U]::Type('bring'); Start-Sleep -Milliseconds 500; Shot trees-bring; Keys 13; Start-Sleep 3; Shot trees-brought
+  Check "its changes can be brought here, all of them" "[$((git -C $env:root status --porcelain) -join ' ')]" "[ M b.txt ?? new.txt]"
 } catch { "FAIL $_"; $script:bad = 1 } finally {
   Get-Content "$dir\err", "$dir\out" -ErrorAction Ignore | Select-Object -First 30
   Get-ChildItem "$dir\state" -Filter crash* -ErrorAction Ignore | Get-Content | Select-Object -First 30
