@@ -248,6 +248,29 @@ $l = Get-WinUserLanguageList; $l.Add('zh-Hans-CN'); Set-WinUserLanguageList $l -
   # A click on the icon, as the system tells it.
   $w = [U]::FindWindowW("ttb", [NullString]::Value); [U]::PostMessageW($w, 0x8001, 1, 0x202) | Out-Null; Start-Sleep 4
   Check "a click on it opens a window again" "$($p.HasExited) $((T ls --json) -match '"clients":\["window"')" "True True"
+  # Clicks and drags in texts: columns and rows of the pane in front. Presses so often at one place, drags to another.
+  [U]::MoveWindow($w, 0, 0, 1000, 700, $true) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1
+  New-Item -ItemType Directory "$dir\tree\far" -Force | Out-Null; Set-Content "$dir\tree\far\given.txt" from-given
+  T tab new --cwd "$dir\tree" | Out-Null; Start-Sleep 3; Told | Out-Null; Start-Sleep 1
+  function Taps($x0, $y0, $n, $x1, $y1) {
+    [U]::SetCursorPos($x0, $y0) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 700
+    for ($i = 1; $i -lt $n; $i++) { [U]::Mouse(2, 0); [U]::Mouse(4, 0) }
+    [U]::Mouse(2, 0)
+    if ($x0 -ne $x1 -or $y0 -ne $y1) { foreach ($i in 1..8) { [U]::SetCursorPos($x0 + ($x1 - $x0) * $i / 8, $y0 + ($y1 - $y0) * $i / 8) | Out-Null; [U]::Mouse(1, 0) } }
+    Start-Sleep -Milliseconds 300; [U]::Mouse(4, 0); Start-Sleep -Milliseconds 400
+  }
+  function Texts { (Told | ForEach-Object { $c = $_; try { $c.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value } catch { } }) -join "`n" }
+  $q = (Told | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Document' } | Select-Object -First 1).Current.BoundingRectangle; $cols = (Pane @(Panes)[-1]).cols; "the pane is at $q, $cols wide"
+  function PX($c) { [int]($q.X + 8 + ($c + 0.5) * ($q.Width - 8) / $cols) }
+  function PY($r) { [int]($q.Y + 15 + $r * 18) }
+  Line "Clear-Host; echo 'word-one two'; echo 'three four'"; Set-Clipboard none
+  Taps (PX 10) (PY 0) 2 (PX 3) (PY 0); Shot pull-words; Keys $C $S 0x43; Check "two clicks and a drag take whole words" "[$(Get-Clipboard -Raw)]" "[word-one two]"
+  Set-Clipboard none; Taps (PX 10) (PY 0) 3 (PX 2) (PY 1); Shot pull-lines; Keys $C $S 0x43; Check "three and a drag take whole lines" ((Get-Clipboard -Raw) -replace "`r") "word-one two`nthree four"
+  Keys $C $S 0x50; [U]::Type('iiii mmmm'); Start-Sleep 1; $f = (Told | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' } | Select-Object -First 1).Current.BoundingRectangle; "the field is at $f"
+  $fx = [int]($f.X + $f.Width / 2); $fy = [int]($f.Y + $f.Height / 2); Taps $fx $fy 3 ($fx - 30) $fy; Shot pull-field; [U]::Type('zz'); Start-Sleep 1
+  $one = Told | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Edit' } | Select-Object -First 1; Check "three clicks and a drag take all of a field" "[$($one.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value)]" "[zz]"; Keys 27
+  Line "Clear-Host; echo 'Run(T=$dir\tree\far; go)'"; [U]::Key($C, $false); Taps (PX 10) (PY 0) 1 (PX 10) (PY 0); [U]::Key($C, $true); Start-Sleep 2; Shot given-folder; Check "ctrl-click shows a folder that a variable gets" (Say (Told)) "'▾ far"
+  Keys 27; Line "Clear-Host; echo 'Run(S=$dir\tree\far\given.txt; go)'"; [U]::Key($C, $false); Taps (PX 10) (PY 0) 1 (PX 10) (PY 0); [U]::Key($C, $true); Start-Sleep 2; Shot given-file; Check "and opens a file" (Texts) "from-given"
   Get-Process ttb | Where-Object { $_.CommandLine -match ' window' } | Stop-Process; Start-Sleep 1
   # As from the Start menu, and seen through.
   Set-Content "$dir\conf\config.json" '{"theme_preset": "nord", "window_opacity": 0.6, "window_backdrop": "acrylic"}'
