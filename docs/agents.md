@@ -52,6 +52,24 @@ When the pane is in ssh or its workspace is on another machine, all of it is cop
 paths you paste. They go to a new folder in `~/.cache/ttb/pasted` there that only you can read; ttb removes those that
 are older than a week when it copies again.
 
+## Pictures an agent shows
+
+Claude Code shows small versions of the pictures it reads and gets, in its full-screen view, and a click makes them
+larger. It does so only in terminals it knows by name, so ttb answers with a name it knows and its own after that. This
+needs Claude Code 2.1.353 or newer; one that was already running has to be started again. In a terminal instead of the
+window, ttb draws pictures as colored blocks.
+
+![An agent in a terminal has read checkout.png and shows the picture below that line, then goes on with its answer.](assets/manual/agent-picture-light.webp "The picture stands where the agent read it.")
+
+Over a network this is off: one picture takes many times what text does, and is sent again when its size changes.
+*Pictures from other machines* on the *Remote machines* page of the settings turns it on, for programs behind `ssh` and
+in [workspaces on another machine](remote-workspaces.md#workspaces-over-there). The agent asks once, when it starts, so start it
+again after changing this. One that was started on the machine itself keeps its pictures when you look at it from
+elsewhere.
+
+In `tmux`, Claude Code needs `allow-passthrough` and `focus-events` to be on. To have no pictures at all, set
+`CLAUDE_CODE_IMAGE_THUMBNAILS=0`.
+
 ## Go on with a session
 
 Search Everywhere lists past sessions with their agent, age, branch and folder, and Enter goes on with one. It reads

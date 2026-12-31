@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Claude Code shows the pictures it reads and gets in a terminal of ttb (2.1.353 or newer, started anew). It asks for the name of the terminal and shows them only where it knows that; ttb gives one it knows now, with its own after it. Before, programs heard the name of a library.
+- *Pictures from other machines* (`remote_images`) lets programs behind `ssh` and in remote workspaces do the same. It is off at first, as pictures take much more data than text.
 - Fixed: a window that lost another machine took no keys and clicks until it was back, and didn't say why it stayed away. A box now has the reason of the last attempt, with *Try Now*, which can ask for a password, *Back to This Computer* and *Wait*. A short break still mends itself without it. It is the same in a terminal.
 - When a machine has another key than the known one, *Replace Key…* shows both and replaces the known one after you confirm. Only the key that was shown is taken. This works for a machine you are opening, too.
 

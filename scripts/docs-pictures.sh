@@ -2,6 +2,7 @@
 # The pictures of the manual, played by looks.sh in its made-up projects:
 #   Z=2 SCENE=docs-pictures.sh CONF='"font_family": "JetBrains Mono", "ui_font_family": "Open Sans"' \
 #     scripts/looks.sh bin/ttb PICTURES-FOLDER dark|light 1960x1280
+# agent-picture comes from SCENE=shown-pictures.sh, started the same way.
 [ -n "${pics:-}" ] || { echo "looks.sh plays this, see above"; exit 2; }
 sleep 1; shot first
 MANUAL=1 . "$here/site-pictures.sh"

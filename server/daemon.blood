@@ -95,6 +95,8 @@ struct Conn {
     /// Those whose output it didn't take fast enough, and whether it was told. It asks for them then.
     behind: Vec<(u64, bool)> = []
     flow: Flow = Flow {}
+    /// It is on another machine, and pictures of programs may come there too.
+    pictures: bool = false
 }
 
 /// A closed tab: its layout, and the folder of each pane.
@@ -327,7 +329,7 @@ fn pump_panes(mut d: Daemon) needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host }
         d.panes[i].dirty = true
         d.panes[i].look_due = true
         let answers: std.bytes.Bytes = std.mem.replace(mut d.panes[i].term.replies, std.bytes.Bytes.new())
-        d.panes[i].input.push_bytes(answers.view_of())
+        d.panes[i].input.push_bytes(named(d, i, answers).view_of())
         pass_output(mut d, i, got.view_of())
         shell_events(mut d, i)
     }
@@ -800,7 +802,7 @@ fn space_json(d: Daemon, w: Workspace) -> str {
     for t in w.tabs { tabs.push(tab_json(d, t)) }
     let holder: str = ""
     for c in d.conns { if c.ws == w.id && c.holds { holder = c.kind.clone() } }
-    "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"clients\":${std.json.encode(showing)},\"holder\":${std.json.encode(holder)},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
+    "{\"id\":${w.id},\"name\":${std.json.encode(w.name)},\"active_tab\":${w.active},\"attached\":${d.conns.any({ c => c.ws == w.id })},\"clients\":${std.json.encode(showing)},\"holder\":${std.json.encode(holder)}${if w.plain { ",\"plain\":true" } else { "" }},\"tabs\":[${std.text.join(tabs, ",")}],${groups_json(w)}}"
 }
 
 /// A command line without the settings that `env` gives it.
@@ -1446,6 +1448,7 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             // An icon without a window makes room.
             if text(v, "client") == "window" { for i in 0..d.conns.len() { if d.conns[i].events { d.conns[i].io.put("{\"event\":\"window\"}") } } }
             let yours: bool = !d.conns[conn].claims || d.conns[conn].holds
+            if yours { d.spaces[s].plain = d.conns[conn].unpictured() }
             if flag(v, "counts") && d.conns[conn].kind.contains(" on ") { d.conns[conn].flow.on = true }
             let shown: str = if yours && flag(v, "screens") { ",\"screens\":${screens(mut d, conn, s, v)}" } else { "" }
             // Its terminals don't show there, so nothing they print is of use.
@@ -1466,6 +1469,14 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
             if text(v, "cwd") != "" { let _ = handle(mut d, conn, "tab.new", std.json.Value.parse("{\"ws\":\"$ws\",\"cwd\":${std.json.encode(text(v, "cwd"))}}") ?? .Null)? }
             d.conns[i].io.put("{\"event\":\"raise\"}")
             "{\"delivered\":true,\"ws\":$ws}"
+        },
+        // Whether a client on another machine wants the pictures of programs.
+        "pictures.show" => {
+            d.conns[conn].pictures = flag(v, "on")
+            let plain: bool = d.conns[conn].unpictured()
+            let ws: u64 = d.conns[conn].ws
+            if !d.conns[conn].claims || d.conns[conn].holds { for w in mut d.spaces { if w.id == ws { w.plain = plain } } }
+            "true"
         },
         "events" => {
             d.conns[conn].events = true

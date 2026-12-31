@@ -140,6 +140,7 @@
 | `verify_host_keys` | `true` | 关闭后，`ssh` 接受机器出示的任何密钥 |
 | `ssh_warn_on_close` | `false` | 关闭处于 `ssh` 中的窗格前询问 |
 | `ssh_loopback_forward` | `true` | 转发远程工作区的端口 |
+| `remote_images` | `false` | `ssh` 另一端和远程工作区里的程序也可以[显示图片](agents.md#pictures-an-agent-shows)；从程序下次启动起生效 |
 
 ## 快捷键
 {: #shortcuts}

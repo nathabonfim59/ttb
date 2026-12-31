@@ -133,6 +133,7 @@ What starts in a new pane is only in the file:
 | `verify_host_keys` | `true` | off: `ssh` accepts any key a machine shows |
 | `ssh_warn_on_close` | `false` | ask before closing a pane that is in `ssh` |
 | `ssh_loopback_forward` | `true` | forward ports of remote workspaces |
+| `remote_images` | `false` | programs behind `ssh` and in remote workspaces may [show pictures](agents.md#pictures-an-agent-shows) too; this counts from the next start of the program |
 
 ## Shortcuts
 

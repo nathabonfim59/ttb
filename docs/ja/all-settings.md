@@ -140,6 +140,7 @@
 | `verify_host_keys` | `true` | オフ：`ssh` はマシンが示すどの鍵も受け入れる |
 | `ssh_warn_on_close` | `false` | `ssh` 中のペインを閉じる前に確認 |
 | `ssh_loopback_forward` | `true` | リモートワークスペースのポートを転送 |
+| `remote_images` | `false` | `ssh` の先やリモートワークスペースのプログラムも[画像を表示](agents.md#pictures-an-agent-shows)できる。プログラムを次に起動したときから有効 |
 
 ## ショートカット
 {: #shortcuts}
