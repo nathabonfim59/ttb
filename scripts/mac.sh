@@ -195,7 +195,8 @@ function run(a) {
 }
 J
 }
-area=($(reader | grep AXTextArea | grep -m1 Terminal | sed 's/.* @//; s/[, ]/ /g')); c=$(wide "$(panes | sort -n | tail -1)"); echo "the pane is at ${area[*]}, $c wide"
+# What the terminal shows has several lines; its place is at the end of the last.
+area=($(reader | awk '/AXTextArea .Terminal/ { f = 1 } f && / @[0-9]+,[0-9]+ [0-9]+,[0-9]+$/ { sub(/.* @/, ""); gsub(/,/, " "); print; exit }')); c=$(wide "$(panes | sort -n | tail -1)"); echo "the pane is at ${area[*]}, $c wide"
 px() { echo $((area[0] + 8 + $1 * (area[2] - 8) / c + 4)); }; py() { echo $((area[1] + 15 + $1 * 18)); }
 line "clear; echo 'word-one two'; echo 'three four'"; printf none | pbcopy
 taps "$(px 10)" "$(py 0)" 2 "$(px 3)" "$(py 0)"; sleep 0.4; shot pull-words; events 'keystroke "c" using command down'; sleep 0.5; check "two clicks and a drag take whole words" "[$(pbpaste)]" "[word-one two]"
@@ -205,7 +206,7 @@ taps $((f[0] + f[2] / 2)) $((f[1] + f[3] / 2)) 3 $((f[0] + f[2] / 2 - 30)) $((f[
 line "clear; echo 'Run(T=./far; go)'"; events 'key down command'; taps "$(px 8)" "$(py 0)" 1 "$(px 8)" "$(py 0)" 1; events 'key up command'; sleep 1.5; shot given-folder; check "cmd-click shows a folder that a variable gets" "$(reader)" "'▾ far"
 events 'key code 53'; sleep 0.5; line "clear; echo 'Run(S=./far/given.txt; go)'"; events 'key down command'; taps "$(px 12)" "$(py 0)" 1 "$(px 12)" "$(py 0)" 1; events 'key up command'; sleep 1.5; shot given-file; check "and opens a file" "$(reader)" "from-given"; events 'key code 53'; sleep 0.5
 for _ in 1 2; do "$t" tab close "$(order | awk '{ print $NF }')" >/dev/null; sleep 1; done
-events 'keystroke "q" using command down\'; sleep 1.5
+events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"
 if [ -n "$dist" ]; then
