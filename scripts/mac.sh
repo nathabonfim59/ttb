@@ -122,7 +122,7 @@ timeout 30 osascript -l JavaScript - 760 540 420 200 <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
 function run(a) {
   const [x0, y0, x1, y1] = a.map(Number), go = (k, x, y) => { $.CGEventPost(0, $.CGEventCreateMouseEvent($(), k, { x, y }, 0)); $.usleep(40000) }
-  go(5, x0, y0); $.usleep(300000); go(1, x0, y0); $.usleep(400000)
+  go(5, x0, y0); $.usleep(900000); go(1, x0, y0); $.usleep(400000)
   for (let i = 1; i <= 30; i++) go(6, x0 + (x1 - x0) * i / 30, y0 + (y1 - y0) * i / 30)
   $.usleep(600000); go(6, x1 + 2, y1); $.usleep(300000); go(2, x1 + 2, y1)
 }
@@ -139,7 +139,7 @@ pull() { timeout 20 osascript -l JavaScript - "$@" <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
 function run(a) {
   const [x0, y0, x1, y1] = a.map(Number), go = (k, x, y) => { $.CGEventPost(0, $.CGEventCreateMouseEvent($(), k, { x, y }, 0)); $.usleep(40000) }
-  go(5, x0, y0); $.usleep(300000); go(1, x0, y0); $.usleep(300000)
+  go(5, x0, y0); $.usleep(900000); go(1, x0, y0); $.usleep(300000)
   for (let i = 1; i <= 15; i++) go(6, x0 + (x1 - x0) * i / 15, y0 + (y1 - y0) * i / 15)
   $.usleep(500000)
 }
@@ -150,6 +150,25 @@ ids=($(order)); "$t" tab rename "${ids[0]}" Alpha >/dev/null; "$t" tab rename "$
 a=($(spot Alpha)); b=($(spot Beta)); echo "Alpha at ${a[*]}, Beta at ${b[*]}"
 pull "${b[@]}" $((a[0] + 20)) $((a[1] - 10)); shot drag-tab; events 'key code 53'; sleep 0.4; shot drag-tab-back; up $((a[0] + 20)) $((a[1] - 10)); check "Escape puts a dragged tab back" "$(order)" "$was"
 pull "${b[@]}" $((a[0] + 20)) $((a[1] - 10)); up $((a[0] + 20)) $((a[1] - 10)); check "a tab is dragged before another" "$(order)" "${ids[1]} ${ids[0]} "
+# Held over a tab for three seconds: that one opens, and what is held goes beside its pane; a tab, and then the split it became.
+front() { "$t" ls --json | grep -o '"active_tab":[0-9]*' | head -1 | cut -d: -f2; }
+home() { "$t" pane ls --json | grep -o '"pane":[0-9]*\|"tab":[0-9]*' | cut -d: -f2 | paste -d' ' - - | awk -v p="$1" '$1 == p { print $2 }'; }
+wide() { "$t" pane ls --json | grep -o '"pane":[0-9]*\|"cols":[0-9]*' | cut -d: -f2 | paste -d' ' - - | awk -v p="$1" '$1 == p { print $2 }'; }
+# The button stays down on the way.
+on() { timeout 20 osascript -l JavaScript -e "ObjC.import('CoreGraphics'); ObjC.import('unistd'); for (let i = 1; i <= 10; i++) { \$.CGEventPost(0, \$.CGEventCreateMouseEvent(\$(), 6, { x: $1 + ($3 - $1) * i / 10, y: $2 + ($4 - $2) * i / 10 }, 0)); \$.usleep(40000) }" >/dev/null 2>&1; sleep 0.5; }
+"$t" tab new >/dev/null; sleep 0.8; c=$(order | awk '{ print $NF }'); cp=$(panes | sort -n | tail -1); "$t" tab rename "$c" Gamma >/dev/null; "$t" tab new >/dev/null; sleep 0.8; d=$(order | awk '{ print $NF }'); dp=$(panes | sort -n | tail -1); "$t" tab rename "$d" Delta >/dev/null; sleep 1.5; was=$(order); full=$(wide "$cp")
+b=($(spot Beta)); g=($(spot Gamma)); e=($(spot Delta)); area=($(reader | grep -m1 AXTextArea | sed 's/.* @//; s/[, ]/ /g')); echo "Beta at ${b[*]}, Gamma at ${g[*]}, Delta at ${e[*]}, panes at ${area[*]}, $full wide"
+pull "${e[@]}" "${g[@]}"; check "a moment over a tab opens nothing" "= $(front)" "= $d"; sleep 3.2; shot linger-tab; check "three seconds over a tab open it" "= $(front)" "= $c"
+events 'key code 53'; sleep 0.8; shot linger-tab-back; check "Escape brings back the tab from before" "= $(front) $(order)" "= $d $was"; up "${g[@]}"
+pull "${e[@]}" "${g[@]}"; sleep 3.2; up "${g[@]}"; shot linger-tab-after; check "a tab goes into the split of another" "$(home "$dp") $(order)" "$c ${was% "$d" }"
+halves() { local x y; x=$(wide "$cp"); y=$(wide "$dp"); if ((x + y + 1 >= full - 2 && x + y <= full && x - y <= 2 && y - x <= 2)); then echo halves; else echo "$x and $y of $full"; fi; }
+check "both get half of the room" "$(halves)" halves
+# The grip in the middle of the right one's top row.
+r=($((area[0] + 16 + (area[2] - 16) * 3 / 4)) $((area[1] + 15)))
+pull "${r[@]}" "${b[@]}"; sleep 3.2; shot linger-split; check "a split opens a tab too" "= $(front)" "= ${ids[1]}"; up "${b[@]}"; shot linger-split-after; check "and goes into it" "= $(home "$dp")" "= ${ids[1]}"; "$t" tab select "$c" >/dev/null; sleep 1; shot linger-left; check "the one it left has all the room again" "= $(wide "$cp") =" "= $full ="; "$t" tab select "${ids[1]}" >/dev/null; sleep 1
+# And back, let go of over the left half of the pane there.
+pull "${r[@]}" "${g[@]}"; sleep 3.2; x=$((area[0] + area[2] / 8)); y=$((area[1] + area[3] / 2)); on "${g[@]}" "$x" "$y"; shot linger-side; up "$x" "$y"; shot linger-side-after; check "it lands beside the pane it is let go of on" "$(home "$dp") $(halves)" "$c halves"
+"$t" tab close "$c" >/dev/null; sleep 1; check "the other tabs are as they were" "= $(order)" "= ${ids[1]} ${ids[0]} "
 "$t" tab new --cwd "$dir/tree" >/dev/null; sleep 1.5; events 'keystroke "e" using {command down, shift down}'; sleep 2
 a=($(spot kept.txt)); b=($(spot '▸ into')); echo "kept.txt at ${a[*]}, into at ${b[*]}"
 pull "${a[@]}" "${b[@]}"; shot drag-file; up "${b[@]}"; sleep 1; shot drag-file-after; check "a file is dragged into a folder" "$(cat "$dir/tree/into/kept.txt" 2>&1) [$(ls "$dir/tree" | tr '\n' ' ')]" "kept [into kept.txt out.txt ]"

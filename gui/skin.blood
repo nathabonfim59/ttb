@@ -29,10 +29,11 @@ struct Skin {
     tip: Option<ttb.client.TipCard> = .None
     ghost: Option<ttb.client.Ghost> = .None
     mark: Option<ttb.client.DropMark> = .None
+    grip: Option<ttb.client.Grip> = .None
     patches: Vec<Patch> = []
 }
 
-/// A part of the picture with something over it (x, y, wide, high), which of the three that is, and what is under it.
+/// A part of the picture with something over it (x, y, wide, high), which of the four that is, and what is under it.
 struct Patch { of: u64, at: (u64, u64, u64, u64), under: Vec<u8> }
 
 /// A box over everything else, in cells.
@@ -1303,9 +1304,13 @@ fn Canvas.dressed(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     }
     let cw: u64 = g.cell_w
     let done: (u64, u64) = cv.skinned(mut s, mut u, mut f, mut g, mut glass, move under, move rows, given)
-    let (mark, ghost, tip) = (u.drop_mark(), u.ghost(), u.tip_card())
-    let same: Vec<bool> = [mark == s.mark, ghost == s.ghost, tip == s.tip]
+    let (mark, ghost, tip, grip) = (u.drop_mark(), u.ghost(), u.tip_card(), u.grip_button())
+    let same: Vec<bool> = [mark == s.mark, ghost == s.ghost, tip == s.tip, grip == s.grip]
     let now: Vec<Patch> = []
+    if grip is .Some(k) && u.sizes is .Some(z) {
+        let room: ttb.server.Rect = u.pane_room()
+        now.push(cv.p.grip(u, k, (PAD + room.col * cw + u.inset + k.col * z.2, PAD + room.row * g.cell_h + u.above + k.row * z.3), (z.2, z.3)))
+    }
     if mark is .Some(m) { cv.p.landing(mut now, u, m, cw) }
     if ghost is .Some(k) && u.finger is .Some(at) { now.push(cv.p.ghost_card(mut s.text, u, k, at)) }
     if tip is .Some(k) {
@@ -1313,6 +1318,7 @@ fn Canvas.dressed(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
         now.push(Patch { of: 2, at, under })
     }
     s.mark = mark
+    s.grip = grip
     s.ghost = ghost
     s.tip = tip
     let (top, end) = if done == (0, 0) { (cv.p.h, 0u64) } else { done }
@@ -1369,6 +1375,29 @@ fn Picture.landing(mut p: Picture, mut kept: Vec<Patch>, u: ttb.client.Ui, m: tt
     if high <= round * 2 || wide <= round * 2 { return }
     for e in [(l, a.y, wide, round), (l, a.y + high - round, wide, round), (l, a.y + round, thick, high - round * 2), (l + wide - thick, a.y + round, thick, high - round * 2)] { kept.push(p.patch(0, e.0, e.1, e.2, e.3)) }
     p.hoop(l, a.y, wide, high, corner, thick, color)
+}
+
+/// Paints the grip of a pane over its top row, whose cells there begin at `at`: a plain button with round ends
+/// and three dots, through which one still sees what is there.
+fn Picture.grip(mut p: Picture, u: ttb.client.Ui, k: ttb.client.Grip, at: (u64, u64), cell: (u64, u64)) -> Patch {
+    let look: ttb.client.Look = ttb.client.look_of(u.theme, u.theme.back, ttb.client.TAG_BUTTON, k.state, false)
+    let (wide, high) = (k.cols * cell.0, u.px(ttb.client.GRIP_HIGH))
+    // In the middle of the row, also where that is less high.
+    let top: u64 = (at.1 + cell.1 / 2).saturating_sub(high / 2)
+    let kept: Patch = p.patch(3, at.0, top, wide, high)
+    let line: f64 = std.num.max(u.px(1.0), 1).to_f64()
+    for j in 0..high { for i in 0..wide {
+        let d: f64 = beyond(i.to_f64() + 0.5, j.to_f64() + 0.5, 0.0, 0.0, wide.to_f64(), high.to_f64(), high.to_f64() / 2.0)
+        let (all, inner) = ((0.5 - d).max(0.0).min(1.0), (0.5 - d - line).max(0.0).min(1.0))
+        if all <= 0.0 { continue }
+        // One color for each pixel, so that the edge covers as much as what it is around.
+        p.dot((at.0 + i).to_i64(), (top + j).to_i64(), mixed(look.edge, look.fill, (inner / all * 100.0).to_u32()), (all * ttb.client.GRIP_COVER).to_u32())
+    } }
+    let (dot, step) = (std.num.max(u.px(ttb.client.GRIP_DOT), 2), u.px(ttb.client.GRIP_STEP))
+    let color: u32 = if k.state == 0 { tint(u.theme).muted } else { look.text }
+    let (x, y) = ((at.0 + (wide - std.num.min(step * 2 + dot, wide)) / 2).to_i64(), (top + (high - std.num.min(dot, high)) / 2).to_i64())
+    for i in 0..3u64 { p.round(x + (i * step).to_i64(), y, dot, dot, dot.to_f64() / 2.0, color, 255) }
+    kept
 }
 
 /// Paints the card of what is dragged beside the pointer, which is at `at` inside the margin.

@@ -175,7 +175,7 @@ try {
     $q = $a.Current.BoundingRectangle; [int]($q.X + $q.Width / 2); [int]($q.Y + $q.Height / 2)
   }
   function Pull($from, $to) {
-    [U]::SetCursorPos($from[0], $from[1]) | Out-Null; Start-Sleep -Milliseconds 300; [U]::Mouse(2, 0); Start-Sleep -Milliseconds 300
+    [U]::SetCursorPos($from[0], $from[1]) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 900; [U]::Mouse(2, 0); Start-Sleep -Milliseconds 300
     foreach ($i in 1..15) { [U]::SetCursorPos($from[0] + ($to[0] - $from[0]) * $i / 15, $from[1] + ($to[1] - $from[1]) * $i / 15) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 20 }
     Start-Sleep -Milliseconds 600
   }
@@ -184,6 +184,25 @@ try {
   $a = Spot Alpha; $b = Spot Beta; "Alpha at $a, Beta at $b"; $to = @(($a[0] + 20), ($a[1] - 10))
   Pull $b $to; Shot drag-tab; [U]::Chord(@(27)); Start-Sleep -Milliseconds 400; Shot drag-tab-back; Drop; Check "Escape puts a dragged tab back" "= $(Order)" "= $was"
   Pull $b $to; Drop; Check "a tab is dragged before another" "= $(Order)" "= $($ids[1]) $($ids[0])"
+  # Held over a tab for three seconds: that one opens, and what is held goes beside its pane; a tab, and then the split it became.
+  function Front { [regex]::Match((T ls --json), '"active_tab":(\d+)').Groups[1].Value }
+  function Pane($id) { (T pane ls --json | ConvertFrom-Json).panes | Where-Object { $_.pane -eq $id } }
+  function Halves { $x = (Pane $cp).cols; $y = (Pane $dp).cols; if ($full -gt 20 -and $x + $y + 1 -ge $full - 2 -and $x + $y -le $full -and [Math]::Abs($x - $y) -le 2) { 'halves' } else { "$x and $y of $full" } }
+  T tab new | Out-Null; Start-Sleep 2; $gamma = ((Order) -split ' ')[-1]; $cp = @(Panes)[-1]; T tab rename $gamma Gamma | Out-Null
+  T tab new | Out-Null; Start-Sleep 2; $delta = ((Order) -split ' ')[-1]; $dp = @(Panes)[-1]; T tab rename $delta Delta | Out-Null; Start-Sleep 2; $was = Order; $full = (Pane $cp).cols
+  $b = Spot Beta; $g = Spot Gamma; $e = Spot Delta; $area = (Told | Where-Object { $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Document' } | Select-Object -First 1).Current.BoundingRectangle; "Beta at $b, Gamma at $g, Delta at $e, panes at $area, $full wide"
+  Pull $e $g; Check "a moment over a tab opens nothing" "= $(Front)" "= $delta"; Start-Sleep -Milliseconds 3200; Shot linger-tab; Check "three seconds over a tab open it" "= $(Front)" "= $gamma"
+  [U]::Chord(@(27)); Start-Sleep -Milliseconds 800; Shot linger-tab-back; Check "Escape brings back the tab from before" "= $(Front) $(Order)" "= $delta $was"; Drop
+  Pull $e $g; Start-Sleep -Milliseconds 3200; Drop; Shot linger-tab-after; Check "a tab goes into the split of another" "= $((Pane $dp).tab) $(Order) =" "= $gamma $($was -replace " $delta$") ="
+  Check "both get half of the room" (Halves) halves
+  # The grip in the middle of the right one's top row.
+  $r = @([int]($area.X + 16 + ($area.Width - 16) * 3 / 4), [int]($area.Y + 15))
+  Pull $r $b; Start-Sleep -Milliseconds 3200; Shot linger-split; Check "a split opens a tab too" "= $(Front) =" "= $($ids[1]) ="; Drop; Shot linger-split-after; Check "and goes into it" "= $((Pane $dp).tab) =" "= $($ids[1]) ="; T tab select $gamma | Out-Null; Start-Sleep 1; Shot linger-left; Check "the one it left has all the room again" "= $((Pane $cp).cols) =" "= $full ="; T tab select $ids[1] | Out-Null; Start-Sleep 1
+  # And back, let go of over the left half of the pane there.
+  Pull $r $g; Start-Sleep -Milliseconds 3200; $to = @([int]($area.X + $area.Width / 8), [int]($area.Y + $area.Height / 2))
+  foreach ($i in 1..10) { [U]::SetCursorPos($g[0] + ($to[0] - $g[0]) * $i / 10, $g[1] + ($to[1] - $g[1]) * $i / 10) | Out-Null; [U]::Mouse(1, 0) }
+  Start-Sleep -Milliseconds 500; Shot linger-side; Drop; Shot linger-side-after; Check "it lands beside the pane it is let go of on" "$((Pane $dp).tab) $(Halves)" "$gamma halves"
+  T tab close $gamma | Out-Null; Start-Sleep 1; Check "the other tabs are as they were" "= $(Order) =" "= $($ids[1]) $($ids[0]) ="
   New-Item -ItemType Directory "$dir\tree\into" | Out-Null; Set-Content "$dir\tree\kept.txt" kept; Set-Content "$dir\tree\out.txt" out
   T tab new --cwd "$dir\tree" | Out-Null; Start-Sleep 3; Keys $C $S 0x45; Start-Sleep 2
   $a = Spot kept.txt; $b = Spot '▸ into'; "kept.txt at $a, into at $b"

@@ -1,0 +1,156 @@
+/// A tab that something is held over for a while comes to the front, so that what is held can go beside its panes:
+/// a tab into another one's split, or a pane into another tab.
+///
+/// Nothing here runs before something is dragged, and with neither the sidebar nor the strip there are no tabs to be
+/// held over, so not even then.
+namespace ttb.client
+
+/// How long that takes, in milliseconds.
+const LINGER: u64 = 3000
+
+struct Linger {
+    /// The tab that the pointer is on, 0 for none, and since when.
+    on: u64 = 0
+    since: u64 = 0
+    /// The tab that came to the front this way, and whether it was zoomed.
+    opened: u64 = 0
+    zoomed: bool = false
+    /// The one that was in front before, and the one to go back to now that nothing is held any more.
+    was: u64 = 0
+    back: u64 = 0
+}
+
+/// The tab at a place of the sidebar or the strip, 0 for none.
+fn Ui.tab_below(u: Ui, row: u64, col: u64) -> u64 {
+    if row < u.strip() {
+        let tab: u64 = u.chip_at(col)
+        return if tab == BACK_TAB || tab == NEXT_TAB { 0 } else { tab }
+    }
+    if !u.on_side(row, col) { return 0 }
+    if u.side_row(row) is .Some(x) { x.tab } else { 0 }
+}
+
+/// The tab that is held, or the one that the pane that is held is in.
+fn Ui.drag_home(u: Ui) -> u64 { if u.lifted != 0 { u.tab_with(u.lifted) } else { u.side_drag } }
+
+/// Whether a pane shares its tab with others.
+fn Ui.shares_tab(u: Ui, pane: u64) -> bool {
+    let .Some(root) = u.root_of(u.tab_with(pane)) else { return false }
+    let ids: Vec<u64> = []
+    root.panes(mut ids)
+    ids.len() > 1
+}
+
+/// Something that is held came to a place.
+fn Ui.linger_at(mut u: Ui, row: u64, col: u64, now: u64) {
+    if u.side_width() == 0 && u.strip() == 0 { return }
+    let on: u64 = if u.drags_row() { u.tab_below(row, col) } else { 0 }
+    // Its own tab only opens to bring a pane back to it.
+    if on == u.linger.opened || (on == u.drag_home() && (u.lifted == 0 || on == u.current())) { on = 0 }
+    if on == u.linger.on { return }
+    u.linger.on = on
+    u.linger.since = now
+}
+
+/// Opens the tab once it was held there long enough, and goes back to the one from before when nothing came of it.
+fn Ui.settle_linger(mut u: Ui, mut l: Link, now: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let back: u64 = std.mem.replace(mut u.linger.back, 0)
+    if back != 0 && back != u.current() && u.tab_ids().contains(back) { u.go(mut l, back)? }
+    let to: u64 = u.linger.on
+    if to == 0 || now < u.linger.since + LINGER * MS { return }
+    u.linger.on = 0
+    if !u.drags_row() { return }
+    if u.linger.was == 0 { u.linger.was = u.current() }
+    u.zoom_again()
+    if to != u.current() { u.go(mut l, to)? }
+    u.linger.opened = if to == u.drag_home() { 0 } else { to }
+    // Zoomed, there would be no place beside its panes.
+    u.linger.zoomed = std.mem.replace(mut u.zoom, false)
+    u.reads_again = true
+}
+
+/// A tab that only came to the front for this is zoomed as it was.
+fn Ui.zoom_again(mut u: Ui) {
+    if !std.mem.replace(mut u.linger.zoomed, false) { return }
+    u.reads_again = true
+    if u.current() == u.linger.opened { u.zoom = true } else if !u.zoomed.contains(u.linger.opened) { u.zoomed.push(u.linger.opened) }
+}
+
+/// Nothing is held any more. `landed` is whether it went where it was held, so that this tab stays in front.
+fn Ui.end_linger(mut u: Ui, landed: bool) {
+    if !landed { u.zoom_again() }
+    u.linger = Linger { back: if landed { 0 } else if u.linger.was != 0 { u.linger.was } else { u.linger.back } }
+}
+
+/// The pane got a tab of its own, which is in front now.
+fn Ui.leave_linger(mut u: Ui) {
+    if u.linger.zoomed { u.zoomed.push(u.linger.opened) }
+    u.end_linger(true)
+}
+
+/// Whether what is held goes into the tab that came to the front, as the pointer is still on that one's name.
+fn Ui.joins(u: Ui) -> bool { u.linger.opened != 0 && u.linger.opened == u.current() && !u.rects.is_empty() && u.tab_below(u.pointer.line, u.pointer.col) == u.linger.opened }
+
+/// An edge around that name.
+fn Ui.join_mark(u: Ui) -> Option<DropMark> {
+    let (row, col) = (u.pointer.line, u.pointer.col)
+    if row >= u.strip() { return .Some(DropMark { kind: DROP_INTO, row, last: row, from: 0, to: u.side_width() - 1 }) }
+    for x in u.chips() { if x.0 == u.linger.opened && col >= x.1 && col < x.2 { return .Some(DropMark { kind: DROP_INTO, row, last: row, from: x.1, to: x.2 }) } }
+    .None
+}
+
+/// The side of a pane where something new has the most room.
+fn roomy_side(r: ttb.server.Rect) -> str { if r.rows * 2 > r.cols { "down" } else { "right" } }
+
+/// The pane of a tab that something goes beside when nobody pointed at one, and the side of it.
+fn Ui.beside_in(u: Ui, tab: u64) -> Option<(u64, str)> {
+    let .Some(root) = u.root_of(tab) else { return .None }
+    let active: u64 = 0
+    for t in list_in(u.space, "tabs") { if ttb.server.num(t, "id") == Option.Some(tab) { active = ttb.server.num(t, "active") ?? 0 } }
+    let (all, spots): (ttb.server.Rect, Vec<ttb.server.Rect>) = (u.pane_area(), [])
+    ttb.server.layout(root, all.row, all.col, all.rows, all.cols, mut spots)
+    for r in spots { if r.pane == active { return .Some((r.pane, roomy_side(r))) } }
+    if spots.is_empty() { .None } else { .Some((spots[0].pane, roomy_side(spots[0]))) }
+}
+
+/// The actions that do the same without a pointer. What is moved is the tab or the pane in front, or the one that
+/// `arg` begins with; the tab that it goes into comes after it, and is asked for when it is missing.
+fn Ui.split_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let tab: bool = name == "MoveTabToSplit"
+    if !tab && name != "MovePaneToTab" && name != "MovePaneToSplit" { return false }
+    if u.inbox.open { u.show_inbox(mut l, false, false)? }
+    let f: Vec<str> = arg.split(" ")
+    let what: u64 = std.num.parse_u64(f[0]) catch { _ => if tab { u.current() } else { u.active } }
+    let from: u64 = if tab { what } else { u.tab_with(what) }
+    if name == "MovePaneToTab" {
+        if !u.shares_tab(what) {
+            u.note = "This split already has a tab of its own"
+            return true
+        }
+        u.zoom = false
+        let ids: Vec<u64> = u.tab_ids()
+        let at: u64 = ids.len()
+        for i in 0..ids.len() { if ids[i] == from { at = i + 1 } }
+        let r: std.json.Value = l.call("pane.move", "{\"pane\":$what,\"at\":$at}")?
+        // It stays in the pinned group that it was in.
+        let group: u64 = u.home_of(from).0
+        if group != 0 { let _ = l.call("tab.group", "{\"tab\":${ttb.server.num(r, "tab") ?? 0},\"group\":$group}")? }
+        return true
+    }
+    if f.len() < 2 {
+        let all: Vec<(str, str, str)> = []
+        for t in u.recent_tabs() { if t != from { all.push((u.tab_row(t).label.clone(), name.clone(), "$what $t")) } }
+        if all.is_empty() { u.note = "There is no other tab" } else { u.menu("Move into the Tab", all) }
+        return true
+    }
+    let to: u64 = std.num.parse_u64(f[1]) catch { _ => 0 }
+    let .Some(at) = u.beside_in(to) else {
+        u.note = "That tab is gone"
+        return true
+    }
+    // Both of them show, also when that tab was zoomed.
+    u.zoom = false
+    u.zoomed.retain { t => t != to }
+    let _ = l.call("pane.move", "{\"${if tab { "tab" } else { "pane" }}\":$what,\"to\":${at.0},\"side\":\"${at.1}\",\"edge\":false}")?
+    true
+}
