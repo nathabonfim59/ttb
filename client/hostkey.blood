@@ -1,0 +1,125 @@
+/// A machine that shows another key than the known one, which `ssh` refuses. The known one is replaced only after
+/// both were shown, and then only the key that was shown is taken.
+namespace ttb.client
+
+/// What `ssh` said about it, and where the window was going.
+pub struct KeyChange {
+    /// As the file of known keys has it, like `[box]:2222`.
+    name: str
+    file: str
+    /// The kind of the known one there, like ED25519.
+    kind: str = ""
+    /// The kind and the fingerprint of the one it shows now.
+    now: str = ""
+    sent: str = ""
+    /// Someone looked at it and wants it.
+    agreed: bool = false
+    host: str = ""
+    ws: str = ""
+    make: str = ""
+    look: bool = false
+    window: bool = false
+}
+
+/// Reads the complaint of `ssh`; `.None` when it is about something else, or when a part is missing.
+pub fn key_change(said: str) -> Option<KeyChange> {
+    let k: KeyChange = KeyChange { name: "", file: "" }
+    let lines: Vec<str> = said.lines()
+    for i in 0..lines.len() {
+        let l: str = lines[i].trim()
+        if l.starts_with("The fingerprint for the ") && i + 1 < lines.len() {
+            let next: str = lines[i + 1].trim()
+            let kind: Vec<str> = l[24..l.len()].clone().split(" ")
+            k.now = kind[0].clone()
+            k.sent = if next.ends_with(".") { next[0..next.len() - 1].clone() } else { next }
+        }
+        if l.starts_with("Offending ") {
+            let at: u64 = l.find(" key in ") catch { NotFound { .. } => continue }
+            // The number of the line follows; a file can have a colon of its own.
+            let end: u64 = l.len()
+            while end > at + 8 && l.byte(end - 1) != ':' { end -= 1 }
+            if end <= at + 9 { continue }
+            k.kind = l[10..std.num.max(at, 10)].clone()
+            k.file = l[at + 8..end - 1].clone()
+        }
+        if l.starts_with("Host key for ") {
+            let at: u64 = l.find(" has changed") catch { NotFound { .. } => continue }
+            if at > 13 { k.name = l[13..at].clone() }
+        }
+    }
+    let whole: bool = k.name != "" && !k.name.starts_with("-") && !k.name.contains(" ") && k.file != "" && !k.file.starts_with("-") && k.sent.starts_with("SHA256:") && k.sent.len() > 40 && !k.sent.contains(" ")
+    if whole { .Some(k) } else { .None }
+}
+
+/// The same as a list of one or none, for the machine `host`.
+fn key_in(said: str, host: str) -> Vec<KeyChange> {
+    let .Some(k) = key_change(said) else { return [] }
+    k.host = host.clone()
+    [k]
+}
+
+/// The kind and fingerprint of a known key in what `ssh-keygen -l -F` prints: the one of that kind, else the first.
+pub fn known_print(out: str, kind: str) -> str {
+    let first: str = ""
+    for l in out.lines() {
+        if l.starts_with("#") { continue }
+        let w: Vec<str> = l.trim().split(" ")
+        for i in 1..w.len() { if w[i].starts_with("SHA256:") {
+            let one: str = "${w[i - 1]} ${w[i]}"
+            if w[i - 1] == kind { return one }
+            if first == "" { first = one }
+        } }
+    }
+    first
+}
+
+/// The `ssh-keygen` that came with the `ssh` in use. On Windows there can be two, and that of Git writes paths
+/// in a way of its own.
+fn keygen() -> str needs { ttb.sys.Sys, std.sys.Host } {
+    if !std.os.windows() { return "ssh-keygen" }
+    let beside: str = "${std.path.parent(ttb.sys.which("ssh").replace("\\", "/")) ?? "."}/ssh-keygen.exe"
+    if std.sys.Fs.exists(beside) ?? false { beside } else { "ssh-keygen" }
+}
+
+/// Shows both keys and asks. Enter leaves the known one as it is.
+fn Ui.ask_key(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.key.is_empty() { return }
+    let k: KeyChange = u.key[0].clone()
+    let known: str = known_print(ttb.sys.finish([keygen(), "-l", "-F", k.name.clone(), "-f", k.file.clone()], "/", [], 5000).out, k.kind)
+    let said: Vec<str> = ["The machine was set up again, or someone is in between and could read all you type. Compare the new key with the machine's own first"]
+    if known != "" { said.push("Known: $known") }
+    said.push("New: ${k.now} ${k.sent}")
+    u.sure_of("The key of ${k.name} has changed. Replace the known one?", std.text.join(said, "\n"), [("Cancel", "KeyKeep", ""), ("Replace Key", "KeyReplace", "")], 0)
+}
+
+/// Takes the known keys of the machine away and connects, taking only the key that was shown.
+fn Ui.replace_key(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.key.is_empty() { return }
+    let k: KeyChange = u.key[0].clone()
+    // The file as it was stays beside it, with `.old` after its name.
+    let r: ttb.sys.Done = ttb.sys.finish([keygen(), "-R", k.name.clone(), "-f", k.file.clone()], "/", [], 10000)
+    if r.code != 0 {
+        let why: str = "couldn't replace the key in ${k.file}: ${r.err.trim().replace("\n", " ")}"
+        if u.lost.on {
+            u.lost.why = why
+            u.lost.want = "box"
+        } else {
+            u.key.clear()
+            u.note = why
+        }
+        return
+    }
+    if u.lost.on {
+        u.key[0].agreed = true
+        u.lost.want = "try"
+        return
+    }
+    u.key.clear()
+    u.go_far(mut l, k.host, k.ws, k.make)?
+    if u.going.link.is_empty() { return }
+    u.going.look = k.look
+    u.going.window = k.window
+    u.going.trusts = k.sent.clone()
+    u.going.trusts_name = k.name.clone()
+    u.going.link[0].vets = true
+}

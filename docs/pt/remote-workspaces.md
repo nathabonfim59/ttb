@@ -58,8 +58,29 @@ janela dele muda.
 Quando a conexão se perde, `attach` e `window` continuam mostrando o que havia ali e tentam de novo até a máquina
 responder. Os shells nela nunca foram interrompidos.
 
-Ele tenta na hora, depois de cerca de um segundo, dois, cinco, e a cada quinze. Em um terminal, Ctrl-C sai em vez de
-esperar.
+Ele tenta na hora, o que basta quando só o servidor de lá foi reiniciado, depois de cerca de um segundo, dois, cinco, e
+a cada quinze. Depois da primeira tentativa que falha, uma caixa diz por quê e mostra o que você pode fazer:
+
+![Uma caixa sobre um espaço de trabalho remoto: a conexão com devbox caiu, com o motivo e as respostas Esperar, Voltar a este computador e Tentar agora.](../assets/manual/lost-light.webp "O que havia ali continua à vista.")
+
+- *Tentar agora* não espera a próxima tentativa e pede uma senha se for preciso. As outras tentativas nunca pedem: usam
+  suas chaves e o chaveiro.
+- *Voltar a este computador* mostra os espaços de trabalho daqui.
+- *Esperar* guarda a caixa, para ler o que havia ali. Qualquer tecla ou um clique a traz de volta.
+
+Em um terminal, Ctrl-C sai.
+
+## Quando uma máquina tem outra chave
+{: #when-a-machine-has-another-key}
+
+Uma máquina que foi reinstalada tem uma chave nova, e o `ssh` a recusa, pois não sabe distinguir isso de alguém no meio
+do caminho. O ttb avisa e oferece *Substituir chave…*, que mostra a chave conhecida e a nova:
+
+![Uma pergunta que mostra a chave conhecida e a nova chave de devbox, com as respostas Cancelar e Substituir chave.](../assets/manual/lost-replace-light.webp "As duas chaves, antes de qualquer mudança.")
+
+Compare a nova com a da própria máquina, que `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` mostra lá, e substitua a
+chave só se forem iguais. O ttb então aceita essa chave e nenhuma outra. O arquivo de chaves conhecidas como era fica ao
+lado, como `known_hosts.old`. A mesma pergunta aparece ao abrir um espaço de trabalho em uma máquina assim.
 
 *a outra máquina tem um ttb mais antigo* aparece quando algo precisa de um mais novo lá: instale-o de novo e reinicie o
 servidor dele com `ttb server restart` naquela máquina.

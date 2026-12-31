@@ -133,6 +133,12 @@ near send $r --key C-c; seer "ctrl-c gives up" left
 
 sw 'over-th'; near send $p --key enter; see "a password is needed again" "me@box's password:"; near send $p --key escape; sleep 0.6
 check "escape stays here" "$(near capture $p | tail -1)" third
+# A connection that ends, and a password that was only for that time.
+sw 'over-th'; near send $p --key enter; see "there with a password" "me@box's password:"; near send $p wrong-first --enter; see "only for now" "Only this time"; near send $p --key enter; see "it shows that one" "over-there · box"
+far server restart >/dev/null; see "without the password it stays away, and says why" "Permission denied"; check "and what can be done" "$out" "Try Now"
+near send $p --key enter; see "trying now asks" "me@box's password:"; near send $p --key escape; see "giving up brings the box back" "Try Now"
+near send $p --key enter; see "it asks once more" "me@box's password:"; near send $p wrong-first --enter; see "offers to keep it" "Only this time"; near send $p --key enter; see "and is back" "Connected again"
+sw 'home computer'; near send $p --key enter; see "home again" " home [1]"
 rm "$dir/locked"; touch "$dir/empty"; sw 'New Workspace on box'; near send $p --key enter; sleep 0.3; near send $p x --enter
 see "a machine without ttb" "box has no ttb yet"; near send $p --key escape
 near machine rm box >/dev/null; lacks "gone from the file" "$(cat "$dir/conf/servers.json")" '"box"'
