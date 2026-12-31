@@ -37,6 +37,8 @@ serve() { "$sshd" -f "$dir/sshd.conf" -E "$dir/log"; }
 serve || { echo "skip: sshd doesn't start here, so nothing was checked"; exit 0; }
 printf 'Host box two\n HostName 127.0.0.1\n Port %s\n IdentityFile %s\n IdentitiesOnly yes\n StrictHostKeyChecking no\n UserKnownHostsFile %s\n LogLevel ERROR\n' $port "$dir/key" "$dir/known" > "$dir/ssh.conf"
 printf '#!/bin/sh\nexec %s -F "%s" "$@"\n' "$(command -v ssh)" "$dir/ssh.conf" > "$dir/bin/ssh"; chmod +x "$dir/bin/ssh"
+# ttb as typed in a pane. The login shells of a Mac put the system's folders first again, and with them its own ssh.
+printf '#!/bin/sh\nunset TTB_PANE TTB_WS\nPATH="%s:$PATH" exec "%s" "$@"\n' "$dir/bin" "$t" > "$dir/bin/go"; chmod +x "$dir/bin/go"
 export HOME="$dir" TTB_CONFIG_DIR="$dir/conf" PATH="$dir/bin:$PATH"; unset TTB_PANE TTB_WS SSH_AUTH_SOCK
 # One program of this computer that the other machine reaches.
 echo mine > "$dir/mine.txt"; python3 -m http.server --bind 127.0.0.1 --directory "$dir" $mine >/dev/null 2>&1 & web=$!
@@ -53,7 +55,7 @@ P
 size "${p#%}"
 # As ttb kept them before they had a place of their own.
 near machine add box box -- -R $there:localhost:$mine -L $here:localhost:$port >/dev/null
-near ws new shown "$dir" >/dev/null; near send $p "clear; env -u TTB_PANE -u TTB_WS $t -m box attach there" --enter
+near ws new shown "$dir" >/dev/null; near send $p "clear; $dir/bin/go -m box attach there" --enter
 opens "a port of this computer is there with the workspace" $there
 check "and leads here" "$(curl -s -m 3 http://127.0.0.1:$there/mine.txt)" mine
 opens "one of the machine is here" $here 30
@@ -82,7 +84,7 @@ kill $taken; wait $taken 2>/dev/null; opens "and opens once it is free" $all 80;
 # A second window has a connection of its own, and leaves them to the first until that ends.
 near new "$dir" --name second >/dev/null; q=%$(near pane ls second --json | grep -o '"pane":[0-9]*' | head -1 | cut -d: -f2)
 size "${q#%}"
-near send $q "clear; env -u TTB_PANE -u TTB_WS $t -m box attach there" --enter; sleep 3
+near send $q "clear; $dir/bin/go -m box attach there" --enter; sleep 3
 near send $q --key C-b; near send $q i; sleep 1.5; check "a second window says who has it" "$(near capture $q)" "open elsewhere"; check "and it is no fault" "$(near capture $q | grep -c 'taken')" 0
 near send $p --key C-b; near send $p d; sleep 1; opens "it takes over when the first one leaves" $there 60; opens "in both directions" $here 60
 
@@ -92,7 +94,7 @@ opens "a port is there again after the connection was lost" $there 100; check "a
 near send $q --key C-b; near send $q d; closes "they end with the connection" $there 40; closes "in both directions" $here 40
 
 # A tab with ssh has them as well.
-near send $p "clear; env -u TTB_PANE -u TTB_WS $t attach second" --enter; sleep 1.5; pre ' '; key 'connect'; sleep 0.3; key --key escape; pre ' '; key 'ssh machines' --enter; key 'box' --enter; key 'connect' --enter
+near send $p "clear; $dir/bin/go attach second" --enter; sleep 1.5; pre ' '; key 'connect'; sleep 0.3; key --key escape; pre ' '; key 'ssh machines' --enter; key 'box' --enter; key 'connect' --enter
 opens "an ssh tab opens them" $there 80; opens "and the other way" $here 60
 
 # A machine that isn't saved: a port of it can be, together with the machine.
