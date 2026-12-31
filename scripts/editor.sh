@@ -42,6 +42,16 @@ key --key C-z --key C-z --key C-z; key --key C-a; key --key backspace; check "ct
 printf 'from outside\n' > a.txt; key --key C-s; check "saving doesn't write over another program's change" "$(cat a.txt; screen)" "again writes over"
 key --key escape; key --key escape; pre e; key --key enter; pre e; pre e; soon "it opens again" "from outside"
 printf 'once more\n' > a.txt; soon "a file that changed on disk is read again" "1  ▎once more"
+# After two clicks a drag goes on by words, after three by lines; what the clicks took stays in.
+sweep() { local n=$1 x=$2 y=$3; shift 3; for _ in $(seq 2 "$n"); do m 0 "$x" "$y" M; m 0 "$x" "$y" m; done; m 0 "$x" "$y" M; while [ $# -gt 1 ]; do m 32 "$1" "$2" M; x=$1; y=$2; shift 2; done; m 0 "$x" "$y" m; sleep 0.3; }
+anew() { printf 'one two three\nfour five\nsix\n' > a.txt; soon "$1" "one two three"; }
+anew "a file for dragging"; sweep 2 87 2 88 2; key X; key --key C-s; check "a trembling hand keeps the word" "$(cat a.txt)" "one X three"
+anew "again"; sweep 2 87 2 85 2 83 2; key X; key --key C-s; check "two clicks and a drag back take words" "$(cat a.txt)" "X three"
+anew "and again"; sweep 3 87 2 87 3 84 3; key X; key --key C-s; check "three clicks and a drag take lines" "$(cat a.txt)" "X
+six"
+anew "once again"; sweep 3 84 3 86 2; key X; key --key C-s; check "and up" "$(cat a.txt)" "X
+six"
+printf 'once more\n' > a.txt; soon "the file from before" "1  ▎once more"; key --key home
 key 'x'; printf 'and more\n' > a.txt; soon "unless something was typed" "changed on disk too"
 pre x; check "closing its tab asks about what isn't saved" "$(screen)" "a.txt has unsaved changes"; key --key escape
 pre c; soon "another tab has no document" "[2]"; check "none at all" "[$(screen | grep -c ' 1:1 ')]" "[0]"

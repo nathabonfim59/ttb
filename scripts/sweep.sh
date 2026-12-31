@@ -22,6 +22,17 @@ wipe() { "$t" send $p clear --enter; sleep 0.4; }
 say "PS1='> '"; wipe; say 'echo word-one two'
 # The pane begins at 238 pixels; its rows are 19 high.
 mouse 'to 262 33' down up down up; check "a double click copies a word" "$(board)" "word-one"
+# After two clicks a drag goes on by words, after three by rows; what the clicks took stays in.
+wipe; say 'seq 3 | sed "s/$/ one two/"'; twice="down up down"; thrice="down up down up down"
+sweep() { local n=$1 at=$2; shift 2; mouse "to $at" $n "$@" up; echo "[$(board)]"; }
+check "a trembling hand keeps the word" "$(sweep "$twice" '271 33' 'to 273 34' 'to 276 34')" "[one]"
+check "two clicks and a drag take words" "$(sweep "$twice" '271 33' 'to 290 33' 'to 309 33')" "[one two]"
+check "and back past the first one too" "$(sweep "$twice" '309 33' 'to 290 33' 'to 271 33')" "[one two]"
+check "three clicks and a drag down take rows" "$(sweep "$thrice" '290 33' 'to 280 40' 'to 262 52')" "[1 one two
+2 one two]"
+if [ -n "${2:-}" ]; then { echo 'sleep 0.2'; printf '%s\n' 'to 290 33' $thrice 'to 280 40' 'to 262 52' 'sleep 1' up; } | python3 -I "$here/pointer.py" 1100 600 & sleep 0.9; grim "$pics/rows.png"; wait $!; fi
+check "and up" "$(sweep "$thrice" '271 71' 'to 280 60' 'to 300 52')" "[2 one two
+3 one two]"
 wl-copy "of another program"; mouse 'to 700 300' down up; check "a click that marks nothing leaves the clipboard alone" "$(board)" "of another program"
 mouse 'to 262 33' down up down up; wl-copy "of another program"; mouse 'to 60 400' down up
 check "nor is an old selection copied again by a click elsewhere" "$(board)" "of another program"

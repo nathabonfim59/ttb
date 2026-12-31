@@ -14,8 +14,10 @@ pub struct Pen {
     was: Vec<(str, u64)> = []
     undone: Vec<(str, u64)> = []
     typing: bool = false
-    /// The pointer selects.
+    /// The pointer selects, and what two or three clicks took: both ends, and whether that is all of it.
     held: bool = false
+    took: Option<(u64, u64)> = .None
+    whole: bool = false
 }
 
 fn nowhere() -> (u64, u64, u64) { (0, 0, 0) }
@@ -252,17 +254,27 @@ fn Pen.press(mut p: Pen, s: str, hidden: bool, col: u64, count: u32) {
     let at: u64 = p.byte_at_col(s, hidden, col)
     p.go(s, at, false)
     p.held = true
+    p.took = .None
     if count < 2 { return }
-    let (a, b) = (at, at)
-    if count > 2 || hidden {
-        a = 0
-        b = s.len()
-    } else {
-        while a > 0 && named(std.text.decode_char(s, s.floor_char_boundary(a - 1)).c) { a = s.floor_char_boundary(a - 1) }
-        while b < s.len() && named(std.text.decode_char(s, b).c) { b += std.text.decode_char(s, b).len }
-    }
+    p.whole = count > 2 || hidden
+    let (a, b) = taken(s, at, p.whole, false)
+    p.took = .Some((s.len() - a, s.len() - b))
     p.mark = .Some(s.len() - a)
     p.after = s.len() - b
+}
+
+/// The pointer was dragged to a column after that.
+fn Pen.pull(mut p: Pen, s: str, hidden: bool, col: u64) {
+    let at: u64 = p.byte_at_col(s, hidden, col)
+    let .Some(t) = p.took else {
+        p.go(s, at, true)
+        return
+    }
+    let (a, b) = taken(s, at, p.whole, true)
+    let all: Stretch = stretched(Stretch { from: (0, byte_of(s, t.0)), to: (0, byte_of(s, t.1)) }, Stretch { from: (0, a), to: (0, b) })
+    p.mark = .Some(s.len() - all.from.1)
+    p.after = s.len() - all.to.1
+    p.typing = false
 }
 
 /// Whether the keyboard is in a field, or in what else takes a line.
@@ -271,21 +283,12 @@ pub fn Ui.types_a_line(u: Ui) -> bool { u.finder.open || u.writes_commit() || u.
 /// Whether a press there is in the field that was pressed before.
 fn Pen.held_at(p: Pen, row: u64, col: u64) -> bool { p.place.2 > 0 && row == p.place.0 && col + 1 >= p.place.1 && col <= p.place.1 + p.place.2 }
 
-/// The column of a field under the pointer. Letters of the window are as wide as they are, so there
-/// the nearest one counts.
-fn Ui.field_col(u: Ui, place: (u64, u64, u64), col: u64) -> u64 {
-    let cell: u64 = col
-    if u.paints() && u.finger is .Some(f) && !u.letters.is_empty() {
-        let best: i64 = std.i64.MAX
-        for x in u.letters {
-            let off: i64 = (x.1 - f.0.to_i64()).abs()
-            if off < best {
-                best = off
-                cell = x.0
-            }
-        }
-    }
-    std.num.min(cell.saturating_sub(place.1), place.2)
+/// The column of a field that the pointer is at: the nearest place between two letters, or with `under` the
+/// letter it is on.
+fn Ui.field_col(u: Ui, place: (u64, u64, u64), col: u64, under: bool) -> u64 {
+    let at: Beside = Beside { cell: col }
+    if u.paints() && u.finger is .Some(f) { at.look(u.letters, f.0.to_i64(), 0, std.u64.MAX, under) }
+    std.num.min(at.cell.saturating_sub(place.1), place.2)
 }
 
 /// Marks what is selected in a field that was drawn at a column.

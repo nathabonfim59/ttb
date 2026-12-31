@@ -545,16 +545,26 @@ fn Ui.name_menu(mut u: Ui) {
 /// Opens the tree of files at the file in front, with everything above it unfolded.
 fn Ui.show_in_tree(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let path: str = u.doc.path.clone()
+    u.show_at(mut l, path, false)?
+}
+
+/// Opens the tree of files at a file or folder; the folder is unfolded too.
+fn Ui.show_at(mut u: Ui, mut l: Link, path: str, folder: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    // The tree has its paths with `/`, also on Windows, where a terminal prints them with `\`.
+    let path: str = if l.far { path.clone() } else { ttb.sys.slashes(path) }
     u.find_repo(mut l)?
     let root: str = u.root()
-    if !path.starts_with("${if root == "/" { "" } else { root }}/") {
+    if !is_below(path, root) && !(folder && path == root) {
         // From another project: the tree shows that one for now. The path may go through a link, so git says
         // where in the project the folder is.
-        let dir: str = std.path.parent(path) ?? "/"
+        let dir: str = if folder { path.clone() } else { std.path.parent(path) ?? "/" }
         let top: ttb.sys.Done = u.run(mut l, ["git", "rev-parse", "--show-toplevel", "--show-prefix"], dir)
         let said: Vec<str> = top.out.lines()
         if top.code == 0 && !said.is_empty() {
-            path = "${said[0]}/${if said.len() > 1 { said[1].clone() } else { "" }}${ttb.server.leaf(path)}"
+            let inner: str = if said.len() > 1 { said[1].clone() } else { "" }
+            if inner.ends_with("/") { inner = inner[0..inner.len() - 1].clone() }
+            let whole: str = if inner == "" { said[0].clone() } else { within(said[0], inner) }
+            path = if folder { whole } else { within(whole, ttb.server.leaf(path)) }
             if said[0] != root {
                 root = said[0].clone()
                 u.panel.other = root.clone()
@@ -570,16 +580,13 @@ fn Ui.show_in_tree(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } f
             u.panel.repo = root.clone()
         }
     }
-    let up: str = std.path.parent(path) ?? "/"
-    while up.starts_with(root) && up != root {
-        if !u.panel.unfolded.contains(up) { u.panel.unfolded.push(up.clone()) }
-        up = std.path.parent(up) ?? "/"
-    }
+    u.unfold_above(path)
+    if folder && path != root && !u.panel.unfolded.contains(path) { u.panel.unfolded.push(path.clone()) }
     // It would be missing there.
     if !u.conf.hidden && path.starts_with(root) && path[root.len()..path.len()].contains("/.") { let _ = u.file_act(mut l, "ToggleHiddenFiles", "")? }
     u.panel.focus = false
     u.show_panel(mut l, 1)?
-    if u.pick_path(path) { return }
+    if (folder && path == root) || u.pick_path(path) { return }
     u.note = "${ttb.server.leaf(path)} isn't in the list"
 }
 

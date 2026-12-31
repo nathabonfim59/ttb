@@ -9,7 +9,7 @@ own, ttb can show [your Neovim](neovim.md) in its place.
 
 A file opens in a small editor: Ctrl-S saves, Ctrl-Z and Ctrl-Y undo and redo, Ctrl-F finds, Alt-Z wraps long lines.
 Shift with the arrows, a drag or a double click selects, with Ctrl by words, and Ctrl-A everything; Ctrl-C copies,
-Ctrl-X cuts and typing replaces it.
+Ctrl-X cuts and typing replaces it. Hold the last of two or three clicks and drag, and it goes on by words or lines.
 
 When another program changes the file it is read again; if you had typed something, you are told, and saving asks first.
 
