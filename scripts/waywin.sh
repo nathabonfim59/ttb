@@ -40,7 +40,7 @@ k ctrl+shift+e; k ctrl+shift+g; sleep 1; k c; xdotool type --delay 30 'Half a me
 k F6; pic again; xdotool type --delay 30 'ssage'; k ctrl+Return; for _ in $(seq 20); do [ "$(git log --format=%s | wc -l)" = 2 ] && break; sleep 0.2; done
 check "and it is found again as it was" "$(git log -1 --format=%s)" "Half a message"
 # The arrow beside the button has its menu right below it, where a press takes what is under the pointer.
-at 1215 155; xdotool click 1; sleep 0.6; pic menu; at 1140 295; xdotool click 1; sleep 0.8; xdotool type --delay 30 ' again'; k ctrl+Return
+at 1200 155; xdotool click 1; sleep 0.6; pic menu; at 1140 295; xdotool click 1; sleep 0.8; xdotool type --delay 30 ' again'; k ctrl+Return
 for _ in $(seq 20); do [[ "$(git log -1 --format=%s)" == *again ]] && break; sleep 0.2; done
 check "the menu of the arrow hangs below it" "$(git log --format=%s | tr '\n' '|')" "Half a message again|one|"
 check "the window is still there" "$(kill -0 $win 2>&1 && echo up; cat "$dir/win.log")" up

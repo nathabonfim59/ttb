@@ -1,0 +1,77 @@
+/// What stands below each other in the window has the same edges.
+namespace ttb.client
+
+fn edged_window() -> (Ui, Vec<ttb.vt.Row>) {
+    let u: Ui = Ui { ws: "1", rows: 30, cols: 130, space: .Null, theme: built_in()[0].clone() }
+    u.windowed = true
+    u.conf.painted = true
+    u.unit = 1.0
+    u.sizes = .Some((8, 32, 8, 17))
+    (u, ttb.vt.blank_rows(30, 130))
+}
+
+/// Where the box around the first field of a row begins and ends. It is painted from one cell before what is marked.
+fn field_span(r: ttb.vt.Row) -> (u64, u64) {
+    let from: u64 = 0
+    while from < r.cells.len() && r.cells[from].attr & ttb.vt.UNDERLINE == 0 { from += 1 }
+    let end: u64 = from
+    while end < r.cells.len() && r.cells[end].attr & ttb.vt.UNDERLINE != 0 { end += 1 }
+    (from.saturating_sub(1), end)
+}
+
+/// From the first to the last cell of a row with one of these marks.
+fn tag_span(r: ttb.vt.Row, tags: Vec<u32>) -> (u64, u64) {
+    let (from, end) = (NOWHERE, 0u64)
+    for c in 0..r.cells.len() { if tags.contains(r.cells[c].bg & ~TAG_STATES) {
+        from = std.num.min(from, c)
+        end = c + 1
+    } }
+    (from, end)
+}
+
+test "the field, the switches and the details of the page of commits have the same edges" {
+    let u: Ui = commits_page(true, 70)
+    u.landed.root = u.history.root.clone()
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(40, 70)
+    let _ = u.draw_history(mut rows, 0, 70, 38)
+    assert field_span(rows[1]) == (3, 67)
+    assert tag_span(rows[2], [TAG_FEW]).0 == 3
+    let deeds: u64 = 0
+    for r in 0..rows.len() { if tag_span(rows[r], [TAG_BUTTON]).0 != NOWHERE { deeds = r } }
+    assert deeds > 0 && tag_span(rows[deeds], [TAG_BUTTON]).0 == 3
+    // The numbers of a file end there too.
+    let ends: Vec<u64> = []
+    for a in u.history.lines { if tag_span(rows[a.0], [TAG_END]).0 != NOWHERE { ends.push(tag_span(rows[a.0], [TAG_END]).1) } }
+    assert !ends.is_empty() && ends.all({ e => e == 67 })
+}
+
+test "the views of the panel have the same edges" {
+    let (u, rows) = edged_window()
+    u.panel.open = true
+    let x: u64 = u.cols - u.panel_width() + 1
+    let (from, end) = (x + 2, u.panel_end() - 2)
+    for tab in 0..5u64 {
+        u.panel.tab = tab
+        rows = ttb.vt.blank_rows(30, 130)
+        let _ = u.draw_panel(mut rows)
+        assert rows[0].cells[x + 1].ch <= 32 && rows[0].cells[from].ch > 32
+        if tab == 2 { assert field_span(rows[1]) == (from, end) }
+    }
+    u.hub_head(mut rows, x + 2, u.panel_width() - u.rail() - 5)
+    assert tag_span(rows[1], [TAG_BUTTON]) == (from, end)
+}
+
+test "a line to type and the tabs of Search Everywhere begin below the title" {
+    let (u, rows) = edged_window()
+    u.finder = Finder { open: true, mode: "ask", title: "Tab name", act: "RenameTab" }
+    let (y, x, _, w) = u.box_place()
+    let _ = u.draw_box_roomy(mut rows)
+    assert rows[y].cells[x + 3].ch == 'T' && field_span(rows[y + 1]) == (x + 3, x + w - 3)
+    u.finder = Finder { open: true }
+    let (_, left, _, _) = u.box_place()
+    assert u.box_tabs()[0].1 == left + 3
+    // The machines of the switcher are below them.
+    u.finder = Finder { open: true, only: "GoWorkspace NewWorkspace", places: [Place { name: "", state: 1 }, Place { name: "north" }] }
+    let (_, start, _, _) = u.box_place()
+    assert u.box_tabs()[0].1 == start + 3 && u.place_chips()[0].1 == start + 3
+}

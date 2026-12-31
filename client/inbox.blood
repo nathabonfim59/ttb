@@ -357,12 +357,14 @@ fn Ui.draw_entry(u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, x: u64, w: u64, e: 
     if row + 1 >= u.rows { return }
     // Painted, everything stands clear of the edge of a marked row.
     let m: u64 = if u.paints() { 1 } else { 0 }
+    // With two cells after the dot the name begins at a cell of its own, above what is said about it.
+    let c: u64 = x + 3 + m * 2
     put(mut rows, row, x + 1 + m, 1, "●", if on && !u.paints() { 0 } else if e.status == "exited" { ttb.vt.PALETTE + 8 } else { status_color(e.status) }, attr)
-    put(mut rows, row, x + 3 + m, w.saturating_sub(5 + age.len() + m * 2), clipped(e.title, w.saturating_sub(5 + age.len() + m * 2)), 0, if e.needs() { attr | ttb.vt.BOLD } else { attr })
-    put(mut rows, row, x + w - 1 - m - age.len(), age.len(), age, 0, if on && !u.paints() { attr } else { attr | ttb.vt.DIM })
+    put(mut rows, row, c, w.saturating_sub(5 + age.len() + m * 3), clipped(e.title, w.saturating_sub(5 + age.len() + m * 3)), 0, if e.needs() { attr | ttb.vt.BOLD } else { attr })
+    if age != "" { u.put_last(mut rows, row, x + w - 1 - m, age, 0, if on && !u.paints() { attr } else { attr | ttb.vt.DIM }) }
     if row + 2 >= u.rows { return }
     let what: str = if e.reason != "" { e.reason.clone() } else { e.status.clone() }
-    let _ = put(mut rows, row + 1, x + 3 + m, w.saturating_sub(4 + m), clipped(if w < 34 && e.reason != "" { what } else { "${e.agent}${if e.of > 1 { " · pane ${e.nth}/${e.of}" } else { "" }} · $what" }, w.saturating_sub(5 + m)), 0, if on && !u.paints() { attr } else { attr | ttb.vt.DIM })
+    let _ = put(mut rows, row + 1, c, w.saturating_sub(4 + m * 2), clipped(if w < 34 && e.reason != "" { what } else { "${e.agent}${if e.of > 1 { " · pane ${e.nth}/${e.of}" } else { "" }} · $what" }, w.saturating_sub(5 + m * 2)), 0, if on && !u.paints() { attr } else { attr | ttb.vt.DIM })
 }
 
 /// The rows of the list of agents as the window paints it, below its head: under what they need.
@@ -403,7 +405,7 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
     u.lay_inbox()
     for r in 0..u.rows - 1 { for c in 0..end { rows[r].cells[c] = if (c + 1 == left || c + 1 == end) && !u.inbox.board { ttb.vt.Cell { ch: 0x2502, attr: ttb.vt.DIM } } else { ttb.vt.Cell {} } } }
     // The head: which view, and the search.
-    let c: u64 = left + 1
+    let c: u64 = left + 1 + (if u.paints() { 2 } else { 0 })
     for name in ["Inbox", "Kanban"] {
         let on: bool = (name == "Kanban") == u.inbox.board
         let from: u64 = c - 1
@@ -433,7 +435,7 @@ fn Ui.draw_inbox(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
             put(mut rows, i + 1, 2, left - 7, if i == 0 { u.say("All in workspace") } else { u.words.exact(name) }, 0, attr)
             let n: u64 = 0
             for e in u.inbox.all { if e.needs() && (i == 0 || e.project == name) { n += 1 } }
-            if n > 0 { put(mut rows, i + 1, left - 4, 2, "$n", if attr == 0 { ttb.vt.PALETTE + 3 } else { 0 }, attr) }
+            if n > 0 { if u.paints() { put_end(mut rows, i + 1, left - 3, "$n", if attr == 0 { ttb.vt.PALETTE + 3 } else { 0 }, attr) } else { put(mut rows, i + 1, left - 4, 2, "$n", if attr == 0 { ttb.vt.PALETTE + 3 } else { 0 }, attr) } }
         }
     }
     if u.inbox.board {
@@ -498,7 +500,7 @@ fn Ui.draw_board(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
         if u.paints() {
             // The dot has the color, the name doesn't need it.
             put(mut rows, 2, k * w + 2, 1, "●", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { ttb.vt.PALETTE + 8 }, 0)
-            put(mut rows, 2, k * w + 4, w - 7, u.say(COLUMNS.split(" ")[k]), 0, ttb.vt.BOLD)
+            put(mut rows, 2, k * w + 5, w - 8, u.say(COLUMNS.split(" ")[k]), 0, ttb.vt.BOLD)
             if !cards.is_empty() { put_end(mut rows, 2, k * w + w - 3, "${cards.len()}", 0, ttb.vt.DIM) }
         } else { put(mut rows, 2, k * w + 1, w - 2, "${u.say(COLUMNS.split(" ")[k])} ${cards.len()}", if k < 3 { status_color(std.text.ascii_lower_str(COLUMNS.split(" ")[k])) } else { 0 }, ttb.vt.BOLD) }
         let room: u64 = std.num.max(u.rows.saturating_sub(5) / 3, 1)
@@ -519,7 +521,7 @@ fn Ui.inbox_click(mut u: Ui, mut l: Link, row: u64, col: u64, twice: bool) needs
     let (left, wide) = u.inbox_columns()
     u.inbox.reading = false
     if row == 0 && col >= left {
-        let inbox: u64 = breadth(u.say("Inbox"))
+        let inbox: u64 = breadth(u.say("Inbox")) + (if u.paints() { 2 } else { 0 })
         if col < left + 2 + inbox { u.show_inbox(mut l, true, false)? } else if col < left + 4 + inbox + breadth(u.say("Kanban")) { u.show_inbox(mut l, true, true)? } else {
             if u.inbox.query != "" && u.inbox.pen.held_at(row, col) { u.press_pen(FIELD_INBOX, col, u.touch.clicks) }
             u.inbox.typing = true
