@@ -90,8 +90,8 @@ ttb worktree restore fix-login
 ```
 
 `ls` diz de cada uma se está `merged`, tem arquivos em `changed`, está `ahead` com commits ou está `empty`. `clean` remove as
-concluídas; `--dry-run` só diz quais. Uma com arquivos ignorados fica, a menos que você acrescente `--force`. Isto funciona
-sem o módulo.
+concluídas; `--dry-run` só diz quais. Uma com arquivos ignorados fica, a menos que você acrescente `--force`. No Windows, uma
+que outro programa tem aberta também fica. Isto funciona sem o módulo.
 
 `--branch`, `--from` e `--setup` são os outros campos do diálogo. `--no-setup` dispensa o script abaixo.
 
