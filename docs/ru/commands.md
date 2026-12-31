@@ -64,7 +64,7 @@
 | `ttb agents` | работающие агенты и что они делают |
 | `ttb hooks ls`, `install`, `remove` | [точное состояние](hooks.md) |
 | `ttb skill install`, `show` | [учит агентов](scripts.md#the-skill) этим командам |
-| `ttb worktree new`, `ls`, `rm` | [рабочая копия на каждую задачу](worktrees.md#on-the-command-line) |
+| `ttb worktree new`, `ls`, `rm`, `clean`, `restore` | [рабочая копия на каждую задачу](worktrees.md#on-the-command-line) |
 
 ## Машины и телефон
 {: #machines-and-the-phone}

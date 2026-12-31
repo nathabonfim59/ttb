@@ -97,6 +97,7 @@ http_proxy|Proxy for updates|text||
 module_github|GitHub|switch|true|
 module_tailscale|Tailscale|switch|false|
 module_lsp|Language servers|switch|false|
+module_worktrees|Worktrees|switch|false|
 """
 
 /// The settings in a window, a page for each. The last ones are there while their modules are on.
@@ -127,7 +128,7 @@ Notifications||bell notify_on_command_finish notify_threshold_secs show_tray_ico
 Remote machines||verify_host_keys ssh_warn_on_close ssh_loopback_forward remote_images files_drag_downloads
 Shortcuts||keybinding_preset prefix tab_group_shortcuts
 Updates||check_for_updates auto_download_updates update_channel http_proxy
-Modules||module_github module_tailscale module_lsp
+Modules||module_github module_worktrees module_tailscale module_lsp
 """
 
 /// The most choices that stand beside each other; more of them are a list.
@@ -227,6 +228,7 @@ auto_download_updates|Installed only when you say so
 update_channel|Nightly has the newest and less tested
 http_proxy|Such as http://127.0.0.1:8080
 module_github|Issues and pull requests, in the panel
+module_worktrees|What happens in each, their history, and cleaning up
 module_tailscale|Your phone and your other machines, over your own network
 module_lsp|Errors, completion, definitions. Some need a lot of memory
 """
@@ -477,11 +479,19 @@ fn mistaken() -> str needs { std.sys.Host } { "${config_dir()}/config.json isn't
 
 /// Takes `config.json` in again.
 fn Ui.reload(mut u: Ui) needs { std.sys.Host } {
+    let had: bool = u.conf.trees
     u.conf = load_settings()
+    // The Changes page has a line about them.
+    if had != u.conf.trees {
+        u.side_stale = true
+        // While the keys are in it, it isn't read again.
+        if had { u.panel.rows.retain { r => r.act != "trees-page" } }
+        u.panel.at = std.num.min(u.panel.at, u.panel.rows.len().saturating_sub(1))
+    }
     u.words = words(u.conf.language)
     u.theme = theme_named(u.theme_now())
     u.conf_seen += 1
-    if !u.conf.github && u.panel.tab == HUB_TAB {
+    if (!u.conf.github && u.panel.tab == HUB_TAB) || (!u.conf.trees && u.panel.tab == TREE_TAB) {
         u.panel.tab = 0
         u.panel.at = 0
         u.panel.rows.clear()

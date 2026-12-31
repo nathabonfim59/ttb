@@ -169,6 +169,8 @@ O que começa em um painel novo só está no arquivo:
 | Chave | Padrão | |
 |---|---|---|
 | `module_github` | `true` | a aba [GitHub](github.md) no painel lateral |
+| `module_worktrees` | `false` | a página [Worktrees](worktrees.md#the-page-of-all-worktrees) no painel |
+| `worktrees_hint` | | `false` nunca oferece esse módulo; o ttb anota aqui quantas worktrees um repositório tinha em *Agora não* |
 | `module_tailscale` | `false` | [celulares](phone.md#with-tailscale) e [máquinas](remote.md#machines-in-your-tailscale-network) na sua rede Tailscale |
 | `module_lsp` | `false` | [servidores de linguagem](editor.md#language-servers) para arquivos no editor. O nome antigo, `editor_lsp`, vale enquanto este não está lá |
 

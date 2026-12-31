@@ -4,7 +4,7 @@
 namespace ttb.client
 
 /// The signs of the views, in their order.
-const VIEW_SIGNS: [u32; 5] = [SIGN_INFO, SIGN_FILES, SIGN_FIND, SIGN_CHANGES, SIGN_PULL]
+const VIEW_SIGNS: [u32; 6] = [SIGN_INFO, SIGN_FILES, SIGN_FIND, SIGN_CHANGES, SIGN_PULL, SIGN_TREES]
 
 /// How many columns the strip takes: as many as it is wide, and none in a terminal.
 pub fn Ui.rail(u: Ui) -> u64 {
@@ -25,13 +25,15 @@ fn Ui.draw_rail(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
     let kinds: Vec<u8> = []
     for i in 0..h { kinds.push(if i < u.panels() { LINE_RAIL } else { LINE_ROW }) }
     for r in 0..std.num.min(h, u.panels()) {
-        let on: bool = r == u.panel.tab
+        let t: u64 = u.views()[r]
+        let on: bool = t == u.panel.tab
         for c in x..u.cols { rows[r].cells[c] = ttb.vt.Cell { bg: TAG_RAIL, attr: if on { ttb.vt.INVERSE } else { 0 } } }
-        let many: str = if r == 3 && u.panel.many > 0 { if u.panel.many > 99 { "99+" } else { "${u.panel.many}" } } else { "" }
-        put(mut rows, r, x, wide, "${std.text.from_scalar(VIEW_SIGNS[r])}$many", 0, if on { ttb.vt.INVERSE } else { 0 })
-        let show: str = "\0ShowRightPanel${PANELS[r]}"
-        u.hot_sign(r, x, u.cols, PANELS[r], show)
-        u.buttons.push(Button { row: r, from: x, to: u.cols, keys: if on { "\0ToggleRightPanel" } else { show }, name: u.panel_name(r) })
+        let count: u64 = if t == 3 { u.panel.many } else if t == TREE_TAB { u.finished_trees().len() } else { 0 }
+        let many: str = if count > 99 { "99+" } else if count > 0 { "$count" } else { "" }
+        put(mut rows, r, x, wide, "${std.text.from_scalar(VIEW_SIGNS[t])}$many", 0, if on { ttb.vt.INVERSE } else { 0 })
+        let show: str = "\0ShowRightPanel${PANELS[t]}"
+        u.hot_sign(r, x, u.cols, PANELS[t], show)
+        u.buttons.push(Button { row: r, from: x, to: u.cols, keys: if on { "\0ToggleRightPanel" } else { show }, name: u.panel_name(t) })
     }
     u.lay_lane(0, x, wide, kinds, false)
 }
@@ -41,6 +43,7 @@ fn Ui.panel_about(u: Ui) -> str {
     if u.panel.tab == 1 && !u.panel.far.args.is_empty() { return u.panel.far.host.clone() }
     if u.panel.tab == 4 && u.hub.slug() != "" { return u.hub.slug() }
     if u.panel.tab == 3 && u.panel.repo != "" { for x in u.side { if x.tab == u.current() && x.tab != 0 && x.branch != "" { return "${x.branch}${if u.panel.upstream && u.panel.ahead + u.panel.behind > 0 { "  ↓${u.panel.behind} ↑${u.panel.ahead}" } else { "" }}" } } }
+    if u.panel.tab == TREE_TAB && !u.trees.known.list.is_empty() { return last_part(u.trees.known.list[0].path) }
     last_part(u.root())
 }
 
@@ -50,6 +53,7 @@ fn Ui.panel_deeds(u: Ui) -> Vec<(u32, str, str, bool)> {
         1 if u.panel.far.args.is_empty() => [(SIGN_NEW_FILE, "New File…", "\0FileNew", false), (SIGN_NEW_FOLDER, "New Folder…", "\0FolderNew", false), (SIGN_FOLD, "Fold All", "\0FoldFiles", false), (SIGN_EYE, "Hidden Files", ".", u.conf.hidden)],
         3 if u.panel.repo != "" => [(SIGN_FILTER, "Filter Changed Files…", "/", u.panel.only != ""), (SIGN_MORE, "More", ",", false)],
         4 if u.hub.slug() != "" => [(SIGN_MORE, "More", "m", false)],
+        TREE_TAB if u.panel.repo != "" => [(SIGN_FILTER, "Filter Worktrees…", "/", u.trees.only != ""), (SIGN_PLUS, "New Worktree Tab…", "n", false)],
         _ => [],
     }
 }
@@ -152,7 +156,7 @@ test "a terminal keeps the row of words" {
     u.windowed = false
     let _ = u.draw_panel(mut rows)
     assert u.rail() == 0 && u.panel_sign() == 0
-    for x in PANELS { assert rows[0].text().contains(x) }
+    for i in 0..5u64 { assert rows[0].text().contains(PANELS[i]) }
     for r in rows { for c in r.cells { assert c.bg >> 24 != 3 } }
 }
 
@@ -160,5 +164,5 @@ test "no sign has the number of a cell that means something else" {
     for s in SIGN_INFO..SIGN_MORE + 1 {
         assert is_sign(s) && sign_lines(s) != "" && s != SEE && s != PIECE && s != ttb.vt.HOLE
     }
-    for i in 0..5u64 { assert is_sign(VIEW_SIGNS[i]) && sign_lines(VIEW_SIGNS[i]) != "" }
+    for i in 0..6u64 { assert is_sign(VIEW_SIGNS[i]) && sign_lines(VIEW_SIGNS[i]) != "" }
 }

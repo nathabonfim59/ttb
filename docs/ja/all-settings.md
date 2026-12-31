@@ -168,6 +168,8 @@
 | キー | 既定 | |
 |---|---|---|
 | `module_github` | `true` | パネルの [GitHub](github.md) タブ |
+| `module_worktrees` | `false` | パネルの[ワークツリー](worktrees.md#the-page-of-all-worktrees)ページ |
+| `worktrees_hint` | | `false` ではこのモジュールを勧めません。「今はしない」を選んだとき、リポジトリにあったワークツリーの数を ttb がここに書きます |
 | `module_tailscale` | `false` | Tailscale ネットワークの[スマートフォン](phone.md#with-tailscale)と[マシン](remote.md#machines-in-your-tailscale-network) |
 | `module_lsp` | `false` | エディターのファイル用の[言語サーバー](editor.md#language-servers)。これがない間は、古い名前の `editor_lsp` が有効 |
 

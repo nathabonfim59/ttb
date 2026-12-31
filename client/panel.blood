@@ -1,11 +1,25 @@
 /// The panel on the right: what the pane is, the files around it, finding in them, and git.
 namespace ttb.client
 
-const PANELS: [str; 5] = ["Info", "Files", "Search", "Changes", "GitHub"]
+const PANELS: [str; 6] = ["Info", "Files", "Search", "Changes", "GitHub", "Worktrees"]
 const HUB_TAB: u64 = 4
 
-/// How many of them there are; GitHub is the last.
-fn Ui.panels(u: Ui) -> u64 { if u.conf.github { PANELS.len() } else { HUB_TAB } }
+/// Those that there are, in the order they stand in; GitHub is the last.
+fn Ui.views(u: Ui) -> Vec<u64> {
+    let all: Vec<u64> = [0, 1, 2, 3]
+    if u.conf.trees { all.push(TREE_TAB) }
+    if u.conf.github { all.push(HUB_TAB) }
+    all
+}
+
+fn Ui.panels(u: Ui) -> u64 { u.views().len() }
+
+/// Where a page stands among them.
+fn Ui.view_place(u: Ui, tab: u64) -> u64 {
+    let all: Vec<u64> = u.views()
+    for i in 0..all.len() { if all[i] == tab { return i } }
+    0
+}
 
 struct PanelRow {
     label: str
@@ -174,6 +188,11 @@ fn Ui.fill_panel(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
         u.fill_github(mut l, false)
         return
     }
+    if u.panel.tab == TREE_TAB {
+        u.trees.due = true
+        u.tree_rows()
+        return
+    }
     let rows: Vec<PanelRow> = []
     match u.panel.tab {
         0 => u.info_rows(mut l, branch, mut rows)?,
@@ -314,12 +333,13 @@ fn Ui.panel_open(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
             let w: Vec<str> = arg.split(" ")
             let _ = u.scm(mut l, w[0], if w.len() > 1 { w[1].clone() } else { "" })?
         },
+        "trees-page" => u.show_panel(mut l, TREE_TAB)?,
         "history" => {
             if !save_setting("scm_graph_expanded", std.json.Value.parse(if u.conf.graph { "false" } else { "true" }) ?? .Null) { u.note = "couldn't write ${config_dir()}/config.json" }
             u.reload()
             u.fill_panel(mut l)?
         },
-        _ => {},
+        _ => if u.panel.tab == TREE_TAB { u.open_tree_row(mut l, act, arg)? },
     }
 }
 
@@ -363,6 +383,7 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
         let k: Key = next_key(b, mut i)
         if u.panel.tab == 4 && u.hub_key(mut l, k)? { continue }
         if u.panel.tab == 2 && u.seek_key(mut l, k)? { continue }
+        if u.panel.tab == TREE_TAB && u.tree_key(k) { continue }
         match k {
             .Escape if u.in_tree() && u.panel.tree.took.cut => { let _ = u.uncut(mut l) },
             .Escape | .Left => u.panel.focus = false,
@@ -375,7 +396,7 @@ fn Ui.panel_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.H
                 u.pass_heads(true)
             },
             .Tab | .BackTab => {
-                u.panel.tab = (u.panel.tab + (if k is .Tab { 1 } else { u.panels() - 1 })) % u.panels()
+                u.panel.tab = u.views()[(u.view_place(u.panel.tab) + (if k is .Tab { 1 } else { u.panels() - 1 })) % u.panels()]
                 u.panel.at = 0
                 u.panel.rows.clear()
                 u.fill_panel(mut l)?
@@ -412,6 +433,10 @@ fn Ui.panel_letter(mut u: Ui, mut l: Link, s: str) needs { ttb.sys.Sys, std.sys.
     let (act, arg) = if u.panel.at < u.panel.rows.len() { (u.panel.rows[u.panel.at].act.clone(), u.panel.rows[u.panel.at].arg.clone()) } else { ("", "") }
     if u.panel.tab == 4 {
         if s == "r" { u.fill_github(mut l, true) } else { u.github_letter(mut l, s, act, arg)? }
+        return
+    }
+    if u.panel.tab == TREE_TAB {
+        u.tree_letter(mut l, s)?
         return
     }
     if u.panel.tab == 0 && s != "r" {
@@ -508,6 +533,10 @@ fn Ui.panel_click(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64) needs
         }
         u.panel.at = at
         if u.beside_button(row, col + u.cols - u.panel_width()) { return }
+        if u.panel.tab == TREE_TAB {
+            u.tree_click(mut l, button, at)?
+            return
+        }
         if u.panel.tab == 3 && button == 0 && u.panel.rows[at].box != BOX_NONE && u.on_box(col) {
             u.tick_row(mut l, at, false)?
             return
@@ -577,6 +606,8 @@ fn Ui.draw_panel(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
         2 => "› ${sought.text}",
         3 if u.paints() => "",
         4 if u.paints() => "",
+        TREE_TAB if u.paints() => "",
+        TREE_TAB => "Enter history  space open  g tab  c clean up  m more",
         3 => if u.writes_commit() { "^S commit  Esc back" } else { "s stage  x discard  c commit  p push  / find  m more" },
         4 => "${if u.hub.closed { "Closed" } else { "Open" }} ${if u.hub.pulls { "pulls" } else { "issues" }}: i p o l u  / find  m more",
         _ => if u.paints() { "" } else { u.root() },

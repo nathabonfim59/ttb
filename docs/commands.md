@@ -58,7 +58,7 @@
 | `ttb agents` | the running agents and what they are doing |
 | `ttb hooks ls`, `install`, `remove` | [exact status](hooks.md) |
 | `ttb skill install`, `show` | [teaches agents](scripts.md#the-skill) these commands |
-| `ttb worktree new`, `ls`, `rm` | [a checkout per task](worktrees.md#on-the-command-line) |
+| `ttb worktree new`, `ls`, `rm`, `clean`, `restore` | [a checkout per task](worktrees.md#on-the-command-line) |
 
 ## Machines and the phone
 

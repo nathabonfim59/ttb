@@ -9,6 +9,7 @@
 | [Файлы](files.md) | Ctrl-Shift-E | Ctrl-B `e` |
 | [Поиск](search.md#in-files) | *Правая панель: поиск* | Ctrl-B `f` |
 | [Изменения](changes.md) | Ctrl-Shift-G | Ctrl-B `g` |
+| [Рабочие деревья](worktrees.md#the-page-of-all-worktrees), пока включён модуль | *Правая панель: Рабочие деревья* | |
 | [GitHub](github.md) | *Правая панель: GitHub* | Ctrl-B `G` |
 
 Та же клавиша ещё раз закрывает её. Ctrl-Shift-J только показывает или скрывает правую панель, не меняя страницу.
