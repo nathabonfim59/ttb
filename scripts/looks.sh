@@ -3,7 +3,8 @@
 # Needs what scripts/x11.sh needs. Usage: scripts/looks.sh bin/ttb PICTURES-FOLDER [dark|light] [WIDTHxHEIGHT]
 # With Z=2 for a screen of twice the density, whose size is given in its own pixels, and with SCENE=scripts/site-pictures.sh
 # for the pictures of the website instead, SCENE=scripts/modal-pictures.sh for questions and forms,
-# SCENE=scripts/drag-pictures.sh for what is dragged, or SCENE=scripts/linger-pictures.sh for tabs that open under it.
+# SCENE=scripts/drag-pictures.sh for what is dragged, SCENE=scripts/linger-pictures.sh for tabs that open under it, or
+# SCENE=scripts/lost-pictures.sh for a machine that can't be reached any more.
 set -uo pipefail
 t=$(realpath "$1"); theme=${3:-dark}; mkdir -p "$2"; pics=$(realpath "$2"); here=$(realpath "$(dirname "$0")"); size=${4:-1280x800}
 dir=$(mktemp -d); chmod 700 "$dir"; mkdir -p "$dir/conf" "$dir/hub/bin" "$dir/work"

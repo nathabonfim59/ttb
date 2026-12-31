@@ -1,0 +1,178 @@
+/// When another machine can't be reached any more: what was there stays in sight, ttb keeps trying, and a box
+/// says why it fails and what else can be done. Nothing here asks the link for anything, as it is gone.
+namespace ttb.client
+
+/// Marks the box, among the other questions that can be open.
+const LOST_BOX: str = "Lost"
+
+pub struct Lost {
+    on: bool = false
+    /// Why the last attempt failed, and which one that was.
+    why: str = ""
+    tries: u64 = 0
+    /// What was picked: "try", "home", or "box" to show it again.
+    want: str = ""
+    /// This attempt may ask for a password.
+    asks: bool = false
+    /// The box was put away.
+    waits: bool = false
+    /// What was open before, to go on with it.
+    kept: Vec<Finder> = []
+}
+
+/// The link is gone. The first attempt to get it back comes at once, so nothing is asked yet.
+pub fn Ui.lose(mut u: Ui, why: Fail) needs { ttb.sys.Sys, std.sys.Host } {
+    let asked: bool = !u.going.link.is_empty()
+    u.stay()
+    u.key.clear()
+    let kept: Vec<Finder> = []
+    let was: Finder = std.mem.replace(mut u.finder, Finder {})
+    if was.open && !asked { kept.push(move was) }
+    u.lost = Lost { on: true, why: why.msg.replace("\n", " "), kept }
+    u.note = u.lost_note()
+}
+
+fn Ui.lost_note(u: Ui) -> str { "Lost the connection. Trying again. ${u.lost.why}" }
+
+/// One step while the link is gone. True once the window can go on, with that machine or, if `l` isn't far any
+/// more, with this computer.
+pub fn Ui.lost_turn(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    match std.mem.replace(mut u.lost.want, "") {
+        "home" => {
+            if u.come_home(mut l) { return true }
+            u.lost_box(l.host)
+        },
+        "try" => u.lost_ask(mut l),
+        "box" => u.lost_box(l.host),
+        _ => {},
+    }
+    if u.lost.asks { u.question(l.host) }
+    if l.again() {
+        u.lost_over(mut l)
+        return true
+    }
+    if l.tries != u.lost.tries {
+        u.lost_over_asking(mut l)
+        u.lost.tries = l.tries
+        // Whoever is reading about a key decides about that one.
+        if !u.finder.open || u.finder.act == LOST_BOX {
+            u.lost.why = l.why.replace("\n", " ")
+            u.key = key_in(l.said, l.host)
+            u.note = ""
+            if !u.lost.waits { u.lost_box(l.host) }
+        }
+    }
+    if u.note == "" && !u.finder.open { u.note = if u.lost.asks { "Connecting to ${l.host}…" } else { u.lost_note() } }
+    false
+}
+
+/// The attempt that could ask has ended, one way or the other.
+fn Ui.lost_over_asking(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.lost.asks { return }
+    u.lost.asks = false
+    l.ask = "quiet"
+    l.vets = false
+    u.stay()
+    u.finder.open = false
+    u.note = ""
+}
+
+fn Ui.lost_over(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.lost_over_asking(mut l)
+    u.finder = u.lost.kept.pop() catch { _ => Finder {} }
+    u.lost = Lost {}
+    u.key.clear()
+    u.note = ""
+}
+
+/// Tries at once, and lets `ssh` ask.
+fn Ui.lost_ask(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.stay()
+    u.hear_questions()
+    l.ask = u.going.ask_at.clone()
+    l.vets = false
+    // Only after a key was replaced: that one, and no other.
+    if u.lost.waits { u.lost.waits = false }
+    for k in u.key { if k.agreed {
+        u.going.trusts = k.sent.clone()
+        u.going.trusts_name = k.name.clone()
+        l.vets = true
+    } }
+    u.key.clear()
+    u.lost.asks = true
+    u.finder.open = false
+    u.note = ""
+    l.anew()
+}
+
+/// Shows the workspaces of this computer instead.
+fn Ui.come_home(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    u.lost_over_asking(mut l)
+    let n: Link = near_link(true) catch { Fail { msg, .. } => {
+        u.lost.why = msg.clone()
+        return false
+    } }
+    u.note = ""
+    u.cross(mut l, move n, "", "") catch { Fail { msg, .. } => u.note = msg.clone() }
+    if l.far { u.lost.why = u.note.clone() }
+    !l.far
+}
+
+/// Why it doesn't work and what can be done. A box that is open already keeps the answer one was at.
+fn Ui.lost_box(mut u: Ui, host: str) {
+    let at: Option<u64> = if u.finder.open && u.finder.act == LOST_BOX { .Some(u.finder.at) } else { .None }
+    let before: u64 = u.finder.hits.len()
+    let said: Vec<str> = if u.key.is_empty() { [u.lost.why.clone(), "ttb keeps trying. What runs there goes on"] } else { ["The key of ${u.key[0].name} has changed", "Trying again doesn't help until the known key is replaced"] }
+    if !u.windowed { said.push("Ctrl-C leaves") }
+    let all: Vec<(str, str, str)> = [("Wait", "LostWait", ""), ("Back to This Computer", "LostHome", "")]
+    all.push(("Try Now", "LostTry", ""))
+    // The last answer is the main one. This one only shows the keys, and asks.
+    if !u.key.is_empty() { all.push(("Replace Key…", "KeyAsk", "")) }
+    u.sure_of("Lost the connection to $host", std.text.join(said, "\n"), all, 0)
+    u.finder.at = u.finder.hits.len() - 1
+    if at is .Some(i) { if before == u.finder.hits.len() { u.finder.at = i } }
+    u.finder.act = LOST_BOX
+    u.lost.waits = false
+    u.note = ""
+}
+
+/// The actions of these boxes; false when `name` isn't one.
+fn Ui.lost_act(mut u: Ui, mut l: Link, name: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    match name {
+        "LostWait" => u.lost.waits = true,
+        "LostHome" => u.lost.want = "home",
+        "LostTry" => u.lost.want = "try",
+        "KeyAsk" => u.ask_key(),
+        "KeyKeep" => if u.lost.on { u.lost.want = "box" } else { u.key.clear() },
+        "KeyReplace" => u.replace_key(mut l)?,
+        _ => return false,
+    }
+    true
+}
+
+/// Keys while the link is gone: for the box that is open, else they bring it back.
+pub fn Ui.lost_keys(mut u: Ui, mut l: Link, b: [u8]) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if b.is_empty() { return }
+    if u.finder.open {
+        if !u.finder_keys(mut l, b)? { u.leaving = true }
+        return
+    }
+    if u.lost.asks {
+        // Esc gives up an attempt that takes long.
+        if b.len() == 1 && b[0] == 27 { l.give_up() }
+        return
+    }
+    if u.lost.want == "" { u.lost.want = "box" }
+}
+
+/// A click, the same way. One beside the box is no answer.
+pub fn Ui.lost_click(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.finder.open {
+        u.lost_keys(mut l, [32])?
+        return
+    }
+    if !u.in_finder(row, col) { return }
+    let keys: str = u.button_at(row, col)
+    let stay: bool = if keys != "" { u.finder_keys(mut l, std.bytes.of_str(keys))? } else { u.finder_click(mut l, row, col)? }
+    if !stay { u.leaving = true }
+}

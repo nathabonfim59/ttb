@@ -25,6 +25,10 @@ pub struct Link {
     ask: str = "quiet"
     /// Why the last attempt failed.
     why: str = ""
+    /// All that `ssh` said about it.
+    said: str = ""
+    /// A key that isn't known is asked about, whatever the settings say.
+    vets: bool = false
     /// Its control socket, and whether we made it.
     control: str = ""
     control_ours: bool = false
@@ -110,12 +114,14 @@ fn near_link(start: bool) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fa
 }
 
 /// A link to the server of another machine, through `ssh`, which asks at `ask` (see `asking`).
-fn far_link(host: str, ask: str, keys_only: bool = false, stays: bool = false) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+fn far_link(host: str, ask: str, keys_only: bool = false, stays: bool = false, vets: bool = false) -> Link needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let env: Vec<str> = asking(host, ask)
     if in_wsl(host) != "" { return wsl_link(host)? }
     for (k, v) in std.sys.Env.vars() { if k != "TTB_MACHINE" && !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB_ASK") { env.push("$k=$v") } }
     let argv: Vec<str> = ["ssh", "-T", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-o", "ClearAllForwardings=yes", "-C"]
     if keys_only { argv.push("-oBatchMode=yes") }
+    // The first one counts, so this comes before the machine's own.
+    if vets { argv.push("-oStrictHostKeyChecking=ask") }
     let to: Vec<str> = ssh_args(host)
     // Another window of ours may be signed in there already.
     let via: str = std.sys.Env.var_non_empty("TTB_VIA") ?? shared_now(to)
@@ -143,17 +149,19 @@ fn far_link(host: str, ask: str, keys_only: bool = false, stays: bool = false) -
 }
 
 /// Why the link ended, in the words of `ssh` when it had any.
-fn Link.lost(l: Link) -> Fail needs { ttb.sys.Sys } {
+fn Link.lost(mut l: Link) -> Fail needs { ttb.sys.Sys } {
     if !l.far { return Fail { msg: "the server went away", lost: true } }
     let b: std.bytes.Bytes = std.bytes.Bytes.new()
     let _ = ttb.sys.wait_one(l.err, ttb.sys.POLLIN, 500)
-    let _ = ttb.sys.read_some(l.err, mut b, 4096)
+    let _ = ttb.sys.read_some(l.err, mut b, 16384)
     let why: str = std.text.from_utf8_lossy(b.view_of()).trim()
+    l.said = why.clone()
     // Warnings come first, the reason last.
     let said: Vec<str> = why.lines()
     if !said.is_empty() { why = said[said.len() - 1].trim() }
     // "Disconnected" after that says less.
     for x in said { if x.contains("ermission denied") { why = x.trim() } }
+    if key_change(l.said) is .Some(k) { why = "the key of ${k.name} has changed" }
     if why.contains("not found") { why = "$why (`ttb machine install` puts it there)" }
     Fail { msg: if why == "" { "the connection ended" } else { why }, lost: true }
 }
@@ -192,7 +200,8 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     if !l.trying {
         if now < l.until { return false }
         l.drop()
-        let made: Result<Link, str> = try { Result.Ok(far_link(l.host, l.ask, false, l.stays)?) } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
+        l.said = ""
+        let made: Result<Link, str> = try { Result.Ok(far_link(l.host, l.ask, false, l.stays, l.vets)?) } catch { Fail { msg, .. } => Result.Err(msg.clone()) }
         if made is .Err(e) {
             l.why = e.clone()
             l.later(now)
@@ -229,6 +238,21 @@ pub fn Link.again(mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } {
         l.later(now)
     }
     false
+}
+
+/// Has the next step begin a new attempt.
+fn Link.anew(mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    l.drop()
+    l.trying = false
+    l.until = 0
+}
+
+/// Ends an attempt that is under way.
+fn Link.give_up(mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    if !l.trying { return }
+    l.why = "no answer"
+    l.said = ""
+    l.later(std.sys.Clock.now())
 }
 
 /// Waits a little longer after each attempt, up to fifteen seconds, and not all windows to the same moment.

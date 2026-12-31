@@ -131,6 +131,26 @@ if [ -n "$rootfs" ]; then
     r send "$q" letmein --enter; sleep 1; check "and offered to be kept" "$(r capture "$q")" "Keep it in the keychain"
     r send "$q" y --enter; sleep 4; check "it lets one in" "$(r capture "$q")" WORKSPACE
     check "it was kept" "$(r -m pw ls)" WORKSPACE; check "and is forgotten" "$(r machine forget pw)" "forgot 1"
+    # Its key changes, and its server starts anew: Windows' own ssh says so, and the known one is replaced.
+    mkdir -p "$dir/my keys"; L 'rm -f /root/hk*; ssh-keygen -qt ed25519 -N "" -f /root/hk1; ssh-keygen -qt ed25519 -N "" -f /root/hk2' >/dev/null
+    hk() { wsl.exe -d ttb -- sh -c "/usr/sbin/sshd -D -p 2223 -h /root/hk$1 -o UsePAM=no -o PermitRootLogin=yes -o PidFile=/root/hk.pid" >>"$dir/sshd" 2>&1 & held=$!; sleep 2; }
+    # What a pane shows, once it has this.
+    until_shown() { for _ in $(seq 80); do s=$(r capture "$q"); [[ "$s" == *"$1"* ]] && break; sleep 0.25; done; echo "$s"; }
+    hk 1; r machine add moved root@127.0.0.1:2223 -- -i "$w/key" -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=\"$w/my keys/known\"" >/dev/null
+    r -m moved new /srv --name kept >/dev/null; check "a machine with a key of its own" "$(r -m moved ls)" kept
+    r send "$q" "clear; & '$(cygpath -m "$t")' -m moved attach kept" --enter; until_shown ' kept ' >/dev/null
+    r machine add moved root@127.0.0.1:2223 -- -i "$w/key" -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=\"$w/my keys/known\"" >/dev/null
+    old=$(L 'cut -d" " -f2 /root/hk1.pub' | tr -d '\r\0\n'); new=$(L 'cut -d" " -f2 /root/hk2.pub' | tr -d '\r\0\n')
+    L 'kill $(cat /root/hk.pid)' >/dev/null; kill $held 2>/dev/null; hk 2
+    echo "== what ssh says"; "$SYSTEMROOT/System32/OpenSSH/ssh.exe" -oBatchMode=yes -oStrictHostKeyChecking=yes -o "UserKnownHostsFile=\"$w/my keys/known\"" -p 2223 root@127.0.0.1 true 2>&1 | tail -8
+    wsl.exe -d ttb -- sh -c 'PATH=$HOME/.local/bin:$PATH ttb server restart; pkill -f "server [b]ridge"' >/dev/null 2>&1
+    check "another key is said to be the reason" "$(until_shown 'Replace Key')" "has changed"
+    r send "$q" --key enter; check "the new one is shown" "$(until_shown 'New: ED25519')" "New: ED25519"; check "and the known one" "$(r capture "$q")" "Known: ED25519"
+    r send "$q" --key right; r send "$q" --key enter
+    for _ in $(seq 80); do s=$(r capture "$q"); [[ "$s" != *"Lost the connection"* && "$s" != *"Connecting to"* && "$s" != *"New: "* ]] && break; sleep 0.25; done
+    check "it is back" "$(until_shown ' kept ')" " kept "; [[ "$s" == *"Lost the connection"* ]] && { echo "FAIL the box is still there: $s"; bad=1; }
+    check "with the new key" "$(cat "$dir/my keys/known")" "$new"; [[ "$(cat "$dir/my keys/known")" == *"$old"* ]] && { echo "FAIL the old key is still known"; bad=1; }
+    L 'kill $(cat /root/hk.pid)' >/dev/null; kill $held 2>/dev/null
     kill $sshd 2>/dev/null; cat "$dir/sshd"
 fi
 exit $bad

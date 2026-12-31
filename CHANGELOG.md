@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a window that lost another machine took no keys and clicks until it was back, and didn't say why it stayed away. A box now has the reason of the last attempt, with *Try Now*, which can ask for a password, *Back to This Computer* and *Wait*. A short break still mends itself without it. It is the same in a terminal.
+- When a machine has another key than the known one, *Replace Key…* shows both and replaces the known one after you confirm. Only the key that was shown is taken. This works for a machine you are opening, too.
+
 ## 0.3.6 (2026-12-31)
 
 0.3.5 was never published; what it would have brought is here.

@@ -81,6 +81,9 @@ struct Ui {
     trial: Vec<Other> = []
     trial_at: u64 = 0
     going: Crossing = crossing()
+    /// While another machine can't be reached, and a key of one that isn't the known one; one or none.
+    lost: Lost = Lost {}
+    key: Vec<KeyChange> = []
     rows: u64
     cols: u64
     space: std.json.Value
@@ -518,16 +521,30 @@ fn session(mut l: Link, ws: str) needs { ttb.sys.Sys, ttb.sys.TtySys, std.sys.Ho
             fail why
         }
         fresh = false
-        u.note = "Lost the connection. Trying again; Ctrl-C leaves. ${why.msg.replace("\n", " ")}"
+        u.lose(why)
         draw(mut u)
-        while !l.again() {
+        while !u.lost_turn(mut l) {
+            draw(mut u)
             let fds: Vec<ttb.sys.PollFd> = [ttb.sys.PollFd { fd: 0, events: ttb.sys.POLLIN, revents: 0 }]
             let _ = ttb.sys.wait(mut fds, 200)
             if fds[0].revents == 0 { continue }
             let got: std.bytes.Bytes = std.bytes.Bytes.new()
             if ttb.sys.read_some(0, mut got, 65536) is .Closed { return }
-            for b in got.view_of() { if b == 3 { return } }
+            let raw: [u8] = got.view_of()
+            let typed: std.bytes.Bytes = std.bytes.Bytes.new()
+            let at: u64 = 0
+            while at < raw.len() {
+                if mouse_event(raw, mut at) is .Some(e) { if e.press && e.button & 99 == 0 { u.lost_click(mut l, e.row, e.col)? } } else if ttb.server.starts(raw[at..raw.len()], "\x1b[I") || ttb.server.starts(raw[at..raw.len()], "\x1b[O") { at += 3 } else {
+                    if raw[at] == 3 { return }
+                    typed.push_byte(raw[at])
+                    at += 1
+                }
+            }
+            u.lost_keys(mut l, typed.view_of())?
+            if u.leaving { return }
         }
+        // It went on with this computer, which has laid itself out.
+        if !l.far { fresh = true }
     }
 }
 
