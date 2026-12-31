@@ -151,9 +151,8 @@ a=($(spot Alpha)); b=($(spot Beta)); echo "Alpha at ${a[*]}, Beta at ${b[*]}"
 pull "${b[@]}" $((a[0] + 20)) $((a[1] - 10)); shot drag-tab; events 'key code 53'; sleep 0.4; shot drag-tab-back; up $((a[0] + 20)) $((a[1] - 10)); check "Escape puts a dragged tab back" "$(order)" "$was"
 pull "${b[@]}" $((a[0] + 20)) $((a[1] - 10)); up $((a[0] + 20)) $((a[1] - 10)); check "a tab is dragged before another" "$(order)" "${ids[1]} ${ids[0]} "
 "$t" tab new --cwd "$dir/tree" >/dev/null; sleep 1.5; events 'keystroke "e" using {command down, shift down}'; sleep 2
-a=($(spot kept.txt)); b=($(spot into)); echo "kept.txt at ${a[*]}, into at ${b[*]}"
-pull "${a[@]}" "${b[@]}"; shot drag-file; up "${b[@]}"; sleep 1; shot drag-file-after; check "a file is dragged into a folder" "$(ls "$dir/tree/into" "$dir/tree")" "kept.txt
-"; check "and is there" "$(cat "$dir/tree/into/kept.txt" 2>&1)" kept
+a=($(spot kept.txt)); b=($(spot '▸ into')); echo "kept.txt at ${a[*]}, into at ${b[*]}"
+pull "${a[@]}" "${b[@]}"; shot drag-file; up "${b[@]}"; sleep 1; shot drag-file-after; check "a file is dragged into a folder" "$(cat "$dir/tree/into/kept.txt" 2>&1) [$(ls "$dir/tree")]" "kept [into]"
 events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"
