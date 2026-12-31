@@ -125,7 +125,7 @@ Editor|Files|document_layout editor_zoom editor_soft_wrap editor_markdown_previe
 Editor|Code|editor_git_gutter editor_sticky_names editor_neovim
 Editor|Changes|diff_view scm_graph_expanded
 Notifications||bell notify_on_command_finish notify_threshold_secs show_tray_icon
-Remote machines||verify_host_keys ssh_warn_on_close ssh_loopback_forward remote_images files_drag_downloads
+Remote machines|All connections|verify_host_keys ssh_warn_on_close ssh_loopback_forward remote_images files_drag_downloads
 Shortcuts||keybinding_preset prefix tab_group_shortcuts
 Updates||check_for_updates auto_download_updates update_channel http_proxy
 Modules||module_github module_worktrees module_tailscale module_lsp
@@ -329,7 +329,12 @@ fn Ui.pick_choice(mut u: Ui, key: str, title: str, now: str, all: Vec<(str, str)
     for i in 0..all.len() { if all[i].0 == now { u.finder.at = i } }
 }
 
-fn Ui.turn_page(mut u: Ui, to: u64) {
+fn Ui.turn_page(mut u: Ui, to: u64) needs { ttb.sys.Sys, std.sys.Host } {
+    // The page of a machine is left with that.
+    if u.machine != "" {
+        u.machine = ""
+        u.settings_page("")
+    }
     u.finder.page = to
     u.finder.query = ""
     u.filter_hits()
@@ -368,6 +373,7 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { ttb.sys.Sys, std.sys.Host } {
     }
     let all: Vec<Hit> = []
     let paged: bool = u.paints()
+    if !(u.finder.paged && u.finder.page == page_named(HOST_PAGE)) { u.machine = "" }
     for l in SETTINGS.trim().lines() {
         let f: Vec<str> = l.split("|")
         let v: str = shown_value(now, f[0], f[3])
@@ -377,6 +383,14 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { ttb.sys.Sys, std.sys.Host } {
         all.push(Hit { label: f[1].clone(), detail: if own { "$said  ●" } else { said }, act: "Setting", arg: f[0].clone(), keys: if f[0].starts_with("module_") { "${f[0]} modules" } else { f[0].clone() }, kind: f[2].clone(), page: page_of(f[0]), part: place_of_setting(f[0]).1 })
     }
     if paged { all.sort_by({ a, b => place_of_setting(a.arg).2.cmp(place_of_setting(b.arg).2) }) }
+    if paged && !u.only_changed {
+        // The machines stand above what holds for all connections.
+        let _ = u.read_kept()
+        let first: Vec<Hit> = u.host_rows()
+        if u.machine != "" { for h in mut all { if h.page == page_named(HOST_PAGE) { h.page = FOUND_PAGE } } }
+        for h in all { first.push(h.clone()) }
+        all = first
+    }
     if u.conf.tailscale && !u.only_changed {
         if paged { for h in u.tail_rows() {
             let row: Hit = h.clone()
@@ -393,9 +407,9 @@ fn Ui.settings_page(mut u: Ui, at: str) needs { ttb.sys.Sys, std.sys.Host } {
     }
     // Found by what they do or are called, after the settings.
     let bound: Map<str, str> = bindings(u.conf.keys, u.conf.group_keys)
-    all.push(Hit { label: if u.only_changed { "Show Every Setting" } else { "Show Only What Was Changed" }, act: "SettingsChanged", page: EVERY_PAGE })
+    if u.machine == "" || !paged { all.push(Hit { label: if u.only_changed { "Show Every Setting" } else { "Show Only What Was Changed" }, act: "SettingsChanged", page: EVERY_PAGE }) }
     all.push(Hit { label: "Agent Hooks…", act: "AgentHooks", page: page_named("Agents") })
-    all.push(Hit { label: "SSH Machines…", act: "ManageHosts", page: page_named("Remote machines") })
+    if !paged || u.only_changed { all.push(Hit { label: "SSH Machines…", act: "ManageHosts", page: page_named(HOST_PAGE) }) }
     all.push(Hit { label: "Keyboard shortcuts…", act: "ShowShortcuts", page: page_named("Shortcuts") })
     let seen: u64 = all.len()
     u.version_rows(mut all)

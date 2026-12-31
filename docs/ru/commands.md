@@ -73,6 +73,7 @@
 |---|---|
 | `ttb machine ls`, `add`, `rm` | [сохранённые машины](remote.md) |
 | `ttb machine install HOST` | помещает ttb туда |
+| `ttb machine ports [HOST]`, затем `add`, `rm`, `on` или `off` | [порты, которые открываются при каждом подключении](ports.md#ports-of-a-machine) |
 | `ttb machine forward HOST PORT...` | [порты](ports.md) |
 | `ttb machine forget NAME` | убирает её пароли из связки ключей |
 | `ttb machine clipboard NAME on` или `off` | могут ли её программы копировать сюда |

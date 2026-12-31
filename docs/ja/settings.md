@@ -22,7 +22,7 @@
 | エージェント | 受信箱、再起動後の再開、[フック](hooks.md) |
 | エディター | ファイルの開き方、言語サーバー、[Neovim](neovim.md)、差分 |
 | 通知 | ベル、知らせるとき、トレイアイコン |
-| リモートマシン | [SSH](remote.md) の確認と転送 |
+| リモートマシン | [保存したマシン](remote.md#save-a-machine)とその[ポート](ports.md#ports-of-a-machine)、すべての接続に共通の設定 |
 | ショートカット | [キー](keys.md) |
 | 更新 | [時期と方法](update.md) |
 | モジュール | 全員が使うわけではないもの：[GitHub](github.md)、[ワークツリー](worktrees.md#the-page-of-all-worktrees)、[Tailscale](phone.md#with-tailscale)、[言語サーバー](editor.md#language-servers) |

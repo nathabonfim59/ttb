@@ -22,7 +22,7 @@
 | 智能体 | 收件箱、重启后继续、[钩子](hooks.md) |
 | 编辑器 | 文件如何打开、语言服务器、[Neovim](neovim.md)、差异 |
 | 通知 | 响铃、何时通知你、托盘图标 |
-| 远程机器 | [SSH](remote.md) 的检查和转发 |
+| 远程机器 | [已保存的机器](remote.md#save-a-machine)及其[端口](ports.md#ports-of-a-machine)，以及对所有连接生效的设置 |
 | 快捷键 | [按键](keys.md) |
 | 更新 | [时间和方式](update.md) |
 | 模块 | 并非人人都用的功能：[GitHub](github.md)、[工作树](worktrees.md#the-page-of-all-worktrees)、[Tailscale](phone.md#with-tailscale) 和[语言服务器](editor.md#language-servers) |

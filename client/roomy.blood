@@ -228,7 +228,7 @@ fn branch_parts(s: str) -> (str, str) {
 /// Buttons at the end of the panel's page, as `buttons.blood` reads them.
 fn Ui.panel_foot(u: Ui) -> str {
     match u.panel.tab {
-        0 => if u.panel.rows.any({ x => x.act == "forward" }) { "space on/off  s keep  x remove" } else { "" },
+        0 => if u.panel.rows.any({ x => x.act == "forward" }) { "space on/off  s save  x remove  m more" } else { "" },
         _ => "",
     }
 }
@@ -558,11 +558,22 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             continue
         }
         let more: u64 = if row.detail == "" { 0 } else { std.num.min(breadth(row.detail), w / 2) + 2 }
+        if row.act == "forward" {
+            // A port never gives way to what is said about it.
+            let free: u64 = w.saturating_sub(pad + 5 + breadth(drawn))
+            more = if row.detail == "" || free < std.num.min(breadth(row.detail), 5) { 0 } else { std.num.min(breadth(row.detail), free) + 2 }
+            // Of a note that has hardly any room nothing is left but its beginning, so it is left out.
+            let cut: u64 = row.detail.find(" · ") catch { NotFound { .. } => row.detail.len() }
+            if cut < row.detail.len() && free < breadth(row.detail) && free < breadth(row.detail[0..cut]) + 7 {
+                row.detail = row.detail[0..cut].clone()
+                more = if breadth(row.detail) <= free { breadth(row.detail) + 2 } else { 0 }
+            }
+        }
         let color: u32 = if row.color == ACCENT { 0 } else { row.color }
         let used: u64 = put(mut rows, r + 2, x + pad, w.saturating_sub(pad + 2 + more), clipped(drawn, w.saturating_sub(pad + 2 + more)), color, if row.act == "history" { attr | ttb.vt.BOLD } else { attr })
         for c in row.hit..row.hit + row.hits { if c < used { rows[r + 2].cells[x + pad + c].attr |= ttb.vt.BOLD } }
         if row.hint != "" && x + pad + used + 3 < end { let _ = u.cap_hints(mut rows, r + 2, x + pad + used + 2, end - (x + pad + used + 2), row.hint, false) }
-        if row.detail != "" { put_end(mut rows, r + 2, end, elided(row.detail, more), 0, attr | ttb.vt.DIM) }
+        if row.detail != "" && more > 2 { put_end(mut rows, r + 2, end, (if row.act == "forward" { clipped(row.detail, more - 2) } else { elided(row.detail, more - 2) }), 0, attr | ttb.vt.DIM) }
     }
     u.roll_panel(mut rows, all)
 }
@@ -662,6 +673,13 @@ fn Ui.box_lines(u: Ui) -> Vec<(u8, u64)> {
     let kind: u8 = if f.beside.is_some() || f.goes() { LINE_ROW } else { LINE_ITEM }
     for i in 0..f.hits.len() {
         if f.parted(i) { out.push((LINE_GAP, i)) }
+        if f.hits[i].kind == HEAD_ROW {
+            if i == 0 {
+                out.push((LINE_HEAD, 0))
+                out.push((LINE_SAID, 0))
+            }
+            continue
+        }
         if f.mode == "" && (i == 0 || f.hits[i].tab != f.hits[i - 1].tab) {
             if i > 0 { out.push((LINE_GAP, i)) }
             out.push((LINE_HEAD, i))
@@ -754,6 +772,8 @@ fn Ui.box_place(u: Ui) -> (u64, u64, u64, u64) {
     if f.paged { rows = std.num.max(rows, u.pages().len() + 3) }
     let foot: u64 = if f.foot != "" { u.px(line_high(LINE_KEYS)) } else { 0 }
     if foot > 0 { rows += 1 }
+    // In a low window not all of the pages have room.
+    rows = std.num.min(rows, u.rows)
     let wide: u64 = std.num.min(u.cols.saturating_sub(2), if f.paged { PAGED_COLS } else { BOX_COLS })
     let high: u64 = u.px(line_high(LINE_EDGE)) + foot
     for k in u.box_heads() { high += u.px(line_high(k)) }
@@ -783,7 +803,7 @@ fn Ui.box_row(u: Ui, row: u64, col: u64) -> Option<(bool, u64)> {
     }
     let at: u64 = y + u.box_heads().len()
     let all: Vec<(u8, u64)> = u.box_shown()
-    if row < at || row - at >= all.len() || all[row - at].0 == LINE_GAP || all[row - at].0 == LINE_HEAD { return .None }
+    if row < at || row - at >= all.len() || all[row - at].0 == LINE_GAP || all[row - at].0 == LINE_HEAD || all[row - at].0 == LINE_SAID { return .None }
     .Some((false, all[row - at].1))
 }
 
@@ -815,7 +835,7 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         while kinds.len() < h { kinds.push(LINE_EDGE) }
         let pages: Vec<u8> = [LINE_FIELD, LINE_EDGE]
         let some: Vec<u64> = u.pages()
-        for i in 0..some.len() {
+        for i in 0..std.num.min(some.len(), h.saturating_sub(3)) {
             pages.push(LINE_PAGE)
             let on: bool = f.query == "" && !u.only_changed && some[i] == f.page
             let over: bool = !on && u.touched(y + 2 + i, x + 1, x + PAGE_COLS)
@@ -871,6 +891,10 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
             if f.parted(i) { for c in x + 3..x + w - 3 { rows[at].cells[c] = ttb.vt.Cell { ch: 0x2500, attr: ttb.vt.DIM } } }
             continue
         }
+        if it.kind == HEAD_ROW {
+            u.draw_host_head(mut rows, at, left + deep, end, kind == LINE_HEAD)
+            continue
+        }
         if kind == LINE_HEAD {
             put(mut rows, at, left + deep, end - left - deep, u.say(if f.paged { it.part } else { TABS[it.tab] }), 0, ttb.vt.BOLD)
             continue
@@ -885,7 +909,7 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         if kind == LINE_LOWER {
             // What stands in the middle of the row at its end keeps its place.
             let long: u64 = free.saturating_sub(left + deep + 1)
-            put(mut rows, at, left + deep, long, clipped(u.say(if it.more != "" { it.more } else { about(it.arg) }), long), 0, attr | ttb.vt.DIM)
+            put(mut rows, at, left + deep, long, clipped(u.say(if it.more != "" { it.more } else { about(it.arg) }), long), if it.bad && it.kind != "go" { ttb.vt.PALETTE + 1 } else { 0 }, if it.bad && it.kind != "go" { attr } else { attr | ttb.vt.DIM })
             continue
         }
         let label: str = if it.also != "" { it.also.clone() } else if it.act == "Connect" || it.act == "MachineLook" || it.act == "LookAt" || f.paged { u.say(it.label).clone() } else { it.label.clone() }
@@ -921,6 +945,18 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
                 }
             }
             if it.kind == "switch" { stop = end - 4 }
+        } else if f.paged && it.kind == "go" {
+            // It leads to a page of its own.
+            put(mut rows, at, end - 1, 1, std.text.from_scalar(SIGN_RIGHT), 0, attr | ttb.vt.DIM)
+            stop = end - 2
+            // Only what is wrong has the color of that, which stands last.
+            let said: Vec<str> = detail.split("  ")
+            let i: u64 = said.len()
+            while i > 0 {
+                i -= 1
+                let one: str = "${if i > 0 { " · " } else { "" }}${said[i]}"
+                stop = put_end(mut rows, at, if stop == end - 2 { end - 3 } else { stop }, one, if it.bad && i + 1 == said.len() { ttb.vt.PALETTE + 1 } else { 0 }, attr | ttb.vt.DIM)
+            }
         } else if f.paged && it.kind == "value" {
             stop = put_end(mut rows, at, end, " ${clipped(detail, 28)} ", 0, attr)
             tag(mut rows, at, stop, end, TAG_BUTTON)

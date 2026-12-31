@@ -8,6 +8,25 @@ test "saved machines come back as they were written" {
     assert address("me@h:2222") == ("me@h", "2222") && address("me@[2001:db8::1]:22") == ("me@2001:db8::1", "22") && address("h") == ("h", "")
 }
 
+test "the ports of a machine" {
+    let r: Port = Port { kind: "R", at: 11434, to: "localhost:11434", name: "Ollama" }
+    let l: Port = Port { kind: "L", at: 8080, to: "db:5432", bind: "0.0.0.0", on: false }
+    let d: Port = Port { kind: "D", at: 1080 }
+    let shared: Vec<Port> = [Port { kind: "R", at: 9222, to: "localhost:9222" }]
+    let text: str = hosts_text([Host { name: "a", host: "a", options: [], ports: [r.clone(), l.clone(), d.clone()], without: ["R 9222:localhost:9222"] }], [], shared)
+    let b: Vec<Host> = hosts_in(text)
+    assert b[0].ports == [r, l, d] && b[0].without == ["R 9222:localhost:9222"] && shared_in(text) == shared
+    // One of every machine is there too, off where a machine doesn't want it.
+    let all: Vec<(Port, bool)> = ports_of(b[0], shared)
+    assert all.len() == 4 && all.any({ p => p.1 && p.0.at == 9222 && !p.0.on })
+    assert ports_of(Host { name: "b", host: "b", options: [] }, shared)[0].0.on
+}
+
+test "ports among the options of an older file become ports" {
+    let b: Vec<Host> = hosts_in("{\"hosts\":[{\"name\":\"a\",\"host\":\"a\",\"options\":[\"-o\",\"Compression=yes\",\"-R\",\"9000:localhost:3000\",\"-L\",\"3000:localhost:80\",\"-D\",\"1080\"]}]}")
+    assert b[0].options == ["-o", "Compression=yes"] && b[0].ports.len() == 3 && b[0].ports[0].spec() == "R 9000:localhost:3000" && b[0].ports[1].spec() == "3000:localhost:80" && b[0].ports[2].spec() == "D 1080"
+}
+
 test "a machine keeps that it has workspaces" {
     let b: Vec<Host> = hosts_in(hosts_text([Host { name: "a", host: "a", options: [], workspaces: true }, Host { name: "b", host: "b", options: [] }], ["-o", "Compression=yes"]))
     assert b[0].workspaces && !b[1].workspaces

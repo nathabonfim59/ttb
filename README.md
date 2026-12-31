@@ -68,7 +68,7 @@ ttb -m devbox attach           # the same on another machine, after `ttb machine
 - At the prompt (bash, zsh, PowerShell): lines of several lines, suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish and nushell bring their own
 - Themes (15, your own YAML with gradients and pictures, or `.itermcolors`), `config.json`, settings and shortcut pages; English, Portuguese, Chinese, Japanese and Russian
 - Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, a tray icon with the agents, input methods
-- Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself; ports of a remote workspace are forwarded by themselves
+- Other machines over `ssh`: `machine add`, `machine install`, `-m HOST` on any command, `machine forward`; the Files tab of an `ssh` pane browses, edits and copies over SFTP; a lost connection comes back by itself; ports of a remote workspace are forwarded by themselves, and those saved to a machine open with every connection, both ways
 - Shell integration for bash, zsh, fish, nushell and PowerShell, with a history for each pane if you like
 - Layout, folders and screens come back after a crash or reboot
 - Agents: detection, live status (read from the screen without hooks), an inbox and a board, `wait --until done`, resume after a restart, fork, hooks for 25 agents

@@ -185,20 +185,16 @@ pub fn imported(name: str, with: str, without: str) -> Host {
     Host { name: name.clone(), host: "${if user == "" { "" } else { "$user@" }}$host${if port == "" { "" } else { ":$port" }}", options: s.options() }
 }
 
-/// A port forward in words.
-pub fn forward_words(kind: str, rule: str) -> str {
-    let f: Vec<str> = rule.split(":")
-    if kind == "-D" { return "SOCKS proxy on port $rule" }
-    if f.len() < 3 { return "$kind $rule" }
-    let to: str = "${f[f.len() - 2]}:${f[f.len() - 1]}"
-    let from: str = std.text.join(f.slice(0, f.len() - 2), ":")
-    if kind == "-L" { "Port $from here reaches $to there" } else { "Port $from there reaches $to here" }
-}
-
-fn Ui.host_page(mut u: Ui) needs { std.sys.Host } {
+/// In a window they are on a page of the settings.
+fn Ui.host_page(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    u.machine = ""
+    if u.paints() {
+        u.show_hosts("")
+        return
+    }
     let all: Vec<Hit> = []
     for h in saved_hosts() { all.push(Hit { label: h.name.clone(), detail: h.host.clone(), act: "HostMenu", arg: h.name.clone(), tab: 2 }) }
-    for x in [("Add a Machine…", "HostEdit", ""), ("Defaults for Every Machine…", "HostEdit", "*"), ("Import from ~/.ssh/config…", "HostImport", "")] { all.push(Hit { label: x.0.clone(), act: x.1.clone(), arg: x.2.clone() }) }
+    for x in [("Add a Machine…", "HostEdit", ""), ("Ports for Every Machine…", "HostPorts", "*"), ("Defaults for Every Machine…", "HostEdit", "*"), ("Import from ~/.ssh/config…", "HostImport", "")] { all.push(Hit { label: x.0.clone(), act: x.1.clone(), arg: x.2.clone() }) }
     u.finder = Finder { open: true, mode: "pick", title: "SSH Machines", all }
     u.filter_hits()
 }
@@ -253,8 +249,15 @@ fn Ui.host_again(mut u: Ui, typed: Vec<str>, key: str, old: Host, why: str) need
     u.shorten_form()
 }
 
-/// The actions of machines; false when `name` isn't one.
+/// The actions of machines; false when `name` isn't one. What one of the settings opens leads back there.
 fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let back: bool = u.paints() && (u.on_hosts() || u.finder.back == HOST_PAGE) || u.finder.about == HOST_PAGE
+    if !u.host_deed(mut l, name, arg, back)? { return false }
+    if back && u.finder.open && !u.finder.paged && u.finder.about != HOST_PAGE { u.finder.back = HOST_PAGE }
+    true
+}
+
+fn Ui.host_deed(mut u: Ui, mut l: Link, name: str, arg: str, back: bool) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let f: Vec<str> = arg.split("\t")
     let key: str = f[f.len() - 1].clone()
     let all: Vec<Host> = saved_hosts()
@@ -262,9 +265,16 @@ fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
     for h in all { if h.name == key && key != "" { old = h.clone() } }
     match name {
         "ManageHosts" => u.host_page(),
-        "HostMenu" => u.menu(arg, [("Connect", "Connect", arg.clone()), ("Workspaces There…", "HostSpaces", arg.clone()), ("Edit…", "HostEdit", arg.clone()), ("Port Forwards…", "HostPorts", arg.clone()), ("Duplicate…", "HostCopy", arg.clone()), ("Install or Update ttb There", "InstallFar", arg.clone()), ("Forget Password", "HostForget", arg.clone()), ("Delete…", "HostDelete", arg.clone())]),
+        "HostMenu" => {
+            let all: Vec<(str, str, str)> = [("Connect", "Connect", arg.clone()), ("Workspaces There…", "HostSpaces", arg.clone())]
+            // On its page these are there already.
+            if !back { for x in [("Edit…", "HostEdit"), ("Ports…", "HostPorts")] { all.push((x.0.clone(), x.1.clone(), arg.clone())) } }
+            for x in [("Duplicate…", "HostCopy"), ("Install or Update ttb There", "InstallFar"), ("Forget Password", "HostForget"), ("Delete…", "HostDelete")] { all.push((x.0.clone(), x.1.clone(), arg.clone())) }
+            u.menu(arg, all)
+        },
         "HostEdit" | "HostCopy" => if arg == "*" { u.form("Defaults for Every Machine", "HostDefaults", "", host_form(Host { name: "", host: "", options: default_options() }, false)) } else {
             let copy: bool = name == "HostCopy"
+            u.kept.waits = .None
             if copy { old.name = "" }
             u.machine_form(if copy { "+$arg" } else { arg.clone() }, old)
         },
@@ -275,61 +285,51 @@ fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
             let _ = u.act(mut l, "LookAt", arg)?
         },
         "HostDefaults" => match host_from(f, Host { name: "", host: "", options: [] }, false) {
-            .Ok(h) => if !write_hosts(all, h.options) { u.note = "couldn't write servers.json" } else { u.host_page() },
+            .Ok(h) => {
+                // Ports among the options are kept as ports.
+                let shared: Vec<Port> = shared_ports()
+                let options: Vec<str> = take_ports(h.options, mut shared)
+                if !write_hosts(all, options, shared) { u.note = UNWRITTEN.clone() }
+                u.kept_now(l)
+                if back { u.show_hosts("*") } else { u.host_page() }
+            },
             .Err(why) => u.note = why.clone(),
         },
         "HostSave" => {
             // A copy keeps the forwards of the one it is of.
-            if key.starts_with("+") { for h in all { if "+${h.name}" == key { old.options = h.options.clone() } } }
+            if key.starts_with("+") { for h in all { if "+${h.name}" == key {
+                old.options = h.options.clone()
+                old.ports = h.ports.clone()
+                old.without = h.without.clone()
+            } } }
             let (rest, two) = apart_hidden(f)
             match host_from(rest, old, true) {
                 .Ok(h) => if h.name != key && all.any({ x => x.name == h.name }) { u.host_again(f, key, old, "there is already a machine ${h.name}") } else {
                     let at: u64 = all.len()
                     for i in 0..all.len() { if all[i].name == key { at = i } }
+                    h.options = take_ports(h.options.clone(), mut h.ports)
+                    // The port that this machine was saved for.
+                    if std.mem.replace(mut u.kept.waits, .None) is .Some(p) { if !h.ports.any({ o => o.spec() == p.spec() }) { h.ports.push(p) } }
                     if at < all.len() { all[at] = h.clone() } else { all.push(h.clone()) }
                     if save_hosts(all) {
                         let bad: str = keep_hidden(key, h.name, u.finder.kept, two)
                         u.note = if bad == "" { "saved ${h.name}" } else { bad }
+                        u.kept_now(l)
+                        if back { u.show_hosts(if u.machine == "" && key != "" { "" } else { h.name }) }
                     } else { u.note = "couldn't write servers.json" }
                 },
                 .Err(why) => u.host_again(f, key, old, why),
             }
         },
-        "HostDelete" => if f.len() == 1 { u.menu("Delete the machine $arg here? Its passwords are forgotten too; nothing over there changes", [("Keep", "KeepOpen", ""), ("Delete it", "HostDelete", "yes\t$arg")]) } else {
+        "HostDelete" => if f.len() == 1 { u.sure("Delete the machine $arg here? Its passwords are forgotten too; nothing over there changes", [("Keep", if back { "HostKeep" } else { "KeepOpen" }, ""), ("Delete it", "HostDelete", "yes\t$arg")], 0) } else {
             let r: ttb.sys.Done = ttb.sys.finish([own_program(), "machine", "rm", key.clone()], "/", [], 20000)
             u.note = if r.code == 0 { "removed $key" } else { r.err.trim() }
+            u.kept_now(l)
+            if back { u.show_hosts("") }
         },
         "HostForget" => {
             let r: ttb.sys.Done = ttb.sys.finish([own_program(), "machine", "forget", arg.clone()], "/", [], 20000)
             u.note = if r.code == 0 { r.out.trim() } else { r.err.trim() }
-        },
-        "HostPorts" => {
-            let rows: Vec<(str, str, str)> = []
-            for x in sort_options(old.options).ports { rows.push((forward_words(x.0, x.1), "HostPortDrop", "${x.0} ${x.1}\t$key")) }
-            rows.push(("Add a Forward…", "HostPortAdd", key.clone()))
-            u.menu("Port forwards of $key; Enter removes one", rows)
-        },
-        "HostPortAdd" => if f.len() == 1 {
-            u.form("Port Forward", name, "\t$arg", [Field { label: "What", value: WAYS[0].clone(), choices: [WAYS[0].clone(), WAYS[1].clone(), WAYS[2].clone()] }, Field { label: "On Port" }, Field { label: "Target", value: "localhost:" }])
-            u.finder.at = 1
-        } else {
-            if ttb.server.whole_number(f[1]).is_none() {
-                u.note = "a forward needs a port, and an address like localhost:3000"
-                return true
-            }
-            let way: str = way_of(f[0])
-            old.options.push("-$way")
-            old.options.push(if way == "D" { f[1].clone() } else { "${f[1]}:${whole_target(f[2], f[1])}" })
-            for h in mut all { if h.name == key { h.options = old.options.clone() } }
-            if !save_hosts(all) { u.note = "couldn't write servers.json" }
-            return u.host_act(mut l, "HostPorts", key)?
-        },
-        "HostPortDrop" => {
-            let s: Sorted = sort_options(old.options)
-            s.ports.retain { x => "${x.0} ${x.1}" != f[0] }
-            for h in mut all { if h.name == key { h.options = s.options() } }
-            if !save_hosts(all) { u.note = "couldn't write servers.json" }
-            return u.host_act(mut l, "HostPorts", key)?
         },
         "HostImport" => {
             let config: str = "${std.sys.Env.var("HOME") ?? ""}/.ssh/config"
@@ -354,9 +354,12 @@ fn Ui.host_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
                 all.push(imported(n, with.out, without.out))
                 count += 1
             }
+            for h in mut all { h.options = take_ports(h.options.clone(), mut h.ports) }
             u.note = if save_hosts(all) { "imported $count" } else { "couldn't write servers.json" }
+            u.kept_now(l)
+            if back { u.show_hosts("") }
         },
-        _ => return false,
+        _ => return u.host_port_act(l, name, f),
     }
     true
 }

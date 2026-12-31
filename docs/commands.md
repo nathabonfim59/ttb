@@ -66,7 +66,8 @@
 |---|---|
 | `ttb machine ls`, `add`, `rm` | [saved machines](remote.md) |
 | `ttb machine install HOST` | puts ttb there |
-| `ttb machine forward HOST PORT...` | [ports](ports.md) |
+| `ttb machine ports [HOST]`, then `add`, `rm`, `on` or `off` | [ports that open with every connection](ports.md#ports-of-a-machine) |
+| `ttb machine forward HOST PORT...` | [ports](ports.md#from-the-command-line), for as long as it runs |
 | `ttb machine forget NAME` | takes its passwords out of the keychain |
 | `ttb machine clipboard NAME on` or `off` | whether its programs may copy here |
 | `ttb phone [--tailscale]`, `phone ls`, `phone rm NAME` | [the phone](phone.md) |

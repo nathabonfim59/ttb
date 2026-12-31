@@ -51,7 +51,7 @@ Enter copia uma branch ou um host, abre as alterações ou oferece o que pode se
   tempo uma mensagem leva para ir e voltar.
 - As portas em que um programa escuta estão no fim. Enter abre uma no navegador.
 
-*Adicionar encaminhamento…* abaixo das portas (ou `+`) abre um formulário: uma porta basta. Em um painel desta máquina,
-ele pergunta para qual máquina salva é.
+*Adicionar porta…* abaixo das portas (ou `+`) abre um formulário: uma porta basta. Em um painel desta máquina, ele pergunta
+para qual máquina salva ela é. O botão direito em uma porta, ou `m`, abre um menu, que pode salvá-la na máquina.
 
 [Portas](ports.md) tem mais sobre isso.

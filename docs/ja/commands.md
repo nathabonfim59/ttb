@@ -69,6 +69,7 @@
 |---|---|
 | `ttb machine ls`、`add`、`rm` | [保存したマシン](remote.md) |
 | `ttb machine install HOST` | 向こうに ttb を置く |
+| `ttb machine ports [HOST]`、続けて `add`、`rm`、`on`、`off` | [接続するたびに開くポート](ports.md#ports-of-a-machine) |
 | `ttb machine forward HOST PORT...` | [ポート](ports.md) |
 | `ttb machine forget NAME` | そのパスワードをキーチェーンから消す |
 | `ttb machine clipboard NAME on` または `off` | そのプログラムがここへコピーできるか |

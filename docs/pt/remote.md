@@ -30,12 +30,12 @@ ou não está conectada ao Tailscale.
 ## Salvar uma máquina
 {: #save-a-machine}
 
-**Máquinas SSH…** em *Buscar em tudo* ou nas configurações lista as máquinas salvas, com um formulário para cada uma:
-endereço, chave, host intermediário, proxy, como autenticar e mais. *Padrões para todas as máquinas* tem o que não está
-definido ali. Ali também se acrescentam e removem encaminhamentos de porta que abrem com a conexão, e se importa o que
-`~/.ssh/config` tem.
+**Máquinas SSH…** em *Buscar em tudo* abre *Máquinas remotas* nas configurações: as máquinas salvas e, abaixo delas, o que
+vale para todas as conexões. Um clique em uma máquina abre a página dela, com [as suas portas](ports.md#ports-of-a-machine).
+*Editar…* ali tem o formulário: endereço, chave, host intermediário, proxy, como autenticar e mais. *Mais* conecta, duplica
+e exclui. *Todas as máquinas* tem as portas e opções que todas compartilham, e *Importar de ~/.ssh/config…* traz o que há lá.
 
-![As máquinas salvas build, devbox e shop-server, e linhas para adicionar uma ou importá-las da configuração do ssh.](../assets/manual/machines-light.webp "Máquinas SSH…")
+![Máquinas remotas nas configurações: devbox está conectada e uma das portas dela não está aberta; Todas as máquinas tem uma porta. Abaixo há linhas para adicionar ou importar máquinas, e as configurações de todas as conexões.](../assets/manual/machines-light.webp "Máquinas remotas")
 
 **Editar ou salvar esta máquina SSH…** no menu de uma aba de `ssh` abre o formulário da máquina em que você está.
 

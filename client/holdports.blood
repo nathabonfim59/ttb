@@ -1,0 +1,432 @@
+/// Ports kept for a machine open with every connection to it: that of a remote workspace and that of an `ssh` tab.
+/// `ssh` is asked for each in the background, one that fails says why and is tried again, and what is changed in
+/// `servers.json` holds at once. Only one connection has a port at a time; when it ends, the next one takes over.
+namespace ttb.client
+
+/// How often it is looked whether something is to do, and when one that failed is tried again, in milliseconds.
+const KEPT_EVERY: u64 = 400
+const KEPT_AGAIN: u64 = 5000
+/// The same where every attempt is a login of its own.
+const KEPT_ALONE: u64 = 30000
+/// How long somebody may take to sign in.
+const KEPT_LOGIN: u64 = 600000
+
+/// What is said of a port that is open already, though not through this connection.
+const ELSEWHERE: str = "open elsewhere"
+
+/// A connection to a machine that may be saved, on which its ports open.
+pub struct Hold {
+    host: str
+    via: str
+    /// That of the remote workspace, and not of a tab.
+    far: bool = false
+    /// Somebody is signed in.
+    up: bool = false
+    until: u64 = 0
+}
+
+/// A forward that `ssh` was asked for and hasn't answered yet.
+pub struct Opening {
+    f: Forward
+    child: ttb.sys.Child
+    said: std.bytes.Bytes
+    until: u64
+}
+
+/// What keeps the ports of machines in a window.
+pub struct Keeping {
+    holds: Vec<Hold> = []
+    openings: Vec<Opening> = []
+    hosts: Vec<Host> = []
+    shared: Vec<Port> = []
+    /// When the file was written that these are from, when it was looked at, and whether there is something to do.
+    age: i64 = 0
+    at: u64 = 0
+    due: bool = false
+    /// The machine that the form of a port in the panel is about, and a port that waits for its machine to be saved.
+    said_of: str = ""
+    waits: Option<Port> = .None
+}
+
+fn Forward.port(f: Forward) -> Port { Port { kind: f.kind.clone(), at: f.at, bind: f.bind.clone(), to: f.to.clone(), name: f.name.clone(), on: f.want } }
+
+/// Tells a forward from all others, also after the list has changed.
+fn Forward.id(f: Forward) -> str { "${f.via}\u{1e}${f.port().spec()}" }
+
+fn Ui.forward_at(u: Ui, id: str) -> Option<u64> {
+    for i in 0..u.forwards.len() { if u.forwards[i].id() == id { return .Some(i) } }
+    .None
+}
+
+/// The saved machine that somebody means by a name or an address, "" for none.
+fn Keeping.name_of(k: Keeping, to: str) -> str {
+    let i: u64 = host_at(k.hosts, to)
+    if i < k.hosts.len() { return k.hosts[i].name.clone() }
+    let bare: str = without_user(to)
+    for h in k.hosts { if without_user(address(h.host).0) == bare { return h.name.clone() } }
+    ""
+}
+
+/// Whether this window is connected to a saved machine.
+fn Keeping.reaches(k: Keeping, name: str) -> bool { k.holds.any({ h => h.up && k.name_of(h.host) == name }) }
+
+/// Opens the ports of a machine on a connection once somebody is signed in there.
+fn Ui.hold_ports(mut u: Ui, host: str, via: str) needs { std.sys.Host } {
+    if via == "" || u.kept.holds.any({ h => h.via == via }) { return }
+    u.kept.holds.push(Hold { host: host.clone(), via: via.clone(), until: std.sys.Clock.now() / MS + KEPT_LOGIN })
+    u.kept.at = 0
+}
+
+/// Reads the machines again when somebody changed them, in this window or not.
+fn Ui.read_kept(mut u: Ui) -> bool needs { std.sys.Host } {
+    let st: Option<std.sys.Stat> = (try std.sys.Fs.stat(hosts_path())).ok()
+    let age: i64 = if st is .Some(x) { x.modified.ns } else { -1 }
+    if age == u.kept.age { return false }
+    u.kept.age = age
+    u.kept.hosts = saved_hosts()
+    u.kept.shared = shared_ports()
+    u.kept.due = true
+    true
+}
+
+fn Ui.watch_kept(mut u: Ui, l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.settle_openings()
+    let now: u64 = std.sys.Clock.now() / MS
+    if now < u.kept.at + KEPT_EVERY { return }
+    u.kept.at = now
+    if u.read_kept() { u.fresh_hosts() }
+    if l.far && l.control != "" && !u.kept.holds.any({ h => h.far && h.via == l.control }) {
+        u.kept.holds.retain { h => !h.far }
+        u.kept.holds.push(Hold { host: l.host.clone(), via: l.control.clone(), far: true, up: true })
+        u.kept.due = true
+    }
+    let left: Vec<Hold> = []
+    for h in u.kept.holds {
+        let one: Hold = h.clone()
+        let there: bool = one.far || stands(one.via)
+        if there && !one.up {
+            one.up = true
+            u.kept.due = true
+        }
+        if there || !one.up && now < one.until { left.push(one) } else {
+            u.kept.due = true
+            // Its forwards ended with it, so another connection can have them.
+            u.forwards.retain { f => f.via != h.via }
+            u.side_stale = true
+        }
+    }
+    if left.len() != u.kept.holds.len() { u.fresh_hosts() }
+    u.kept.holds = left
+    if u.kept.due || u.forwards.any({ f => f.saved && f.want && (!f.on || f.lent || f.pid > 0) && now >= f.again }) { u.fit_ports(now) }
+}
+
+/// Makes what is open what should be.
+fn Ui.fit_ports(mut u: Ui, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
+    u.kept.due = false
+    let holds: Vec<Hold> = u.kept.holds.clone()
+    for h in holds {
+        if !h.up { continue }
+        let i: u64 = host_at(u.kept.hosts, h.host)
+        let all: Vec<(Port, bool)> = if i < u.kept.hosts.len() { ports_of(u.kept.hosts[i], u.kept.shared) } else { [] }
+        let left: Vec<Forward> = []
+        for x in u.forwards {
+            let f: Forward = x.clone()
+            if !f.saved || f.via != h.via || all.any({ p => p.0.spec() == f.port().spec() }) { left.push(f) } else { f.shut() }
+        }
+        u.forwards = left
+        for p in all {
+            let one: Forward = Forward { kind: p.0.kind.clone(), at: p.0.at, bind: p.0.bind.clone(), to: p.0.to.clone(), via: h.via.clone(), far: h.far }
+            let k: u64 = u.forward_at(one.id()) ?? u.forwards.len()
+            if k == u.forwards.len() { u.forwards.push(one) }
+            u.forwards[k].name = p.0.name.clone()
+            u.forwards[k].host = u.kept.hosts[i].name.clone()
+            u.forwards[k].saved = true
+            u.forwards[k].shared = p.1
+            u.forwards[k].auto = false
+            u.forwards[k].gone = false
+            u.forwards[k].want = p.0.on
+            if p.0.on { u.open_kept(k, now) } else {
+                u.forwards[k].shut()
+                u.forwards[k].why = ""
+                u.forwards[k].again = 0
+            }
+        }
+    }
+    u.side_stale = true
+    u.fresh_hosts()
+}
+
+/// Asks `ssh` for one, unless it is open or somebody else has it.
+fn Ui.open_kept(mut u: Ui, nth: u64, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
+    let k: u64 = nth
+    let f: Forward = u.forwards[k].clone()
+    if now < f.again || u.kept.openings.any({ o => o.f.id() == f.id() }) { return }
+    if f.on && !f.lent {
+        // Where each has an `ssh` of its own, that can end alone.
+        if f.pid == 0 || ttb.sys.is_alive(f.pid) { return }
+        u.forwards[k].on = false
+        u.forwards[k].pid = 0
+    }
+    u.forwards[k].again = now + KEPT_AGAIN / 2
+    for i in 0..u.forwards.len() {
+        let x: Forward = u.forwards[i].clone()
+        if i == k || !x.on { continue }
+        if x.saved && x.host == f.host && x.via != f.via && x.port().spec() == f.port().spec() {
+            u.forwards[k].why = ELSEWHERE.clone()
+            return
+        }
+    }
+    if u.holder_of(f) is .Some(h) {
+        // One that ttb found by itself can go to another number.
+        if !h.auto {
+            u.forwards[k].why = "port ${h.at} is taken by the forward to ${if h.to == "" { "a proxy" } else { h.to }}"
+            return
+        }
+        if u.forward_at(h.id()) is .Some(i) {
+            u.forwards[i].shut()
+            let _ = u.forwards.remove(i) catch { _ => return }
+            if i < k { k -= 1 }
+        }
+    }
+    match f.holder() {
+        "" => {},
+        "lent" => {
+            // Another window has it on this very connection.
+            u.forwards[k].on = true
+            u.forwards[k].lent = true
+            u.forwards[k].why = ""
+            return
+        },
+        who => {
+            u.forwards[k].on = false
+            u.forwards[k].lent = false
+            u.forwards[k].why = if who == f.host { ELSEWHERE.clone() } else { "port ${f.at} is taken by a port of $who" }
+            return
+        },
+    }
+    u.forwards[k].on = false
+    u.forwards[k].lent = false
+    let one: Forward = u.forwards[k].clone()
+    let (argv, env) = one.asked_for()
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/" }) catch { e => {
+        u.forwards[k].why = e.text()
+        return
+    } }
+    u.kept.openings.push(Opening { f: one, child: c, said: std.bytes.Bytes.new(), until: now + 15000 })
+}
+
+/// The command line that opens it, and its environment.
+fn Forward.asked_for(f: Forward) -> (Vec<str>, Vec<str>) needs { ttb.sys.Sys, std.sys.Host } {
+    if f.via.starts_with(ALONE) { return f.alone_line() }
+    (["ssh", "-S", f.via.clone(), "-O", "forward", "-${f.kind}", f.port().rule(), "ttb"], own_env())
+}
+
+/// Hears what `ssh` said to those it was asked for.
+fn Ui.settle_openings(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.kept.openings.is_empty() { return }
+    let now: u64 = std.sys.Clock.now() / MS
+    let done: Vec<(Forward, str)> = []
+    let left: Vec<Opening> = []
+    for o in std.mem.replace(mut u.kept.openings, []) {
+        let one: Opening = o.clone()
+        let ended: bool = ttb.sys.read_some(one.child.stderr, mut one.said, 65536) is .Closed
+        let said: str = std.text.from_utf8_lossy(one.said.view_of())
+        let f: Forward = one.f.clone()
+        if f.via.starts_with(ALONE) {
+            // It says this once the port is open, or was refused, and stays for as long as that is wanted.
+            if said.contains("Entering interactive session") {
+                f.pid = one.child.pid
+                done.push((f, ""))
+                continue
+            }
+        } else if ended {
+            let code: i32 = match one.child.try_wait() { .Code(n) => n, .Signal(_) => 1, .Running => -1 }
+            if code < 0 && now < one.until {
+                left.push(one)
+                continue
+            }
+            one.child.close_pipes()
+            done.push((f, if code == 0 { "" } else { f.reason(said) }))
+            continue
+        }
+        if !ended && now < one.until {
+            left.push(one)
+            continue
+        }
+        let _ = one.child.kill_group()
+        one.child.close_pipes()
+        ttb.sys.end_child(one.child.pid)
+        done.push((f, if ended { f.reason(said) } else { "ssh didn't answer" }))
+    }
+    u.kept.openings = left
+    for d in done { u.opened(d.0, d.1, now) }
+}
+
+fn Ui.opened(mut u: Ui, f: Forward, failed: str, now: u64) needs { ttb.sys.Sys, std.sys.Host } {
+    let k: u64 = u.forward_at(f.id()) ?? u.forwards.len()
+    if k == u.forwards.len() || !u.forwards[k].want {
+        // Nobody wants it any more.
+        let one: Forward = f.clone()
+        one.on = failed == ""
+        one.shut()
+        return
+    }
+    u.forwards[k].on = failed == ""
+    u.forwards[k].pid = f.pid
+    u.forwards[k].again = if failed == "" { 0 } else { now + (if f.via.starts_with(ALONE) { KEPT_ALONE } else { KEPT_AGAIN }) }
+    if failed == "" { f.claim() } else if u.forwards[k].why != failed { u.note = failed.clone() }
+    if u.forwards[k].why != failed || failed == "" {
+        u.side_stale = true
+        u.stale = true
+    }
+    u.forwards[k].why = failed.clone()
+    u.fresh_hosts()
+}
+
+/// Why it isn't open, from what `ssh` said, which is little.
+fn Forward.reason(f: Forward, said: str) -> str {
+    let low: str = std.text.ascii_lower_str(said)
+    if f.kind == "R" && low.contains("forwarding failed") { return "port ${f.at} is taken on ${f.host}, or not allowed there" }
+    if low.contains("forwarding failed") || low.contains("in use") || low.contains("cannot listen") || low.contains("could not request") {
+        return if f.at < 1024 && !std.os.windows() { "port ${f.at} is taken here, or needs an administrator" } else { "port ${f.at} is taken on this computer" }
+    }
+    let last: str = "the connection for it didn't come about"
+    for x in said.lines() { if !x.starts_with("debug1:") && !x.starts_with("OpenSSH") && x.trim() != "" { last = x.trim() } }
+    last
+}
+
+/// Closes it when it is open and ours.
+fn Forward.shut(mut f: Forward) needs { ttb.sys.Sys, std.sys.Host } {
+    if f.on && !f.lent {
+        if stands(f.via) { let _ = forward_ask(mut f, "cancel") }
+        f.unclaim()
+    }
+    f.on = false
+    f.lent = false
+}
+
+/// The file that says which connection has a port, "" when there is no place for it. What is opened here is one
+/// thing, what is opened on a machine another.
+fn Forward.claim_at(f: Forward) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let dir: str = control_dir()
+    if dir == "" { return "" }
+    let h: u64 = 14695981039346656037
+    for b in std.bytes.of_str("${if f.kind == "R" { f.host } else { "" }}\n${f.at}") { h = hashed(h, b.to_u64()) }
+    "$dir/port-${h % 10000000000000}"
+}
+
+fn Forward.claim(f: Forward) needs { ttb.sys.Sys, std.sys.Host } {
+    let at: str = f.claim_at()
+    if at != "" && f.saved { let _ = ttb.server.write_private(at, "${ttb.sys.me()}\n${f.host}\n${f.port().spec()}\n${f.via}\n") }
+}
+
+fn Forward.unclaim(f: Forward) needs { ttb.sys.Sys, std.sys.Host } {
+    let at: str = f.claim_at()
+    if at == "" || !f.saved { return }
+    let l: Vec<str> = (std.sys.Fs.read_text(at) catch { _ => "" }).lines()
+    if l.len() >= 4 && l[0] == "${ttb.sys.me()}" && l[3] == f.via { std.sys.Fs.remove(at) catch { _ => {} } }
+}
+
+/// Who has the port: "" when nobody of ours, "lent" for another window on the same connection, else a machine.
+fn Forward.holder(f: Forward) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let at: str = f.claim_at()
+    if at == "" { return "" }
+    let l: Vec<str> = (std.sys.Fs.read_text(at) catch { _ => return "" }).lines()
+    if l.len() < 4 { return "" }
+    let pid: i32 = (std.num.parse_i64(l[0]) catch { _ => 0 }).to_i32()
+    let there: bool = pid != ttb.sys.me() && ttb.sys.is_alive(pid)
+    if l[3] == f.via { return if there && l[2] == f.port().spec() { "lent" } else { "" } }
+    // An `ssh` that was killed leaves its socket behind.
+    let lives: bool = if l[3].starts_with(ALONE) { there } else { stands(l[3]) && ttb.sys.finish(["ssh", "-S", l[3].clone(), "-O", "check", "ttb"], "/", [], 2000).code == 0 }
+    if !lives { return "" }
+    // The same number for something else is taken too.
+    if l[1] == f.host && l[2] != f.port().spec() { "${l[1]} (${l[2]})" } else { l[1].clone() }
+}
+
+/// Whether a port of a machine is open now, over any connection of this computer.
+pub fn port_open_now(host: str, p: Port) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let f: Forward = Forward { kind: p.kind.clone(), at: p.at, bind: p.bind.clone(), to: p.to.clone(), host: host.clone(), saved: true }
+    f.holder() == host
+}
+
+/// Lets go of what is under way on the connection of a remote workspace.
+fn Ui.end_openings(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    let left: Vec<Opening> = []
+    for o in std.mem.replace(mut u.kept.openings, []) {
+        let one: Opening = o.clone()
+        if !one.f.far {
+            left.push(one)
+            continue
+        }
+        let _ = one.child.kill_group()
+        one.child.close_pipes()
+        ttb.sys.end_child(one.child.pid)
+    }
+    u.kept.openings = left
+}
+
+/// Puts a port of a machine in the place of another, adds it or takes it away; `name` is `*` for every machine.
+pub fn put_port(name: str, old: str, p: Option<Port>) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let all: Vec<Host> = saved_hosts()
+    let shared: Vec<Port> = shared_ports()
+    let i: u64 = host_at(all, name)
+    if name != "*" && i == all.len() { return false }
+    let mine: Vec<Port> = if name == "*" { shared.clone() } else { all[i].ports.clone() }
+    let out: Vec<Port> = []
+    let put: bool = false
+    for x in mine {
+        let same: bool = x.spec() == old || (p is .Some(n) && x.spec() == n.spec())
+        if !same { out.push(x.clone()) } else if !put && p is .Some(n) {
+            out.push(n.clone())
+            put = true
+        }
+    }
+    if !put && p is .Some(n) { out.push(n.clone()) }
+    if name == "*" {
+        // A machine that has it off keeps that when it changes.
+        for h in mut all {
+            let had: bool = h.without.contains(old)
+            h.without.retain { w => w != old }
+            if had && p is .Some(n) { h.without.push(n.spec()) }
+        }
+        shared = out
+    } else { all[i].ports = out }
+    write_hosts(all, default_options(), shared)
+}
+
+/// Switches a port of a machine on or off; one of every machine only for that one. "" or what is wrong.
+pub fn switch_port(name: str, spec: str, on: bool) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let all: Vec<Host> = saved_hosts()
+    let shared: Vec<Port> = shared_ports()
+    let i: u64 = host_at(all, name)
+    let own: Vec<Port> = if name == "*" { shared.clone() } else if i < all.len() { all[i].ports.clone() } else { [] }
+    for p in own { if p.spec() == spec {
+        let one: Port = p.clone()
+        one.on = on
+        return if put_port(name, spec, .Some(one)) { "" } else { UNWRITTEN.clone() }
+    } }
+    if name == "*" || i == all.len() { return "there is no such port" }
+    for p in shared { if p.spec() == spec {
+        if on && !p.on { return "it is off for every machine" }
+        all[i].without.retain { w => w != spec }
+        if !on { all[i].without.push(spec.clone()) }
+        return if save_hosts(all) { "" } else { UNWRITTEN.clone() }
+    } }
+    "there is no such port"
+}
+
+const UNWRITTEN: str = "couldn't write servers.json"
+
+/// A port in words: where it leads from, and to. `R` shows the machine, as that is where one goes.
+pub fn port_words(p: Port, host: str) -> str {
+    let to: str = if p.to.starts_with("localhost:") { p.to[10..p.to.len()].clone() } else { p.to.clone() }
+    let bind: str = if p.bind == "127.0.0.1" { "" } else { p.bind.clone() }
+    match p.kind {
+        "R" => "$to → $host${if bind == "" { "" } else { " $bind" }}:${p.at}",
+        "D" => "SOCKS proxy at ${if bind == "" { "localhost" } else { bind }}:${p.at}",
+        _ => "$to → ${if bind == "" { "localhost" } else { bind }}:${p.at}",
+    }
+}
+
+/// A name that leaves room for the port after it.
+fn short_host(s: str) -> str { if breadth(s) <= 14 { s.clone() } else { "${s[0..s.floor_char_boundary(10)]}…" } }

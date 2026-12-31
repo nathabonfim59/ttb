@@ -34,6 +34,8 @@ pub struct Hit {
     others: str = ""
     /// A line stands above it, as another group begins.
     apart: bool = false
+    /// What it says is wrong with it.
+    bad: bool = false
     /// Of a file: what git thinks of it, and which bytes of its name and of its folder match.
     mark: str = ""
     lit: Vec<u64> = []
@@ -170,6 +172,8 @@ pub fn Finder.filter(mut f: Finder) {
         // Workspaces first; their tabs once something is typed.
         if f.only.contains("GoWorkspace") && h.act == "GoTab" && f.query == "" { continue }
         if f.tab != 0 && h.tab != f.tab { continue }
+        // The buttons of a header are part of their page.
+        if f.query != "" && h.kind == HEAD_ROW { continue }
         if f.paged && f.query == "" && h.page != f.page && (h.page != EVERY_PAGE || own_page(f.page)) { continue }
         let s: i64 = scored(mut m, f.query, "${h.label} ${h.also} ${h.detail} ${h.keys} ${h.more}")
         if s < 0 && f.query.len() > 1 && h.others.contains(std.text.ascii_lower_str(f.query)) { s = 1 }
@@ -441,6 +445,12 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
             u.try_host()
             continue
         }
+        // Ctrl-T there is for trying a machine, here for taking a port away.
+        if b[i] == 20 && u.finder.mode == "form" && (u.finder.act == "HostPortSet" || u.finder.act == "PortChange") {
+            u.finder.open = false
+            let what: Vec<str> = u.finder.extra.split("\t")
+            return if u.finder.act == "PortChange" { u.act(mut l, "PortDrop", what[1])? } else { u.act(mut l, "HostPortDrop", "${what[2]}\t${what[1]}")? }
+        }
         if b[i] == 15 && u.finder.mode == "form" && u.finder.act == "HostSave" && u.paints() {
             i += 1
             u.finder.few = if u.finder.few == 0 { HOST_FEW } else { 0 }
@@ -491,17 +501,21 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
                     return true
                 }
                 if !u.act(mut l, u.finder.act.clone(), said)? { return false }
-            }
+            } else if !u.finder.open && u.finder.back == HOST_PAGE { u.show_hosts(u.machine.clone()) } else { u.fit_port_form() }
             continue
         }
         let count: u64 = u.finder.hits.len()
+        if k is .Escape && u.on_hosts() && u.machine != "" {
+            u.leave_host()
+            continue
+        }
         match k {
             .Escape => {
                 u.finder.open = false
                 if u.finder.mode == "theme" { u.theme = theme_named(u.theme_now()) }
                 u.unpeek()
                 // Choices of a setting go back to it.
-                if u.finder.back == TONGUE_PAGE { u.leave_tongue() } else if u.finder.back == FIELD_LIST { u.close_field(.None) } else if u.finder.back != "" { u.settings_page(u.finder.back.clone()) }
+                if u.finder.back == TONGUE_PAGE { u.leave_tongue() } else if u.finder.back == FIELD_LIST { u.close_field(.None) } else if u.finder.back == HOST_PAGE { u.show_hosts(u.machine.clone()) } else if u.finder.back != "" { u.settings_page(u.finder.back.clone()) }
             },
             .Enter => {
                 let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.secret { u.finder.query.clone() } else if u.finder.query.trim() == "" { if u.finder.act == "NewWorkspace" { "\t" } else if u.finder.act == "MakeWindow" { u.finder.extra.clone() } else { "" } } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }

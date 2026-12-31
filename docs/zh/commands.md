@@ -69,6 +69,7 @@
 |---|---|
 | `ttb machine ls`、`add`、`rm` | [保存的机器](remote.md) |
 | `ttb machine install HOST` | 把 ttb 装到那边 |
+| `ttb machine ports [HOST]`，之后可加 `add`、`rm`、`on` 或 `off` | [随每次连接打开的端口](ports.md#ports-of-a-machine) |
 | `ttb machine forward HOST PORT...` | [端口](ports.md) |
 | `ttb machine forget NAME` | 从钥匙串中取出它的密码 |
 | `ttb machine clipboard NAME on` 或 `off` | 它的程序能否复制到这里 |

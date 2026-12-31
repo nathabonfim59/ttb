@@ -15,6 +15,89 @@ pub struct Host {
     pub taught: bool = true
     /// A line the shell there runs first.
     pub login: str = ""
+    /// Ports that open with every connection to it, and those of every machine that are off for this one, as `Port.spec`.
+    pub ports: Vec<Port> = []
+    pub without: Vec<str> = []
+}
+
+/// A port kept for a machine, or for all of them.
+@derive(Eq)
+pub struct Port {
+    /// `L` brings a port there to here, `R` one here to there, `D` is a SOCKS proxy.
+    pub kind: str = "L"
+    /// The port that is opened, here or there for `R`, and the address it listens on.
+    pub at: u64 = 0
+    pub bind: str = "127.0.0.1"
+    /// Where it leads, as `host:port`; "" for `D`.
+    pub to: str = ""
+    pub name: str = ""
+    pub on: bool = true
+}
+
+/// What `ssh` takes after `-L`, `-R` or `-D`.
+pub fn Port.rule(p: Port) -> str { if p.kind == "D" { "${p.bind}:${p.at}" } else { "${p.bind}:${p.at}:${p.to}" } }
+
+/// Written as one would type it, without the note. It tells the ports of a machine apart.
+pub fn Port.spec(p: Port) -> str { "${if p.kind == "L" { "" } else { "${p.kind} " }}${if p.bind == "127.0.0.1" { "" } else { "${p.bind}:" }}${p.at}${if p.kind == "D" { "" } else { ":${p.to}" }}" }
+
+/// One from what somebody typed, see `forward_of`.
+pub fn port_typed(spec: str) -> Option<Port> {
+    let .Some(f) = forward_of(spec) else { return .None }
+    .Some(Port { kind: f.kind.clone(), at: f.at, bind: f.bind.clone(), to: f.to.clone(), name: f.name.clone() })
+}
+
+/// One from an option of `ssh`; none when it is something ttb has no words for, such as a socket.
+fn port_ruled(flag: str, rule: str) -> Option<Port> {
+    let plain: str = rule.trim()
+    // `ssh -G` puts brackets around names. Those of an IPv6 address have to stay, and so the rule stays an option.
+    if plain.contains("::") || plain.contains("/") { return .None }
+    port_typed("${flag[1..2]} ${plain.replace("[", "").replace("]", "")}")
+}
+
+fn Port.json(p: Port) -> str {
+    let opens: str = "${if p.bind == "127.0.0.1" { "" } else { "${p.bind}:" }}${p.at}"
+    let (way, here, there) = match p.kind { "R" => ("there", p.to.clone(), opens), "D" => ("proxy", opens, ""), _ => ("here", opens, p.to.clone()) }
+    "{\"way\": \"$way\", \"here\": ${std.json.encode(here)}${if there == "" { "" } else { ", \"there\": ${std.json.encode(there)}" }}${if p.name == "" { "" } else { ", \"note\": ${std.json.encode(p.name)}" }}${if p.on { "" } else { ", \"on\": false" }}}"
+}
+
+fn ports_json(all: Vec<Port>) -> str {
+    let out: Vec<str> = []
+    for p in all { out.push(p.json()) }
+    "[${std.text.join(out, ", ")}]"
+}
+
+/// The ports in a list of `servers.json`. What can't be used is left out.
+fn ports_in(v: std.json.Value) -> Vec<Port> {
+    let out: Vec<Port> = []
+    let .Some(xs) = v.get_view("ports") else { return out }
+    if !xs.is_array() { return out }
+    for i in 0..xs.len() {
+        let .Some(x) = xs.at_view(i) else { break }
+        let (way, here, there) = (ttb.server.text(x, "way"), ttb.server.text(x, "here"), ttb.server.text(x, "there"))
+        let spec: str = match way {
+            "there" => "R $there${if here == "" { "" } else { ":${whole_target(here, there)}" }}",
+            "proxy" => "D $here",
+            "here" => "L $here${if there == "" { "" } else { ":${whole_target(there, here)}" }}",
+            _ => "",
+        }
+        let .Some(p) = port_typed(spec) else { continue }
+        p.name = ttb.server.text(x, "note")
+        p.on = boolean(x, "on", true)
+        if !out.any({ o => o.spec() == p.spec() }) { out.push(p) }
+    }
+    out
+}
+
+/// Takes the ports out of options for `ssh`, where they were kept before; answers the options that are left.
+fn take_ports(options: Vec<str>, mut ports: Vec<Port>) -> Vec<str> {
+    let s: Sorted = sort_options(options)
+    let left: Vec<(str, str)> = []
+    for x in s.ports { if port_ruled(x.0, x.1) is .Some(p) {
+        if !ports.any({ o => o.spec() == p.spec() }) { ports.push(p) }
+    } else { left.push(x.clone()) } }
+    if left.len() == s.ports.len() { return options.clone() }
+    s.ports = left
+    s.options()
 }
 
 /// `me@host:2222` as an address and a port, which is "" when there is none.
@@ -43,29 +126,64 @@ pub fn hosts_in(raw: str) -> Vec<Host> {
         let .Some(x) = xs.at_view(i) else { break }
         let h: Host = Host { name: ttb.server.text(x, "name"), host: ttb.server.text(x, "host"), options: [], clipboard: if x.get_view("remote_clipboard_write") is .Some(b) { b.as_bool() ?? false } else { false }, workspaces: ttb.server.flag(x, "workspaces"), taught: boolean(x, "shell_integration", true), login: ttb.server.text(x, "login") }
         if x.get_view("options") is .Some(o) { if o.is_array() { for k in 0..o.len() { if o.at_view(k) is .Some(s) { h.options.push(s.as_str() ?? "") } } } }
+        h.ports = ports_in(x)
+        h.without = ttb.server.texts(x, "without_ports")
+        h.options = take_ports(h.options, mut h.ports)
         if h.name != "" && h.host != "" && !h.host.starts_with("-") { out.push(h) }
     }
     out
 }
 
 /// Options for every machine, which its own come before.
-pub fn defaults_in(raw: str) -> Vec<str> { ttb.server.texts(std.json.Value.parse(raw) ?? .Null, "defaults") }
+pub fn defaults_in(raw: str) -> Vec<str> {
+    let ports: Vec<Port> = []
+    take_ports(ttb.server.texts(std.json.Value.parse(raw) ?? .Null, "defaults"), mut ports)
+}
+
+/// Ports that every saved machine has.
+pub fn shared_in(raw: str) -> Vec<Port> {
+    let v: std.json.Value = std.json.Value.parse(raw) ?? .Null
+    let ports: Vec<Port> = ports_in(v)
+    let _ = take_ports(ttb.server.texts(v, "defaults"), mut ports)
+    ports
+}
+
+pub fn shared_ports() -> Vec<Port> needs { std.sys.Host } { shared_in(std.sys.Fs.read_text(hosts_path()) catch { _ => "" }) }
 
 fn default_options() -> Vec<str> needs { std.sys.Host } { defaults_in(std.sys.Fs.read_text(hosts_path()) catch { _ => "" }) }
 
-pub fn hosts_text(all: Vec<Host>, defaults: Vec<str>) -> str {
+pub fn hosts_text(all: Vec<Host>, defaults: Vec<str>, shared: Vec<Port> = []) -> str {
     let out: Vec<str> = []
-    for h in all { out.push("    {\"name\": ${std.json.encode(h.name)}, \"host\": ${std.json.encode(h.host)}, \"options\": ${std.json.encode(h.options)}${if h.clipboard { ", \"remote_clipboard_write\": true" } else { "" }}${if h.workspaces { ", \"workspaces\": true" } else { "" }}${if h.taught { "" } else { ", \"shell_integration\": false" }}${if h.login == "" { "" } else { ", \"login\": ${std.json.encode(h.login)}" }}}") }
-    "{\n${if defaults.is_empty() { "" } else { "  \"defaults\": ${std.json.encode(defaults)},\n" }}  \"hosts\": [\n${std.text.join(out, ",\n")}\n  ]\n}\n"
+    for h in all { out.push("    {\"name\": ${std.json.encode(h.name)}, \"host\": ${std.json.encode(h.host)}, \"options\": ${std.json.encode(h.options)}${if h.ports.is_empty() { "" } else { ", \"ports\": ${ports_json(h.ports)}" }}${if h.without.is_empty() { "" } else { ", \"without_ports\": ${std.json.encode(h.without)}" }}${if h.clipboard { ", \"remote_clipboard_write\": true" } else { "" }}${if h.workspaces { ", \"workspaces\": true" } else { "" }}${if h.taught { "" } else { ", \"shell_integration\": false" }}${if h.login == "" { "" } else { ", \"login\": ${std.json.encode(h.login)}" }}}") }
+    "{\n${if defaults.is_empty() { "" } else { "  \"defaults\": ${std.json.encode(defaults)},\n" }}${if shared.is_empty() { "" } else { "  \"ports\": ${ports_json(shared)},\n" }}  \"hosts\": [\n${std.text.join(out, ",\n")}\n  ]\n}\n"
 }
 
 fn hosts_path() -> str needs { std.sys.Host } { "${ttb.server.config_dir()}/servers.json" }
 
 pub fn saved_hosts() -> Vec<Host> needs { std.sys.Host } { hosts_in(std.sys.Fs.read_text(hosts_path()) catch { _ => "" }) }
 
-pub fn save_hosts(all: Vec<Host>) -> bool needs { ttb.sys.Sys, std.sys.Host } { write_hosts(all, default_options()) }
+pub fn save_hosts(all: Vec<Host>) -> bool needs { ttb.sys.Sys, std.sys.Host } { write_hosts(all, default_options(), shared_ports()) }
 
-fn write_hosts(all: Vec<Host>, defaults: Vec<str>) -> bool needs { ttb.sys.Sys, std.sys.Host } { ttb.server.write_private(hosts_path(), hosts_text(all, defaults)) }
+fn write_hosts(all: Vec<Host>, defaults: Vec<str>, shared: Vec<Port>) -> bool needs { ttb.sys.Sys, std.sys.Host } { ttb.server.write_private(hosts_path(), hosts_text(all, defaults, shared)) }
+
+/// The saved machine that somebody means by a name or an address, or how many there are when none is.
+fn host_at(all: Vec<Host>, to: str) -> u64 {
+    for i in 0..all.len() { if all[i].name == to { return i } }
+    for i in 0..all.len() { if address(all[i].host).0 == to || all[i].host == to { return i } }
+    all.len()
+}
+
+/// Every port that a machine has: its own, then those of every machine, and whether each is of the second kind.
+fn ports_of(h: Host, shared: Vec<Port>) -> Vec<(Port, bool)> {
+    let out: Vec<(Port, bool)> = []
+    for p in h.ports { out.push((p.clone(), false)) }
+    for p in shared { if !h.ports.any({ o => o.spec() == p.spec() }) {
+        let one: Port = p.clone()
+        one.on = p.on && !h.without.contains(p.spec())
+        out.push((one, true))
+    } }
+    out
+}
 
 /// What comes after the options of a machine: the defaults, and no look at its key when that is off.
 /// `ssh` keeps the first it is told of anything.

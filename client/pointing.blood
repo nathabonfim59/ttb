@@ -20,7 +20,7 @@ pub fn Ui.finder_box(u: Ui) -> (u64, u64, u64, u64) {
         return (y, u.hung_left(x, w), h, w)
     }
     if f.hushed() { h = std.num.min(u.finder_list() + 2, u.rows) }
-    if f.mode == "form" { h = std.num.min(f.asked() * u.form_step() + (if u.form_step() == 1 { 4 } else { 3 }), u.rows) }
+    if f.mode == "form" { h = std.num.min(f.asked() * u.form_step() + (if u.form_step() == 1 { 4 } else if is_port_form(f.act) { 5 } else { 3 }), u.rows) }
     // A short list doesn't move the box, only its end.
     let full: u64 = if f.mode == "form" { h } else { std.num.max(h, std.num.min(u.most_listed() + 4, u.rows)) }
     (std.num.min((u.rows - full) / 3, 6), (u.cols - w) / 2, h, w)
@@ -53,7 +53,7 @@ fn Ui.outer_cell(u: Ui, row: u64, col: u64) -> (u64, u64) {
 }
 
 /// Many fields stand closer together.
-fn Ui.form_step(u: Ui) -> u64 { if u.finder.asked() * 2 + 3 > u.rows || u.finder.asked() > 8 { 1 } else { 2 } }
+fn Ui.form_step(u: Ui) -> u64 { if u.finder.asked() * 2 + (if is_port_form(u.finder.act) { 5 } else { 3 }) > u.rows || u.finder.asked() > 8 { 1 } else { 2 } }
 
 fn Ui.in_finder(u: Ui, row: u64, col: u64) -> bool {
     let (y, x, h, w) = u.finder_box()
@@ -132,6 +132,7 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
         for c in u.place_chips() { if col >= c.1 && col < c.2 { u.look_at(c.0) } }
         return true
     }
+    if u.click_host_head(mut l, row, col)? { return true }
     let .Some(i) = u.finder_row(row, col) else { return true }
     if u.finder.mode == "form" && i != u.finder.at { u.finder.pen = Pen {} }
     u.finder.at = i
@@ -146,12 +147,14 @@ fn Ui.finder_click(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { t
     }
     // The switch of a language is a thing of its own in its row.
     if u.finder.paged && u.finder.hits[i].act == "TonguePick" && col + 9 >= x + u.finder_box().3 { return u.act(mut l, "TongueSwitch", "TonguePick\t${u.finder.hits[i].arg}")? }
+    if u.finder.paged && u.finder.hits[i].act == "HostPort" && col + 9 >= x + u.finder_box().3 { return u.act(mut l, "HostPortSwitch", u.finder.hits[i].arg.clone())? }
     if u.finder.mode != "form" { return u.finder_keys(mut l, [13])? }
     // Of choices beside each other the one that is clicked, else the list of them.
     let (from, room) = u.form_cols()
     let few: Vec<(u64, u64, str)> = u.field_few(u.finder.fields[i], from, room)
     for c in few { if col >= c.0 && col < c.1 && c.2 != FIELD_MORE {
         u.finder.fields[i].value = c.2.clone()
+        u.fit_port_form()
         return true
     } }
     if u.field_lists(i) && (few.is_empty() || col >= few[few.len() - 1].0 && col < few[few.len() - 1].1) {
