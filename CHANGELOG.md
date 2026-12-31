@@ -24,6 +24,7 @@
 - *File History* in the menu of a file shows the commits that changed it, also from before it was renamed.
 - Everything that scrolls shows a faint scrollbar while it moves and for a moment after, so that one sees how far down one is: the panel's lists, the sidebar, menus and Search Everywhere, the settings, diffs and pages, the agents' views, long messages and the suggestions while typing. Before, only terminals and files had one.
 - Fixed: the sign that shows and hides the right panel stood a little to the left of the signs above it.
+- Fixed: in the window, fields, buttons and switches stood half a letter beside the text above and below them: on the page of all commits, in every view of the panel, in boxes with one line to type, in Search Everywhere and in the agents' views. Everything in a column begins and ends at the same place now, letters such as `M` for a changed file are in the middle of theirs, and the line above the details of a commit reaches the edge.
 
 ## 0.3.4 (2026-12-30)
 

@@ -536,27 +536,28 @@ fn Ui.draw_history(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64)
 /// The field at the top.
 fn Ui.draw_history_field(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     let painted: bool = u.paints()
-    let c: u64 = x + (if painted { 6 } else { 3 })
+    // Its edge is one cell before the first that is marked, and stands above that of the switch below it.
+    let c: u64 = x + (if painted { 7 } else { 3 })
     let end: u64 = x + w - (if painted { 3 } else { 2 })
     u.history.field_row = 1
     u.history.list_end = x + w
     if c + 4 > end { return }
-    if painted { for k in x + 3..c { rows[1].cells[k].attr = ttb.vt.UNDERLINE } }
-    put(mut rows, 1, if painted { x + 3 } else { x + 1 }, 1, if painted { std.text.from_scalar(SIGN_FIND) } else { "/" }, 0, ttb.vt.DIM | (if painted { ttb.vt.UNDERLINE } else { 0 }))
+    if painted { for k in x + 4..c { rows[1].cells[k].attr = ttb.vt.UNDERLINE } }
+    put(mut rows, 1, if painted { x + 4 } else { x + 1 }, 1, if painted { std.text.from_scalar(SIGN_FIND) } else { "/" }, 0, ttb.vt.DIM | (if painted { ttb.vt.UNDERLINE } else { 0 }))
     let q: str = u.history.query.clone()
     let shown: Written = u.history.pen.show(q, false, 1, c, end - c)
     for k in c..end { rows[1].cells[k].attr = ttb.vt.UNDERLINE }
     if q == "" { put(mut rows, 1, c, end - c, clipped(u.say(if u.history.file == "" { "Message or SHA, author:, file: or code:" } else { "Message, author: or code:" }), end - c), 0, ttb.vt.DIM | ttb.vt.UNDERLINE) } else { put(mut rows, 1, c, end - c, shown.text, 0, ttb.vt.UNDERLINE) }
     u.show_picked_text(mut rows, 1, c, shown)
     if !u.history.field || !u.doc.focus || u.panel.focus { return }
-    if painted { tag(mut rows, 1, x + 3, x + 4, TAG_FIELD) }
+    if painted { tag(mut rows, 1, x + 4, x + 5, TAG_FIELD) }
     u.history.caret = .Some((1, std.num.min(c + shown.caret, end)))
 }
 
 /// Which branches show: this one or all, and whether those that are in the main one do.
 fn Ui.draw_history_ways(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, two: bool) {
     let painted: bool = u.paints()
-    let end: u64 = x + w - 2
+    let end: u64 = x + w - (if painted { 3 } else { 2 })
     let at: u64 = x + (if painted { 3 } else { 1 })
     let words: [str; 2] = [" ${u.say("This Branch")} ", " ${u.say("All Branches")} "]
     let from: u64 = at
@@ -608,6 +609,8 @@ fn Ui.draw_commits(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64,
     u.history.wide = lanes_wide(seen, HISTORY_LANES)
     let end: u64 = x + w - (if painted { 3 } else if w + x < u.cols { 2 } else { 1 })
     let keyed: bool = u.doc.focus && !u.panel.focus && !u.history.inside && !u.history.field
+    // Painted, the first line down is inside of the edge that all of the page has.
+    let from: u64 = if painted { x + 1 } else { x }
     for k in 0..std.num.min(many, n - u.history.top) {
         let r: u64 = y + k
         let it: HistoryRow = u.history.rows[u.history.top + k].clone()
@@ -616,7 +619,7 @@ fn Ui.draw_commits(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64,
         let lines: Vec<LaneCell> = if i < u.history.drawn.len() { u.history.drawn[i].cells.clone() } else { [] }
         if it.day != "" {
             let above: Vec<LaneCell> = if i < u.history.drawn.len() { passing(u.history.drawn[i], LANE_UP) } else { [] }
-            u.draw_strand(mut rows, r, x, end, u.history.wide, PanelRow { label: u.say(it.day).clone(), color: ttb.vt.PALETTE + 8, strands: Strands { cells: above }, past: true }, 0)
+            u.draw_strand(mut rows, r, from, end, u.history.wide, PanelRow { label: u.say(it.day).clone(), color: ttb.vt.PALETTE + 8, strands: Strands { cells: above }, past: true }, 0)
             continue
         }
         u.history.spots.push((r, i))
@@ -626,7 +629,7 @@ fn Ui.draw_commits(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64,
         for col in x..(if painted { x + w - 1 } else { end }) { rows[r].cells[col].attr = attr }
         if painted && attr != 0 { rows[r].cells[x].bg = if on && keyed && u.touch.keyed { TAG_KEYED } else if on && !keyed { TAG_REST } else if on { 0 } else { TAG_OVER } }
         let (mark, others) = first_name(c.refs)
-        u.draw_strand(mut rows, r, x, end, u.history.wide, PanelRow { label: c.subject.clone(), detail: if c.made.len() < 16 { "" } else if u.history.days || c.made.starts_with(u.history.today) { c.made[11..16].clone() } else { c.made[0..10].clone() }, mark, others, act: "commit", arg: c.short.clone(), strands: Strands { cells: lines, at: if i < u.history.drawn.len() { u.history.drawn[i].at } else { 0 } }, past: true }, attr)
+        u.draw_strand(mut rows, r, from, end, u.history.wide, PanelRow { label: c.subject.clone(), detail: if c.made.len() < 16 { "" } else if u.history.days || c.made.starts_with(u.history.today) { c.made[11..16].clone() } else { c.made[0..10].clone() }, mark, others, act: "commit", arg: c.short.clone(), strands: Strands { cells: lines, at: if i < u.history.drawn.len() { u.history.drawn[i].at } else { 0 } }, past: true }, attr)
     }
     u.roll(mut rows, "commits ${u.history.root} ${u.history.file}", n, u.history.top, u.history.shown, y, y + many, x + w - (if painted { 1 } else { 0 }), false)
 }
@@ -682,7 +685,6 @@ fn Ui.draw_details(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64,
         if n.len() == 2 {
             let a: u64 = u.put_last(mut rows, r, end, n[1], ttb.vt.PALETTE + 1, attr | ttb.vt.DIM)
             till = u.put_last(mut rows, r, a - 1, n[0], ttb.vt.PALETTE + 2, attr | ttb.vt.DIM) - 1
-            if painted { tag(mut rows, r, till + 1, end, TAG_NAMED) }
         } else if l.detail != "" { till = u.put_last(mut rows, r, end, l.detail, 0, attr | ttb.vt.DIM) - 1 }
         let room: u64 = till.saturating_sub(from)
         put(mut rows, r, from, room, if l.act == "file" { elided(l.text, room) } else { clipped(l.text, room) }, 0, attr)

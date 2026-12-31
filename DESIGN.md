@@ -75,6 +75,10 @@ every row.
 | Field on top of a box | 52 |
 | Buttons and switches | 26 and 16 |
 
+What is below each other begins and ends at the same place: the edge of a field, button, switch or tab stands where the text
+above and below it does, not the text inside of it. Only the mark of a row reaches further. A test holds the panel, the page
+of all commits and the boxes to that.
+
 A control stands in the middle of its row, also when the row has two lines. The mark of a row stays 6 px clear of its list, and 4 px clear of the edge of its card. Rows answer to the pointer at
 once, without a fade.
 
