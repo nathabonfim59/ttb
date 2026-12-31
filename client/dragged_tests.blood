@@ -1,0 +1,190 @@
+namespace ttb.client
+
+/// Two pinned groups, two of repositories and tabs outside of any: 1 and 2 in Api, 3 in Web, 4 and 6 in shop, 5 in tools,
+/// 7 alone.
+fn arranged(window: bool) -> Ui {
+    let u: Ui = painted()
+    u.windowed = window
+    u.conf.painted = window
+    u.space = std.json.Value.parse("{\"active_tab\":1,\"groups\":[{\"id\":10,\"name\":\"Api\"},{\"id\":11,\"name\":\"Web\"}],\"tabs\":[{\"id\":1,\"group\":10},{\"id\":2,\"group\":10},{\"id\":3,\"group\":11},{\"id\":4},{\"id\":5},{\"id\":6},{\"id\":7}]}") ?? .Null
+    u.side = [
+        SideRow { tab: 0, label: "Api", key: "g10", group: 10 },
+        SideRow { tab: 1, label: "One", group: 10, repo: "/shop" },
+        SideRow { tab: 2, label: "Two", group: 10 },
+        SideRow { tab: 0, label: "Web", key: "g11", group: 11 },
+        SideRow { tab: 3, label: "Three", group: 11 },
+        SideRow { tab: 0, label: "shop", key: "/shop", folder: "/shop" },
+        SideRow { tab: 4, label: "Four", repo: "/shop" },
+        SideRow { tab: 6, label: "Six", repo: "/shop" },
+        SideRow { tab: 0, label: "tools", key: "/tools" },
+        SideRow { tab: 5, label: "Five", repo: "/tools" },
+        SideRow { tab: 0, label: "Ungrouped", key: "-" },
+        SideRow { tab: 7, label: "Seven" },
+    ]
+    for x in u.side { if x.tab != 0 { u.names.insert(x.tab, x.clone()) } }
+    u
+}
+
+/// The row that an entry of the sidebar is on.
+fn row_with(u: Ui, label: str) -> u64 {
+    let all: Vec<(u8, u64)> = u.side_lines()
+    for i in 0..all.len() { if all[i].0 != LINE_GAP && u.side[all[i].1].label == label { return i } }
+    NOWHERE
+}
+
+/// Holds a tab over a row, in its lower half or its upper one.
+fn hold_tab(mut u: Ui, tab: u64, over: str, low: bool) -> Option<TabPlace> {
+    let row: u64 = row_with(u, over)
+    let (_, top, high, _) = u.place_in(row, 5, false)
+    u.finger = .Some((40, if low { top + high - 1 } else { top + 1 }))
+    u.tab_place(tab, row, 5)
+}
+
+test "a place beside another one counts without the one that moves" {
+    let ids: Vec<u64> = [1, 2, 3, 4]
+    assert place_beside(ids, 1, 3, false) == 1 && place_beside(ids, 1, 3, true) == 2
+    assert place_beside(ids, 4, 2, false) == 1 && place_beside(ids, 4, 2, true) == 2
+    // One that isn't there yet.
+    assert place_beside(ids, 9, 4, true) == 4 && place_beside(ids, 9, 1, false) == 0
+}
+
+test "tabs of a group change places among themselves" {
+    // 1 and 3 are of one repository, which stays before the one of 2.
+    assert order_inside([1, 2, 3, 4], [1, 3], 1, 3, true) == [3, 2, 1, 4]
+    assert order_inside([1, 2, 3, 4], [1, 2, 3, 4], 1, 3, false) == [2, 1, 3, 4]
+    assert moves_to([1, 2, 3, 4], [2, 3, 4, 1]) == [(1, 3)] && moves_to([1, 2, 3, 4], [4, 1, 2, 3]) == [(4, 0)]
+    assert moves_to([1, 2], [1, 2]).is_empty()
+    let all: Vec<Vec<u64>> = [[3, 2, 1, 4], [4, 3, 2, 1], [2, 4, 1, 3]]
+    for want in all {
+        let order: Vec<u64> = [1, 2, 3, 4]
+        for m in moves_to(order, want) {
+            order.retain { x => x != m.0 }
+            order = order_with(order, m.0, m.1)
+        }
+        assert order == want
+    }
+}
+
+test "a tab lands before or after the one it is held over" {
+    let u: Ui = arranged(true)
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(24, 120)
+    u.draw_side(mut rows)
+    let .Some(a) = hold_tab(mut u, 4, "Two", false) else { assert false }
+    assert a.group == Option.Some(10) && a.beside == 2 && !a.after && a.into == "Api"
+    let .Some(m) = a.mark else { assert false }
+    assert m.kind == DROP_OVER && m.row == row_with(u, "Two") && m.from == 0 && m.to == u.side_width() - 1
+    let .Some(b) = hold_tab(mut u, 4, "Two", true) else { assert false }
+    assert b.after && b.mark is .Some(n) && n.kind == DROP_UNDER
+    // Inside its own group it says no name, and beside itself or where it is already nothing happens.
+    let .Some(c) = hold_tab(mut u, 1, "Two", true) else { assert false }
+    assert c.group.is_none() && c.into == ""
+    assert hold_tab(mut u, 1, "Two", false).is_none() && hold_tab(mut u, 2, "One", true).is_none() && hold_tab(mut u, 1, "One", true).is_none()
+    // The header of a group takes it in, its own does nothing.
+    let .Some(d) = hold_tab(mut u, 4, "Web", false) else { assert false }
+    assert d.group == Option.Some(11) && d.beside == 0 && d.mark is .Some(k) && k.kind == DROP_INTO && k.row == row_with(u, "Web") && k.last == row_with(u, "Three")
+    assert hold_tab(mut u, 1, "Api", false).is_none()
+}
+
+test "a tab only leaves a pinned group for the one of its folder" {
+    let u: Ui = arranged(true)
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(24, 120)
+    u.draw_side(mut rows)
+    // Over any other it says where it goes instead.
+    let .Some(a) = hold_tab(mut u, 1, "Five", false) else { assert false }
+    assert a.group == Option.Some(0) && a.beside == 0 && a.into == "shop" && a.mark is .Some(m) && m.row == row_with(u, "shop") && m.last == row_with(u, "Six")
+    let .Some(b) = hold_tab(mut u, 1, "Six", false) else { assert false }
+    assert b.group == Option.Some(0) && b.beside == 6
+    // One that is in none stays where its folder is.
+    assert hold_tab(mut u, 4, "Five", false).is_none() && hold_tab(mut u, 4, "tools", false).is_none()
+    assert hold_tab(mut u, 4, "Six", true) is .Some(c) && c.group.is_none() && c.beside == 6 && c.after
+    // Below the list and beside the sidebar there is nothing.
+    assert u.tab_place(1, u.side_lines().len(), 5).is_none() && u.tab_place(1, 2, 60).is_none()
+}
+
+test "a group goes past the one it is held over" {
+    let u: Ui = arranged(true)
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(24, 120)
+    u.draw_side(mut rows)
+    let to: fn(Ui, u64, str) -> Option<GroupPlace> = { u: Ui, from: u64, over: str => u.group_place(u.side[from], row_with(u, over), 5) }
+    let .Some(a) = to(u, 0, "Three") else { assert false }
+    assert a.beside == 3 && a.after && a.mark is .Some(m) && m.kind == DROP_GAP && m.row == row_with(u, "Three") + 1
+    let .Some(b) = to(u, 3, "Two") else { assert false }
+    assert b.beside == 0 && !b.after && b.mark is .Some(n) && n.kind == DROP_OVER && n.row == 0
+    // A pinned one stays above all others, one that isn't above the tabs without a group.
+    assert to(u, 0, "Five") is .Some(c) && c.beside == 3 && c.after
+    assert to(u, 3, "Five").is_none()
+    assert to(u, 5, "Seven") is .Some(d) && d.beside == 8 && d.after
+    assert to(u, 8, "Six") is .Some(e) && e.beside == 5 && !e.after
+    // To be pinned it needs a folder; tabs without a group and a group on itself go nowhere.
+    assert to(u, 5, "One") is .Some(f) && f.beside == 0 && !f.after
+    assert to(u, 5, "Two") is .Some(g) && g.beside == 0 && g.after
+    assert to(u, 8, "One").is_none() && to(u, 10, "One").is_none() && to(u, 5, "Six").is_none()
+}
+
+test "what is dragged shows once it moves, and goes with Escape" {
+    for window in [true, false] {
+        let u: Ui = arranged(window)
+        let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(24, 120)
+        u.draw_side(mut rows)
+        let from: u64 = row_with(u, "Four")
+        u.hold(from, 5, true)
+        u.side_drag = 4
+        u.pull(from, 7)
+        assert u.ghost().is_none() && u.drop_mark().is_none() && !u.drags()
+        let to: u64 = row_with(u, "Three")
+        u.pull(to, 7)
+        u.point(to, 7)
+        u.pointer = Spot { line: to, col: 7 }
+        let .Some(g) = u.ghost() else { assert false }
+        assert g.text == "Four" && g.into == "Web" && u.drop_mark().is_some()
+        // A terminal has both in its cells, the window paints them.
+        u.draw_dragged(mut rows)
+        assert rows[to + 1].text().contains("Four → Web") != window
+        assert (rows[to - 1].cells[30].ch == 0x2581) != window
+        u.put_back()
+        assert u.ghost().is_none() && u.drop_mark().is_none() && u.side_drag == 0
+    }
+}
+
+test "the card stays inside the window" {
+    assert ghost_place((100, 100), (80, 30), (800, 600), (14, 10), 8) == (114, 110)
+    assert ghost_place((790, 590), (80, 30), (800, 600), (14, 10), 8) == (712, 562)
+    assert ghost_place((5, 5), (900, 30), (800, 600), (14, 10), 8).0 == 0
+}
+
+test "a file goes into the folder that is marked, never into itself or where it is" {
+    let u: Ui = painted()
+    u.panel.open = true
+    u.panel.tab = 1
+    u.panel.cwd = "/x"
+    u.panel.rows = [
+        PanelRow { label: "src", act: "folder", arg: "/x/src" },
+        PanelRow { label: "deep", act: "folder", arg: "/x/src/deep", depth: 1 },
+        PanelRow { label: "a.ts", act: "file", arg: "/x/src/a.ts", depth: 1 },
+        PanelRow { label: "b.ts", act: "file", arg: "/x/b.ts" },
+    ]
+    let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(24, 120)
+    let _ = u.draw_panel(mut rows)
+    let col: u64 = u.cols - u.panel_width() + 4
+    u.carry.held = "/x/b.ts"
+    u.carry.held_act = "file"
+    u.carry.ours = true
+    // Over a file it is the folder that one is in, with all that shows of it.
+    u.held_over(.Some((u.row_of_line(2), col)))
+    assert u.carry.into == "/x/src" && u.carry.over == 0
+    let .Some(m) = u.drop_mark() else { assert false }
+    assert m.kind == DROP_INTO && m.row == u.row_of_line(0) && m.last == u.row_of_line(2)
+    assert u.ghost() is .Some(g) && g.text == "b.ts" && g.into == "src" && g.sign == PAGE
+    // It is at the top already.
+    u.held_over(.Some((u.row_of_line(3), col)))
+    assert u.carry.into == "" && u.drop_mark().is_none()
+    u.carry.held = "/x/src"
+    u.carry.held_act = "folder"
+    for line in 0..4u64 {
+        u.held_over(.Some((u.row_of_line(line), col)))
+        assert u.carry.into == ""
+    }
+    // Files from elsewhere can go everywhere.
+    u.held_over(.Some((u.row_of_line(3), col)), false)
+    assert u.carry.into == "/x" && u.carry.held == "" && u.ghost().is_none() && u.drop_mark() is .Some(all) && all.row == u.row_of_line(0) && all.last == u.row_of_line(3)
+}

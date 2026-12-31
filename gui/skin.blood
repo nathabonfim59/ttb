@@ -25,11 +25,15 @@ struct Skin {
     thumbs: Vec<ttb.client.Thumb> = []
     /// The shape of the cursor there.
     shape: str = ""
-    /// The card at a sign, where it is painted with its shadow (x, y, wide, high) and what is under that.
+    /// What lies over all of it: the card at a sign, and what is dragged with where it would land.
     tip: Option<ttb.client.TipCard> = .None
-    tip_at: Option<(u64, u64, u64, u64)> = .None
-    tip_under: Vec<u8> = []
+    ghost: Option<ttb.client.Ghost> = .None
+    mark: Option<ttb.client.DropMark> = .None
+    patches: Vec<Patch> = []
 }
+
+/// A part of the picture with something over it (x, y, wide, high), which of the three that is, and what is under it.
+struct Patch { of: u64, at: (u64, u64, u64, u64), under: Vec<u8> }
 
 /// A box over everything else, in cells.
 @derive(Copy, Eq)
@@ -1281,31 +1285,125 @@ fn Picture.card(mut p: Picture, mut ui: Vec<Face>, g: Face, u: ttb.client.Ui, ro
     }
 }
 
-/// The same with the name of the sign under the pointer over all of it. What is under that is put back
-/// first, so nothing else is painted again for it.
+/// The same with what lies over all of it: the name of the sign under the pointer, what is dragged and where that
+/// would land. What is under them is put back first, so nothing else is painted again when they move.
 fn Canvas.dressed(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face, mut g: Face, mut glass: Vec<Face>, move under: ttb.client.Under, move rows: Vec<ttb.vt.Row>, given: Option<(u64, u64)>) -> (u64, u64) {
-    let was: (u64, u64, u64, u64) = s.tip_at ?? (0, 0, 0, 0)
-    if !s.tip_under.is_empty() { cv.p.swap_patch(was, mut s.tip_under, false) }
+    let was: Vec<(u64, (u64, u64, u64, u64))> = []
+    for x in s.patches { was.push((x.of, x.at)) }
+    // The last one first, as they can lie on each other.
+    loop {
+        let x: Patch = s.patches.pop() catch { _ => break }
+        cv.p.swap_patch(x.at, mut x.under, false)
+    }
     let cw: u64 = g.cell_w
     let done: (u64, u64) = cv.skinned(mut s, mut u, mut f, mut g, mut glass, move under, move rows, given)
-    let now: Option<ttb.client.TipCard> = u.tip_card()
-    let same: bool = now == s.tip
-    s.tip_under = []
-    let here: (u64, u64, u64, u64) = (0, 0, 0, 0)
-    if now is .Some(k) {
+    let (mark, ghost, tip) = (u.drop_mark(), u.ghost(), u.tip_card())
+    let same: Vec<bool> = [mark == s.mark, ghost == s.ghost, tip == s.tip]
+    let now: Vec<Patch> = []
+    if mark is .Some(m) { cv.p.landing(mut now, u, m, cw) }
+    if ghost is .Some(k) && u.finger is .Some(at) { now.push(cv.p.ghost_card(mut s.text, u, k, at)) }
+    if tip is .Some(k) {
         let (at, under) = cv.p.tip_card(mut s.text, u, k, cw)
-        here = at
-        s.tip_under = under
+        now.push(Patch { of: 2, at, under })
     }
-    s.tip = now
-    s.tip_at = .Some(here)
-    if same && here == was { return done }
+    s.mark = mark
+    s.ghost = ghost
+    s.tip = tip
     let (top, end) = if done == (0, 0) { (cv.p.h, 0u64) } else { done }
-    for x in [was, here] { if x.3 > 0 {
+    let here: Vec<(u64, (u64, u64, u64, u64))> = []
+    for x in now { here.push((x.of, x.at)) }
+    let differ: Vec<(u64, u64, u64, u64)> = []
+    for x in was { if !same[x.0] || !here.contains(x) { differ.push(x.1) } }
+    for x in here { if !same[x.0] || !was.contains(x) { differ.push(x.1) } }
+    for x in differ { if x.3 > 0 {
         top = std.num.min(top, x.1)
         end = std.num.max(end, std.num.min(x.1 + x.3, cv.p.h))
     } }
+    s.patches = now
     if end <= top { done } else { (top, end) }
+}
+
+/// Keeps a part of the picture before something is painted there.
+fn Picture.patch(mut p: Picture, of: u64, x: u64, y: u64, w: u64, h: u64) -> Patch {
+    let (l, t) = (std.num.min(x, p.w), std.num.min(y, p.h))
+    let one: Patch = Patch { of, at: (l, t, std.num.min(w, p.w - l), std.num.min(h, p.h - t)), under: [] }
+    p.swap_patch(one.at, mut one.under, true)
+    one
+}
+
+/// Paints where something would land: a line, or an edge around what takes it. Only that is kept, not what it is around.
+fn Picture.landing(mut p: Picture, mut kept: Vec<Patch>, u: ttb.client.Ui, m: ttb.client.DropMark, cw: u64) {
+    let a: Place = place(u, m.row, m.from)
+    let color: u32 = tint(u.theme).focus
+    let thick: u64 = a.px(ttb.client.DROP_WIDE)
+    let (x, end) = (PAD + m.from * cw, std.num.min(PAD + m.to * cw, p.w))
+    if m.kind == ttb.client.DROP_BESIDE {
+        let high: u64 = std.num.min(a.px(ttb.client.DROP_HIGH), a.high)
+        let (l, top) = (x.saturating_sub(thick / 2), a.y + (a.high - high) / 2)
+        kept.push(p.patch(0, l, top, thick, high))
+        p.fill(l, top, thick, high, color)
+        return
+    }
+    let gap: u64 = std.num.min(a.px(ttb.client.ROW_INSET), cw)
+    if end <= x + gap * 2 { return }
+    // As wide as what marks a row, which stands a little apart from the terminals.
+    let l: u64 = if m.from > 0 { x + gap } else { x }
+    let wide: u64 = end - gap - l
+    if m.kind != ttb.client.DROP_INTO {
+        let y: u64 = if m.kind == ttb.client.DROP_GAP { a.y + a.high / 2 } else if m.kind == ttb.client.DROP_UNDER { a.y + a.high } else { a.y }
+        let top: u64 = y.saturating_sub(thick / 2)
+        kept.push(p.patch(0, l, top, wide, thick))
+        p.fill(l, top, wide, thick, color)
+        return
+    }
+    let b: Place = place(u, m.last, m.from)
+    let high: u64 = (b.y + b.high).saturating_sub(a.y)
+    let corner: f64 = ttb.client.CORNER_ITEM * u.unit
+    let round: u64 = std.num.max(corner.ceil().to_u64(), thick)
+    if high <= round * 2 || wide <= round * 2 { return }
+    for e in [(l, a.y, wide, round), (l, a.y + high - round, wide, round), (l, a.y + round, thick, high - round * 2), (l + wide - thick, a.y + round, thick, high - round * 2)] { kept.push(p.patch(0, e.0, e.1, e.2, e.3)) }
+    p.hoop(l, a.y, wide, high, corner, thick, color)
+}
+
+/// Paints the card of what is dragged beside the pointer, which is at `at` inside the margin.
+fn Picture.ghost_card(mut p: Picture, mut ui: Vec<Face>, u: ttb.client.Ui, k: ttb.client.Ghost, at: (u64, u64)) -> Patch {
+    let t: ttb.client.Theme = u.theme.clone()
+    let look: Tint = tint(t)
+    let (pad, gap) = (ttb.client.TIP_PAD * u.unit, ttb.client.GHOST_GAP * u.unit)
+    let text: Vec<u32> = letters_of(k.text)
+    let into: Vec<u32> = letters_of(if k.into == "" { "" } else { "→ ${k.into}" })
+    // What stands before its name: a letter, a small tile for a group, or a sign.
+    let before: f64 = if k.letter != "" { ttb.client.LETTER_SIZE * u.unit } else if k.sign == 0 { 0.0 } else if ttb.client.is_sign(k.sign) { ttb.client.ICON_SIZE * u.unit } else { ttb.client.DOT_SIZE * u.unit }
+    let wide: f64 = pad * 2.0 + ui[1].long(text, 0) + (if before > 0.0 { before + gap } else { 0.0 }) + (if into.is_empty() { 0.0 } else { ui[1].long(into, 0) + gap })
+    let size: (u64, u64) = (wide.ceil().to_u64(), u.px(ttb.client.TIP_HIGH))
+    let reach: u64 = u.px(ttb.client.TIP_EDGE)
+    let (x, y) = ttb.client.ghost_place((at.0 + PAD, at.1 + PAD), size, (p.w, p.h), (u.px(ttb.client.GHOST_OFF.0), u.px(ttb.client.GHOST_OFF.1)), reach)
+    let (l, top) = (x.saturating_sub(reach), y.saturating_sub(reach))
+    let kept: Patch = p.patch(1, l, top, x + size.0 + reach - l, y + size.1 + reach * 2 - top)
+    let was: (u64, u64) = (p.clip_top, p.clip_end)
+    p.clip_top = kept.at.1
+    p.clip_end = kept.at.1 + kept.at.3
+    let corner: f64 = ttb.client.CORNER_TIP * u.unit
+    p.shadow(x.to_i64(), y.to_i64(), size.0, size.1, corner, reach, if ttb.client.is_light(t) { ttb.client.SHADOW_LIGHT } else { ttb.client.SHADOW_DARK })
+    p.edged(x.to_i64(), y.to_i64(), size.0, size.1, corner, u.px(1.0), look.card, look.edge)
+    let mid: i64 = (y + size.1 / 2).to_i64()
+    let base: i64 = mid + (ui[1].size * 0.36).round().to_i64()
+    let pen: f64 = x.to_f64() + pad
+    if before > 0.0 {
+        let side: u64 = before.round().to_u64()
+        if k.letter != "" || !ttb.client.is_sign(k.sign) {
+            p.round(pen.round().to_i64(), mid - (side / 2).to_i64(), side, side, ttb.client.CORNER_LETTER * u.unit, if k.letter != "" { look.held } else { ttb.client.clear_on(rgb_of(t, k.color, look.muted), look.card, t.front, 3.0) }, 255)
+            let one: Vec<u32> = letters_of(k.letter)
+            let long: f64 = ui[1].long(one, 1)
+            p.word(mut ui[1], one, pen + (before - long) / 2.0, base, t.front, 1)
+        } else { p.sign(k.sign, pen + before / 2.0, mid.to_f64(), before, ttb.client.ICON_LINE * u.unit, look.muted) }
+        pen += before + gap
+    }
+    pen += p.word(mut ui[1], text, pen, base, t.front, 0) + gap
+    p.word(mut ui[1], into, pen, base, look.muted, 0)
+    p.clip_top = was.0
+    p.clip_end = was.1
+    kept
 }
 
 /// Keeps the pixels of a part of the picture, or puts them back.

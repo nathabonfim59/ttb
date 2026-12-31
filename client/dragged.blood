@@ -1,0 +1,141 @@
+/// What the pointer holds and where that would land, the same for everything that can be dragged. The window
+/// paints both over everything else, to the pixel, and puts back what was under them, so that nothing else is
+/// painted again while something moves. A terminal has them in its cells.
+///
+/// To make something else draggable: say what is held in `Ui.held_thing`, and where it lands in `Ui.drop_mark`,
+/// from the same function that letting go asks.
+namespace ttb.client
+
+/// How far the pointer goes along a row with the button down before that is dragging and no longer a click.
+const PULL_COLS: u64 = 3
+
+/// What a thing's card says: its name, where it goes when that has another name, and what stands before it, a sign
+/// or a letter.
+@derive(Eq)
+pub struct Ghost {
+    pub text: str
+    pub into: str = ""
+    pub sign: u32 = 0
+    pub letter: str = ""
+    /// Of the sign, as cells have colors.
+    pub color: u32 = 0
+}
+
+/// Lines between two rows, along the top or the end of one or in the middle of a gap; one between two columns; and
+/// an edge around everything that takes it.
+pub const DROP_OVER: u8 = 0
+pub const DROP_UNDER: u8 = 1
+pub const DROP_GAP: u8 = 2
+pub const DROP_BESIDE: u8 = 3
+pub const DROP_INTO: u8 = 4
+
+/// Where it would land: the rows from `row` to `last`, and the columns from `from` up to `to`.
+@derive(Copy, Eq)
+pub struct DropMark { pub kind: u8, pub row: u64, pub last: u64, pub from: u64, pub to: u64 }
+
+/// The pointer moved with a button down, or the button came up there.
+fn Ui.pull(mut u: Ui, row: u64, col: u64) {
+    let (y, x) = (u.touch.from.line, u.touch.from.col)
+    if row != y || std.num.max(col, x) - std.num.min(col, x) >= PULL_COLS { u.touch.pulled = true }
+}
+
+/// Whether a tab, a group or a pane is on its way somewhere.
+fn Ui.drags_row(u: Ui) -> bool { u.touch.pulled && (u.side_drag != 0 || u.group_drag.is_some() || u.lifted != 0) }
+
+/// Whether anything is that Escape puts back.
+fn Ui.drags(u: Ui) -> bool { u.drags_row() || u.drags_tab() || u.carry.ours }
+
+/// Everything stays where it was, also when the button comes up.
+pub fn Ui.put_back(mut u: Ui) {
+    u.tab_held = .None
+    u.side_drag = 0
+    u.group_drag = .None
+    u.lifted = 0
+    u.over = false
+    u.held_outside()
+    u.carry.held = ""
+    u.carry.ours = false
+    u.stale = true
+}
+
+/// What is held.
+fn Ui.held_thing(u: Ui) -> Option<Ghost> {
+    if u.finder.open && u.finder.mode != "write" { return .None }
+    if u.drags_tab() { return .Some(Ghost { text: last_part(u.doc.title), sign: PAGE }) }
+    if u.carry.held != "" {
+        // Beyond the window, and where the desktop shows it itself, there is none of ours.
+        if u.carry.at.is_none() || (!u.carry.ours && (std.os.macos() || std.os.windows())) { return .None }
+        let folder: bool = u.carry.held_act == "folder" || u.carry.held_act == "far-dir"
+        return .Some(Ghost { text: ttb.server.leaf(u.carry.held), into: ttb.server.leaf(u.carry.into), sign: if folder { FOLDER } else { PAGE } })
+    }
+    if !u.drags_row() { return .None }
+    let (row, col) = (u.pointer.line, u.pointer.col)
+    if u.group_drag is .Some(g) { return .Some(Ghost { text: u.say(if g.label == "Ungrouped" { "Other tabs" } else { g.label }), sign: if g.group != 0 { 0x25c6 } else { 0 }, color: if g.group != 0 && u.conf.group_colors { tile_color(g.color) } else { 0 } }) }
+    if u.lifted != 0 {
+        let x: SideRow = u.tab_row(u.current())
+        return .Some(Ghost { text: x.label.clone(), letter: agent_letter(x.agent), into: if u.pane_in_side(row, col) { u.say("New Tab") } else { "" } })
+    }
+    let x: SideRow = u.tab_row(u.side_drag)
+    .Some(Ghost { text: x.label.clone(), letter: agent_letter(x.agent), into: if u.tab_place(u.side_drag, row, col) is .Some(p) { p.into.clone() } else { "" } })
+}
+
+/// The same with names that are not too long for a card.
+pub fn Ui.ghost(u: Ui) -> Option<Ghost> {
+    let .Some(g) = u.held_thing() else { return .None }
+    g.text = clipped(g.text, 32)
+    g.into = clipped(g.into, 24)
+    .Some(g)
+}
+
+/// Where it would land, when that isn't shown by a tint of the panes or by the tabs of files themselves.
+pub fn Ui.drop_mark(u: Ui) -> Option<DropMark> {
+    if u.finder.open || u.inbox.open { return .None }
+    if u.carry.into != "" { return u.folder_mark(u.carry.into) }
+    if !u.drags_row() { return .None }
+    let (row, col) = (u.pointer.line, u.pointer.col)
+    if u.group_drag is .Some(g) { return if u.group_place(g, row, col) is .Some(p) { p.mark } else { .None } }
+    if row < u.strip() && col >= u.side_width() { return u.strip_mark(u.side_drag, col) }
+    if u.lifted != 0 { return if u.pane_in_side(row, col) { u.pane_mark(row) } else { .None } }
+    if u.tab_place(u.side_drag, row, col) is .Some(p) { p.mark } else { .None }
+}
+
+/// Both in cells, for a terminal and for a window that isn't painted.
+fn Ui.draw_dragged(u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    if u.paints() { return }
+    if u.drop_mark() is .Some(m) { draw_mark(mut rows, m) }
+    let .Some(g) = u.ghost() else { return }
+    let .Some(p) = (if u.carry.at.is_some() { u.carry.at } else { u.touch.at }) else { return }
+    let (row, col) = u.outer_cell(p.0, p.1)
+    if u.rows < 3 || u.cols < 12 { return }
+    let text: str = " ${g.text}${if g.into == "" { "" } else { " → ${g.into}" }} "
+    let long: u64 = std.num.min(breadth(text), u.cols - 2)
+    // Below the pointer, so that what it is on can be read.
+    let y: u64 = if row + 2 < u.rows { row + 1 } else { std.num.min(row, u.rows - 1).saturating_sub(1) }
+    let x: u64 = std.num.min(col + 2, u.cols - long)
+    for c in x..x + long { rows[y].cells[c] = ttb.vt.Cell { attr: ttb.vt.INVERSE } }
+    let _ = put(mut rows, y, x, long, text, 0, ttb.vt.INVERSE)
+}
+
+fn draw_mark(mut rows: Vec<ttb.vt.Row>, m: DropMark) {
+    if m.row >= rows.len() { return }
+    let to: u64 = std.num.min(m.to, rows[m.row].cells.len())
+    match m.kind {
+        DROP_GAP => for c in m.from..to { rows[m.row].cells[c] = ttb.vt.Cell { ch: 0x2500, fg: ACCENT } },
+        DROP_BESIDE => { let _ = put(mut rows, m.row, std.num.min(m.from, rows[m.row].cells.len() - 1), 1, "│", ACCENT, ttb.vt.BOLD) },
+        DROP_INTO => for r in m.row..std.num.min(m.last + 1, rows.len()) { let _ = put(mut rows, r, m.from, 1, "▌", ACCENT, 0) },
+        _ => {
+            // Between two rows is at the foot of the one above; the first has none.
+            let top: bool = m.kind == DROP_OVER && m.row == 0
+            let r: u64 = if m.kind == DROP_OVER && !top { m.row - 1 } else { m.row }
+            for c in m.from..to {
+                let x: ttb.vt.Cell = rows[r].cells[c]
+                if x.ch == 32 && x.attr & ttb.vt.INVERSE == 0 { rows[r].cells[c] = ttb.vt.Cell { ch: if top { 0x2594 } else { 0x2581 }, fg: ACCENT } } else if !top { rows[r].cells[c].attr |= ttb.vt.UNDERLINE }
+            }
+        },
+    }
+}
+
+/// Where the card of what is held goes, in pixels: a little below and beside the pointer, and inside the window.
+pub fn ghost_place(at: (u64, u64), size: (u64, u64), window: (u64, u64), off: (u64, u64), edge: u64) -> (u64, u64) {
+    (std.num.min(at.0 + off.0, window.0.saturating_sub(size.0 + edge)), std.num.min(at.1 + off.1, window.1.saturating_sub(size.1 + edge)))
+}

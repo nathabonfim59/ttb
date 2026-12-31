@@ -48,7 +48,7 @@ Shift-PageUp and Shift-PageDown go by pages. Typing goes back to the end. A pane
 - Drag the line between two panes to give one of them more room.
 - In the window, a pane shows a grip in the middle of its top row when the pointer is there: drag the pane by it. With
   Alt held, drag from anywhere in the pane, which works in a terminal too.
-- The place it would land is tinted. Beside a pane it joins that row or column; in a pane's middle the two trade places;
+- What you drag goes with the pointer as a small card, and Escape puts it back. The place it would land is tinted. Beside a pane it joins that row or column; in a pane's middle the two trade places;
   at the outer edge it gets that whole side.
 - Drag the edge of the sidebar, the panel or an open file to make it wider; the width is kept. A double click on the
   edge goes back to the usual width, and for a file from half to two thirds to a third.

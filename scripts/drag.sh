@@ -35,7 +35,7 @@ drag 0 52 10 77 10; check "and back" "$(sizes)" "29x50 29x49"
 drag 8 110 10 50 27; check "a pane dropped below another splits it" "$(sizes)" "14x100 14x100"
 drag 8 60 25 126 15; check "at the edge it gets that whole side" "$(sizes)" "29x50 29x49"
 drag 8 100 10 50 15; key 'echo in-$((40+2))' --enter; check "in the middle they trade places" "$(sizes)" "29x49 29x50"
-drag 8 50 10 5 2; check "a pane dropped on the sidebar gets its own tab" "$(sizes)" "29x100"
+drag 8 50 10 5 2; check "a pane that is held says what it becomes" "$at" "→ New Tab"; check "a pane dropped on the sidebar gets its own tab" "$(sizes)" "29x100"
 check "a new tab" "$(inner pane ls --json | grep -o '"tab":[0-9]*' | sort -u | wc -l)" 2
 drag 0 5 1 126 15
 check "a tab dropped on the panes joins them" "$(inner pane ls --json | grep -o '"tab":[0-9]*' | sort -u | wc -l) $(sizes)" "1 29x"
