@@ -16,6 +16,8 @@
 - The history draws branches as unbroken lines, with a commit in every row, where rows with nothing but strokes stood between them. The main branch keeps the first line. Below the changes, a commit has its message first and its age at the end instead of its SHA; on the page of all commits the message comes before author and date.
 - The history below the changed files shows what a commit changed without leaving it: a click on a commit lists its files, and a click on a file opens its changes. What is to pull and to push comes first, branches and tags have their names in small frames, and resting on a commit in the window shows all of its message.
 - Everything that scrolls shows a faint scrollbar while it moves and for a moment after, so that one sees how far down one is: the panel's lists, the sidebar, menus and Search Everywhere, the settings, diffs and pages, the agents' views, long messages and the suggestions while typing. Before, only terminals and files had one.
+- Every field takes the pointer in the same way: a click, two for a word, three for all of it, and a drag. The find bar and the search of the inbox took none of it, and others only a single click.
+- Fixed: a drag after a double or triple click in a terminal, a file, a message or a field began anew at the pointer and lost the word or line. It goes on by whole words or lines now, up or down, and what the clicks took stays selected.
 - Fixed: the sign that shows and hides the right panel stood a little to the left of the signs above it.
 
 ## 0.3.4 (2026-12-30)

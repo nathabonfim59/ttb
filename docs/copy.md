@@ -9,6 +9,7 @@ In a terminal, its own keys paste, and *Copy* on a right click or in Search Ever
 terminal with OSC 52, which some terminals only take when their settings allow it.
 
 - Drag to select. A double click takes a word, and with it a whole address, path, or what is between brackets or quotes.
+  Hold the last click and drag, and it goes on by words, or by lines after three clicks.
 - When a program such as `htop` has the mouse, hold Shift to select anyway.
 - Pulling past the edge of the pane scrolls it.
 - *Copy on select* in the settings copies as soon as you let go of the button.

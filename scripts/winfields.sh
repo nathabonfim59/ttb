@@ -32,5 +32,7 @@ rename 'iiii mmmm'; xdotool key ctrl+shift+Left; sleep 0.3; import -window "$id"
 xdotool mousemove --window "$id" 246 70 click 1; sleep 0.3; xdotool type X; xdotool key Return; sleep 0.5; check "a click puts the cursor between two letters" "$("$t" tab ls --json)" '"name":"iiii mmXmm"'
 rename 'iiii mmmm'; xdotool mousemove --window "$id" 246 70 click --repeat 2 --delay 60 1; sleep 0.3; xdotool type 'word'; xdotool key Return; sleep 0.5; check "two clicks pick a word" "$("$t" tab ls --json)" '"name":"iiii word"'
 rename 'iiii mmmm'; xdotool mousemove --window "$id" 272 70 mousedown 1; for to in 260 240 219; do xdotool mousemove --window "$id" $to 70; sleep 0.06; done; xdotool mouseup 1; sleep 0.2; xdotool type 'end'; xdotool key Return; sleep 0.5; check "pulling over letters picks them" "$("$t" tab ls --json)" '"name":"iiii end"'
+rename 'iiii mmmm'; xdotool mousemove --window "$id" 246 70; sleep 0.2
+xdotool click 1; sleep 0.08; xdotool mousedown 1; for to in 244 230 200; do xdotool mousemove --window "$id" $to 70; sleep 0.06; done; import -window "$id" "$pics/pulled.png"; xdotool mouseup 1; sleep 0.2; xdotool type 'both'; xdotool key Return; sleep 0.5; check "two clicks and a drag take words" "$("$t" tab ls --json)" '"name":"both"'
 check "nothing went wrong" "$(kill -0 $win 2>/dev/null && echo up; cat "$dir/win.log")" up
 exit $bad

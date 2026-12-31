@@ -376,7 +376,10 @@ fn Ui.draw_writing(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         for j in 0..ps.len() { all.push((i, ps[j], if j + 1 < ps.len() { ps[j + 1] } else { line.len() })) }
     }
     let show: u64 = h.saturating_sub(3 + offers)
-    let from: u64 = if here >= show { here + 1 - show } else { 0 }
+    // It stays where it is while the cursor is in it, also under a pointer that selects.
+    let top: u64 = std.num.min(std.num.min(u.finder.draft[0].top, here), all.len().saturating_sub(show))
+    let from: u64 = if here >= top + show { here + 1 - show } else { top }
+    u.finder.draft[0].top = from
     let marked: Vec<(u64, u64, u64, u64)> = u.finder.draft[0].all_ends()
     for r in 0..show {
         if from + r >= all.len() { break }
@@ -423,26 +426,45 @@ fn Ui.write_click(mut u: Ui, row: u64, col: u64) {
     if row <= y || col < x + 2 { return }
     let r: u64 = row - y - 1
     if r >= show && r < show + offers {
+        // The second click of a double one isn't meant for what the first one took.
+        if u.touch.clicks > 1 { return }
         u.finder.at = r - show + (u.finder.at + 1 - std.num.min(u.finder.at + 1, OFFERED))
         u.take_offer()
         return
     }
     if r >= show { return }
-    let room: u64 = u.finder.draft[0].room
-    let n: u64 = 0
-    let here: u64 = 0
-    let all: Vec<(u64, u64)> = []
-    for i in 0..u.finder.draft[0].lines.len() {
-        let ps: Vec<u64> = pieces(u.finder.draft[0].lines[i], room)
-        if i == u.finder.draft[0].row { here = n + piece_of(ps, u.finder.draft[0].col) }
-        for p in ps { all.push((i, p)) }
-        n += ps.len()
-    }
-    let to: u64 = std.num.min((if here >= show { here + 1 - show } else { 0 }) + r, all.len() - 1)
-    let at: (u64, u64) = all[to]
-    let byte: u64 = byte_at(u.finder.draft[0].lines[at.0], at.1, col - x - 2)
-    u.finder.draft[0].set_caret(Caret { row: at.0, col: byte, mark: .None })
+    let at: (u64, u64) = u.draft_spot(row, col)
+    u.finder.draft[0].set_caret(Caret { row: at.0, col: at.1, mark: .None })
+    u.finder.draft[0].pressed(u.touch.clicks)
+    u.write_held = true
     u.finder.hits.clear()
+}
+
+/// The pointer moved after that, with the button still down.
+fn Ui.write_drag(mut u: Ui, row: u64, col: u64) {
+    let at: (u64, u64) = u.draft_spot(row, col)
+    let mark: (u64, u64) = u.finder.draft[0].mark ?? (u.finder.draft[0].row, u.finder.draft[0].col)
+    u.finder.draft[0].set_caret(Caret { row: at.0, col: at.1, mark: .Some(mark) })
+    u.finder.draft[0].pulled()
+}
+
+/// The line and byte of the message at a place of the screen; above and below what shows, the next row.
+fn Ui.draft_spot(u: Ui, row: u64, col: u64) -> (u64, u64) {
+    let (y, x, h, _) = u.writing_box()
+    let show: u64 = h.saturating_sub(3 + std.num.min(u.finder.hits.len(), OFFERED))
+    let d: view Doc = u.finder.draft[0]
+    let col: u64 = u.cell_near(row, x + 2, x + 2 + d.room, col, u.touch.clicks > 1)
+    let r: u64 = if row <= y { d.top.saturating_sub(1) } else { d.top + std.num.min(row - y - 1, show) }
+    let at: (u64, u64) = (0, 0)
+    let n: u64 = 0
+    for i in 0..d.lines.len() {
+        for p in pieces(d.lines[i], d.room) {
+            at = (i, p)
+            if n == r { return (i, byte_at(d.lines[i], p, col.saturating_sub(x + 2))) }
+            n += 1
+        }
+    }
+    (at.0, byte_at(d.lines[at.0], at.1, col.saturating_sub(x + 2)))
 }
 
 test "files and commands are named" {

@@ -17,19 +17,35 @@ fn Ui.marks_rise(mut u: Ui, pane: u64, gone: u64, was: u64, old: u64, cleared: b
     }
     if !held { return }
     // Mostly the same comes again, so the place is kept from the end.
-    if cleared { u.anchor_up = .Some(was.saturating_sub(u.anchor.line)) } else { u.anchor = risen(u.anchor, gone) }
+    if cleared { u.anchor_up = .Some(was.saturating_sub(u.anchor.line)) } else {
+        u.anchor = risen(u.anchor, gone)
+        u.anchor_end = risen(u.anchor_end, gone)
+    }
 }
 
 /// Where the marking began, also after everything was drawn again.
 fn Ui.anchored(mut u: Ui, rows: u64) {
-    if std.mem.replace(mut u.anchor_up, .None) is .Some(up) { u.anchor = Spot { line: rows.saturating_sub(up), col: u.anchor.col } }
+    if std.mem.replace(mut u.anchor_up, .None) is .Some(up) {
+        let more: u64 = u.anchor_end.line.saturating_sub(u.anchor.line)
+        u.anchor = Spot { line: rows.saturating_sub(up), col: u.anchor.col }
+        u.anchor_end = Spot { line: u.anchor.line + more, col: u.anchor_end.col }
+    }
 }
 
-/// Marks from where the button went down to here.
+/// Marks from where the button went down to here; after two or three clicks by whole words or rows, and
+/// what the clicks took stays in.
 fn Ui.sweep_to(mut u: Ui, to: Spot, rows: u64, old: u64) {
     u.anchored(rows)
-    if to == u.anchor && u.selection.is_none() { return }
-    u.selection = .Some(Selection { pane: u.active, from: u.anchor, to, history: old })
+    let whole: bool = u.touch.clicks > 1
+    if u.selection.is_none() && (to == u.anchor || whole && !before(to, u.anchor) && !before(u.anchor_end, to)) { return }
+    let (from, to) = if whole {
+        let (a, b) = u.piece_at(to)
+        let all: Stretch = stretched(Stretch { from: (u.anchor.line, u.anchor.col), to: (u.anchor_end.line, u.anchor_end.col) }, Stretch { from: (a.line, a.col), to: (b.line, b.col) })
+        (Spot { line: all.from.0, col: all.from.1 }, Spot { line: all.to.0, col: all.to.1 })
+    } else { (u.anchor, to) }
+    // The pointer moves many times within a letter.
+    if u.selection is .Some(s) && s.pane == u.active && s.from == from && s.to == to && s.history == old && u.swept != "" { return }
+    u.selection = .Some(Selection { pane: u.active, from, to, history: old })
     u.keep_swept()
 }
 
@@ -90,7 +106,10 @@ fn Ui.seen_again(mut u: Ui, seen: Vec<Seen>, marked: Option<Selection>) {
             u.views[i].scroll = std.num.min(x.scroll, old)
             u.views[i].part = if x.scroll <= old { x.part } else { 0 }
             let all: u64 = old + rows
-            if u.dragging && u.active == id { u.anchor = moved(u.anchor, x.all, all) }
+            if u.dragging && u.active == id {
+                u.anchor = moved(u.anchor, x.all, all)
+                u.anchor_end = moved(u.anchor_end, x.all, all)
+            }
             if marked is .Some(s) && s.pane == id { u.selection = .Some(Selection { pane: id, from: moved(s.from, x.all, all), to: moved(s.to, x.all, all), history: old }) }
         }
     }
