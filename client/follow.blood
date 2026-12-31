@@ -136,7 +136,16 @@ pub fn mended(t: ttb.vt.Term, at: Spot) -> Vec<str> {
             for k in 0..i { s.push(ups[i - 1 - k]) }
             s.push(cells_text(row, x, y))
             for k in 0..j { s.push(downs[k]) }
-            if s.len() <= 4096 { out.push(s) }
+            if s.len() > 4096 { continue }
+            // Its first piece may be what a variable gets.
+            let c: Vec<u32> = []
+            for x in s.chars() {
+                let k: u32 = x
+                c.push(k)
+            }
+            let (from, to) = given_range(c, 0)
+            out.push(s)
+            if from < to { out.push(string_of(c, from, to)) }
         }
         n -= 1
     }
@@ -208,6 +217,9 @@ fn spots_text(t: ttb.vt.Term, all: Vec<Spot>) -> str {
     s
 }
 
+/// How long the pointer rests on a link before it is looked for.
+const LINK_REST: u64 = 120
+
 /// Underlines what a click with Ctrl would open.
 fn Ui.mark_link(mut u: Ui, row: u64, col: u64, ctrl: bool) needs { std.sys.Clock } {
     if !ctrl && u.marked_faint && u.marked_in != 0 && pane_at(u, row, col) is .Some(p) && p.0 == u.marked_in && u.marked.contains(spot(u, p.0, p.1, p.2)) { return }
@@ -227,7 +239,7 @@ fn Ui.mark_link(mut u: Ui, row: u64, col: u64, ctrl: bool) needs { std.sys.Clock
 /// Marks a link that the pointer rests on once it is known to lead somewhere.
 fn Ui.mark_resting(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     let .Some(at) = u.rests else { return }
-    if std.sys.Clock.now() < u.rests_at + 120 * MS { return }
+    if std.sys.Clock.now() < u.rests_at + LINK_REST * MS { return }
     u.rests = .None
     // Another machine would have to be asked for every word.
     if u.covered() || l.far { return }
@@ -262,7 +274,7 @@ fn Ui.mark_at(mut u: Ui, pane: u64, here: Spot) {
         if v.id != pane { continue }
         let (line, spots, i) = line_around(v.term, here)
         let given: str = v.term.link(here.line, here.col)
-        let (a, b) = link_range(line, i)
+        let (a, b) = meant_range(line, i)
         if given != "" {
             for s in spots { if v.term.link(s.line, s.col) == given { found.push(s) } }
         } else {
@@ -572,10 +584,8 @@ fn Ui.point_out(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.
 }
 
 fn Ui.unfold_to(mut u: Ui, mut l: Link, path: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    u.panel.unfolded.push(path.clone())
-    u.panel.focus = false
-    u.unfold_above(path)
-    u.show_panel(mut l, 1)?
-    let _ = u.pick_path(path)
+    let way: str = if path.starts_with("~/") && u.home != "" { joined(u.home, path[2..path.len()].clone()) } else { path.clone() }
+    if ttb.sys.rooted(way) { way = std.path.normalize(way) }
+    u.show_at(mut l, way, true)?
     true
 }
