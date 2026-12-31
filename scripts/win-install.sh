@@ -16,7 +16,8 @@ was=$(reg query 'HKCU\Environment' /v Path 2>&1)
 # Without PowerShell in reach: a busy machine can take minutes to start it.
 said=$(PATH="/usr/bin:$(cygpath "$SYSTEMROOT")/System32" r setup --explorer); check "setup" "$? $said" "0 "
 check "an entry in the Start menu" "$([ -f "$menu" ] && echo there)" there
-check "which starts ttb at home" "$(TTB_LINK=$(cygpath -w "$menu") powershell.exe -NoProfile -NonInteractive -Command '$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:TTB_LINK); "$($s.TargetPath)|$($s.WorkingDirectory)"' 2>&1)" "$(cygpath -w "$home")\ttbw.exe|$USERPROFILE"
+# Windows writes out the short names of folders above it.
+check "which starts ttb at home" "$(TTB_LINK=$(cygpath -w "$menu") powershell.exe -NoProfile -NonInteractive -Command '$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:TTB_LINK); "$($s.TargetPath)|$($s.WorkingDirectory)"' 2>&1)" "\\$(basename "$dir")\\$(basename "$home")\\ttbw.exe|$USERPROFILE"
 check "on PATH" "$(reg query 'HKCU\Environment' /v Path)" "$(cygpath -w "$home")"
 check "Explorer's menu" "$(reg query 'HKCU\Software\Classes\Directory\Background\shell\ttb\command' /ve)" 'ttbw.exe" "%V\."'
 check "among the apps" "$(reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ttb' /v DisplayVersion)" "$v"
