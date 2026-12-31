@@ -66,4 +66,12 @@ check "keys of others stay" "$(cat "$known")" "other "
 kill "$(cat "$dir/sshd.pid")"; cut_off; see "a machine that is gone has the box too" "Back to This Computer"; lacks "without a word about keys" "$out" "Replace Key"
 keys left enter; for _ in $(seq 50); do out=$(near capture $p); [[ "$out" != *"Lost the connection"* ]] && break; sleep 0.1; done
 lacks "going back to this computer leaves it" "$out" "Lost the connection"; lacks "and what was there" "$out" andon
+
+# The same on the way to a machine, before anything of it is shown.
+# From a pane that isn't in the workspace it shows.
+near new "$dir" --name home >/dev/null; near new "$dir" --name outer >/dev/null; p=%$(near pane ls --all --json | grep -o '"pane":[0-9]*' | tail -1 | cut -d: -f2)
+near send $p "env -u TTB_PANE -u TTB_WS $t attach home" --enter; see "a client here" " home "
+serve three; near send $p --key C-b; near send $p ' '; sleep 0.4; near send $p 'New Workspace on box'; sleep 0.4; keys enter; see "a workspace there" "Name of the new workspace"
+near send $p fresh --enter; see "the key is asked about on the way there" "$(print three)"
+keys right enter; see "and then it goes on to it" "fresh · box"; check "with that key" "$(cat "$known")" "$(key three)"; lacks "alone" "$(cat "$known")" "$(key two)"
 exit $bad
