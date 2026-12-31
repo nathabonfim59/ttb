@@ -1,0 +1,328 @@
+/// Where tabs, groups, panes and files land when they are let go of in the sidebar, in the strip or in the tree of
+/// files. What shows it while they are dragged and what does it afterwards ask the same.
+namespace ttb.client
+
+/// What becomes of a tab that is let go of in the sidebar.
+struct TabPlace {
+    /// The group it goes into, 0 for none; nothing when it stays in its own.
+    group: Option<u64> = .None
+    /// The tab it goes beside, 0 when the group is enough.
+    beside: u64 = 0
+    after: bool = false
+    /// The name of where it goes, when that is another group.
+    into: str = ""
+    mark: Option<DropMark> = .None
+}
+
+/// What becomes of a group: beside which one it goes, by that one's place in `side`.
+struct GroupPlace {
+    beside: u64
+    after: bool
+    mark: Option<DropMark> = .None
+}
+
+/// The place among `ids` without `one` that puts it right before or after `other`, as the server takes it.
+pub fn place_beside(ids: Vec<u64>, one: u64, other: u64, after: bool) -> u64 {
+    let n: u64 = 0
+    for x in ids {
+        if x == one { continue }
+        if x == other { return if after { n + 1 } else { n } }
+        n += 1
+    }
+    n
+}
+
+/// `ids` with `one` right before or after `other`, where `inside` are the tabs of their group in order. These share the
+/// places they have, so that no other tab moves and the group stays where its first tab was.
+pub fn order_inside(ids: Vec<u64>, inside: Vec<u64>, one: u64, other: u64, after: bool) -> Vec<u64> {
+    let rest: Vec<u64> = []
+    for x in inside { if x != one { rest.push(x) } }
+    let next: Vec<u64> = order_with(rest, one, place_beside(inside, one, other, after))
+    let (out, n): (Vec<u64>, u64) = ([], 0)
+    for x in ids { if inside.contains(x) {
+        out.push(next[n])
+        n += 1
+    } else { out.push(x) } }
+    out
+}
+
+/// What to move where, one after the other, to get from one order to another of the same tabs.
+pub fn moves_to(from: Vec<u64>, want: Vec<u64>) -> Vec<(u64, u64)> {
+    let order: Vec<u64> = from.clone()
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    while i < want.len() && order.len() == want.len() {
+        if order[i] == want[i] {
+            i += 1
+            continue
+        }
+        // When the next one belongs here, it is this one that goes away.
+        let one: u64 = if i + 1 < order.len() && order[i + 1] == want[i] { order[i] } else { want[i] }
+        let to: u64 = i
+        for k in 0..want.len() { if want[k] == one { to = k } }
+        out.push((one, to))
+        order.retain { x => x != one }
+        order = order_with(order, one, to)
+    }
+    out
+}
+
+/// The header above an entry of `side`, or itself; `NOWHERE` when there is none.
+fn Ui.head_of(u: Ui, at: u64) -> u64 {
+    let i: u64 = at
+    loop {
+        if i >= u.side.len() { return NOWHERE }
+        if u.side[i].tab == 0 && !u.side[i].add { return i }
+        if i == 0 { return NOWHERE }
+        i -= 1
+    }
+}
+
+/// The pinned group of a tab, 0 for none, and the key of the group it would be in without that one. Only what the
+/// sidebar was made from knows the repository of a tab.
+fn Ui.home_of(u: Ui, tab: u64) -> (u64, str) {
+    let x: SideRow = u.tab_row(tab)
+    (if u.pinned_groups().contains(x.group) { x.group } else { 0 }, if u.conf.auto_groups && x.repo != "" { x.repo.clone() } else { "-" })
+}
+
+fn Ui.pinned_groups(u: Ui) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for g in list_in(u.space, "groups") { out.push(ttb.server.num(g, "id") ?? 0) }
+    out
+}
+
+/// Whether a cell is in the list of the sidebar, and not on the switch below it.
+fn Ui.on_side(u: Ui, row: u64, col: u64) -> bool { !u.inbox.open && col + 1 < u.side_width() && row + 1 < u.rows && row < u.side_slots() }
+
+/// Whether the pointer is in the lower half of the row it is on; nothing in cells, which have no halves.
+fn Ui.lower_half(u: Ui, row: u64, col: u64) -> Option<bool> {
+    if !u.paints() { return .None }
+    let .Some(f) = u.finger else { return .None }
+    let (_, top, high, _) = u.place_in(row, col, false)
+    .Some(f.1 * 2 >= top * 2 + high)
+}
+
+/// A mark along a line of the sidebar's list, when that shows. `gaps` puts it in the middle of the space between two groups.
+fn Ui.side_mark(u: Ui, all: Vec<(u8, u64)>, line: u64, under: bool, gaps: bool) -> Option<DropMark> {
+    let (at, kind): (u64, u8) = if gaps && under && line + 1 < all.len() && all[line + 1].0 == LINE_GAP { (line + 1, DROP_GAP) } else if gaps && !under && line > 0 && all[line - 1].0 == LINE_GAP { (line - 1, DROP_GAP) } else { (line, if under { DROP_UNDER } else { DROP_OVER }) }
+    if at < u.side_top || at - u.side_top >= u.side_slots() { return .None }
+    .Some(DropMark { kind, row: at - u.side_top, last: at - u.side_top, from: 0, to: u.side_width() - 1 })
+}
+
+/// The first and the last line of what is below a header, with it.
+fn Ui.lines_of(u: Ui, all: Vec<(u8, u64)>, head: u64) -> Option<(u64, u64)> {
+    let out: Option<(u64, u64)> = .None
+    for i in 0..all.len() { if all[i].0 != LINE_GAP && u.head_of(all[i].1) == head { out = .Some((if out is .Some(o) { o.0 } else { i }, i)) } }
+    out
+}
+
+/// An edge around a whole group, as much of it as shows.
+fn Ui.group_mark(u: Ui, all: Vec<(u8, u64)>, head: u64) -> Option<DropMark> {
+    let .Some(x) = u.lines_of(all, head) else { return .None }
+    let end: u64 = u.side_top + u.side_slots()
+    if x.1 < u.side_top || x.0 >= end { return .None }
+    .Some(DropMark { kind: DROP_INTO, row: std.num.max(x.0, u.side_top) - u.side_top, last: std.num.min(x.1, end - 1) - u.side_top, from: 0, to: u.side_width() - 1 })
+}
+
+fn Ui.head_name(u: Ui, x: SideRow) -> str {
+    if x.label == "Ungrouped" { return u.say("Other tabs") }
+    // Folded, the number of its tabs is behind its name.
+    if !x.folded { return x.label.clone() }
+    let parts: Vec<str> = x.label.split(" ")
+    if parts.len() > 1 && digits(parts[parts.len() - 1]) { std.text.join(parts.slice(0, parts.len() - 1), " ") } else { x.label.clone() }
+}
+
+/// Where a tab goes when it is let go of there; nothing when nothing would change.
+fn Ui.tab_place(u: Ui, tab: u64, row: u64, col: u64) -> Option<TabPlace> {
+    if !u.on_side(row, col) { return .None }
+    let all: Vec<(u8, u64)> = u.side_lines()
+    let line: u64 = row + u.side_top
+    if line >= all.len() || all[line].0 == LINE_GAP { return .None }
+    let at: u64 = all[line].1
+    let x: SideRow = u.side[at].clone()
+    if x.tab == tab { return .None }
+    let head: u64 = u.head_of(at)
+    let (own, home) = u.home_of(tab)
+    let key: str = if head == NOWHERE { "-" } else { u.side[head].key.clone() }
+    let name: str = if head == NOWHERE { "" } else { u.head_name(u.side[head]) }
+    if x.group == 0 && (x.tab == 0 || key != home) {
+        // Without a pinned group it is where its folder is, and nowhere else.
+        if own == 0 { return .None }
+        let p: TabPlace = TabPlace { group: .Some(0), into: u.say("No group") }
+        for i in 0..u.side.len() { if u.side[i].tab == 0 && u.side[i].key == home {
+            p.mark = u.group_mark(all, i)
+            p.into = u.head_name(u.side[i])
+        } }
+        return .Some(p)
+    }
+    if x.tab == 0 { return if x.group == own { .None } else { .Some(TabPlace { group: .Some(x.group), into: name, mark: u.group_mark(all, head) }) } }
+    let was: u64 = NOWHERE
+    for i in 0..u.side.len() { if u.side[i].tab == tab { was = i } }
+    let after: bool = u.lower_half(row, col) ?? (was < at)
+    let stays: bool = x.group == own
+    if stays && was != NOWHERE && (if after { was == at + 1 } else { was + 1 == at }) { return .None }
+    .Some(TabPlace { group: if stays { .None } else { .Some(x.group) }, beside: x.tab, after, into: if stays { "" } else { name }, mark: u.side_mark(all, line, after, false) })
+}
+
+/// A tab let go of in the sidebar.
+fn Ui.side_drop(u: Ui, mut l: Link, tab: u64, p: TabPlace) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if p.group is .Some(g) { let _ = l.call("tab.group", "{\"tab\":$tab,\"group\":$g}")? }
+    if p.beside == 0 { return }
+    if p.group.is_none() {
+        let (home, inside): ((u64, str), Vec<u64>) = (u.home_of(tab), [])
+        for t in u.tab_ids() {
+            let at: (u64, str) = u.home_of(t)
+            if at.0 == home.0 && (at.0 != 0 || at.1 == home.1) { inside.push(t) }
+        }
+        if !inside.contains(p.beside) { return }
+        for m in moves_to(u.tab_ids(), order_inside(u.tab_ids(), inside, tab, p.beside, p.after)) { let _ = l.call("tab.move", "{\"tab\":${m.0},\"to\":${m.1}}")? }
+        return
+    }
+    let _ = l.call("tab.move", "{\"tab\":$tab,\"to\":${place_beside(u.tab_ids(), tab, p.beside, p.after)}}")?
+}
+
+/// Where a group goes when its header is let go of there. It goes past the group that the pointer is on, whichever
+/// part of that it is; pinned ones stay above the others, and tabs without a group last.
+fn Ui.group_place(u: Ui, from: SideRow, row: u64, col: u64) -> Option<GroupPlace> {
+    if !u.on_side(row, col) || from.key == "" || from.key == "-" { return .None }
+    let all: Vec<(u8, u64)> = u.side_lines()
+    if all.is_empty() { return .None }
+    let line: u64 = std.num.min(row + u.side_top, all.len() - 1)
+    let to: u64 = u.head_of(all[line].1)
+    if to == NOWHERE { return .None }
+    let own: u64 = NOWHERE
+    let heads: Vec<u64> = []
+    for i in 0..u.side.len() { if u.side[i].tab == 0 && !u.side[i].add {
+        heads.push(i)
+        if u.side[i].key == from.key { own = i }
+    } }
+    if own == NOWHERE || to == own { return .None }
+    let after: bool = to > own
+    if from.group != 0 && u.side[to].group == 0 {
+        // Below all that are pinned.
+        for i in heads { if u.side[i].group != 0 { to = i } }
+    } else if from.group == 0 && u.side[to].group != 0 {
+        // It gets pinned there, which takes a folder.
+        if from.folder == "" { return .None }
+        if u.lines_of(all, to) is .Some(x) { after = if x.0 == x.1 { u.lower_half(row, col) ?? false } else { (line - x.0) * 2 > x.1 - x.0 } }
+    } else if from.group == 0 && u.side[to].key == "-" { for i in heads { if u.side[i].group == 0 && u.side[i].key != "-" { to = i } } }
+    if to == own { return .None }
+    let mark: Option<DropMark> = if u.lines_of(all, to) is .Some(x) { u.side_mark(all, if after { x.1 } else { x.0 }, after, true) } else { .None }
+    .Some(GroupPlace { beside: to, after, mark })
+}
+
+/// A header let go of: where it was pressed that is a click, which folds it.
+fn Ui.group_let_go(mut u: Ui, mut l: Link, from: SideRow, row: u64, col: u64) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.touch.pulled {
+        let _ = l.call("group.fold", "{\"ws\":\"${u.ws}\",\"key\":${std.json.encode(from.key)}}")?
+        return
+    }
+    if u.group_place(from, row, col) is .Some(p) {
+        u.group_drop(mut l, from, p)?
+        return
+    }
+    // One without a folder can't be among those that are pinned, and says so.
+    if from.group == 0 && from.folder == "" && u.on_side(row, col) && u.side_row(row) is .Some(to) && to.group != 0 { let _ = u.pin(mut l, from)? }
+}
+
+/// Puts it there.
+fn Ui.group_drop(mut u: Ui, mut l: Link, from: SideRow, p: GroupPlace) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let to: SideRow = u.side[p.beside].clone()
+    if to.group != 0 {
+        let id: u64 = if from.group != 0 { from.group } else { u.pin(mut l, from)? }
+        if id != 0 { let _ = l.call("group.move", "{\"group\":$id,\"to\":${place_beside(u.pinned_groups(), id, to.group, p.after)}}")? }
+        return
+    }
+    // Those that aren't pinned stand where their first tab does, so all of its tabs move there.
+    let order: Vec<u64> = u.tab_ids()
+    let (mine, first): (Vec<u64>, u64) = ([], 0)
+    for t in order {
+        let (pinned, home) = u.home_of(t)
+        if pinned != 0 { continue }
+        if home == from.key { mine.push(t) } else if home == to.key && first == 0 { first = t }
+    }
+    if first == 0 { return }
+    let (beside, after) = (first, p.after)
+    for t in mine {
+        let at: u64 = place_beside(order, t, beside, after)
+        let _ = l.call("tab.move", "{\"tab\":$t,\"to\":$at}")?
+        order.retain { x => x != t }
+        order = order_with(order, t, at)
+        beside = t
+        after = true
+    }
+}
+
+fn order_with(ids: Vec<u64>, one: u64, at: u64) -> Vec<u64> {
+    let out: Vec<u64> = ids.slice(0, at)
+    out.push(one)
+    for i in at..ids.len() { out.push(ids[i]) }
+    out
+}
+
+/// Whether a pane let go of there gets a tab of its own in the sidebar.
+fn Ui.pane_in_side(u: Ui, row: u64, col: u64) -> bool { u.over && u.rects.len() > 1 && u.on_side(row, col) }
+
+/// Where that tab would be. Outside of the pinned groups its folder decides, which isn't known yet.
+fn Ui.pane_mark(u: Ui, row: u64) -> Option<DropMark> {
+    let .Some(x) = u.side_row(row) else { return .None }
+    if x.group == 0 { return .None }
+    let all: Vec<(u8, u64)> = u.side_lines()
+    if x.tab == 0 { u.group_mark(all, u.head_of(all[row + u.side_top].1)) } else { u.side_mark(all, row + u.side_top, false, false) }
+}
+
+/// Between which tabs of the strip a tab or a pane would land.
+/// `tab` is 0 for a pane.
+fn Ui.strip_mark(u: Ui, tab: u64, col: u64) -> Option<DropMark> {
+    let room: ttb.server.Rect = u.pane_room()
+    let ids: Vec<u64> = u.tab_ids()
+    if col < room.col || col >= room.col + room.cols || ids.is_empty() || (tab == 0 && u.rects.len() < 2) { return .None }
+    let own: u64 = ids.len()
+    for i in 0..ids.len() { if ids[i] == tab { own = i } }
+    let at: u64 = u.strip_place(col)
+    let after: bool = at >= ids.len() || own < at
+    let by: u64 = std.num.min(at, ids.len() - 1)
+    if by == own { return .None }
+    // One that doesn't show is past the last that does.
+    let c: u64 = room.col
+    for x in u.chips() { if x.0 != BACK_TAB && x.0 != NEXT_TAB {
+        c = if x.0 == ids[by] && !after { x.1 } else { x.2 }
+        if x.0 == ids[by] { break }
+    } }
+    .Some(DropMark { kind: DROP_BESIDE, row: 0, last: 0, from: c, to: c + 1 })
+}
+
+/// The folder that what is held over the tree of files goes into; "" when it is elsewhere, is there already or would go
+/// into itself.
+fn Ui.folder_below(u: Ui, row: u64, col: u64) -> str {
+    if u.panel_width() == 0 || u.panel.tab != 1 || col < u.cols - u.panel_width() || row < 2 || !u.above_status(row) { return "" }
+    // A file of another machine only goes on from there when it was fetched.
+    if u.carry.held != "" && u.carry.held_host != "" && u.carry.given == "" { return "" }
+    let dir: str = u.row_folder(row)
+    if u.carry.held != "" && !takes_in(dir, u.carry.held) { "" } else { dir }
+}
+
+/// Whether something can go into a folder.
+fn takes_in(dir: str, path: str) -> bool { dir != path && dir != (std.path.parent(path) ?? "/") && !is_below(dir, path) }
+
+/// The row of an open folder of the tree, `NOWHERE` for the one that all of it is in.
+fn Ui.row_of_folder(u: Ui, dir: str) -> u64 {
+    for i in 0..u.panel.rows.len() { if u.panel.rows[i].arg == dir && (u.panel.rows[i].act == "folder" || u.panel.rows[i].act == "far-dir") { return i } }
+    NOWHERE
+}
+
+/// An edge around a folder of the tree with what shows of it.
+fn Ui.folder_mark(u: Ui, dir: str) -> Option<DropMark> {
+    if u.panel_width() == 0 || u.panel.tab != 1 { return .None }
+    let head: u64 = u.row_of_folder(dir)
+    let (from, end) = (if head == NOWHERE { 0 } else { head }, if head == NOWHERE { u.panel.rows.len() } else { head + 1 })
+    if head != NOWHERE { while end < u.panel.rows.len() && u.panel.rows[end].depth > u.panel.rows[head].depth { end += 1 } }
+    let lines: Vec<(u8, u64)> = u.panel_lines()
+    let (first, last): (Option<u64>, u64) = (.None, 0)
+    for i in 0..lines.len() { if lines[i].1 >= from && lines[i].1 < end {
+        if first.is_none() { first = .Some(i) }
+        last = i
+    } }
+    let .Some(top) = first else { return .None }
+    .Some(DropMark { kind: DROP_INTO, row: u.row_of_line(top), last: u.row_of_line(last), from: u.cols - u.panel_width() + (if u.paints() { 1 } else { 0 }), to: u.panel_end() })
+}

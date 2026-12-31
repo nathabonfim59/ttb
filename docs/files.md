@@ -60,6 +60,9 @@ Dragging a file of another machine doesn't download it; right click and *Downloa
 *Drag remote files to other programs* in the settings, each one up to 12 MB is fetched as soon as it is dragged, and
 other programs can take it.
 
+Drag a file or folder from the Files tab onto a folder there to copy it. An edge goes around the folder that would get
+it, with all it shows; without one, letting go does nothing.
+
 Drag a file or folder from the Files tab to a terminal to type its path there. The path is the one on the machine the
 file is on, and nothing is copied. If the terminal is in `ssh` and Files shows the workspace's own files, the file is
 copied to that machine first.

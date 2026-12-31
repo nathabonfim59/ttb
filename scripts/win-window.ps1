@@ -93,6 +93,8 @@ try {
   foreach ($n in 1..10) {
     if ([U]::GetForegroundWindow() -eq $w) { break }
     "click $n to get in front of $([U]::GetForegroundWindow()) $((Get-Process -Id ([U]::FrontOwner()) -ErrorAction Ignore).Name)"; At 500 400; [U]::Mouse(2, 0); [U]::Mouse(4, 0); Start-Sleep 1
+    # A dialog of the machine's own settings stays in front whatever is clicked.
+    if ($env:CI) { Get-Process SystemProperties* -ErrorAction Ignore | Stop-Process -Force -ErrorAction Continue }
   }
   Check "it is in front" ([U]::GetForegroundWindow() -eq $w) True
   Shot first
@@ -159,9 +161,44 @@ try {
     foreach ($i in 1..30) { [U]::SetCursorPos($fx + (350 - $fx) * $i / 30, $fy + (200 - $fy) * $i / 30) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 20 }
     Start-Sleep -Milliseconds 600; [U]::Mouse(4, 0); Start-Sleep 2; Shot drag-after
     Check "a file dragged out of Explorer leaves its path" (All) 'dropped-file.txt'
+    Check "which begins with the drive" ((All) -match '/[A-Za-z]:[/\\]') False
     $x.Quit()
   } else { Check "Explorer opens" "" "a window" }
   [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Keys 27
+  # What is dragged inside the window: a tab, back with Escape and before another one, and a file into a folder.
+  [U]::MoveWindow($w, 0, 0, 1000, 700, $true) | Out-Null; Start-Sleep 1
+  function Order { ([regex]::Matches((T tab ls --json), '"id":(\d+)') | ForEach-Object { $_.Groups[1].Value }) -join ' ' }
+  # The middle of what a reader finds by its name, on the screen, and going from one place to another with the button down.
+  function Spot($name) {
+    foreach ($i in 1..10) { $a = Told | Where-Object { $_.Current.Name -like "$name*" } | Select-Object -First 1; if ($a) { break }; Start-Sleep -Milliseconds 500 }
+    if (!$a) { throw "nothing is called $name" }
+    $q = $a.Current.BoundingRectangle; [int]($q.X + $q.Width / 2); [int]($q.Y + $q.Height / 2)
+  }
+  function Pull($from, $to) {
+    [U]::SetCursorPos($from[0], $from[1]) | Out-Null; Start-Sleep -Milliseconds 300; [U]::Mouse(2, 0); Start-Sleep -Milliseconds 300
+    foreach ($i in 1..15) { [U]::SetCursorPos($from[0] + ($to[0] - $from[0]) * $i / 15, $from[1] + ($to[1] - $from[1]) * $i / 15) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 20 }
+    Start-Sleep -Milliseconds 600
+  }
+  function Drop { [U]::Mouse(4, 0); Start-Sleep -Milliseconds 1500 }
+  $ids = (Order) -split ' '; T tab rename $ids[0] Alpha | Out-Null; T tab rename $ids[1] Beta | Out-Null; Start-Sleep 2; $was = Order
+  $a = Spot Alpha; $b = Spot Beta; "Alpha at $a, Beta at $b"; $to = @(($a[0] + 20), ($a[1] - 10))
+  Pull $b $to; Shot drag-tab; [U]::Chord(@(27)); Start-Sleep -Milliseconds 400; Shot drag-tab-back; Drop; Check "Escape puts a dragged tab back" "= $(Order)" "= $was"
+  Pull $b $to; Drop; Check "a tab is dragged before another" "= $(Order)" "= $($ids[1]) $($ids[0])"
+  New-Item -ItemType Directory "$dir\tree\into" | Out-Null; Set-Content "$dir\tree\kept.txt" kept; Set-Content "$dir\tree\out.txt" out
+  T tab new --cwd "$dir\tree" | Out-Null; Start-Sleep 3; Keys $C $S 0x45; Start-Sleep 2
+  $a = Spot kept.txt; $b = Spot '▸ into'; "kept.txt at $a, into at $b"
+  Pull $a $b; Shot drag-file; Drop; Shot drag-file-after; Check "a file is dragged into a folder" "$(Get-Content "$dir\tree\into\kept.txt" -ErrorAction Ignore) [$((Get-ChildItem "$dir\tree").Name)]" "kept [into kept.txt out.txt]"
+  # Out to Explorer, below this window: one that lies over it would go behind it with the press.
+  [U]::MoveWindow($w, 0, 0, 1000, 430, $true) | Out-Null
+  Start-Process explorer.exe "$dir\drag"; $x = $null
+  foreach ($i in 1..30) { Start-Sleep -Milliseconds 500; $x = @((New-Object -ComObject Shell.Application).Windows()) | Where-Object { $_.LocationURL -like '*/drag' } | Select-Object -First 1; if ($x) { break } }
+  if ($x) {
+    $h = [IntPtr]$x.HWND; [U]::MoveWindow($h, 200, 435, 440, 280, $true) | Out-Null; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep 2
+    Pull (Spot out.txt) @(540, 640); Shot drag-out; Drop; Start-Sleep 1; Shot drag-out-after
+    Check "a file is dragged out to Explorer" "$(Get-Content "$dir\drag\out.txt" -ErrorAction Ignore)" out
+    $x.Quit()
+  } else { Check "Explorer opens again" "" "a window" }
+  [U]::MoveWindow($w, 0, 0, 1000, 700, $true) | Out-Null; [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Keys $C $S 0x45; Keys 27; T tab select $ids[0] | Out-Null; Start-Sleep 1
   # A real input method, on a machine that may be changed.
   if ($env:CI) {
     $from = Get-Date

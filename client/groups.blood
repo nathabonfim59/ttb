@@ -117,51 +117,6 @@ fn Ui.tab_in(u: Ui, mut l: Link, x: SideRow) needs { ttb.sys.Sys, std.sys.Host }
     let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"group\":${x.group},${if x.folder == "" { "\"from\":${u.active}" } else { "\"cwd\":${std.json.encode(x.folder)}" }}}")?
 }
 
-/// A tab let go of on another row: into that row's group, or to that tab's place.
-fn Ui.side_drop(u: Ui, mut l: Link, tab: u64, to: SideRow) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    if to.tab == tab { return }
-    let from: u64 = 0
-    for x in u.side { if x.tab == tab { from = x.group } }
-    if from != to.group { let _ = l.call("tab.group", "{\"tab\":$tab,\"group\":${to.group}}")? }
-    if to.tab == 0 { return }
-    let ids: Vec<u64> = u.tab_ids()
-    for i in 0..ids.len() { if ids[i] == to.tab { let _ = l.call("tab.move", "{\"tab\":$tab,\"to\":$i}")? } }
-}
-
-/// A header let go of: on itself it folds, on a pinned group it takes that place, pinned if it wasn't.
-fn Ui.group_drop(mut u: Ui, mut l: Link, from: SideRow, to: SideRow) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    if from.key == to.key {
-        let _ = l.call("group.fold", "{\"ws\":\"${u.ws}\",\"key\":${std.json.encode(from.key)}}")?
-        return
-    }
-    if to.group == 0 && from.group == 0 && from.key != "" && to.key != "" {
-        // Those that aren't pinned stand where their first tab does, so all of its tabs move.
-        let mine: Vec<u64> = []
-        let theirs: Vec<u64> = []
-        let head: str = ""
-        for x in rows_folded(u.space, false, u.conf.auto_groups, []) { if x.tab == 0 { head = x.key.clone() } else if head == from.key { mine.push(x.tab) } else if head == to.key { theirs.push(x.tab) } }
-        let order: Vec<u64> = u.tab_ids()
-        let first: u64 = order.len()
-        let last: u64 = 0
-        let own: u64 = order.len()
-        for i in 0..order.len() {
-            if theirs.contains(order[i]) {
-                first = std.num.min(first, i)
-                last = i
-            }
-            if mine.contains(order[i]) { own = std.num.min(own, i) }
-        }
-        if theirs.is_empty() || mine.is_empty() { return }
-        for k in 0..mine.len() { let _ = l.call("tab.move", "{\"tab\":${mine[k]},\"to\":${if own < first { last } else { first + k }}}")? }
-        return
-    }
-    if to.group == 0 || to.group == from.group { return }
-    let id: u64 = if from.group != 0 { from.group } else { u.pin(mut l, from)? }
-    let order: Vec<u64> = []
-    for x in u.side { if x.group != 0 && x.key != "" { order.push(x.group) } }
-    for i in 0..order.len() { if order[i] == to.group && id != 0 { let _ = l.call("group.move", "{\"group\":$id,\"to\":$i}")? } }
-}
-
 /// Makes a pinned group of one that was there because of its tabs. Its id, or 0.
 fn Ui.pin(mut u: Ui, mut l: Link, x: SideRow) -> u64 needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if x.folder == "" {

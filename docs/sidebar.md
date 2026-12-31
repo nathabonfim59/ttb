@@ -33,7 +33,8 @@ Ctrl and a click pick more tabs, Shift and a click all up to there; a right clic
 - Click a header to fold its group, and the `+` at its end to open a tab there.
 - A click on the `+5 −1` of a tab shows all its changes in one diff. When all tabs of a group are on one branch, the
   window says it once below the group's name, and a click on it does the same.
-- Drag a tab onto another to take its place. Middle click closes a tab.
+- Drag a tab over the upper half of another to put it before that one, over the lower half to put it after. A line
+  shows where it lands, and Escape puts it back. Middle click closes a tab.
 - Right click on a tab or a header for the rest: rename, move to a group, copy the folder, mark as unread. Below the
   tabs a right click offers a new tab or group.
 - **Terminal** and **Agents** at the bottom switch between all tabs and only the running agents. A click on an agent
@@ -57,7 +58,7 @@ same ones.
 - **Color…** in the menu of its header changes the color of the `◆`: one of the theme's, or any other, like `#7fb4ca`.
   *Colors of groups* in the settings turns the colors off and on.
   *Mark of groups* shows it as a square, a bar at the left edge, a fill of the row or a line under the name.
-- Drag headers to change the order of pinned groups. *Delete Group* in its menu keeps its tabs open.
+- Drag a header past another group to change the order. *Delete Group* in its menu keeps its tabs open.
 
 *Move to Group…* in the menu of a tab has *No group* to take it out again. *Set Folder…* in the menu of a group changes
 the folder whose tabs join it.
