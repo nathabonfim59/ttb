@@ -24,7 +24,9 @@ check "and keeps it" "$(r worktree rm busy --force)" "2 panes are still in there
 check "unless it may be closed" "$(r worktree rm busy --force --close-panes)" "removed $far/busy"; check "nothing stays behind" "$(ls "$far" | tr '\n' ' ')" "merged quiet secret squashed "
 # A program that ttb knows nothing of is in there.
 (cd "$far/squashed" && exec ping -n 60 127.0.0.1 >/dev/null) & held=$!; sleep 1
-s=$(r worktree rm squashed); echo "held: $s"; ls -A "$far/squashed" 2>&1 | head; git worktree list; kill $held; sleep 1
-check "what another program holds is said" "$s" "squashed"; check "and nothing of it is lost" "$(git -C "$far/squashed" log --format=%s -1 2>&1; git for-each-ref refs/ttb/trash)" "two"
+check "what another program has open is said" "$(r worktree rm squashed)" "another program still has squashed open"
+check "and it stays whole" "$(git -C "$far/squashed" status --porcelain 2>&1)$(git -C "$far/squashed" log --format=%s -1) $(ls "$far/squashed" | tr '\n' ' ') $(git for-each-ref refs/ttb/trash/squashed) $(ls "$far" | grep -c removal)" "two a.txt b.txt   0"
+(cd "$far/merged" && exec bash -c 'exec 3<m.txt; exec sleep 60') & open=$!; sleep 1; r worktree rm merged >/dev/null; check "so does one with a file that is open" "$(ls "$far/merged" | tr '\n' ' ')" "a.txt b.txt m.txt"
+kill $held $open; sleep 1
 s=$(r worktree clean); echo "$s"; check "clean takes the merged ones" "$(ls "$far" | tr '\n' ' ')" "quiet secret "
 exit $bad

@@ -17,6 +17,8 @@ s=$(inner worktree rm busy); check "one that ttb didn't make can go too, but not
 s=$(inner worktree rm "$far/busy" --force); check "unless one says so" "$s" "refs/ttb/trash/busy"; check "its branch stays" "$(git branch --list busy | wc -l)" 1
 s=$(inner worktree restore busy); check "it comes back where it was" "$s" "restored $far/busy on busy"
 check "with what wasn't committed" "$(git -C "$far/busy" status --porcelain | tr '\n' ' ')" " M b.txt ?? new.txt "; check "and nothing of it is left in the trash" "$(git for-each-ref refs/ttb | wc -l)" 0
+ln -s "$far" "$dir/link"; s=$(inner worktree rm "$dir/link/quiet/"); check "a folder can be given through a link" "$s" "removed $far/quiet"; inner worktree restore quiet >/dev/null
+s=$(cd "$far/quiet" && inner worktree rm ../quiet/); check "and from where one is" "$s" "removed $far/quiet"; inner worktree restore quiet >/dev/null
 
 # Off, there is one word about it and no more.
 pre d; sleep 0.5; outer send $p "env -u TTB_PANE -u TTB_WS SHELL=/bin/bash TTB_UPDATE_URL=file:///nowhere TTB_SOCKET=$dir/in/s.sock $t attach w" --enter

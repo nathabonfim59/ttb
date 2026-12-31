@@ -293,8 +293,39 @@ fn worktree_rm(w: Words, root: str, json: bool) needs { ttb.sys.Sys, std.sys.Hos
     if !bad.is_empty() { fail ttb.client.Fail { msg: std.text.join(bad, "\nttb: ") } }
 }
 
+/// A worktree's folder as git writes it, however it was given: with `\` on Windows, through a link, or from here. What
+/// is no such folder stays as it is.
+fn as_git_says(key: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let k: str = ttb.sys.slashes(key)
+    if !k.contains("/") && k != "." && k != ".." { return k }
+    let r: ttb.sys.Done = git(std.path.resolve(k) catch { _ => return k }, ["rev-parse", "--show-toplevel", "--show-prefix"])
+    let said: Vec<str> = r.out.lines()
+    if r.code == 0 && said.len() > 0 && (said.len() == 1 || said[1] == "") { said[0].clone() } else { k }
+}
+
+/// Why a folder can't be deleted on Windows, "" when it can. Git would delete what is in it, forget the worktree, and
+/// only then fail; a folder that can be renamed is open nowhere. What was closed just now takes a moment to let go.
+fn held(path: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let away: str = "$path.ttb-removal"
+    for _ in 0..20 {
+        let free: bool = true
+        std.sys.Fs.rename(path, away) catch { std.sys.IoError { .. } => free = false }
+        if free {
+            for _ in 0..50 {
+                let back: bool = true
+                std.sys.Fs.rename(away, path) catch { std.sys.IoError { .. } => back = false }
+                if back { return "" }
+                ttb.sys.pause(100)
+            }
+            return "couldn't remove ${ttb.client.last_part(path)}; it is at $away now"
+        }
+        ttb.sys.pause(150)
+    }
+    "another program still has ${ttb.client.last_part(path)} open, so it stays"
+}
+
 fn remove_one(w: Words, root: str, key: str, known: ttb.client.TreeList, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
-    let c: Checkout = checkout_named(checkouts(root)?, root, key)?
+    let c: Checkout = checkout_named(checkouts(root)?, root, as_git_says(key))?
     let name: str = ttb.client.last_part(c.path)
     if c.locked { fail ttb.client.Fail { msg: "$name is locked: git worktree unlock allows it" } }
     let panes: Vec<u64> = panes_in(c.path)
@@ -305,6 +336,11 @@ fn remove_one(w: Words, root: str, key: str, known: ttb.client.TreeList, json: b
         let l: ttb.client.Link = ttb.client.open(false)?
         for p in panes { let _ = l.call("pane.close", "{\"pane\":$p}")? }
         ttb.sys.close(l.fd)
+    }
+    let why: str = if std.os.windows() && !c.gone { held(c.path) } else { "" }
+    if why != "" {
+        let _ = git(root, ["update-ref", "-d", saved.clone()])
+        fail ttb.client.Fail { msg: why }
     }
     let _ = git_ok(root, ["worktree", "remove", "--force", c.path.clone()])?
     let landed: bool = known.list.any({ t => t.path == c.path && t.landed() })

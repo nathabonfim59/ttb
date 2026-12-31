@@ -4,7 +4,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); . "$here/mac-hands.sh"; [ -n "$pics" ] && pics=$(realpath "$pics")
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost
-root=$dir/repo; far=$dir/apart; . "$here/checkouts-scene.sh"
+mkdir -p "$dir/conf"; root=$dir/repo; far=$dir/apart; . "$here/checkouts-scene.sh"
 soon() { for _ in $(seq 12); do s=$(reader); [[ "$s" == *"$2"* ]] && break; sleep 0.4; done; check "$1" "$s" "$2"; }
 act() { events 'keystroke "p" using command down'; sleep 0.6; text "$1"; sleep 0.6; events 'key code 36'; sleep 1; }
 click() { local at; at=($(spot "$1")); echo "$1 at ${at[*]}"; timeout 20 osascript -l JavaScript -e "ObjC.import('CoreGraphics'); ObjC.import('unistd'); for (const k of [5, 1, 2]) { \$.CGEventPost(0, \$.CGEventCreateMouseEvent(\$(), k, { x: ${at[0]:-0}, y: ${at[1]:-0} }, 0)); \$.usleep(120000) }" >/dev/null 2>&1; sleep 1; }

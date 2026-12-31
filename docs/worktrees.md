@@ -84,8 +84,8 @@ ttb worktree restore fix-login
 ```
 
 `ls` says of each whether it is `merged`, has `changed` files, is `ahead` with commits, or is `empty`. `clean` removes those
-that are finished; `--dry-run` only says which. One with ignored files stays, unless you add `--force`. This works without the
-module.
+that are finished; `--dry-run` only says which. One with ignored files stays, unless you add `--force`. On Windows a
+worktree that another program has open stays too. This works without the module.
 
 `--branch`, `--from` and `--setup` are the other fields of the dialog. `--no-setup` leaves out the script below.
 

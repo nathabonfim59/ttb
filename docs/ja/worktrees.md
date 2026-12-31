@@ -73,7 +73,7 @@ ttb worktree clean --dry-run
 ttb worktree restore fix-login
 ```
 
-`ls` は、それぞれが `merged`、変更あり（`changed`）、コミットあり（`ahead`）、`empty` のどれかを示します。`clean` は完了したものを削除し、`--dry-run` はどれかを示すだけです。無視されたファイルがあるものは、`--force` を付けない限り残ります。これはモジュールなしでも使えます。
+`ls` は、それぞれが `merged`、変更あり（`changed`）、コミットあり（`ahead`）、`empty` のどれかを示します。`clean` は完了したものを削除し、`--dry-run` はどれかを示すだけです。無視されたファイルがあるものは、`--force` を付けない限り残ります。Windows では、ほかのプログラムが開いているワークツリーも残ります。これはモジュールなしでも使えます。
 
 `--branch`、`--from`、`--setup` は、ダイアログの残りの項目です。`--no-setup` は下のスクリプトを省きます。
 
