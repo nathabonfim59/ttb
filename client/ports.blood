@@ -26,6 +26,16 @@ struct Forward {
     far: bool = false
     /// The `ssh` that carries this one alone, where connections can't be shared.
     pid: i32 = 0
+    /// It is kept for this machine, or for every machine, and should be open; see `holdports.blood`.
+    saved: bool = false
+    shared: bool = false
+    host: str = ""
+    want: bool = false
+    /// Why it isn't open, and when it is tried again.
+    why: str = ""
+    again: u64 = 0
+    /// Another window opened it on this connection.
+    lent: bool = false
 }
 
 /// Windows' `ssh` can't share a connection. There `via` is this, the machine and the arguments that reach
@@ -87,6 +97,14 @@ fn plain_login(args: Vec<str>) -> bool needs { ttb.sys.Sys, std.sys.Host } {
     true
 }
 
+/// Whether the configuration has the first connection to a machine shared with the next ones.
+fn shares_itself(args: Vec<str>) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = ["ssh", "-G"]
+    for a in args { argv.push(a.clone()) }
+    for x in ttb.sys.finish(argv, "/", [], 3000).out.lines() { if x.starts_with("controlmaster ") { return x != "controlmaster false" && x != "controlmaster no" } }
+    false
+}
+
 /// The control socket for a new connection, and whether it has to be asked for: someone whose
 /// configuration shares connections already keeps doing it their way.
 fn control_for(args: Vec<str>) -> (str, bool) needs { ttb.sys.Sys, std.sys.Host } {
@@ -129,7 +147,14 @@ fn sharing(dir: str, to: Vec<str>, argv: Vec<str>) -> Vec<str> {
 }
 
 /// Takes the ports of the other machine down where its connection stays after the window; with one of our own they end.
-pub fn Ui.end_forwards(mut u: Ui, l: Link) needs { ttb.sys.Sys, std.sys.Host } { if !l.control_ours { for f in mut u.forwards { if f.far && f.on && stands(f.via) { let _ = forward_ask(mut f, "cancel") } } } }
+pub fn Ui.end_forwards(mut u: Ui, l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.end_openings()
+    for f in mut u.forwards {
+        if !f.far || !f.on || f.lent { continue }
+        if !l.control_ours && stands(f.via) { let _ = forward_ask(mut f, "cancel") }
+        f.unclaim()
+    }
+}
 
 /// The control socket an `ssh` command line names itself.
 pub fn control_of(argv: Vec<str>) -> str {
@@ -174,22 +199,27 @@ pub fn forward_of(spec: str) -> Option<Forward> {
 
 /// Opens or closes one; "" or what `ssh` said.
 fn forward_ask(mut f: Forward, what: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
-    let line: str = if f.kind == "D" { "${f.bind}:${f.at}" } else { "${f.bind}:${f.at}:${f.to}" }
     if f.via.starts_with(ALONE) {
         if f.pid > 0 { ttb.sys.end_child(f.pid) }
         f.pid = 0
-        return if what == "cancel" { "" } else { f.carry_alone(line) }
+        return if what == "cancel" { "" } else { f.carry_alone() }
     }
-    let r: ttb.sys.Done = ttb.sys.finish(["ssh", "-S", f.via.clone(), "-O", what.clone(), "-${f.kind}", line, "ttb"], "/", [], 5000)
+    let r: ttb.sys.Done = ttb.sys.finish(["ssh", "-S", f.via.clone(), "-O", what.clone(), "-${f.kind}", f.port().rule(), "ttb"], "/", [], 5000)
     if r.code == 0 { "" } else { why(r) }
 }
 
-/// Starts an `ssh` for one forward and waits until it says that it goes there; it ends with this program.
-fn Forward.carry_alone(mut f: Forward, line: str) -> str needs { ttb.sys.Sys, std.sys.Host } {
-    let argv: Vec<str> = ["ssh", "-N", "-v", "-oExitOnForwardFailure=yes", "-${f.kind}", line.clone()]
+/// The `ssh` for one forward alone, which says when that is open, and its environment.
+fn Forward.alone_line(f: Forward) -> (Vec<str>, Vec<str>) needs { ttb.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = ["ssh", "-N", "-v", "-oExitOnForwardFailure=yes", "-${f.kind}", f.port().rule()]
     for a in along(f.via) { argv.push(a.clone()) }
     let env: Vec<str> = along_env(f.via)
     for (k, v) in std.sys.Env.vars() { if !k.starts_with("SSH_ASKPASS") && !k.starts_with("TTB_ASK") { env.push("$k=$v") } }
+    (argv, env)
+}
+
+/// Starts it and waits until it says that it goes there; it ends with this program.
+fn Forward.carry_alone(mut f: Forward) -> str needs { ttb.sys.Sys, std.sys.Host } {
+    let (argv, env) = f.alone_line()
     let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/" }) catch { e => return e.text() }
     let said: std.bytes.Bytes = std.bytes.Bytes.new()
     let until: u64 = std.sys.Clock.now() + 10000 * MS
@@ -206,9 +236,7 @@ fn Forward.carry_alone(mut f: Forward, line: str) -> str needs { ttb.sys.Sys, st
     let _ = c.kill_group()
     c.close_pipes()
     ttb.sys.end_child(c.pid)
-    let why: str = "the connection for it didn't come about"
-    for l in std.text.from_utf8_lossy(said.view_of()).lines() { if !l.starts_with("debug1:") && !l.starts_with("OpenSSH") && l.trim() != "" { why = l.trim() } }
-    why
+    f.reason(std.text.from_utf8_lossy(said.view_of()))
 }
 
 /// Where a listener is reached from its own machine.
@@ -216,7 +244,7 @@ fn reach(addr: str, port: u64) -> str { if addr == "*" || addr == "0.0.0.0" || a
 
 /// Brings `to` here on `port`, or on another when that one is taken. The port, or 0.
 fn Ui.bring(mut u: Ui, port: u64, to: str, name: str, via: str, far: bool, auto: bool) -> u64 needs { ttb.sys.Sys, std.sys.Host } {
-    u.forwards.retain { x => x.via != via || x.to != to || x.kind != "L" }
+    u.forwards.retain { x => x.saved || x.via != via || x.to != to || x.kind != "L" }
     let failed: str = ""
     for add in [0u64, 10000, 20000, 30000, 1, 2] {
         let at: u64 = port + add
@@ -285,10 +313,18 @@ fn Ui.look_at_ports(mut u: Ui, mut l: Link, now: u64) needs { ttb.sys.Sys, std.s
 
 /// The forwards of a remote workspace, on the connection that took over.
 fn Ui.forward_again(mut u: Ui, l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.end_openings()
+    for h in mut u.kept.holds { if h.far { h.via = l.control.clone() } }
+    u.kept.due = true
     for i in 0..u.forwards.len() {
         if !u.forwards[i].far { continue }
         u.forwards[i].via = l.control.clone()
-        if u.forwards[i].on { u.forwards[i].on = forward_ask(mut u.forwards[i], "forward") == "" }
+        if u.forwards[i].saved {
+            // Asked for again in the background. Over there it can be taken until that `sshd` notices, too.
+            u.forwards[i].on = false
+            u.forwards[i].lent = false
+            u.forwards[i].again = 0
+        } else if u.forwards[i].on { u.forwards[i].on = forward_ask(mut u.forwards[i], "forward") == "" }
     }
 }
 
