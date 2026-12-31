@@ -34,6 +34,7 @@ These are there too:
 |---|---|---|
 | Pane beside this one | an arrow | Alt and an arrow |
 | Swap with the next, previous pane | `}`, `{` | |
+| Move the split to a tab of its own | `!` | |
 | Rename the tab, the workspace | `,`, `$` | |
 | New workspace | | Ctrl-Shift-N |
 | Show or hide the sidebar, the panel | `b`, none | Ctrl-Shift-B, Ctrl-Shift-J |

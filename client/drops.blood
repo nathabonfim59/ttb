@@ -48,18 +48,23 @@ pub fn side_of(r: ttb.server.Rect, row: u64, col: u64) -> str {
 
 /// Where the pane or tab being dragged would go; `.None` where nothing would change.
 fn Ui.landing(u: Ui) -> Option<Landing> {
-    if u.zoom || !u.over || (u.lifted == 0 && u.side_drag == 0) || u.side_drag == u.current() { return .None }
+    let joins: bool = u.joins()
+    if u.zoom || (!u.over && !joins) || (u.lifted == 0 && u.side_drag == 0) || u.side_drag == u.current() { return .None }
     let all: ttb.server.Rect = u.pane_area()
     let (row, col) = (u.pointer.line, u.pointer.col)
-    if row < all.row || row >= all.row + all.rows || col < all.col || col >= all.col + all.cols { return .None }
+    if !joins && (row < all.row || row >= all.row + all.rows || col < all.col || col >= all.col + all.cols) { return .None }
     let .Some(root) = u.root_of(u.current()) else { return .None }
     let what: ttb.server.Node = if u.lifted != 0 { .Leaf(u.lifted) } else { u.root_of(u.side_drag) ?? return .None }
     let right: u64 = all.col + all.cols - 1
-    let edge: str = if col < all.col + 2 { "left" } else if col + 1 >= right { "right" } else if row == all.row { "up" } else if row + 1 == all.row + all.rows { "down" } else { "" }
+    let edge: str = if joins { "" } else if col < all.col + 2 { "left" } else if col + 1 >= right { "right" } else if row == all.row { "up" } else if row + 1 == all.row + all.rows { "down" } else { "" }
     let to: u64 = u.active
     let side: str = edge.clone()
     let place: ttb.server.Rect = all
-    if edge == "" {
+    if joins {
+        // The pointer is on the name of the tab, not on one of its panes.
+        for r in u.rects { if r.pane == u.active { place = r } }
+        side = roomy_side(place)
+    } else if edge == "" {
         let found: bool = false
         for r in u.rects { if row >= r.row && row < r.row + r.rows && col >= r.col && col < r.col + r.cols {
             found = true
@@ -68,8 +73,8 @@ fn Ui.landing(u: Ui) -> Option<Landing> {
         } }
         if !found || to == u.lifted { return .None }
         side = side_of(place, row, col)
-        // A tab has nothing here to trade places with.
-        if side == "middle" && u.lifted == 0 { side = if place.rows * 2 > place.cols { "down" } else { "right" } }
+        // What isn't in this tab yet has nothing here to trade places with.
+        if side == "middle" && u.drag_home() != u.current() { side = roomy_side(place) }
     }
     let .Some(next) = ttb.server.moved(root, what, to, side, edge != "") else { return .None }
     let spots: Vec<ttb.server.Rect> = []
@@ -91,12 +96,14 @@ fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } f
         let what: str = if pane != 0 { "\"pane\":$pane" } else { "\"tab\":${u.side_drag}" }
         let _ = l.call("pane.move", "{$what,\"to\":${x.to},\"side\":\"${x.side}\",\"edge\":${x.edge}}")?
         u.side_drag = 0
+        u.end_linger(true)
         return true
     }
     let (row, col) = (u.pointer.line, u.pointer.col)
-    let aside: bool = pane != 0 && was_over && u.rects.len() > 1
+    let aside: bool = pane != 0 && was_over && u.shares_tab(pane)
     if aside && row < u.strip() && col >= u.side_width() {
         let _ = l.call("pane.move", "{\"pane\":$pane,\"at\":${u.strip_place(col)}}")?
+        u.leave_linger()
         return true
     }
     if aside && u.on_side(row, col) {
@@ -109,8 +116,10 @@ fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } f
         let r: std.json.Value = l.call("pane.move", "{\"pane\":$pane,\"at\":$at}")?
         let tab: u64 = ttb.server.num(r, "tab") ?? 0
         if group != 0 { let _ = l.call("tab.group", "{\"tab\":$tab,\"group\":$group}")? }
+        u.leave_linger()
         return true
     }
+    u.end_linger(false)
     pane != 0 || (was_over && u.side_drag != 0 && col >= u.side_width() && row >= u.strip())
 }
 
