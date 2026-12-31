@@ -175,7 +175,7 @@ try {
     $q = $a.Current.BoundingRectangle; [int]($q.X + $q.Width / 2); [int]($q.Y + $q.Height / 2)
   }
   function Pull($from, $to) {
-    [U]::SetCursorPos($from[0], $from[1]) | Out-Null; Start-Sleep -Milliseconds 300; [U]::Mouse(2, 0); Start-Sleep -Milliseconds 300
+    [U]::SetCursorPos($from[0], $from[1]) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 900; [U]::Mouse(2, 0); Start-Sleep -Milliseconds 300
     foreach ($i in 1..15) { [U]::SetCursorPos($from[0] + ($to[0] - $from[0]) * $i / 15, $from[1] + ($to[1] - $from[1]) * $i / 15) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 20 }
     Start-Sleep -Milliseconds 600
   }

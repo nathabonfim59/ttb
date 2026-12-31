@@ -122,7 +122,7 @@ timeout 30 osascript -l JavaScript - 760 540 420 200 <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
 function run(a) {
   const [x0, y0, x1, y1] = a.map(Number), go = (k, x, y) => { $.CGEventPost(0, $.CGEventCreateMouseEvent($(), k, { x, y }, 0)); $.usleep(40000) }
-  go(5, x0, y0); $.usleep(300000); go(1, x0, y0); $.usleep(400000)
+  go(5, x0, y0); $.usleep(900000); go(1, x0, y0); $.usleep(400000)
   for (let i = 1; i <= 30; i++) go(6, x0 + (x1 - x0) * i / 30, y0 + (y1 - y0) * i / 30)
   $.usleep(600000); go(6, x1 + 2, y1); $.usleep(300000); go(2, x1 + 2, y1)
 }
@@ -139,7 +139,7 @@ pull() { timeout 20 osascript -l JavaScript - "$@" <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
 function run(a) {
   const [x0, y0, x1, y1] = a.map(Number), go = (k, x, y) => { $.CGEventPost(0, $.CGEventCreateMouseEvent($(), k, { x, y }, 0)); $.usleep(40000) }
-  go(5, x0, y0); $.usleep(300000); go(1, x0, y0); $.usleep(300000)
+  go(5, x0, y0); $.usleep(900000); go(1, x0, y0); $.usleep(300000)
   for (let i = 1; i <= 15; i++) go(6, x0 + (x1 - x0) * i / 15, y0 + (y1 - y0) * i / 15)
   $.usleep(500000)
 }

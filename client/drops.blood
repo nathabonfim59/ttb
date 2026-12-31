@@ -181,11 +181,32 @@ fn Ui.on_grip(u: Ui, row: u64, col: u64) -> bool {
     false
 }
 
-/// Shows the grip while the pointer is near the middle of a pane's top row.
-fn Ui.find_grip(mut u: Ui, row: u64, col: u64) {
+/// How long the pointer rests there before the grip shows, in milliseconds: until then a press is one on the text.
+const GRIP_REST: u64 = 500
+
+/// The pane whose grip is waited for, 0 after a press; the cell that the pointer rests on, and since when.
+struct GripWait { pane: u64 = 0, row: u64 = 0, col: u64 = 0, since: u64 = 0 }
+
+/// Waits for the grip while the pointer is near the middle of a pane's top row. Once it shows it stays until the pointer
+/// is somewhere else.
+fn Ui.find_grip(mut u: Ui, row: u64, col: u64, now: u64) {
+    let near: u64 = 0
+    if !u.zoom && !u.finder.open && u.rects.len() > 1 {
+        for r in u.rects { if row == r.row && r.cols > 6 && col + 5 >= r.col + r.cols / 2 && col <= r.col + r.cols / 2 + 5 { near = r.pane } }
+    }
+    if near != 0 && near == u.grip { return }
     u.grip = 0
-    if u.zoom || u.finder.open || u.rects.len() < 2 { return }
-    for r in u.rects { if row == r.row && r.cols > 6 && col + 5 >= r.col + r.cols / 2 && col <= r.col + r.cols / 2 + 5 { u.grip = r.pane } }
+    if near == 0 { u.grip_wait = GripWait {} } else if (row, col) != (u.grip_wait.row, u.grip_wait.col) { u.grip_wait = GripWait { pane: near, row, col, since: now } }
+}
+
+/// Shows it once the pointer rested long enough.
+fn Ui.settle_grip(mut u: Ui, now: u64) { if u.grip_wait.pane != 0 && now >= u.grip_wait.since + GRIP_REST * MS { u.grip = std.mem.replace(mut u.grip_wait.pane, 0) } }
+
+/// A press beside it is for the text there, and so are those that follow at the same place.
+fn Ui.hush_grip(mut u: Ui, row: u64, col: u64) {
+    if u.on_grip(row, col) { return }
+    u.grip = 0
+    u.grip_wait = GripWait { row, col }
 }
 
 /// Moves the line between panes that was taken hold of.
