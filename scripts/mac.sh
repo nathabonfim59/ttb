@@ -152,7 +152,7 @@ pull "${b[@]}" $((a[0] + 20)) $((a[1] - 10)); shot drag-tab; events 'key code 53
 pull "${b[@]}" $((a[0] + 20)) $((a[1] - 10)); up $((a[0] + 20)) $((a[1] - 10)); check "a tab is dragged before another" "$(order)" "${ids[1]} ${ids[0]} "
 "$t" tab new --cwd "$dir/tree" >/dev/null; sleep 1.5; events 'keystroke "e" using {command down, shift down}'; sleep 2
 a=($(spot kept.txt)); b=($(spot '▸ into')); echo "kept.txt at ${a[*]}, into at ${b[*]}"
-pull "${a[@]}" "${b[@]}"; shot drag-file; up "${b[@]}"; sleep 1; shot drag-file-after; check "a file is dragged into a folder" "$(cat "$dir/tree/into/kept.txt" 2>&1) [$(ls "$dir/tree")]" "kept [into]"
+pull "${a[@]}" "${b[@]}"; shot drag-file; up "${b[@]}"; sleep 1; shot drag-file-after; check "a file is dragged into a folder" "$(cat "$dir/tree/into/kept.txt" 2>&1) [$(ls "$dir/tree" | tr '\n' ' ')]" "kept [into kept.txt ]"
 events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"

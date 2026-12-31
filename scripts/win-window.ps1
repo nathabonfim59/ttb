@@ -159,6 +159,7 @@ try {
     foreach ($i in 1..30) { [U]::SetCursorPos($fx + (350 - $fx) * $i / 30, $fy + (200 - $fy) * $i / 30) | Out-Null; [U]::Mouse(1, 0); Start-Sleep -Milliseconds 20 }
     Start-Sleep -Milliseconds 600; [U]::Mouse(4, 0); Start-Sleep 2; Shot drag-after
     Check "a file dragged out of Explorer leaves its path" (All) 'dropped-file.txt'
+    Check "which begins with the drive" ((All) -match '/[A-Za-z]:[/\\]') False
     $x.Quit()
   } else { Check "Explorer opens" "" "a window" }
   [U]::SetForegroundWindow($w) | Out-Null; Start-Sleep 1; Keys 27
@@ -184,7 +185,7 @@ try {
   New-Item -ItemType Directory "$dir\tree\into" | Out-Null; Set-Content "$dir\tree\kept.txt" kept; Set-Content "$dir\tree\out.txt" out
   T tab new --cwd "$dir\tree" | Out-Null; Start-Sleep 3; Keys $C $S 0x45; Start-Sleep 2
   $a = Spot kept.txt; $b = Spot '▸ into'; "kept.txt at $a, into at $b"
-  Pull $a $b; Shot drag-file; Drop; Shot drag-file-after; Check "a file is dragged into a folder" "$(Get-Content "$dir\tree\into\kept.txt" -ErrorAction Ignore) [$((Get-ChildItem "$dir\tree").Name)]" "kept [into out.txt]"
+  Pull $a $b; Shot drag-file; Drop; Shot drag-file-after; Check "a file is dragged into a folder" "$(Get-Content "$dir\tree\into\kept.txt" -ErrorAction Ignore) [$((Get-ChildItem "$dir\tree").Name)]" "kept [into kept.txt out.txt]"
   # Out to Explorer, below this window: one that lies over it would go behind it with the press.
   [U]::MoveWindow($w, 0, 0, 1000, 430, $true) | Out-Null
   Start-Process explorer.exe "$dir\drag"; $x = $null

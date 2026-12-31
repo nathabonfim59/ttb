@@ -11,6 +11,7 @@
 - Fixed: dragging the header of a repository's group past another repository's did nothing.
 - Fixed: a header that was dragged away and back folded its group.
 - Fixed: a folder of the Files tab could be dropped on a folder inside of it.
+- Fixed on Windows: a file of the Files tab couldn't be dragged out to another program, and the path of a file dropped on a terminal had a slash before the drive.
 - Fixed: in the window, scrolling a full-screen program such as Claude Code left small dots at the left edge of the terminal. They were the edges of `●` signs that had been there.
 - Everything that scrolls shows a faint scrollbar while it moves and for a moment after, so that one sees how far down one is: the panel's lists, the sidebar, menus and Search Everywhere, the settings, diffs and pages, the agents' views, long messages and the suggestions while typing. Before, only terminals and files had one.
 - Fixed: the sign that shows and hides the right panel stood a little to the left of the signs above it.
