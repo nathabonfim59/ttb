@@ -89,13 +89,7 @@ pub fn Doc.by_word(mut d: Doc, on: bool) {
 
 /// Selects the word or the line the cursor is in.
 fn Doc.mark_word(mut d: Doc, whole: bool) {
-    let l: str = d.lines[d.row].clone()
-    let (a, b) = (if whole { 0 } else { d.col }, if whole { l.len() } else { d.col })
-    if !whole {
-        while a > 0 && named(std.text.decode_char(l, l.floor_char_boundary(a - 1)).c) { a = l.floor_char_boundary(a - 1) }
-        while b < l.len() && named(std.text.decode_char(l, b).c) { b += std.text.decode_char(l, b).len }
-        if a == b && b < l.len() { b += std.text.decode_char(l, b).len }
-    }
+    let (a, b) = taken(d.lines[d.row], d.col, whole, false)
     d.mark = .Some((d.row, a))
     d.col = b
 }
@@ -165,11 +159,11 @@ fn Ui.press_doc(mut u: Ui, row: u64, col: u64, count: u32, more: bool) {
     u.doc.click(row - 1, col.saturating_sub(u.half().0 + u.doc.gutter_at(u.doc.top + row - 1)))
     u.doc_held = true
     if more {
+        u.doc.took = .None
         if u.doc.mark.is_none() { u.doc.mark = .Some(was) }
         return
     }
-    u.doc.mark = .None
-    if count >= 2 { u.doc.mark_word(count >= 3) }
+    u.doc.pressed(count)
     // The mark of a change shows what was there.
     if count == 1 && u.doc.kind == "file" && u.doc.gutter > 0 && col + 1 == u.half().0 + u.doc.gutter && u.doc.hunk_at(u.doc.row).is_some() {
         u.doc_held = false
@@ -180,6 +174,11 @@ fn Ui.press_doc(mut u: Ui, row: u64, col: u64, count: u32, more: bool) {
 
 /// The pointer moved after that, with the button still down.
 fn Ui.drag_doc(mut u: Ui, row: u64, col: u64) {
+    u.drag_caret(row, col)
+    u.doc.pulled()
+}
+
+fn Ui.drag_caret(mut u: Ui, row: u64, col: u64) {
     if u.doc.mark.is_none() { u.doc.mark = .Some((u.doc.row, u.doc.col)) }
     if row == 0 {
         u.doc.move_by(false, 1)

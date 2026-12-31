@@ -23,3 +23,34 @@ test "the plain reading comes first and there are few" {
     assert readings(scalars("a=b=c/d:e(f.g/h"), 2).len() <= 8
     assert readings(scalars("a  b"), 9).is_empty()
 }
+
+fn meant(s: str, at: u64) -> str {
+    let c: Vec<u32> = scalars(s)
+    let (a, b) = meant_range(c, at)
+    string_of(c, a, b)
+}
+
+test "what a variable gets is a path of its own" {
+    let run: str = "Run(S=/tmp/a/b; export N=1; V=b_2"
+    assert readings(scalars(run), 8)[0] == "/tmp/a/b" && meant(run, 8) == "/tmp/a/b" && meant(run, 4) == "/tmp/a/b"
+    assert meant("Run(S=/tmp/a)", 8) == "/tmp/a" && meant("N=1;S=/tmp/a;go", 8) == "/tmp/a" && meant("S=/a_(1)/b.c", 4) == "/a_(1)/b.c"
+    assert meant("export OUT_2=~/b/c.txt", 16) == "~/b/c.txt" && meant("S=src/a.rs:12", 5) == "src/a.rs:12" && meant("S=\"/a/b\" x", 5) == "/a/b"
+    assert meant("$$x=/a/b", 4) == "/a/b"
+    assert meant("Run(S=C:\\work\\notes; go", 9) == "C:\\work\\notes" && meant("S=C:\\a_b;go", 4) == "C:\\a_b"
+}
+
+test "other equal signs are left alone" {
+    assert meant("src/a=b.rs", 7) == "src/a=b.rs" && meant("N=1", 2) == "N=1" && meant("a==/b", 3) == "a==/b" && meant("1=/b", 3) == "1=/b"
+    assert meant("https://x.y/?q=/a", 16) == "https://x.y/?q=/a" && meant("https://x.y/;q=/a", 16) == "https://x.y/;q=/a" && meant("U=https://x.y/a", 8) == "https://x.y/a"
+    assert meant("S=", 1) == "S=" && meant("S=/", 2) == "/" && meant("/a(S=/b)/c", 1) == "/a(S=/b)/c" && meant("=/a", 1) == "=/a"
+}
+
+test "a link is looked for as soon as the pointer has rested on it" {
+    provide { std.sys.Host } {
+        let u: Ui = tree_window()
+        assert u.nap(1000) > LINK_REST.to_i32() + 1
+        u.rests = .Some((1, Spot { line: 0, col: 0 }))
+        u.rests_at = std.sys.Clock.now()
+        assert u.nap(1000) <= LINK_REST.to_i32() + 1
+    }
+}

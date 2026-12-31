@@ -85,3 +85,39 @@ test "what is marked goes with its text, and is kept when everything is cleared"
     u.dragging = false
     assert u.chosen_now() == ""
 }
+
+/// What is marked after so many clicks at one place and a drag to others.
+fn swept_from(mut u: Ui, count: u32, at: Spot, to: Vec<Spot>) -> str needs { std.sys.Host, ttb.sys.Sys } fails { Fail } {
+    let l: Link = Link { fd: -1, io: ttb.sys.lines(1000) }
+    u.press(mut l, 0, at.line, at.col, count, false)?
+    for x in to { u.drag(mut l, x.line, x.col)? }
+    u.selected()
+}
+
+test "after two clicks a drag goes on by words, and keeps the first" {
+    provide { std.sys.Host, ttb.sys.Sys } {
+        let u: Ui = one_pane("one two three\r\nfour (five) six\r\nseven")
+        let two: Spot = Spot { line: 0, col: 5 }
+        // The hand trembles.
+        assert swept_from(mut u, 2, two, [two])? == "two" && swept_from(mut u, 2, two, [Spot { line: 0, col: 6 }])? == "two"
+        assert swept_from(mut u, 2, two, [Spot { line: 0, col: 9 }])? == "two three" && swept_from(mut u, 2, two, [Spot { line: 0, col: 1 }])? == "one two"
+        assert swept_from(mut u, 2, two, [Spot { line: 1, col: 1 }])? == "two three\nfour" && swept_from(mut u, 2, two, [Spot { line: 1, col: 1 }, two])? == "two"
+        // A bracket doesn't take all up to its partner.
+        assert swept_from(mut u, 2, two, [Spot { line: 1, col: 5 }])? == "two three\nfour ("
+        assert swept_from(mut u, 1, two, [Spot { line: 0, col: 6 }])? == "wo"
+    }
+}
+
+test "after three clicks a drag goes on by rows, up and down" {
+    provide { std.sys.Host, ttb.sys.Sys } {
+        let u: Ui = one_pane("one two\r\nthree four\r\nfive six")
+        let mid: Spot = Spot { line: 1, col: 4 }
+        assert swept_from(mut u, 3, mid, [Spot { line: 1, col: 5 }])? == "three four"
+        assert swept_from(mut u, 3, mid, [Spot { line: 2, col: 1 }])? == "three four\nfive six" && swept_from(mut u, 3, mid, [Spot { line: 0, col: 6 }])? == "one two\nthree four"
+        assert swept_from(mut u, 3, mid, [Spot { line: 2, col: 1 }, Spot { line: 0, col: 6 }, mid])? == "three four"
+        // The row goes up with the text while more is printed.
+        let _ = swept_from(mut u, 3, mid, [])?
+        u.marks_rise(7, 1, 3, 0, false)
+        assert u.anchor == Spot { line: 0, col: 0 } && u.anchor_end == Spot { line: 0, col: 19 }
+    }
+}

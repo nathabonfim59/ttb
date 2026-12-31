@@ -1,0 +1,71 @@
+namespace ttb.client
+
+test "the word at a place, and what stands between words" {
+    let s: str = "say na\u{ef}ve, ok"
+    assert word_span(s, 6, false) == (4, 10) && word_span(s, 10, false) == (4, 10) && word_span(s, 10, true) == (10, 11)
+    assert word_span(s, 3, true) == (3, 4) && word_span(s, s.len(), true) == (12, 14) && word_span("", 0, true) == (0, 0) && word_span(" ", 1, true) == (1, 1)
+}
+
+test "what the clicks took stays in, on whichever side the pointer is" {
+    let first: Stretch = Stretch { from: (1, 4), to: (1, 7) }
+    assert stretched(first, first) == first
+    assert stretched(first, Stretch { from: (2, 0), to: (2, 3) }) == Stretch { from: (1, 4), to: (2, 3) }
+    assert stretched(first, Stretch { from: (0, 2), to: (0, 5) }) == Stretch { from: (1, 7), to: (0, 2) }
+}
+
+/// What is selected in a field after so many clicks at one column and a drag to others.
+fn field_pulled(s: str, hidden: bool, count: u32, at: u64, to: Vec<u64>) -> str {
+    let p: Pen = Pen {}
+    p.press(s, hidden, at, count)
+    for x in to { p.pull(s, hidden, x) }
+    let (a, b) = p.ends(s)
+    s[a..b].clone()
+}
+
+test "a field goes on by words too" {
+    let s: str = "one two three"
+    assert field_pulled(s, false, 1, 5, [9]) == "wo t" && field_pulled(s, false, 2, 5, []) == "two" && field_pulled(s, false, 2, 5, [6]) == "two"
+    assert field_pulled(s, false, 2, 5, [9]) == "two three" && field_pulled(s, false, 2, 5, [1]) == "one two" && field_pulled(s, false, 2, 5, [9, 1, 5]) == "two"
+    assert field_pulled(s, false, 3, 5, [1]) == s && field_pulled(s, true, 2, 5, [1]) == s && field_pulled("", false, 2, 0, [4]) == ""
+}
+
+test "every field takes clicks and a drag" {
+    let u: Ui = tree_window()
+    u.finder.open = true
+    u.finder.query = "one two"
+    u.panel.query = "one two"
+    u.hub.query = "one two"
+    u.panel.tree.naming.text = "one two"
+    u.find.query = "one two"
+    u.inbox.query = "one two"
+    for which in [FIELD_BOX, FIELD_SEEK, FIELD_HUB, FIELD_NAME, FIELD_FIND, FIELD_INBOX] {
+        let p: Pen = Pen { place: (0, 10, 20) }
+        p.was.push(("before", 0))
+        let _ = u.swap_pen(which, move p)
+        assert !u.pull_pen(12)
+        u.press_pen(which, 15, 2)
+        assert u.pull_pen(15) && u.pull_pen(11) && u.drop_pen() && !u.drop_pen() && !u.pull_pen(16)
+        let q: Pen = u.swap_pen(which, Pen {})
+        assert q.ends("one two") == (0, 7) && q.was.len() == 1
+    }
+}
+
+test "the cursor of the find bar is no letter" {
+    let u: Ui = tree_window()
+    u.find.query = "abcd"
+    let p: Pen = Pen { place: (0, 10, 5), after: 2 }
+    assert u.pen_col(FIELD_FIND, p, "abcd", 11, false) == 1 && u.pen_col(FIELD_FIND, p, "abcd", 13, false) == 2 && u.pen_col(FIELD_FIND, p, "abcd", 14, false) == 3
+}
+
+test "letters are found by where they were painted" {
+    let begins: Vec<(u64, i64)> = [(5, 50), (6, 53), (7, 56), (8, 70)]
+    let near: Beside = Beside { cell: 1 }
+    near.look(begins, 68, 0, 99, false)
+    let under: Beside = Beside { cell: 1 }
+    under.look(begins, 68, 0, 99, true)
+    let before: Beside = Beside { cell: 1 }
+    before.look(begins, 40, 6, 99, true)
+    let none: Beside = Beside { cell: 1 }
+    none.look(begins, 40, 9, 99, true)
+    assert near.cell == 8 && under.cell == 7 && before.cell == 6 && none.cell == 1
+}

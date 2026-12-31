@@ -32,6 +32,38 @@ test "words are walked and taken whole" {
     assert d.marked_text() == "let na\u{ef}ve = 1"
 }
 
+/// What is marked when clicks took what is around `at` and the cursor was dragged through `to`.
+fn dragged_on(text: str, whole: bool, at: (u64, u64), to: Vec<(u64, u64)>) -> str {
+    let d: Doc = text_doc("file", "a", "/a", text)
+    d.row = at.0
+    d.col = at.1
+    d.pressed(if whole { 3 } else { 2 })
+    for x in to {
+        d.row = x.0
+        d.col = x.1
+        d.pulled()
+    }
+    d.marked_text()
+}
+
+test "after two or three clicks a drag goes on by words or lines, and keeps the first" {
+    let s: str = "one two three\n\nfour (five) na\u{ef}ve\n"
+    assert dragged_on(s, false, (0, 5), [(0, 5)]) == "two" && dragged_on(s, false, (0, 5), [(0, 6), (0, 4)]) == "two"
+    assert dragged_on(s, false, (0, 5), [(0, 9)]) == "two three" && dragged_on(s, false, (0, 5), [(0, 1)]) == "one two" && dragged_on(s, false, (0, 5), [(0, 3)]) == " two"
+    assert dragged_on(s, false, (0, 5), [(2, 5)]) == "two three\n\nfour (" && dragged_on(s, false, (0, 5), [(2, 14)]) == "two three\n\nfour (five) na\u{ef}ve"
+    assert dragged_on(s, false, (0, 5), [(2, 5), (0, 1), (0, 5)]) == "two"
+    assert dragged_on(s, true, (0, 5), [(0, 6)]) == "one two three" && dragged_on(s, true, (0, 5), [(1, 0)]) == "one two three\n"
+    assert dragged_on(s, true, (2, 5), [(0, 6)]) == "one two three\n\nfour (five) na\u{ef}ve" && dragged_on(s, true, (2, 5), [(0, 6), (2, 1)]) == "four (five) na\u{ef}ve"
+    // It became shorter.
+    let d: Doc = text_doc("file", "a", "/a", "ab\ncd")
+    d.row = 1
+    d.pressed(3)
+    d.lines = ["ab"]
+    d.row = 0
+    d.pulled()
+    assert d.row == 0
+}
+
 test "pictures are told by how they begin, and matches by their columns" {
     let png: Vec<u8> = [0x89u8, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0]
     assert pictured(png) && kind_of(png) == "PNG" && !pictured(std.bytes.of_str("just some text")) && !pictured(std.bytes.of_str("GIF8"))

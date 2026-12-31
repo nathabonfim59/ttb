@@ -1,0 +1,173 @@
+/// What clicks and a drag take, the same wherever there is text: terminals, the editor, messages, and every
+/// field of one line. Two clicks take a word and three a line; a drag goes on by as much, and what the
+/// clicks took stays in. Only what is around the pointer is read for it.
+namespace ttb.client
+
+/// From where something begins to where the cursor is, which may be before it. A place is a line and what
+/// is counted in it: bytes in texts, cells in terminals.
+@derive(Copy, Eq)
+struct Stretch {
+    from: (u64, u64)
+    to: (u64, u64)
+}
+
+/// The word around a byte. Behind a word it is that one; with `alone`, what stands between words is one
+/// character, as under a pointer that is dragged.
+fn word_span(s: str, at: u64, alone: bool) -> (u64, u64) {
+    let (a, b) = (at, at)
+    while b < s.len() {
+        let x: std.text.Decoded = std.text.decode_char(s, b)
+        if !named(x.c) { break }
+        b += x.len
+    }
+    while !(alone && b == at && at < s.len()) && a > 0 {
+        let p: u64 = s.floor_char_boundary(a - 1)
+        if !named(std.text.decode_char(s, p).c) { break }
+        a = p
+    }
+    if a == b && b < s.len() { b += std.text.decode_char(s, b).len }
+    (a, b)
+}
+
+/// The same, or with `whole` all of the line.
+fn taken(s: str, at: u64, whole: bool, alone: bool) -> (u64, u64) {
+    if whole { return (0, s.len()) }
+    word_span(s, at, alone)
+}
+
+/// What is taken when clicks took `first` and the pointer is at `piece` now.
+fn stretched(first: Stretch, piece: Stretch) -> Stretch {
+    if earlier(piece.from, first.from) { return Stretch { from: if earlier(first.to, piece.to) { piece.to } else { first.to }, to: piece.from } }
+    Stretch { from: first.from, to: if earlier(first.to, piece.to) { piece.to } else { first.to } }
+}
+
+/// The fields of one line that a pointer can be in.
+const FIELD_BOX: u8 = 0
+const FIELD_SEEK: u8 = 1
+const FIELD_HUB: u8 = 2
+const FIELD_NAME: u8 = 3
+const FIELD_FIND: u8 = 4
+const FIELD_INBOX: u8 = 5
+const FIELD_HISTORY: u8 = 6
+
+/// The text of one, and whether it shows as dots.
+fn Ui.pen_text(u: Ui, which: u8) -> (str, bool) {
+    match which {
+        FIELD_SEEK => (u.panel.query.clone(), false),
+        FIELD_HUB => (u.hub.query.clone(), false),
+        FIELD_NAME => (u.panel.tree.naming.text.clone(), false),
+        FIELD_FIND => (u.find.query.clone(), false),
+        FIELD_INBOX => (u.inbox.query.clone(), false),
+        FIELD_HISTORY => (u.history.query.clone(), false),
+        _ => u.field_text(),
+    }
+}
+
+/// Exchanges the pen of one, so that nothing it remembers is copied.
+fn Ui.swap_pen(mut u: Ui, which: u8, move p: Pen) -> Pen {
+    match which {
+        FIELD_SEEK => std.mem.replace(mut u.seek.pen, move p),
+        FIELD_HUB => std.mem.replace(mut u.hub.pen, move p),
+        FIELD_NAME => std.mem.replace(mut u.panel.tree.naming.pen, move p),
+        FIELD_FIND => std.mem.replace(mut u.find.pen, move p),
+        FIELD_INBOX => std.mem.replace(mut u.inbox.pen, move p),
+        FIELD_HISTORY => std.mem.replace(mut u.history.pen, move p),
+        _ => std.mem.replace(mut u.finder.pen, move p),
+    }
+}
+
+/// The letter that is nearest to the pointer so far. Those of the window are as wide as they are, so a
+/// column says little there.
+struct Beside {
+    cell: u64
+    off: i64 = std.i64.MAX
+}
+
+/// Looks at letters by where they begin, from one column to another; with `under` only at those that begin
+/// before the pointer, as long as there are any.
+fn Beside.look(mut b: Beside, begins: Vec<(u64, i64)>, x: i64, from: u64, to: u64, under: bool) {
+    for c in begins {
+        if c.0 < from || c.0 > to { continue }
+        let off: i64 = (c.1 - x).abs() + (if under && c.1 > x { 1000000 } else { 0 })
+        if off < b.off {
+            b.off = off
+            b.cell = c.0
+        }
+    }
+}
+
+/// The column of a painted row under the pointer, for text that is between two columns.
+fn Ui.cell_near(u: Ui, row: u64, from: u64, to: u64, col: u64, under: bool) -> u64 {
+    let at: Beside = Beside { cell: col }
+    if u.paints() && u.finger is .Some(f) {
+        let y: u64 = u.place_of(row, from).1
+        for t in u.texts { if t.0 == y { at.look(t.1, f.0.to_i64(), from, to, under) } }
+    }
+    at.cell
+}
+
+/// The column in a field that the pointer is at; `under` when whole words are taken.
+fn Ui.pen_col(u: Ui, which: u8, p: Pen, s: str, col: u64, under: bool) -> u64 {
+    if which != FIELD_FIND && which != FIELD_INBOX { return u.field_col(p.place, col, under) }
+    // The cursor of these is a sign between the letters.
+    let c: u64 = u.cell_near(p.place.0, p.place.1, p.place.1 + p.place.2, col, under).saturating_sub(p.place.1)
+    let sign: bool = which == FIELD_FIND || u.inbox.typing
+    if sign && c > breadth(s[0..p.at(s)]) { c - 1 } else { c }
+}
+
+/// The button went down in a field, for the first time or once more; `col` is one of the screen.
+fn Ui.press_pen(mut u: Ui, which: u8, col: u64, count: u32) {
+    let (s, hidden) = u.pen_text(which)
+    let p: Pen = u.swap_pen(which, Pen {})
+    let to: u64 = u.pen_col(which, p, s, col, count > 1)
+    p.press(s, hidden, to, count)
+    let _ = u.swap_pen(which, move p)
+    u.pulls = which
+}
+
+/// The pointer moved with the button down; false when that wasn't in a field.
+fn Ui.pull_pen(mut u: Ui, col: u64) -> bool {
+    let which: u8 = u.pulls
+    let p: Pen = u.swap_pen(which, Pen {})
+    let held: bool = p.held
+    if held {
+        let (s, hidden) = u.pen_text(which)
+        let to: u64 = u.pen_col(which, p, s, col, p.took.is_some())
+        p.pull(s, hidden, to)
+    }
+    let _ = u.swap_pen(which, move p)
+    held
+}
+
+/// The button came up; false when that wasn't in a field.
+fn Ui.drop_pen(mut u: Ui) -> bool {
+    let which: u8 = u.pulls
+    let p: Pen = u.swap_pen(which, Pen {})
+    let held: bool = std.mem.replace(mut p.held, false)
+    let _ = u.swap_pen(which, move p)
+    held
+}
+
+/// The cursor of a text with several lines was put somewhere by a press.
+fn Doc.pressed(mut d: Doc, count: u32) {
+    d.mark = .None
+    d.took = .None
+    if count < 2 { return }
+    d.mark_word(count > 2)
+    d.whole = count > 2
+    let to: (u64, u64) = (d.row, d.col)
+    d.took = .Some(Stretch { from: d.mark ?? to, to })
+}
+
+/// It was dragged to where it is now.
+fn Doc.pulled(mut d: Doc) {
+    let .Some(first) = d.took else { return }
+    // The text may have become shorter meanwhile.
+    if first.to.0 >= d.lines.len() { return }
+    first.to = d.within(first.to)
+    let (a, b) = taken(d.lines[d.row], d.col, d.whole, true)
+    let all: Stretch = stretched(first, Stretch { from: (d.row, a), to: (d.row, b) })
+    d.mark = .Some(all.from)
+    d.row = all.to.0
+    d.col = all.to.1
+}

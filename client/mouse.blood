@@ -189,7 +189,7 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         if u.in_finder(row, col) {
             // The second click of a double one isn't meant for what the first one opened.
             let keys: str = u.button_at(row, col)
-            if button == 0 && keys != "" { if !u.finder_keys(mut l, std.bytes.of_str(keys))? { u.leaving = true } } else if button == 0 && count > 1 && !u.writes() && u.finder.pen.held_at(row, col) { u.press_field(col, count) } else if button == 0 && count == 1 { if !u.finder_click(mut l, row, col)? { u.leaving = true } }
+            if button == 0 && keys != "" { if !u.finder_keys(mut l, std.bytes.of_str(keys))? { u.leaving = true } } else if button == 0 && count > 1 && !u.writes() && u.finder.pen.held_at(row, col) { u.press_field(col, count) } else if button == 0 && (count == 1 || u.writes()) { if !u.finder_click(mut l, row, col)? { u.leaving = true } }
             return
         }
         // A click beside it is no answer, and throws nothing away that was typed.
@@ -320,6 +320,10 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         return
     }
     if row + 1 >= u.rows && row < FAR {
+        if button == 0 && u.find.open && u.find.pen.held_at(row, col) {
+            u.press_pen(FIELD_FIND, col, count)
+            return
+        }
         let need: str = u.needy_text()
         if need != "" && col + breadth(need) + u.panel_sign() >= u.cols {
             u.show_inbox(mut l, !u.inbox.open, false)?
@@ -384,11 +388,32 @@ pub fn Ui.press(mut u: Ui, mut l: Link, button: u32, row: u64, col: u64, count: 
         u.selection = .None
         u.anchor = here
         if count >= 2 {
-            let (a, b) = if count == 2 { u.word_at(u.views[i].term, here) } else { (Spot { line: here.line, col: 0 }, Spot { line: here.line, col: u.views[i].term.cols - 1 }) }
+            let (a, b) = if count == 2 { u.word_at(u.views[i].term, here) } else { whole_row(u.views[i].term, here) }
+            u.anchor = a
+            u.anchor_end = b
             u.selection = .Some(Selection { pane: at.0, from: a, to: b, history: u.views[i].term.old() })
             u.keep_swept()
         }
     }
+}
+
+fn whole_row(t: ttb.vt.Term, at: Spot) -> (Spot, Spot) { (Spot { line: at.line, col: 0 }, Spot { line: at.line, col: t.cols - 1 }) }
+
+/// What the marking takes at a time after so many clicks: a character, a word or a row. A bracket is only
+/// itself here; its partner may be far from the pointer.
+fn Ui.piece_at(u: Ui, at: Spot) -> (Spot, Spot) {
+    if u.touch.clicks < 2 { return (at, at) }
+    for v in u.views {
+        if v.id != u.active { continue }
+        if u.touch.clicks > 2 { return whole_row(v.term, at) }
+        let .Some(row) = row_at(v.term, at.line) else { break }
+        if at.col >= row.cells.len() { break }
+        let c: u32 = row.cells[at.col].base()
+        let paired: Vec<u32> = ['(', ')', '[', ']', '{', '}', '<', '>', '"', '\'', '`']
+        if u.conf.smart && paired.contains(c) { break }
+        return u.word_at(v.term, at)
+    }
+    (at, at)
 }
 
 fn Ui.word_at(u: Ui, t: ttb.vt.Term, at: Spot) -> (Spot, Spot) {
@@ -443,16 +468,9 @@ pub fn Ui.drag(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sys, 
     u.pointer = Spot { line: row, col }
     u.point(row, col)
     u.pull(row, col)
-    if u.finder.open && u.finder.pen.held {
-        let (s, hidden) = u.field_text()
-        let to: u64 = u.finder.pen.byte_at_col(s, hidden, u.field_col(u.finder.pen.place, col))
-        u.finder.pen.go(s, to, true)
-        return
-    }
-    if u.panel.focus && u.seek.pen.held {
-        let q: str = u.panel.query.clone()
-        let to: u64 = u.seek.pen.byte_at_col(q, false, u.field_col(u.seek.pen.place, col))
-        u.seek.pen.go(q, to, true)
+    if u.pull_pen(col) { return }
+    if u.write_held && u.writes() {
+        u.write_drag(row, col)
         return
     }
     if u.write_held {
@@ -539,11 +557,7 @@ pub fn Ui.release(mut u: Ui, mut l: Link, row: u64, col: u64) needs { ttb.sys.Sy
     u.write_held = false
     u.dragging = false
     u.pointer = Spot { line: row, col }
-    if u.finder.pen.held || u.seek.pen.held {
-        u.finder.pen.held = false
-        u.seek.pen.held = false
-        return
-    }
+    if u.drop_pen() { return }
     if u.tab_held.is_some() {
         u.drop_tab()
         return

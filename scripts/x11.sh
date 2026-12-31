@@ -86,7 +86,7 @@ mkdir "$dir/box"; git init -q -b main "$dir/box"; for i in 1 2 3; do echo $i > "
 "$t" send $p "cd $dir/box; clear" --enter; sleep 0.8; xdotool key ctrl+shift+g; sleep 0.9; xdotool mousemove --window "$id" $((WIDE - 200)) 155; sleep 0.3; import -window "$id" "$pics/boxes.png"
 press $((WIDE - 334)) 257; check "a press on a box stages that file" "$(in_box diff --cached --name-only)" f2; press $((WIDE - 334)) 257; check "and unstages it" "[$(in_box diff --cached --name-only)]" "[]"
 press $((WIDE - 334)) 203; check "that of a heading takes all" "$(in_box diff --cached --name-only | tr '\n' ' ')" "f1 f2 f3 "; press $((WIDE - 334)) 231
-press $((WIDE - 200)) 90; xdotool type 'two wrong'; sleep 0.2; xdotool mousemove --window "$id" $((WIDE - 284)) 73; sleep 0.1; xdotool click --repeat 2 --delay 60 1; sleep 0.3; xdotool type files; sleep 0.2; xdotool key ctrl+Return; sleep 1
+press $((WIDE - 200)) 90; xdotool type 'two wrong'; sleep 0.2; xdotool mousemove --window "$id" $((WIDE - 276)) 73; sleep 0.1; xdotool click --repeat 2 --delay 60 1; sleep 0.3; xdotool type files; sleep 0.2; xdotool key ctrl+Return; sleep 1
 check "ctrl-enter commits what is written and ticked" "$(in_box log -1 --format=%s) $(in_box show --format= --name-only HEAD | tr '\n' ' ')" "two files f2 f3 "; import -window "$id" "$pics/boxed.png"
 xdotool key ctrl+shift+g; sleep 0.4; [ "$(kept visible)" = false ] || press $((WIDE - 21)) $((HEIGHT - 14)); xdotool mousemove --window "$id" 600 300; xdotool click 1; "$t" send $p "cd $dir; clear" --enter; sleep 0.5
 printf 'echo from-out''side é' | xclip -selection clipboard; sleep 0.2; xdotool key ctrl+shift+v; sleep 0.4; xdotool key Return; sleep 0.3

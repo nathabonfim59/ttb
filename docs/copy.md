@@ -9,6 +9,7 @@ In a terminal, its own keys paste, and *Copy* on a right click or in Search Ever
 terminal with OSC 52, which some terminals only take when their settings allow it.
 
 - Drag to select. A double click takes a word, and with it a whole address, path, or what is between brackets or quotes.
+  Hold the last click and drag, and it goes on by words, or by lines after three clicks.
 - When a program such as `htop` has the mouse, hold Shift to select anyway.
 - Pulling past the edge of the pane scrolls it.
 - *Copy on select* in the settings copies as soon as you let go of the button.
@@ -25,7 +26,8 @@ settings turns that off. A program on another machine [has to be allowed first](
 
 In the window, a path or address that leads somewhere gets faint dots below it when the pointer rests on it. Hold Ctrl
 to see it underlined, and click to open it. A path that a program broke over several lines opens too, if the joined path
-exists. `file:12:5` opens at that line and column.
+exists. `file:12:5` opens at that line and column. In `S=/tmp/a.txt; go` the path opens.
+A folder opens in *Files*, also when it is outside the workspace.
 
 A path is counted from the folder of the pane and from the top of its repository. Agents often work elsewhere, so one
 with a folder in it that is in neither is looked for: in the folders above, then inside the folder and the repository,

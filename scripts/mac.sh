@@ -177,7 +177,35 @@ events 'set size of window "ttb" of process "ttb" to {1000, 380}' >/dev/null
 timeout 30 osascript -e 'tell application "Finder"' -e "open (POSIX file \"$dir/drag\" as alias)" -e 'delay 1' -e 'set bounds of front Finder window to {200, 430, 700, 700}' -e 'end tell' 2>&1; sleep 1
 events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1; a=($(spot out.txt)); echo "out.txt at ${a[*]}"
 pull "${a[@]}" 600 620; shot drag-out; up 600 620; sleep 1; shot drag-out-after; check "a file is dragged out to the Finder" "$(cat "$dir/drag/out.txt" 2>&1)" out
-osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1; "$t" tab close "$(order | awk '{ print $NF }')" >/dev/null; sleep 1
+osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1
+# Clicks and drags in texts: columns and rows of the pane in front. Presses so often at one place, drags to another; a last 1 holds Cmd.
+events 'set size of window "ttb" of process "ttb" to {1000, 600}' >/dev/null; sleep 1; mkdir -p "$dir/tree/far"; echo from-given > "$dir/tree/far/given.txt"
+# The keys go from the tree back to the terminal.
+events 'key code 53'; sleep 0.5; "$t" tab new --cwd "$dir/tree" >/dev/null; sleep 1.5
+taps() { timeout 20 osascript -l JavaScript - "$@" <<'J' 2>&1
+ObjC.import('CoreGraphics'); ObjC.import('unistd')
+function run(a) {
+  const [x0, y0, n, x1, y1, cmd] = a.map(Number)
+  const go = (k, x, y) => { const e = $.CGEventCreateMouseEvent($(), k, { x, y }, 0); if (cmd) $.CGEventSetFlags(e, 0x100000); $.CGEventPost(0, e); $.usleep(40000) }
+  go(5, x0, y0); $.usleep(700000)
+  for (let i = 1; i < n; i++) { go(1, x0, y0); go(2, x0, y0) }
+  go(1, x0, y0)
+  if (x0 !== x1 || y0 !== y1) for (let i = 1; i <= 8; i++) go(6, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8)
+  $.usleep(300000); go(2, x1, y1)
+}
+J
+}
+# What the terminal shows has several lines; its place is at the end of the last.
+area=($(reader | awk '/AXTextArea .Terminal/ { f = 1 } f && / @[0-9]+,[0-9]+ [0-9]+,[0-9]+$/ { sub(/.* @/, ""); gsub(/,/, " "); print; exit }')); c=$(wide "$(panes | sort -n | tail -1)"); echo "the pane is at ${area[*]}, $c wide"
+px() { echo $((area[0] + 8 + $1 * (area[2] - 8) / c + 4)); }; py() { echo $((area[1] + 15 + $1 * 18)); }
+line "clear; echo 'word-one two'; echo 'three four'"; printf none | pbcopy
+taps "$(px 10)" "$(py 0)" 2 "$(px 3)" "$(py 0)"; sleep 0.4; shot pull-words; events 'keystroke "c" using command down'; sleep 0.5; check "two clicks and a drag take whole words" "[$(pbpaste)]" "[word-one two]"
+printf none | pbcopy; taps "$(px 10)" "$(py 0)" 3 "$(px 2)" "$(py 1)"; sleep 0.4; shot pull-lines; events 'keystroke "c" using command down'; sleep 0.5; check "three and a drag take whole lines" "$(pbpaste)" $'word-one two\nthree four'
+events 'keystroke "p" using command down'; sleep 0.6; text 'iiii mmmm'; sleep 0.6; f=($(reader | grep -m1 AXTextField | sed 's/.* @//; s/[, ]/ /g')); echo "the field is at ${f[*]}"
+taps $((f[0] + f[2] / 2)) $((f[1] + f[3] / 2)) 3 $((f[0] + f[2] / 2 - 30)) $((f[1] + f[3] / 2)); shot pull-field; text zz; sleep 0.5; check "three clicks and a drag take all of a field" "$(reader | grep -m1 AXTextField)" "= zz @"; events 'key code 53'; sleep 0.5
+line "clear; echo 'Run(T=./far; go)'"; events 'key down command'; taps "$(px 8)" "$(py 0)" 1 "$(px 8)" "$(py 0)" 1; events 'key up command'; sleep 1.5; shot given-folder; check "cmd-click shows a folder that a variable gets" "$(reader)" "'▾ far"
+events 'key code 53'; sleep 0.5; line "clear; echo 'Run(S=./far/given.txt; go)'"; events 'key down command'; taps "$(px 12)" "$(py 0)" 1 "$(px 12)" "$(py 0)" 1; events 'key up command'; sleep 1.5; shot given-file; check "and opens a file" "$(reader)" "from-given"; events 'key code 53'; sleep 0.5
+for _ in 1 2; do "$t" tab close "$(order | awk '{ print $NF }')" >/dev/null; sleep 1; done
 events 'keystroke "q" using command down'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"
