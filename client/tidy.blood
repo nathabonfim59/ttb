@@ -1,0 +1,589 @@
+/// Removing worktrees and bringing them back. `ttb worktree` does it, in the background, as a folder can be large; what
+/// was removed can be undone. A box lists all of them with what would be lost, those that are done with ticked.
+namespace ttb.client
+
+/// Seconds that *Undo* is offered.
+const UNDO_STAYS: u64 = 25
+
+struct Errand {
+    /// Bringing back, not removing.
+    back: bool = false
+    /// The folders that are removed, or the names of those that come back.
+    what: Vec<str> = []
+    root: str = ""
+    child: ttb.sys.Child
+    out: std.bytes.Bytes
+    ended: Option<(i32, u64)> = .None
+    /// It runs in a tab on the other machine, until then.
+    until: u64 = 0
+}
+
+/// What was removed: its folders, and once they were read the names they come back by.
+pub struct Tidied {
+    pub paths: Vec<str>
+    pub names: Vec<str> = []
+    pub until: u64 = 0
+}
+
+pub struct TidyRow {
+    pub path: str
+    pub name: str
+    pub why: str
+    /// It is done with and nothing of it would be lost.
+    pub safe: bool
+    pub landed: bool
+    pub on: bool
+}
+
+pub struct Tidy {
+    pub rows: Vec<TidyRow> = []
+    /// Local branches that are merged go too.
+    pub branches: bool = true
+    pub at: u64 = 0
+    pub top: u64 = 0
+}
+
+fn Ui.at_errand(u: Ui, path: str) -> bool { u.trees.errands.any({ e => !e.back && e.what.contains(path) }) }
+
+/// Removes worktrees by their folders, or brings back removed ones by their names.
+fn Ui.run_errand(mut u: Ui, mut l: Link, back: bool, what: Vec<str>, branches: bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if what.is_empty() { return }
+    let root: str = if u.trees.known.list.is_empty() { u.trees.root.clone() } else { u.trees.known.list[0].path.clone() }
+    let argv: Vec<str> = [if l.far { "@self" } else { own_program() }, "worktree", if back { "restore" } else { "rm" }]
+    for x in what { argv.push(x.clone()) }
+    if !back { for x in ["--force", "--close-panes", if branches { "--merged-branches" } else { "--keep-branch" }] { argv.push(x.clone()) } }
+    argv.push("--repo")
+    argv.push(root.clone())
+    let e: Errand = Errand { back, what: what.clone(), root: root.clone(), child: ttb.sys.Child {}, out: std.bytes.Bytes.new() }
+    if l.far {
+        // There a tab shows it, and stays only when something went wrong.
+        argv.push("--stay")
+        let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(root)},\"argv\":${std.json.encode(argv)}}")?
+        e.until = std.sys.Clock.now() + 120000 * MS
+    } else {
+        let env: Vec<str> = []
+        for (a, b) in std.sys.Env.vars() { env.push("$a=$b") }
+        e.child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: root }) catch { e => {
+            u.note = "ttb worktree: ${e.text()}"
+            return
+        } }
+    }
+    if !back { u.trees.done = .None }
+    u.trees.errands.push(move e)
+    u.trees_shown()
+}
+
+/// Hears from those that run.
+fn Ui.watch_errands(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = 0
+    while i < u.trees.errands.len() {
+        let now: u64 = std.sys.Clock.now()
+        let (done, code): (bool, i32) = (false, 0)
+        if u.trees.errands[i].until != 0 {
+            // Elsewhere one sees by the list that it is done.
+            let left: bool = false
+            for p in u.trees.errands[i].what { if u.trees.known.list.any({ t => t.path == p }) != u.trees.errands[i].back { left = true } }
+            done = !left || now > u.trees.errands[i].until
+            if !done && now > u.trees.at + 1000 * MS { u.trees.due = true }
+        } else {
+            let one: bool = ttb.sys.read_some(u.trees.errands[i].child.stdout, mut u.trees.errands[i].out, 65536) is .Closed
+            let two: bool = ttb.sys.read_some(u.trees.errands[i].child.stderr, mut u.trees.errands[i].out, 65536) is .Closed
+            if u.trees.errands[i].ended.is_none() { match u.trees.errands[i].child.try_wait() {
+                .Code(n) => u.trees.errands[i].ended = .Some((n, now)),
+                .Signal(n) => u.trees.errands[i].ended = .Some((128 + n, now)),
+                .Running => {},
+            } }
+            if u.trees.errands[i].ended is .Some(e) {
+                done = (one && two) || now > e.1 + 500 * MS
+                code = e.0
+            }
+        }
+        if !done {
+            i += 1
+            continue
+        }
+        let e: Errand = u.trees.errands.remove(i) catch { _ => return }
+        if e.until == 0 { e.child.close_pipes() }
+        if code != 0 {
+            let said: Vec<str> = []
+            for x in std.text.from_utf8_lossy(e.out.view_of()).lines() { if x.starts_with("ttb: ") { said.push(x[5..x.len()].clone()) } }
+            u.note = if said.is_empty() { "ttb worktree failed" } else { std.text.join(said, "; ") }
+        }
+        // What was asked for before it was done still has them.
+        l.ahead.outdated()
+        u.read_trees(mut l)
+        if !e.back {
+            let names: Vec<str> = []
+            let gone: Vec<str> = []
+            for p in e.what { if !u.trees.known.list.any({ t => t.path == p }) {
+                gone.push(p.clone())
+                for g in u.trees.known.gone { if g.path == p {
+                    names.push(g.name.clone())
+                    break
+                } }
+            } }
+            if !gone.is_empty() { u.trees.done = .Some(Tidied { paths: gone, names, until: now + UNDO_STAYS * 1000 * MS }) }
+        } else if code == 0 { u.note = if e.what.len() == 1 { u.say("{} is back").replace("{}", e.what[0]) } else { u.say("{} worktrees are back").replace("{}", "${e.what.len()}") } }
+        u.side_stale = true
+        u.history.looked = 0
+        u.trees_shown()
+    }
+}
+
+/// What speaks against removing it, or how it ended.
+fn Ui.tidy_why(u: Ui, t: Worktree, now: u64) -> str {
+    let out: Vec<str> = []
+    if t.lost > 0 { out.push(u.say("only there: {}").replace("{}", "${std.text.join(t.loses, ", ")}${if t.lost > t.loses.len() { " +${t.lost - t.loses.len()}" } else { "" }}")) }
+    if !t.finished() {
+        if t.locked { out.push(u.say("locked").clone()) }
+        if t.changed > 0 { out.push(u.say("{} changed").replace("{}", "${t.changed}")) }
+        if t.own > 0 && !t.landed() { out.push(if t.own == 1 { u.say("1 commit").clone() } else { u.say("{} commits").replace("{}", "${t.own}") }) }
+        if !t.tabs.is_empty() { out.push(if t.tabs.len() == 1 { u.say("a tab is open").clone() } else { u.say("{} tabs are open").replace("{}", "${t.tabs.len()}") }) }
+        if out.is_empty() { out.push(u.say("made just now").clone()) }
+        return std.text.join(out, " · ")
+    }
+    out.push(if t.landed() { u.landed_said(t, now) } else { u.say("no commits of its own").clone() })
+    if u.trees.sizes.lookup(t.path) is .Some(kb) && kb > 0 { out.push(room_said(kb)) }
+    std.text.join(out, " · ")
+}
+
+/// Opens the box: with all of them, or only with some.
+fn Ui.show_tidy(mut u: Ui, only: Vec<str>) needs { std.sys.Host } {
+    let now: u64 = ttb.server.epoch()
+    // All of them, whatever the page is narrowed to.
+    let word: str = std.mem.replace(mut u.trees.only, "")
+    let (used, done) = u.sorted_trees()
+    u.trees.only = word
+    let rows: Vec<TidyRow> = []
+    for t in done { if only.is_empty() || only.contains(t.path) { rows.push(TidyRow { path: t.path.clone(), name: t.name(), why: u.tidy_why(t, now), safe: t.lost == 0, landed: t.landed(), on: t.lost == 0 }) } }
+    for t in used { if !t.main && !t.locked && (only.is_empty() || only.contains(t.path)) { rows.push(TidyRow { path: t.path.clone(), name: t.name(), why: u.tidy_why(t, now), safe: false, landed: t.landed(), on: false }) } }
+    rows.retain { r => !u.at_errand(r.path) }
+    if rows.is_empty() {
+        u.note = "there is no worktree to remove"
+        return
+    }
+    // One alone is what was meant.
+    if only.len() == 1 { rows[0].on = true }
+    u.trees.box = Tidy { rows, at: 0 }
+    u.trees.box.at = u.trees.box.rows.len() + 2
+    u.finder = Finder { open: true, mode: "tidy", title: "Clean Up Worktrees" }
+}
+
+fn Tidy.picked(t: Tidy) -> u64 {
+    let n: u64 = 0
+    for r in t.rows { if r.on { n += 1 } }
+    n
+}
+
+/// How many of them have room, and what the box takes.
+fn Ui.tidy_shown(u: Ui) -> u64 {
+    let room: u64 = if u.paints() { (u.high_from(1) / std.num.max(u.px(ROW_HIGH), 1)).saturating_sub(7) } else { u.rows.saturating_sub(9) }
+    std.num.min(u.trees.box.rows.len(), std.num.clamp(room, 1, 14))
+}
+
+pub fn Ui.tidy_box(u: Ui) -> (u64, u64, u64, u64) {
+    let w: u64 = std.num.min(76, u.cols.saturating_sub(2))
+    let h: u64 = std.num.min(u.tidy_shown() + (if u.paints() { 6 } else { 7 }), u.rows)
+    (std.num.min((u.rows - h) / 3, 6), (u.cols - w) / 2, h, w)
+}
+
+fn Ui.draw_tidy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) {
+    let (y, x, h, w) = u.tidy_box()
+    let painted: bool = u.paints()
+    let many: u64 = u.tidy_shown()
+    let n: u64 = u.trees.box.rows.len()
+    let at: u64 = u.trees.box.at
+    if at < n {
+        if at < u.trees.box.top { u.trees.box.top = at }
+        if at >= u.trees.box.top + many { u.trees.box.top = at + 1 - many }
+    }
+    u.trees.box.top = std.num.min(u.trees.box.top, n - many)
+    u.frame(mut rows, y, x, h, w, "")
+    let left: u64 = x + SURE_PAD
+    let end: u64 = x + w - SURE_PAD
+    let r: u64 = if painted { y } else { y + 1 }
+    let kinds: Vec<u8> = [LINE_TABS]
+    put(mut rows, r, left, end - left, u.say(u.finder.title), 0, ttb.vt.BOLD)
+    if n > many { put_plain_end(mut rows, painted, r, end, "${u.trees.box.top + 1}–${u.trees.box.top + many} / $n") }
+    r += 1
+    for k in 0..many {
+        let i: u64 = u.trees.box.top + k
+        let t: TidyRow = u.trees.box.rows[i].clone()
+        u.draw_tick(mut rows, r, left, end, t.on, at == i, t.name, t.why, "\x1bT$i\t")
+        kinds.push(LINE_ROW)
+        r += 1
+    }
+    kinds.push(LINE_GAP)
+    r += 1
+    let branches: bool = u.trees.box.branches
+    u.draw_tick(mut rows, r, left, end, branches, at == n, u.say("Delete their local branches that are merged"), "", "\x1bT$n\t")
+    kinds.push(LINE_ROW)
+    kinds.push(LINE_GAP)
+    r += 2
+    let some: u64 = u.trees.box.picked()
+    let bad: bool = u.trees.box.rows.any({ t => t.on && !t.safe })
+    let go: str = u.say("Remove {}").replace("{}", "$some")
+    let no: str = u.say("Cancel").clone()
+    let from: u64 = end - breadth(go) - 4
+    for b in [(from - breadth(no) - 5, no, "\x1bN", n + 1, TAG_BUTTON), (from, go, "\x1bY", n + 2, if bad { TAG_BAD } else { TAG_MAIN })] {
+        let to: u64 = b.0 + breadth(b.1) + 4
+        let on: bool = at == b.3
+        let off: bool = b.3 == n + 2 && some == 0
+        put(mut rows, r, b.0, to - b.0, "  ${b.1}  ", if b.4 == TAG_BAD { ttb.vt.PALETTE + 1 } else { 0 }, if on && !painted { ttb.vt.INVERSE } else if off && !painted { ttb.vt.DIM } else { 0 })
+        if painted { tag(mut rows, r, b.0, to, b.4 | (if off { STATE_OFF } else if on { STATE_RING } else { 0 })) }
+        u.buttons.push(Button { row: r, from: b.0, to, keys: b.2.clone(), name: b.1.clone(), over: true, off })
+    }
+    kinds.push(LINE_ROW)
+    kinds.push(LINE_EDGE)
+    if painted { u.lay_lane(y, x, w, kinds, true) }
+}
+
+fn put_plain_end(mut rows: Vec<ttb.vt.Row>, painted: bool, row: u64, end: u64, text: str) {
+    let _ = if painted { put_end(mut rows, row, end, text, 0, ttb.vt.DIM) } else { put(mut rows, row, end.saturating_sub(breadth(text)), breadth(text), text, 0, ttb.vt.DIM) }
+}
+
+/// A row with a box to tick. All of it takes the press.
+fn Ui.draw_tick(mut u: Ui, mut rows: Vec<ttb.vt.Row>, r: u64, left: u64, end: u64, on: bool, here: bool, name: str, why: str, keys: str) {
+    let painted: bool = u.paints()
+    let attr: u16 = if here && !painted { ttb.vt.INVERSE } else { 0 }
+    if painted {
+        tag(mut rows, r, left, left + 3, if on { TAG_BOX_FULL } else { TAG_BOX })
+        if here { mark_state(mut rows, r, left, left + 3, STATE_RING) }
+    } else { put(mut rows, r, left, 3, if on { "[x]" } else { "[ ]" }, 0, attr) }
+    let from: u64 = left + 4
+    let most: u64 = end - from
+    let n: u64 = put(mut rows, r, from, most, elided(name, if why == "" { most } else { most / 2 }), 0, 0)
+    let room: u64 = end.saturating_sub(from + n + 2)
+    if why != "" { put_plain_end(mut rows, painted, r, end, clipped(why, room)) }
+    u.buttons.push(Button { row: r, from: left, to: end, keys: keys.clone(), name: name.clone(), over: true })
+}
+
+/// The keys of the box: Space ticks, Tab and the arrows go on, Enter on a button does what it says.
+fn Ui.tidy_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let i: u64 = 0
+    let n: u64 = u.trees.box.rows.len()
+    while i < b.len() && u.finder.open && u.finder.mode == "tidy" {
+        // What a click sends.
+        if b[i] == 27 && i + 1 < b.len() && (b[i + 1] == 'T' || b[i + 1] == 'N' || b[i + 1] == 'Y') {
+            let what: u8 = b[i + 1]
+            i += 2
+            if what == 'N' {
+                u.finder.open = false
+                return true
+            }
+            if what == 'Y' {
+                u.tidy_go(mut l)?
+                return true
+            }
+            let k: u64 = 0
+            while i < b.len() && b[i] >= '0' && b[i] <= '9' {
+                k = k * 10 + (b[i] - '0').to_u64()
+                i += 1
+            }
+            i += 1
+            u.trees.box.at = std.num.min(k, n)
+            u.tidy_tick(k)
+            continue
+        }
+        let at: u64 = u.trees.box.at
+        match next_key(b, mut i) {
+            .Escape => {
+                u.finder.open = false
+                return true
+            },
+            .Up | .BackTab | .Left => u.trees.box.at = if at == 0 { n + 2 } else { at - 1 },
+            .Down | .Tab | .Right => u.trees.box.at = (at + 1) % (n + 3),
+            .Text(s) if s == " " => u.tidy_tick(at),
+            .Enter => {
+                if at <= n { u.tidy_tick(at) } else if at == n + 1 { u.finder.open = false } else { u.tidy_go(mut l)? }
+            },
+            _ => {},
+        }
+    }
+    true
+}
+
+fn Ui.tidy_tick(mut u: Ui, i: u64) { if i < u.trees.box.rows.len() { u.trees.box.rows[i].on = !u.trees.box.rows[i].on } else if i == u.trees.box.rows.len() { u.trees.box.branches = !u.trees.box.branches } }
+
+fn Ui.tidy_go(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let some: Vec<str> = []
+    for r in u.trees.box.rows { if r.on { some.push(r.path.clone()) } }
+    if some.is_empty() { return }
+    u.finder.open = false
+    let branches: bool = u.trees.box.branches
+    u.run_errand(mut l, false, some, branches)?
+}
+
+/// Removes one: at once when nothing is lost, as that can be undone, else after a question.
+fn Ui.remove_tree(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let .Some(t) = u.tree_at(path) else { return }
+    if u.at_errand(path) { return }
+    if t.main {
+        u.note = "the main checkout can't be removed"
+        return
+    }
+    if t.locked {
+        u.note = "${t.name()} is locked: git worktree unlock allows it"
+        return
+    }
+    if t.finished() && t.lost == 0 {
+        u.run_errand(mut l, false, [path.clone()], true)?
+        return
+    }
+    let more: Vec<str> = [u.tidy_why(t, ttb.server.epoch())]
+    if t.changed > 0 || t.own > 0 { more.push(u.say("What git knows of can be restored").clone()) }
+    if t.lost > 0 { more.push(u.say("Ignored files can't be restored").clone()) }
+    u.sure_of(u.say("Remove the worktree {}?").replace("{}", t.name()), std.text.join(more, "\n"), [("Keep", "KeepOpen", ""), (if t.lost > 0 { "Remove Anyway" } else { "Remove Worktree" }, "WorktreeRemoveNow", path.clone())], 0)
+}
+
+/// What is offered in the corner about worktrees, if anything is.
+fn Ui.trees_notice(u: Ui) -> Option<Notice> {
+    if u.trees.done is .Some(d) {
+        let title: str = if d.paths.len() == 1 { u.say("Removed {}").replace("{}", last_part(d.paths[0])) } else { u.say("Removed {} worktrees").replace("{}", "${d.paths.len()}") }
+        return if d.names.is_empty() { .None } else { .Some(Notice { title, about: u.say("Kept, and can be restored"), yes: ("Undo", "WorktreesUndo"), more: "", no: ("Close", "WorktreesDone") }) }
+    }
+    let .Some(h) = u.trees.hint else { return .None }
+    if u.conf.trees { return .None }
+    .Some(Notice { title: u.say("{} worktrees").replace("{}", "${h.1}"), about: u.say("See what happens in each, and clean up"), yes: ("Turn On Worktrees", "WorktreesOn"), more: "WorktreesHint", no: ("Not Now", "WorktreesLater") })
+}
+
+/// The actions of the page; false when `name` isn't one of them.
+fn Ui.trees_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    match name {
+        "WorktreesOn" => {
+            u.trees.hint = .None
+            if !save_setting("module_worktrees", .Bool(true)) { u.note = "couldn't write ${config_dir()}/config.json" }
+            u.reload()
+            if u.conf.trees && !u.shows_trees() { u.show_panel(mut l, TREE_TAB)? }
+            return true
+        },
+        "WorktreesHint" => {
+            u.right_at = u.ask_at
+            u.menu("Worktrees", [("Open Settings, Modules", "WorktreesSetting", ""), ("Don't Show This Again", "WorktreesNever", "")])
+            return true
+        },
+        "WorktreesSetting" => {
+            u.settings_page("module_worktrees")
+            return true
+        },
+        "WorktreesNever" | "WorktreesLater" => {
+            if u.trees.hint is .Some(h) {
+                let _ = save_setting("worktrees_hint", if name == "WorktreesNever" { .Bool(false) } else { with_key(if u.conf.trees_hint is .Object { .. } { u.conf.trees_hint.clone() } else { std.json.Value.parse("{}") ?? .Null }, h.0, std.json.Value.parse("${h.1}") ?? .Null) })
+                u.trees.hint = .None
+                u.reload()
+            }
+            return true
+        },
+        _ => {},
+    }
+    if name == "ScmBranchWay" {
+        u.menu(arg, [("Switch Here", "ScmCheckoutBranch", arg.clone()), ("Open in a Worktree…", "WorktreeOpenBranch", arg.clone())])
+        return true
+    }
+    let ours: bool = name.starts_with("Worktrees") || name == "ShowRightPanelWorktrees" || " WorktreeHistory WorktreeGoTab WorktreeTabs WorktreeTab WorktreeDiff WorktreeBring WorktreeMerged WorktreeChanges WorktreeRemoveThis WorktreeRemoveNow WorktreeRestoreThis WorktreeMenu WorktreeSwitch WorktreeRestore WorktreeAtTab WorktreeOpenBranch WorktreeOfPull ".contains(" $name ")
+    if !ours { return false }
+    if !u.conf.trees {
+        u.settings_page("module_worktrees")
+        return true
+    }
+    // From Search Everywhere nothing may be known yet.
+    if !u.trees.read && name != "ShowRightPanelWorktrees" {
+        u.find_repo(mut l)?
+        if u.panel.repo == "" {
+            u.note = "not in a git repository"
+            return true
+        }
+        if u.trees.root == "" { u.trees.root = u.panel.repo.clone() }
+        l.ahead.outdated()
+        u.read_trees(mut l)
+    }
+    let f: Vec<str> = arg.split("\t")
+    let key: str = if arg == "" { u.tree_picked() } else { f[0].clone() }
+    match name {
+        "ShowRightPanelWorktrees" => u.show_panel(mut l, TREE_TAB)?,
+        "WorktreesCleanUp" => u.show_tidy([]),
+        "WorktreesUndo" => if u.trees.done.clone() is .Some(d) {
+            u.trees.done = .None
+            u.run_errand(mut l, true, d.names, false)?
+        },
+        "WorktreesDone" => u.trees.done = .None,
+        "WorktreesFilter" => if arg == "" { u.ask("Show only worktrees with this in their name", name) } else {
+            u.trees.only = arg.clone()
+            if u.shows_trees() { u.tree_rows() } else { u.show_panel(mut l, TREE_TAB)? }
+        },
+        "WorktreeMenu" => {
+            u.hang_on("\0WorktreeMenu")
+            u.tree_menu(key)
+        },
+        "WorktreeGoTab" => if u.tree_at(key) is .Some(t) {
+            if t.tabs.is_empty() { if !t.gone { u.tab_menu(l, key) } } else if t.tabs.len() == 1 { u.go_to_pane(mut l, "${t.tabs[0].ws} ${t.tabs[0].tab}", "${t.tabs[0].pane}")? } else {
+                let ways: Vec<(str, str, str)> = []
+                for x in t.tabs {
+                    let does: str = u.say(status_said(x.status)).clone()
+                    ways.push(("${x.label}${if x.agent == "" { "" } else { "  ${agent_said(x.agent)}${if does == "" { "" } else { ", $does" }}" }}", "WorktreeAtTab", "${x.ws} ${x.tab}\t${x.pane}"))
+                }
+                u.menu(u.tree_title(t), ways)
+            }
+        },
+        "WorktreeAtTab" => if f.len() == 2 { u.go_to_pane(mut l, f[0], f[1])? },
+        "WorktreeOpenBranch" => {
+            // Beside those that ttb makes, on the branch that is there already.
+            let name: str = arg.replace("/", "-")
+            let root: str = u.trees.known.list[0].path.clone()
+            let at: str = "$root$TREES$name"
+            let r: ttb.sys.Done = u.run(mut l, ["sh", "-c", TREE_OPEN.clone(), "sh", at.clone(), arg.clone()], root)
+            if r.code != 0 {
+                u.note = "git: ${r.err.trim()}"
+                return true
+            }
+            u.trees.due = true
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(at)}}")?
+        },
+        "WorktreeOfPull" => if f.len() == 2 && !u.trees.known.list.is_empty() {
+            // It asks the network, so a tab shows it.
+            let root: str = u.trees.known.list[0].path.clone()
+            let head: str = in_quotes(f[1])
+            let at: str = in_quotes("${TREES[1..TREES.len()]}${f[1].replace("/", "-")}")
+            let _ = u.run(mut l, ["sh", "-c", TREE_HIDE.clone()], root)
+            let line: str = "git fetch origin pull/${f[0]}/head:$head && git worktree add $at $head && cd $at"
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(root)},\"type\":${std.json.encode(line)}}")?
+        },
+        "WorktreeTabs" => u.tab_menu(l, key),
+        "WorktreeTab" => {
+            let agent: str = if f.len() > 1 { f[1].clone() } else { "" }
+            let line: str = if agent == "" { "" } else { ttb.server.text(u.conf.launch, agent) }
+            if agent != "" {
+                used("agent:$agent")
+                if line == "" { line = ttb.server.agent_program(agent) }
+            }
+            let _ = l.call("tab.new", "{\"ws\":\"${u.ws}\",\"cwd\":${std.json.encode(key)}${if line == "" { "" } else { ",\"type\":${std.json.encode(line)}" }}}")?
+            u.trees.due = true
+        },
+        "WorktreeDiff" => if u.tree_at(key) is .Some(t) { u.diff_tree(mut l, t) },
+        "WorktreeBring" => if u.tree_at(key) is .Some(t) { u.bring_tree(mut l, t)? },
+        "WorktreeChanges" => {
+            u.panel.repo = key.clone()
+            u.panel.other = key.clone()
+            u.panel.other_for = u.active
+            u.panel.focus = false
+            u.show_panel(mut l, 3)?
+        },
+        "WorktreeRemoveThis" => u.remove_tree(mut l, key)?,
+        "WorktreeRemoveNow" => u.run_errand(mut l, false, [key], true)?,
+        "WorktreeRestoreThis" => {
+            let gone: str = if key.starts_with("gone ") { key["gone ".len()..key.len()].clone() } else { key.clone() }
+            u.trees.open = ""
+            u.run_errand(mut l, true, [gone], false)?
+        },
+        "WorktreeSwitch" => {
+            let all: Vec<Hit> = []
+            let now: u64 = ttb.server.epoch()
+            let (used, done) = u.sorted_trees()
+            for some in [used, done] { for t in some { if !t.gone { all.push(Hit { label: u.tree_title(t), detail: u.tree_about(t, now), act: "WorktreeGoTab", arg: t.path.clone() }) } } }
+            u.finder = Finder { open: true, mode: "pick", title: "Switch Worktree", all }
+            u.filter_hits()
+        },
+        "WorktreeRestore" => {
+            let all: Vec<Hit> = []
+            for g in u.trees.known.gone { all.push(Hit { label: g.name.clone(), detail: u.say("removed {} ago").replace("{}", ago(ttb.server.epoch().saturating_sub(g.at))), act: "WorktreeRestoreThis", arg: g.name.clone() }) }
+            if all.is_empty() {
+                u.note = "no worktree was removed"
+                return true
+            }
+            u.finder = Finder { open: true, mode: "pick", title: "Restore Worktree", all }
+            u.filter_hits()
+        },
+        "WorktreeHistory" => u.show_tree_history(mut l, key)?,
+        "WorktreeMerged" => if u.tree_at(key) is .Some(t) { u.show_landing(mut l, t)? },
+        _ => {},
+    }
+    true
+}
+
+/// Everything a worktree has that the main branch hasn't, also what isn't committed.
+fn Ui.diff_tree(mut u: Ui, mut l: Link, t: Worktree) needs { ttb.sys.Sys, std.sys.Host } {
+    if t.gone || t.base == "" { return }
+    let r: ttb.sys.Done = u.run(mut l, tree_diff(t.base), t.path)
+    if r.out.trim() == "" {
+        u.note = "nothing changed"
+        return
+    }
+    u.open_diff("${u.tree_title(t)}: ${u.say("All Changes")}", r.out)
+}
+
+/// New files count too: they are added to an index of their own.
+const TREE_DIFF: str = r#"f=$(mktemp) || exit 1; d=$(git rev-parse --absolute-git-dir) && cp "$d/index" "$f" && GIT_INDEX_FILE=$f git add -A 2>/dev/null; GIT_INDEX_FILE=$f git diff --cached --no-color --no-ext-diff $2 "$1" --; rm -f "$f""#
+
+fn tree_diff(base: str) -> Vec<str> { ["sh", "-c", TREE_DIFF.clone(), "sh", base.clone(), "-M"] }
+
+fn in_quotes(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+/// Whether the work of the worktree in that folder is in the main branch; false when nobody looked.
+fn Ui.was_merged(u: Ui, path: str) -> bool { u.conf.trees && (if u.tree_at(path) is .Some(t) { t.landed() } else { false }) }
+
+/// Keeps the folder of the worktrees out of `git status`.
+const TREE_HIDE: str = r#"e=$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude; grep -qs '^/.ttb/worktrees/$' "$e" || { mkdir -p "${e%/*}"; printf '\n/.ttb/worktrees/\n' >>"$e"; }"#
+
+/// A worktree for a branch that is there. Where they are is kept out of `git status`, as `ttb worktree new` does.
+const TREE_OPEN: str = r#"e=$(git rev-parse --path-format=absolute --git-common-dir)/info/exclude; grep -qs '^/.ttb/worktrees/$' "$e" || { mkdir -p "${e%/*}"; printf '\n/.ttb/worktrees/\n' >>"$e"; }; git worktree add --quiet "$1" "$2""#
+
+/// Puts the changes of a worktree into the checkout in front, not committed. All of them or none.
+const TREE_BRING: str = r#"f=$(mktemp) || exit 1; p=$(mktemp) || exit 1; d=$(git -C "$2" rev-parse --absolute-git-dir) && cp "$d/index" "$f" && GIT_INDEX_FILE=$f git -C "$2" add -A 2>/dev/null; GIT_INDEX_FILE=$f git -C "$2" diff --cached --no-color --no-ext-diff --binary "$1" -- >"$p"; git apply --whitespace=nowarn "$p"; c=$?; rm -f "$f" "$p"; exit $c"#
+
+fn Ui.bring_tree(mut u: Ui, mut l: Link, t: Worktree) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    u.find_repo(mut l)?
+    let here: str = u.panel.repo.clone()
+    if here == "" || here == t.path {
+        u.note = "go to the checkout that should get them first"
+        return
+    }
+    let r: ttb.sys.Done = u.run(mut l, ["sh", "-c", TREE_BRING.clone(), "sh", t.base.clone(), t.path.clone()], here)
+    u.note = if r.code == 0 { u.say("The changes of {} are here, not committed").replace("{}", t.name()) } else { u.say("They don't fit onto what is here; nothing was changed. Merge its branch instead").clone() }
+    u.side_stale = true
+    u.trees.due = true
+}
+
+/// How many other worktrees of the repository on the Changes page have something that isn't committed.
+fn Ui.changed_elsewhere(u: Ui) -> u64 {
+    if !u.conf.trees || !u.trees.known.list.any({ t => t.path == u.panel.repo }) { return 0 }
+    let n: u64 = 0
+    for t in u.trees.known.list { if t.path != u.panel.repo && t.changed > 0 { n += 1 } }
+    n
+}
+
+/// The branches one can switch to, and those that are checked out in another worktree, where one goes instead.
+fn Ui.branch_menu(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    let (other, free): (Vec<Hit>, Vec<Hit>) = ([], [])
+    let here: str = u.panel.repo.clone()
+    for x in u.run(mut l, ["git", "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%09%(worktreepath)", "refs/heads"], here).out.lines() {
+        let f: Vec<str> = x.split("\t")
+        if f.len() != 2 || f[0] == "" || f[1] == here { continue }
+        if f[1] == "" { free.push(Hit { label: f[0].clone(), act: "ScmBranchWay", arg: f[0].clone() }) } else { other.push(Hit { label: f[0].clone(), detail: "${u.say("in {}").replace("{}", last_part(f[1]))}", act: "WorktreeGoTab", arg: f[1].clone() }) }
+    }
+    let all: Vec<Hit> = [Hit { label: "Create Branch…", act: "ScmCreateBranch" }]
+    for i in 0..free.len() {
+        let h: Hit = free[i].clone()
+        h.apart = i == 0
+        all.push(h)
+    }
+    for i in 0..other.len() {
+        let h: Hit = other[i].clone()
+        h.apart = i == 0
+        all.push(h)
+    }
+    let first: bool = true
+    for x in [("Fetch", "ScmFetch"), ("Pull", "ScmPull"), ("Push", "ScmPush")] {
+        all.push(Hit { label: x.0.clone(), act: x.1.clone(), apart: first })
+        first = false
+    }
+    u.finder = Finder { open: true, mode: "pick", title: "Switch to branch", all }
+    u.filter_hits()
+    u.finder.at = if u.finder.hits.len() > 4 { 1 } else { 0 }
+}
+
+/// The worktree with the branch of an open pull request.
+fn Ui.tree_of_pull(u: Ui, n: str) -> Option<Worktree> {
+    if !u.conf.trees { return .None }
+    for k in u.hub.lists { for x in k.items { if "${x.n}" == n && x.head != "" { for t in u.trees.known.list { if !t.main && t.branch == x.head { return .Some(t.clone()) } } } } }
+    .None
+}

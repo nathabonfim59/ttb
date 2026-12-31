@@ -169,6 +169,8 @@
 | Ключ | По умолчанию | |
 |---|---|---|
 | `module_github` | `true` | вкладка [GitHub](github.md) в правой панели |
+| `module_worktrees` | `false` | страница [Рабочие деревья](worktrees.md#the-page-of-all-worktrees) в панели |
+| `worktrees_hint` | | `false` никогда не предлагает этот модуль; сюда ttb пишет, сколько рабочих деревьев было в репозитории при *Не сейчас* |
 | `module_tailscale` | `false` | [телефоны](phone.md#with-tailscale) и [машины](remote.md#machines-in-your-tailscale-network) в вашей сети Tailscale |
 | `module_lsp` | `false` | [языковые серверы](editor.md#language-servers) для файлов в редакторе. Пока этого ключа нет, действует старое имя, `editor_lsp` |
 

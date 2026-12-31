@@ -1,0 +1,301 @@
+/// Worktrees in the history. The page of all commits says which commits are the newest of a worktree, what isn't
+/// committed there, and where its work came to the main branch; and one worktree alone has a history of its own.
+namespace ttb.client
+
+/// What a row of the history is, when it isn't only a commit: what isn't committed in a worktree, the commit that
+/// brought one to the main branch, the one it began at, and what a removed one was like at its end.
+pub const PAST_LOOSE: u8 = 1
+pub const PAST_LANDED: u8 = 2
+pub const PAST_START: u8 = 3
+pub const PAST_KEPT: u8 = 4
+
+/// The commits of one worktree, up to the one of the main branch it began at. Its arguments are the main branch, the
+/// newest commit, that first one or "", the one that brought it to the main branch or "", the paths of a search in
+/// lines, and how git is asked.
+const TREE_PAST: str = r#"t=$1 h=$2 b=$3 i=$4 f=$5; shift 5; set -f; IFS='
+'; [ "$b" ] || b=$(git merge-base "$t" "$h"); [ "$i" ] && "$@" --no-walk "$i" -- $f; if [ "$b" ] && [ "$b" != "$(git rev-parse "$h^{commit}")" ]; then n=; for p in $(git rev-parse "$b^@"); do n="$n
+^$p"; done; "$@" "$h" $n -- $f; else "$@" -n 30 "$h" -- $f; fi"#
+
+/// What the page is about, when that is one worktree.
+struct TreePast {
+    key: str = ""
+    name: str = ""
+    head: str = ""
+    base: str = ""
+    into: str = ""
+    /// What the rows of worktrees were made from.
+    turn: u64 = 0
+}
+
+/// How many commits up to its first one, and what the worktree changed, above its history.
+fn Ui.tree_past_said(u: Ui) -> str {
+    if u.tree_at(u.history.tree.key) is .Some(t) {
+        let out: Vec<str> = []
+        if t.own > 0 { out.push(if t.own == 1 { u.say("1 commit").clone() } else { u.say("{} commits").replace("{}", "${t.own}") }) }
+        if t.sum != "" { out.push(counts_of(t.sum)) }
+        if t.changed > 0 { out.push(u.say("{} not committed").replace("{}", "${t.changed}")) }
+        if t.landed() { out.push(u.landed_said(t, u.trees.now)) }
+        if u.pull_of(t) is .Some(p) { out.push("#${p.n}") }
+        return if out.is_empty() { u.say("no commits of its own").clone() } else { std.text.join(out, " · ") }
+    }
+    if u.history.tree.key.starts_with("gone ") && u.removed_at(u.history.tree.name) is .Some(g) { return u.say("removed {} ago").replace("{}", ago(u.trees.now.saturating_sub(g.at))) }
+    ""
+}
+
+/// Opens the history of a worktree, or of a removed one as `gone NAME`.
+fn Ui.show_tree_history(mut u: Ui, mut l: Link, key: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if u.trees.known.list.is_empty() { return }
+    let root: str = u.trees.known.list[0].path.clone()
+    let about: TreePast = TreePast { key: key.clone(), turn: u.trees.turn }
+    if key.starts_with("gone ") {
+        let .Some(g) = u.removed_at(key["gone ".len()..key.len()]) else { return }
+        about.name = g.name.clone()
+        about.head = g.refname.clone()
+    } else {
+        let .Some(t) = u.tree_at(key) else { return }
+        about.name = u.tree_title(t)
+        about.head = t.head.clone()
+        about.base = if t.main { "" } else { t.base.clone() }
+        about.into = if t.main { "" } else { t.into.clone() }
+        // In its own folder its files can be opened; one that is gone has none.
+        if !t.gone { root = t.path.clone() }
+    }
+    u.show_history(mut l, root, "")
+    if !u.history_there() { return }
+    u.history.all = false
+    u.history.tree = about
+    u.history_doc(0)
+    u.ask_history(mut l)
+}
+
+/// The commit that brought a worktree to the main branch, among all commits.
+fn Ui.show_landing(mut u: Ui, mut l: Link, t: Worktree) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if t.into == "" { return }
+    u.show_history(mut l, u.trees.known.list[0].path, "")
+    if !u.history_there() { return }
+    u.history.goal = t.into.clone()
+}
+
+/// What asks git for them.
+fn TreePast.line(t: TreePast, trunk: str, count: u64, search: (Vec<str>, Vec<str>)) -> Vec<str> {
+    let argv: Vec<str> = ["sh", "-c", TREE_PAST.clone(), "sh", if trunk == "" { t.head.clone() } else { trunk.clone() }, t.head.clone(), t.base.clone(), t.into.clone(), std.text.join(search.1, "\n")]
+    for x in commits_line(count) { argv.push(x.clone()) }
+    for x in search.0 { argv.push(x.clone()) }
+    argv
+}
+
+/// The row for what isn't committed in a worktree.
+fn Ui.loose_row(u: Ui, t: Worktree, head: Commit) -> Commit {
+    let names: Vec<str> = []
+    for f in t.files { if names.len() < 3 { names.push(last_part(f)) } }
+    let more: u64 = t.changed - std.num.min(t.changed, names.len())
+    Commit {
+        id: "loose ${t.path}", short: "loose ${t.path}", parents: [head.id.clone()], author: "", at: head.at, made: "", day: head.day.clone(), wrote: "", refs: [], head: head.head, trunk: false,
+        subject: "${u.say("Not committed")}: ${std.text.join(names, ", ")}${if more == 0 { "" } else { " +$more" }}", kind: PAST_LOOSE, tree: t.path.clone(),
+    }
+}
+
+/// Puts what is known of the worktrees between the commits.
+fn Ui.with_trees(mut u: Ui, mut all: Vec<Commit>) {
+    if !u.conf.trees || !u.trees.read || u.history.file != "" || u.history.query.trim() != "" { return }
+    if !u.trees.known.list.any({ t => t.path == u.history.root }) { return }
+    let own: TreePast = u.history.tree.clone()
+    u.history.tree.turn = u.trees.turn
+    if own.key != "" {
+        for i in 0..all.len() {
+            if own.into != "" && all[i].id == own.into {
+                all[i].kind = PAST_LANDED
+                all[i].trunk = false
+                all[i].head = false
+                all[i].subject = "${u.say("Merged into {}").replace("{}", u.trees.known.main)}: ${all[i].subject}"
+                // The line goes on to what it brought there.
+                all[i].parents = if i + 1 < all.len() { [all[i + 1].id.clone()] } else { [] }
+            } else if own.base != "" && all[i].id == own.base {
+                all[i].kind = PAST_START
+                all[i].subject = "${u.say("From {}").replace("{}", u.trees.known.main)}: ${all[i].subject}"
+                all[i].parents = []
+            } else if own.key.starts_with("gone ") && all[i].subject.starts_with("ttb: worktree ") {
+                all[i].kind = PAST_KEPT
+                all[i].subject = u.say("What wasn't committed when it was removed").clone()
+            }
+        }
+        // Lines only go to what is on the page.
+        let here: Vec<str> = []
+        for c in all { here.push(c.id.clone()) }
+        for c in mut all { c.parents.retain { p => here.contains(p) } }
+    }
+    for t in u.trees.known.list { if own.key == "" || own.key == t.path {
+        for i in 0..all.len() { if all[i].id == t.head && all[i].kind != PAST_START || own.key == t.path && all[i].id == t.head {
+            all[i].tree = t.path.clone()
+            if t.changed > 0 {
+                let x: Commit = u.loose_row(t, all[i])
+                // One has the name of the worktree, the newest of its rows.
+                all[i].tree = ""
+                all.insert(i, x) catch { _ => {} }
+            }
+            break
+        } }
+    } }
+}
+
+/// The worktrees whose work this commit brought to the main branch, and that can go.
+fn Ui.landed_at(u: Ui, id: str) -> Vec<Worktree> {
+    let out: Vec<Worktree> = []
+    if !u.conf.trees || u.history.tree.key != "" || u.history.file != "" || !u.trees.known.list.any({ t => t.path == u.history.root }) { return out }
+    for t in u.trees.known.list { if t.into == id && t.finished() && !u.at_errand(t.path) { out.push(t.clone()) } }
+    out
+}
+
+/// The name that stands on a row for a worktree, with its sign.
+fn Ui.tree_mark(u: Ui, c: Commit) -> (str, u64) {
+    let name: str = ""
+    if u.history.tree.key == "" && c.tree != "" && u.tree_at(c.tree) is .Some(t) && !t.main { name = t.name() }
+    let some: Vec<Worktree> = u.landed_at(c.id)
+    if name == "" && some.len() == 1 { name = some[0].name() } else if some.len() > 1 { name = u.say("{} worktrees").replace("{}", "${some.len()}") }
+    if name == "" {
+        // The row above it, of what isn't committed, or the title has the name already.
+        let some: Vec<str> = c.refs.clone()
+        for t in u.trees.known.list { if u.conf.trees && t.head == c.id && t.branch != "" && t.branch == t.name() && (t.changed > 0 && u.history.tree.key == "" || u.history.tree.key == t.path) { some.retain { r => r != t.branch } } }
+        return first_name(some)
+    }
+    let rest: u64 = 0
+    for r in c.refs { if r != name { rest += 1 } }
+    ("${if u.paints() { std.text.from_scalar(SIGN_TREES) } else { "⌂" }} $name", rest)
+}
+
+/// `Clean Up` before the time in the row of such a commit; answers what is left of the row and to be said there.
+fn Ui.draw_landed(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, from: u64, given: u64, c: Commit, when: str, attr: u16) -> (u64, str) {
+    let some: Vec<Worktree> = u.landed_at(c.id)
+    if some.is_empty() || given < from + 50 { return (given, when.clone()) }
+    let end: u64 = if when == "" { given } else { u.put_last(mut rows, y, given, when, 0, attr | ttb.vt.DIM) - 1 }
+    let one: bool = some.len() == 1 && some[0].lost == 0
+    let word: str = " ${u.say(if one { "Clean Up" } else { "Clean Up…" })} "
+    let n: u64 = breadth(word)
+    put(mut rows, y, end - n, n, word, if u.paints() { 0 } else { ACCENT }, if u.paints() { 0 } else { attr })
+    if u.paints() { tag(mut rows, y, end - n, end, TAG_BUTTON) }
+    u.buttons.push(Button { row: y, from: end - n, to: end, keys: "\x1bT${c.id}\t", name: word.trim() })
+    (end - n - 1, "")
+}
+
+/// A press on that button: one goes at once, as it can be undone; of several one chooses.
+fn Ui.clean_landed(mut u: Ui, mut l: Link, id: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let some: Vec<str> = []
+    let whole: bool = true
+    for t in u.landed_at(id) {
+        some.push(t.path.clone())
+        if t.lost > 0 { whole = false }
+    }
+    if some.is_empty() { return }
+    if some.len() == 1 && whole { u.run_errand(mut l, false, some, true)? } else { u.show_tidy(some) }
+}
+
+/// The worktree that a row of the history belongs to: its folder, "" for none.
+fn Ui.tree_of_commit(u: Ui, c: Commit) -> str {
+    if u.history.tree.key != "" { return "" }
+    if c.tree != "" { return c.tree.clone() }
+    let some: Vec<Worktree> = u.landed_at(c.id)
+    if some.len() == 1 { some[0].path.clone() } else { "" }
+}
+
+/// Reads the files that aren't committed in a worktree in the way `commit_more` takes them. New ones count too.
+const LOOSE_MORE: str = r#"f=$(mktemp) || exit 1; d=$(git rev-parse --absolute-git-dir) && cp "$d/index" "$f" && GIT_INDEX_FILE=$f git add -A 2>/dev/null; printf 'x\036'; GIT_INDEX_FILE=$f git diff --cached -M --numstat -z HEAD --; rm -f "$f""#
+
+/// What asks for the message and files of a commit, or for the files of such a row, and where.
+fn Ui.more_asks(u: Ui, c: Commit) -> (Vec<str>, str) { if c.kind == PAST_LOOSE { (["sh", "-c", LOOSE_MORE.clone()], c.tree_path()) } else { (more_line(c.short), u.history.root.clone()) } }
+
+fn Commit.tree_path(c: Commit) -> str { if c.kind == PAST_LOOSE { c.id["loose ".len()..c.id.len()].clone() } else { c.tree.clone() } }
+
+/// Opens what isn't committed: all of it, or one file.
+fn Ui.show_loose(mut u: Ui, mut l: Link, c: Commit, file: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = tree_diff("HEAD")
+    if file != "" { argv.push(":(top,literal)$file") }
+    let (root, row): (str, u64) = (c.tree_path(), u.doc.row)
+    let r: ttb.sys.Done = u.run(mut l, argv, root)
+    if r.out.trim() == "" {
+        u.note = if r.code == 0 { "nothing changed" } else { "git: ${r.err.trim()}" }
+        return
+    }
+    u.open_diff("${if file == "" { u.say("Not committed").clone() } else { last_part(file) }} · ${last_part(root)}", r.out)
+    if u.doc.is_diff() {
+        u.doc.root = root
+        u.learn_diff(mut l)
+        u.history.under = u.doc.title.clone()
+        u.history.back_to = row
+    }
+    u.panel.focus = false
+}
+
+/// The name of the worktree and how one gets back to all branches, where the switch between branches is otherwise.
+fn Ui.draw_tree_ways(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, two: bool) {
+    let painted: bool = u.paints()
+    let end: u64 = x + w - (if painted { 3 } else { 2 })
+    let at: u64 = x + (if painted { 3 } else { 1 })
+    let back: str = " ‹ ${u.say("All Branches")} "
+    let n: u64 = put(mut rows, y, at, end - at, back, if painted { 0 } else { ACCENT }, 0)
+    if painted { tag(mut rows, y, at, at + n, TAG_BUTTON) }
+    u.buttons.push(Button { row: y, from: at, to: at + n, keys: "a", name: u.say("All Branches").clone() })
+    let from: u64 = at + n + 1
+    if from + 4 < end { put(mut rows, y, from, end - from, elided(u.history.tree.name, end - from), 0, ttb.vt.BOLD) }
+    if !two { return }
+    let all: str = " ${u.say("All Changes")} "
+    let long: u64 = breadth(all)
+    let gone: bool = u.history.tree.key.starts_with("gone ")
+    let stop: u64 = if gone { end } else { end - long - 1 }
+    let said: str = u.tree_past_said()
+    if stop > at + 4 { put(mut rows, y + 1, at, stop - at, clipped(said, stop - at), 0, ttb.vt.DIM) }
+    if gone { return }
+    put(mut rows, y + 1, end - long, long, all, if painted { 0 } else { ACCENT }, 0)
+    if painted { tag(mut rows, y + 1, end - long, end, TAG_BUTTON) }
+    u.buttons.push(Button { row: y + 1, from: end - long, to: end, keys: "d", name: all.trim() })
+}
+
+/// The keys that only a history with worktrees has; false for others.
+fn Ui.tree_history_key(mut u: Ui, mut l: Link, s: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let own: str = u.history.tree.key.clone()
+    match s {
+        "a" if own != "" => u.show_history(mut l, if u.trees.known.list.is_empty() { u.history.root.clone() } else { u.trees.known.list[0].path.clone() }, ""),
+        "d" if own != "" => if u.tree_at(own) is .Some(t) { u.diff_tree(mut l, t) },
+        "w" => if u.history_commit() is .Some(c) {
+            let path: str = u.tree_of_commit(c)
+            if path == "" { return false }
+            u.show_tree_history(mut l, path)?
+        },
+        _ => return false,
+    }
+    true
+}
+
+/// Shows a worktree in its page, open.
+fn Ui.point_at_tree(mut u: Ui, mut l: Link, path: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.shows_trees() { u.show_panel(mut l, TREE_TAB)? }
+    u.trees.open = path.clone()
+    u.trees.only = ""
+    u.tree_rows()
+    for i in 0..u.panel.rows.len() { if u.panel.rows[i].act == "tree" && u.panel.rows[i].arg == path { u.panel.at = i } }
+}
+
+/// The chip on a row takes a press: it shows its worktree. It is found by the cells it was put into.
+fn Ui.touch_tree_mark(mut u: Ui, rows: Vec<ttb.vt.Row>, y: u64, from: u64, end: u64, path: str) {
+    let sign: u32 = if u.paints() { SIGN_TREES } else { 0x2302 }
+    for c in from..std.num.min(end, rows[y].cells.len()) { if rows[y].cells[c].base() == sign {
+        let to: u64 = c
+        while to < end && (if u.paints() { rows[y].cells[to].bg == TAG_REF } else { rows[y].cells[to].base() != ']' }) { to += 1 }
+        u.buttons.push(Button { row: y, from: c - std.num.min(c, 1), to, keys: "\x1bP$path\t", name: last_part(path) })
+        return
+    } }
+}
+
+/// What stands beside a row of what isn't committed.
+fn Ui.loose_lines(u: Ui, c: Commit) -> Vec<DetailLine> {
+    let out: Vec<DetailLine> = [DetailLine { text: u.say("Not committed").clone(), bold: true }, DetailLine {}]
+    if u.tree_at(c.tree_path()) is .Some(t) {
+        out.push(DetailLine { about: "Worktree", text: u.tree_title(t) })
+        if t.branch != "" { out.push(DetailLine { about: "Branch", text: t.branch.clone() }) }
+    }
+    out.push(DetailLine { act: "deeds" })
+    let .Some(m) = u.history.more.lookup(c.short) else { return out }
+    let n: u64 = m.files.len()
+    out.push(DetailLine { text: if n == 1 { u.say("1 file").clone() } else { u.say("$n files").clone() }, bold: true })
+    for k in 0..n { out.push(DetailLine { text: path_shown(m.files[k].path), act: "file", nr: k, detail: file_counts(u, m.files[k]) }) }
+    out
+}

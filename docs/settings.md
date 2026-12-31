@@ -27,7 +27,7 @@ suit a terminal; *Another Name…* takes any other.
 | Remote machines | [saved machines](remote.md#save-a-machine) with their [ports](ports.md#ports-of-a-machine), and what holds for all connections |
 | Shortcuts | [keys](keys.md) |
 | Updates | [when and how](update.md) |
-| Modules | what not everyone uses: [GitHub](github.md), [Tailscale](phone.md#with-tailscale) and [language servers](editor.md#language-servers) |
+| Modules | what not everyone uses: [GitHub](github.md), [worktrees](worktrees.md#the-page-of-all-worktrees), [Tailscale](phone.md#with-tailscale) and [language servers](editor.md#language-servers) |
 | Tailscale | there while its module is on: phones and [your other machines](remote.md#machines-in-your-tailscale-network) |
 | Language servers | there while its module is on: a [server](editor.md#language-servers) for each language |
 
@@ -36,6 +36,8 @@ suit a terminal; *Another Name…* takes any other.
 Parts that not everyone needs can be switched on and off as a whole:
 
 - **GitHub** is on. Turned off, its page leaves the panel and issues and pull requests are no longer loaded.
+- **Worktrees** are off. Turned on, the panel has a [page](worktrees.md#the-page-of-all-worktrees) with what goes on in each, their
+  history, and cleaning up.
 - **Tailscale** is off. Turned on, it gets a page of its own in the settings, for [a phone](phone.md#with-tailscale) and for
   [your other machines](remote.md#machines-in-your-tailscale-network). Before that, ttb doesn't look whether Tailscale is there.
 - **Language servers** are off. Turned on, the editor shows errors, offers names and goes to definitions, with

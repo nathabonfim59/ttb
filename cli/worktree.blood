@@ -43,7 +43,11 @@ fn worktree(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { tt
     let root: str = main_checkout(w.value("--repo"))?
     // In a tab of its own, a complaint has to stay to be read.
     if w.has("--stay") {
-        try { if w.word(1) == "new" { worktree_new(w, root, json)? } else { worktree_rm(w, root, json)? } } catch { ttb.client.Fail { msg, .. } => {
+        try { match w.word(1) {
+            "new" => worktree_new(w, root, json)?,
+            "restore" => worktree_restore(w, root, json)?,
+            _ => worktree_rm(w, root, json)?,
+        } } catch { ttb.client.Fail { msg, .. } => {
             say("ttb: $msg\n\nEnter closes this tab.")
             let none: std.bytes.Bytes = std.bytes.Bytes.new()
             let _ = std.sys.Stdio.read_in(mut none) catch { std.sys.IoError { .. } => 0 }
@@ -54,7 +58,9 @@ fn worktree(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { tt
         "new" => worktree_new(w, root, json)?,
         "ls" => worktree_ls(root, json)?,
         "rm" => worktree_rm(w, root, json)?,
-        _ => fail usage("worktree takes new, ls or rm"),
+        "restore" => worktree_restore(w, root, json)?,
+        "clean" => worktree_clean(w, root, json)?,
+        _ => fail usage("worktree takes new, ls, rm, clean or restore"),
     }
 }
 
@@ -170,6 +176,10 @@ struct Checkout {
     branch: str
     main: bool
     managed: bool
+    /// Its folder was deleted by hand.
+    gone: bool = false
+    locked: bool = false
+    head: str = ""
 }
 
 fn checkouts(root: str) -> Vec<Checkout> needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
@@ -182,6 +192,12 @@ fn checkouts(root: str) -> Vec<Checkout> needs { ttb.sys.Sys, std.sys.Host } fai
         if l.starts_with("branch refs/heads/") && !out.is_empty() {
             let last: u64 = out.len() - 1
             out[last].branch = l[18..l.len()].clone()
+        }
+        if !out.is_empty() {
+            let last: u64 = out.len() - 1
+            if l.starts_with("HEAD ") { out[last].head = l[5..l.len()].clone() }
+            if l.starts_with("prunable") { out[last].gone = true }
+            if l.starts_with("locked") { out[last].locked = true }
         }
     }
     out
@@ -204,54 +220,170 @@ fn panes_in(path: str) -> Vec<u64> needs { ttb.sys.Sys, std.sys.Host } {
 
 fn worktree_ls(root: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
     let out: Vec<str> = []
-    if !json { say("BRANCH\tMINE\tPANES\tPATH") }
+    let known: ttb.client.TreeList = ttb.client.trees_here(root)
+    if !json { say("BRANCH\tMINE\tPANES\tSTATE\tPATH") }
     for c in checkouts(root)? {
         let panes: Vec<u64> = if c.main { [] } else { panes_in(c.path) }
-        out.push("{\"path\":${q(c.path)},\"branch\":${q(c.branch)},\"main\":${c.main},\"managed\":${c.managed},\"panes\":${std.json.encode(panes)}}")
-        if !json { say("${c.branch}\t${if c.managed { "yes" } else { "-" }}\t${panes.len()}\t${c.path}") }
+        let more: str = ""
+        let state: str = if c.main { "-" } else { "?" }
+        for t in known.list { if t.path == c.path && !t.main {
+            state = tree_state(t)
+            more = ",\"state\":${q(state)},\"merged\":${t.landed()},\"commits\":${t.own},\"changed\":${t.changed}"
+        } }
+        out.push("{\"path\":${q(c.path)},\"branch\":${q(c.branch)},\"main\":${c.main},\"managed\":${c.managed},\"panes\":${std.json.encode(panes)}$more}")
+        if !json { say("${c.branch}\t${if c.managed { "yes" } else { "-" }}\t${panes.len()}\t$state\t${c.path}") }
     }
     if json { say("{\"worktrees\":[${std.text.join(out, ",")}]}") }
 }
 
-/// Saves everything in a checkout, untracked files too, as a commit under `refs/ttb/trash`.
-fn snapshot(root: str, path: str, name: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
-    let index: str = "$root/.git/ttb-snapshot-$name"
+/// How far the work in a worktree is, in a word.
+fn tree_state(t: ttb.client.Worktree) -> str { if t.gone { "gone" } else if t.changed > 0 { "changed" } else if t.landed() { "merged" } else if t.own > 0 { "ahead" } else { "empty" } }
+
+/// Saves everything in a checkout, untracked files too, as a commit under `refs/ttb/trash`. It says which branch and
+/// folder it had, so that `restore` can make it again.
+fn snapshot(root: str, c: Checkout, name: str) -> str needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    // Nothing that was kept before is written over.
+    let free: str = name.replace(" ", "-").replace("~", "-").replace("^", "-").replace(":", "-").replace("..", "-")
+    let at: str = "refs/ttb/trash/$free"
+    let n: u64 = 2
+    while git(root, ["show-ref", "--verify", "--quiet", at.clone()]).code == 0 {
+        at = "refs/ttb/trash/$free-$n"
+        n += 1
+    }
+    let index: str = "$root/.git/ttb-snapshot-$free"
     let env: Vec<str> = ["GIT_INDEX_FILE=$index", "GIT_AUTHOR_NAME=ttb", "GIT_AUTHOR_EMAIL=ttb@localhost", "GIT_COMMITTER_NAME=ttb", "GIT_COMMITTER_EMAIL=ttb@localhost"]
     defer std.sys.Fs.remove(index) catch { std.sys.IoError { .. } => {} }
-    let tree: str = ""
-    for step in ["read-tree HEAD", "add -A", "write-tree"] {
-        let r: ttb.sys.Done = git_with(path, step.split(" "), env, 120000)
+    let dir: str = if c.gone { root.clone() } else { c.path.clone() }
+    let tree: str = "${c.head}^{tree}"
+    if !c.gone && git(c.path, ["status", "--porcelain"]).out.trim() != "" { for step in ["read-tree HEAD", "add -A", "write-tree"] {
+        let r: ttb.sys.Done = git_with(dir, step.split(" "), env, 120000)
         if r.code != 0 { fail ttb.client.Fail { msg: "couldn't save the worktree first, so it stays: ${r.err.trim()}" } }
         tree = r.out.trim()
-    }
-    let c: ttb.sys.Done = git_with(path, ["commit-tree", tree, "-p", "HEAD", "-m", "ttb: worktree $name before removal"], env, 60000)
-    if c.code != 0 { fail ttb.client.Fail { msg: "couldn't save the worktree first, so it stays: ${c.err.trim()}" } }
-    let at: str = "refs/ttb/trash/$name"
-    let _ = git_ok(root, ["update-ref", at.clone(), c.out.trim()])?
+    } }
+    let up: ttb.sys.Done = if c.branch == "" { ttb.sys.Done { code: 1, out: "", err: "" } } else { git(root, ["rev-parse", "--abbrev-ref", "${c.branch}@{upstream}"]) }
+    let say: str = "ttb: worktree $name before removal\n\n${c.branch}\t${c.path}\t${if up.code == 0 { up.out.trim() } else { "" }}"
+    let made: ttb.sys.Done = git_with(dir, ["commit-tree", tree, "-p", c.head.clone(), "-m", say], env, 60000)
+    if made.code != 0 { fail ttb.client.Fail { msg: "couldn't save the worktree first, so it stays: ${made.err.trim()}" } }
+    let _ = git_ok(root, ["update-ref", at.clone(), made.out.trim()])?
     at
 }
 
+/// The worktree that is meant by a name: one that ttb made, a folder, or the name or branch of just one of the others.
+fn checkout_named(all: Vec<Checkout>, root: str, key: str) -> Checkout fails { ttb.client.Fail } {
+    for c in all { if c.managed && (c.path == key || c.path == "$root/$HOME/$key" || c.path == "$root/$HOME_BEFORE/$key") { return c.clone() } }
+    let some: Vec<Checkout> = []
+    for c in all { if !c.main && (c.path == key || ttb.client.last_part(c.path) == key || c.branch == key) { some.push(c.clone()) } }
+    if some.len() > 1 { fail ttb.client.Fail { msg: "$key could be ${some[0].path} or ${some[1].path}: give the folder" } }
+    if some.is_empty() { fail ttb.client.Fail { msg: "no worktree $key (see `ttb worktree ls`)" } }
+    some[0].clone()
+}
+
 fn worktree_rm(w: Words, root: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
-    let key: str = w.word(2)
-    if key == "" { fail usage("name the worktree to remove") }
-    let found: Option<Checkout> = .None
-    for c in checkouts(root)? { if c.managed && (c.path == key || c.path == "$root/$HOME/$key" || c.path == "$root/$HOME_BEFORE/$key") { found = .Some(c.clone()) } }
-    let .Some(c) = found else { fail ttb.client.Fail { msg: "no ttb worktree $key (see `ttb worktree ls`)" } }
+    let keys: Vec<str> = []
+    let i: u64 = 2
+    while w.word(i) != "" {
+        keys.push(w.word(i))
+        i += 1
+    }
+    if keys.is_empty() { fail usage("name the worktree to remove") }
+    // Asked only where it matters: git calls a branch unmerged that was squashed.
+    let known: ttb.client.TreeList = if w.has("--merged-branches") { ttb.client.trees_here(root) } else { ttb.client.TreeList {} }
+    let bad: Vec<str> = []
+    for key in keys { try { remove_one(w, root, key, known, json)? } catch { ttb.client.Fail { msg, .. } => bad.push(msg.clone()) } }
+    if !bad.is_empty() { fail ttb.client.Fail { msg: std.text.join(bad, "\nttb: ") } }
+}
+
+fn remove_one(w: Words, root: str, key: str, known: ttb.client.TreeList, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let c: Checkout = checkout_named(checkouts(root)?, root, key)?
     let name: str = ttb.client.last_part(c.path)
+    if c.locked { fail ttb.client.Fail { msg: "$name is locked: git worktree unlock allows it" } }
     let panes: Vec<u64> = panes_in(c.path)
     if !panes.is_empty() && !w.has("--close-panes") { fail ttb.client.Fail { msg: "${panes.len()} panes are still in there: --close-panes closes them" } }
-    if git_ok(c.path, ["status", "--porcelain"])? != "" && !w.has("--force") { fail ttb.client.Fail { msg: "$name has uncommitted changes: --force removes it (a copy stays under refs/ttb/trash/$name)" } }
-    let saved: str = snapshot(root, c.path, name)?
+    if !c.gone && git_ok(c.path, ["status", "--porcelain"])? != "" && !w.has("--force") { fail ttb.client.Fail { msg: "$name has uncommitted changes: --force removes it (a copy stays under refs/ttb/trash/$name)" } }
+    let saved: str = snapshot(root, c, name)?
     if !panes.is_empty() {
         let l: ttb.client.Link = ttb.client.open(false)?
         for p in panes { let _ = l.call("pane.close", "{\"pane\":$p}")? }
         ttb.sys.close(l.fd)
     }
     let _ = git_ok(root, ["worktree", "remove", "--force", c.path.clone()])?
-    // -d refuses a branch that isn't merged, which is the point.
-    let kept: bool = c.branch != "" && git(root, ["branch", "-d", c.branch.clone()]).code != 0
+    let landed: bool = known.list.any({ t => t.path == c.path && t.landed() })
+    // -d refuses a branch that isn't merged, which is the point. The copy has the commits of one that was squashed.
+    let kept: bool = c.branch != "" && (w.has("--keep-branch") || git(root, ["branch", if landed { "-D" } else { "-d" }, c.branch.clone()]).code != 0)
     if json { say("{\"path\":${q(c.path)},\"branch\":${q(c.branch)},\"snapshot\":${q(saved)},\"branch_kept\":$kept,\"closed_panes\":${std.json.encode(panes)}}") } else {
         say("removed ${c.path}; its last state is $saved")
-        if kept { say("kept branch ${c.branch}: it isn't merged") }
+        if kept { say("kept branch ${c.branch}${if w.has("--keep-branch") { "" } else { ": it isn't merged" }}") }
     }
+}
+
+/// Removes those whose work is in the main branch and that nobody is in. Of what git doesn't know there is no copy, so
+/// one that has such files stays unless `--force` is given.
+fn worktree_clean(w: Words, root: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let known: ttb.client.TreeList = ttb.client.trees_here(root)
+    let bad: Vec<str> = []
+    let n: u64 = 0
+    for t in known.list {
+        if !t.finished() { continue }
+        let why: str = if t.landed() { "merged" } else { "no commits of its own" }
+        if t.lost > 0 && !w.has("--force") {
+            if !json { say("kept ${t.path}: ${std.text.join(t.loses, ", ")} ${if t.lost == 1 { "is" } else { "are" }} only there; --force removes it") }
+            continue
+        }
+        n += 1
+        if w.has("--dry-run") {
+            if json { say("{\"path\":${q(t.path)},\"branch\":${q(t.branch)},\"why\":${q(why)}}") } else { say("would remove ${t.path}: $why") }
+            continue
+        }
+        try { remove_one(w, root, t.path, known, json)? } catch { ttb.client.Fail { msg, .. } => bad.push(msg.clone()) }
+    }
+    if n == 0 && !json { say("nothing to clean up") }
+    if !bad.is_empty() { fail ttb.client.Fail { msg: std.text.join(bad, "\nttb: ") } }
+}
+
+/// Makes removed worktrees again as they were, with what wasn't committed.
+fn worktree_restore(w: Words, root: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    if w.word(2) == "" { fail usage("name the worktree to restore") }
+    let bad: Vec<str> = []
+    let i: u64 = 2
+    while w.word(i) != "" {
+        try { restore_one(root, w.word(i), json)? } catch { ttb.client.Fail { msg, .. } => bad.push(msg.clone()) }
+        i += 1
+    }
+    if !bad.is_empty() { fail ttb.client.Fail { msg: std.text.join(bad, "\nttb: ") } }
+}
+
+fn restore_one(root: str, name: str, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let at: str = ""
+    for r in ["refs/ttb/trash/$name", "refs/ttb59/trash/$name"] { if at == "" && git(root, ["show-ref", "--verify", "--quiet", r.clone()]).code == 0 { at = r.clone() } }
+    if at == "" { fail ttb.client.Fail { msg: "nothing was kept of a worktree $name" } }
+    let head: str = git_ok(root, ["rev-parse", "$at^"])?
+    let f: Vec<str> = git_ok(root, ["log", "-1", "--format=%b", at.clone()])?.split("\t")
+    // One from before didn't say where it was. Then it had the branch of its name.
+    let told: bool = f.len() > 1
+    let path: str = if told { f[1].clone() } else { "$root/$HOME/$name" }
+    let branch: str = if told { f[0].clone() } else { name.clone() }
+    if present(path) { fail ttb.client.Fail { msg: "there is something at $path already" } }
+    // A folder that was deleted by hand may still be in git's list.
+    let _ = git(root, ["worktree", "prune"])
+    let argv: Vec<str> = ["worktree", "add", "--quiet"]
+    let now: ttb.sys.Done = git(root, ["rev-parse", "--verify", "--quiet", "refs/heads/$branch"])
+    if branch == "" { for x in ["--detach", path.clone(), head.clone()] { argv.push(x.clone()) } } else if now.code == 0 && now.out.trim() == head && !checkouts(root)?.any({ c => c.branch == branch }) { for x in [path.clone(), branch.clone()] { argv.push(x.clone()) } } else {
+        // The branch went on, or is in use elsewhere: then this gets one beside it.
+        let own: str = branch.clone()
+        let n: u64 = 2
+        while git(root, ["show-ref", "--verify", "--quiet", "refs/heads/$own"]).code == 0 {
+            own = "$branch-$n"
+            n += 1
+        }
+        for x in ["--no-track", "-b", own.clone(), path.clone(), head.clone()] { argv.push(x.clone()) }
+        branch = own
+    }
+    let _ = git_ok(root, argv)?
+    if git_ok(root, ["rev-parse", "$at^{tree}"])? != git_ok(root, ["rev-parse", "$head^{tree}"])? {
+        let _ = git_ok(path, ["read-tree", "-u", "--reset", at.clone()])?
+        let _ = git_ok(path, ["reset", "-q"])?
+    }
+    if f.len() > 2 && f[2] != "" { let _ = git(root, ["branch", "--quiet", "--set-upstream-to=${f[2]}", branch.clone()]) }
+    let _ = git_ok(root, ["update-ref", "-d", at])?
+    if json { say("{\"path\":${q(path)},\"branch\":${q(branch)}}") } else { say("restored $path${if branch == "" { "" } else { " on $branch" }}") }
 }

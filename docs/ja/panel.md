@@ -9,6 +9,7 @@
 | [ファイル](files.md) | Ctrl-Shift-E | Ctrl-B `e` |
 | [検索](search.md#in-files) | 「右パネル：検索」 | Ctrl-B `f` |
 | [変更](changes.md) | Ctrl-Shift-G | Ctrl-B `g` |
+| [ワークツリー](worktrees.md#the-page-of-all-worktrees)（モジュールがオンのとき） | 「右パネル：ワークツリー」 | |
 | [GitHub](github.md) | 「右パネル：GitHub」 | Ctrl-B `G` |
 
 同じキーをもう一度押すと閉じます。Ctrl-Shift-J は、ページをそのままにして、パネルの表示だけを切り替えます。

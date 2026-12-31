@@ -158,6 +158,8 @@ What starts in a new pane is only in the file:
 | Key | Default | |
 |---|---|---|
 | `module_github` | `true` | the [GitHub](github.md) tab in the panel |
+| `module_worktrees` | `false` | the [Worktrees](worktrees.md#the-page-of-all-worktrees) page in the panel |
+| `worktrees_hint` | | `false` never offers that module; ttb writes here how many worktrees a repository had at *Not Now* |
 | `module_tailscale` | `false` | [phones](phone.md#with-tailscale) and [machines](remote.md#machines-in-your-tailscale-network) in your Tailscale network |
 | `module_lsp` | `false` | [language servers](editor.md#language-servers) for files in the editor. Its old name, `editor_lsp`, counts while this one isn't there |
 

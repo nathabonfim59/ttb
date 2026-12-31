@@ -25,7 +25,7 @@
 | リモートマシン | [保存したマシン](remote.md#save-a-machine)とその[ポート](ports.md#ports-of-a-machine)、すべての接続に共通の設定 |
 | ショートカット | [キー](keys.md) |
 | 更新 | [時期と方法](update.md) |
-| モジュール | 全員が使うわけではないもの：[GitHub](github.md)、[Tailscale](phone.md#with-tailscale)、[言語サーバー](editor.md#language-servers) |
+| モジュール | 全員が使うわけではないもの：[GitHub](github.md)、[ワークツリー](worktrees.md#the-page-of-all-worktrees)、[Tailscale](phone.md#with-tailscale)、[言語サーバー](editor.md#language-servers) |
 | Tailscale | モジュールがオンの間だけある。スマートフォンと[ほかのマシン](remote.md#machines-in-your-tailscale-network) |
 | 言語サーバー | モジュールがオンの間だけある。言語ごとの[サーバー](editor.md#language-servers) |
 
@@ -35,6 +35,7 @@
 全員に必要なわけではない部分は、まとめてオンとオフを切り替えられます。
 
 - **GitHub** は最初からオンです。オフにすると、パネルからページが消え、issue とプルリクエストは読み込まれなくなります。
+- **ワークツリー**は最初はオフです。オンにすると、それぞれの様子、履歴、片付けの[ページ](worktrees.md#the-page-of-all-worktrees)がパネルに増えます。
 - **Tailscale** は最初はオフです。オンにすると、設定に専用のページができ、[スマートフォン](phone.md#with-tailscale)と[ほかのマシン](remote.md#machines-in-your-tailscale-network)に使えます。それまで ttb は Tailscale の有無を調べません。
 - **言語サーバー**は最初はオフです。オンにすると、インストール済みの[プログラム](editor.md#language-servers)を使って、エディターがエラーを示し、名前を提案し、定義へ移動します。設定に専用のページができます。
 

@@ -289,7 +289,7 @@ fn Ui.panel_lines(u: Ui) -> Vec<(u8, u64)> {
         let x: view PanelRow = u.panel.rows[i]
         let some: Vec<u8> = []
         let hub: bool = u.panel.tab == 4
-        if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = if u.title_lines(x).1 == "" { [LINE_UPPER] } else { [LINE_UPPER, LINE_MIDDLE] } } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [if u.panel.tab == 1 || own && !is_button(x) { LINE_TREE } else { LINE_ROW }] }
+        if u.panel.tab == TREE_TAB { some = tree_kinds(x, i == u.panel.top) } else if (x.act == "" && (x.color == ACCENT || (hub && x.depth == 0 && x.color == ttb.vt.PALETTE + 8))) || x.act == "group" || x.act == "history" { some = if i > u.panel.top { [LINE_GAP, LINE_HEAD] } else { [LINE_HEAD] } } else if hub && x.depth == 2 && x.act != "patch" { some = [LINE_LOWER] } else if x.act == "issue" || x.act == "pull" { some = if u.title_lines(x).1 == "" { [LINE_UPPER] } else { [LINE_UPPER, LINE_MIDDLE] } } else if u.panel.tab == 0 && x.act != "forward-add" { some = [LINE_PAIR] } else { some = [if u.panel.tab == 1 || own && !is_button(x) { LINE_TREE } else { LINE_ROW }] }
         for k in some { high += u.px(line_high(k)) }
         if high > room || out.len() + some.len() > count { break }
         for k in some { out.push((k, i)) }
@@ -386,7 +386,7 @@ pub fn parts_in(s: str, room: u64) -> str {
 }
 
 /// Rows that are drawn as a button.
-fn is_button(x: PanelRow) -> bool { x.arg == "ScmPush" || x.act == "again" || x.act == "more" || x.act == "forward-add" || x.arg == "ScmInit" || x.act == "hub-all" || x.act == "hub-retry" }
+fn is_button(x: PanelRow) -> bool { x.arg == "ScmPush" || x.act == "again" || x.act == "more" || x.act == "forward-add" || x.arg == "ScmInit" || x.act == "hub-all" || x.act == "hub-retry" || x.act == "trees-new" }
 
 /// Whether a place is in the row of such a button, but not on it.
 fn Ui.beside_button(u: Ui, row: u64, col: u64) -> bool {
@@ -453,6 +453,10 @@ fn Ui.draw_panel_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
             if i == u.panel.at && u.asks_row() { rows[r + 2].cells[x].bg = TAG_ASKED }
         }
         if attr != 0 { for k in x..u.panel_end() { rows[r + 2].cells[k].attr = attr } }
+        if u.panel.tab == TREE_TAB {
+            u.draw_tree_page(mut rows, r + 2, x, w, row, kind, on, attr)
+            continue
+        }
         if row.box != BOX_NONE {
             u.draw_change(mut rows, r + 2, x, w, row, kind, on, attr)
             continue
@@ -768,6 +772,8 @@ fn Ui.box_place(u: Ui) -> (u64, u64, u64, u64) {
     if f.paged { rows = std.num.max(rows, u.pages().len() + 3) }
     let foot: u64 = if f.foot != "" { u.px(line_high(LINE_KEYS)) } else { 0 }
     if foot > 0 { rows += 1 }
+    // In a low window not all of the pages have room.
+    rows = std.num.min(rows, u.rows)
     let wide: u64 = std.num.min(u.cols.saturating_sub(2), if f.paged { PAGED_COLS } else { BOX_COLS })
     let high: u64 = u.px(line_high(LINE_EDGE)) + foot
     for k in u.box_heads() { high += u.px(line_high(k)) }
@@ -829,7 +835,7 @@ fn Ui.draw_box_roomy(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> (u64, u64) {
         while kinds.len() < h { kinds.push(LINE_EDGE) }
         let pages: Vec<u8> = [LINE_FIELD, LINE_EDGE]
         let some: Vec<u64> = u.pages()
-        for i in 0..some.len() {
+        for i in 0..std.num.min(some.len(), h.saturating_sub(3)) {
             pages.push(LINE_PAGE)
             let on: bool = f.query == "" && !u.only_changed && some[i] == f.page
             let over: bool = !on && u.touched(y + 2 + i, x + 1, x + PAGE_COLS)

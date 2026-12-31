@@ -1,0 +1,554 @@
+/// What is known of all worktrees of a repository, whoever made them: what changed in each, which tabs are in it, and
+/// whether its work is in the main branch already. One script reads all of that in one go, here or on another machine.
+namespace ttb.client
+
+/// Prints the main branch, then for each worktree what git knows of it, then those that were removed. Its parts are a
+/// tab apart. A worktree is looked at beside the others, eight at a time, and says all of its lines at once. Ignored
+/// files are named unless the main checkout has the same ones or a build brings them back.
+const TREES_READ: str = r#"IFS='
+'; set -f; T=$(printf '\t'); export GIT_OPTIONAL_LOCKS=0
+t=; n=main
+for r in refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master; do t=$(git rev-parse -q --verify "$r^{commit}") && break; done
+if [ "$t" ]; then
+  n=${r##*/}; [ "$n" = HEAD ] && n=$(git symbolic-ref --short refs/remotes/origin/HEAD) && n=${n#origin/}
+  for r in main master; do l=$(git rev-parse -q --verify "refs/heads/$r^{commit}") && git merge-base --is-ancestor $t $l && t=$l && break; done
+fi
+printf 'main\t%s\t%s\n' "$t" "$n"
+one() {
+  i=$1 p=$2 h=$3 b=$4 k=$5 x=$6
+  own=0 late=0 into= base= young= dirty=0 sum= push=- mid= stat= lost=0 out=
+  at=$(git log -1 --format=%ct "$h" 2>/dev/null)
+  if [ "$t" ] && [ "$h" ]; then
+    late=$(git rev-list --count $h..$t); base=$(git merge-base $t $h)
+    if [ "$base" = "$h" ]; then
+      into=$({ git rev-list --ancestry-path $h..$t; echo; git rev-list --first-parent $h..$t; } | awk '!NF{s=1;next} !s{a[$0]=1;next} a[$0]{x=$0} END{print x}')
+      f=; [ "$into" ] && f=$(git rev-parse -q --verify "$into^1")
+      if [ "$f" = "$h" ]; then into=; elif [ "$into" ]; then base=$(git merge-base $f $h); fi
+    else
+      out=$out$(git for-each-ref --contains $h --count=60 --format="in$T$i$T%(objectname)" refs/heads refs/remotes)$IFS
+    fi
+    [ "$base" ] && own=$(git rev-list --count $base..$h) && stat=$(git diff --shortstat $base $h)
+  fi
+  if [ ! "$x" ]; then
+    s=$(git -C "$p" -c core.quotePath=false status --porcelain --untracked-files=all 2>/dev/null | grep -v '^?? .*/$')
+    if [ "$s" ]; then dirty=$(printf '%s\n' "$s" | wc -l | tr -d ' '); sum=$(git -C "$p" diff --shortstat HEAD 2>/dev/null)
+      out=$out$(printf '%s\n' "$s" | head -4 | cut -c4-300 | sed "s|^\"\(.*\)\"\$|\1|; s|^|file$T$i$T|")$IFS; fi
+    push=$(git -C "$p" rev-list --count '@{upstream}..HEAD' 2>/dev/null) || push=-
+    d=$(git -C "$p" rev-parse --absolute-git-dir 2>/dev/null)
+    for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do [ -e "$d/$f" ] && mid=$f && break; done
+    if [ $i -gt 0 ]; then
+      [ "$(find "$d/commondir" -mmin -60 2>/dev/null)" ] && young=1
+      g=$(git -C "$p" -c core.quotePath=false ls-files --others --ignored --exclude-standard --directory 2>/dev/null | head -200 | while read -r f; do case /$f in */node_modules/|*/target/|*/dist/|*/__pycache__/|*/.venv/|*/.next/|*/.turbo/|*/.cache/|*/.pytest_cache/|*/.DS_Store) continue;; esac; [ -f "$p/$f" ] && cmp -s "$p/$f" "$top/$f" || printf '%s\n' "$f"; done)
+      if [ "$g" ]; then lost=$(printf '%s\n' "$g" | wc -l | tr -d ' '); out=$out$(printf '%s\n' "$g" | head -3 | cut -c1-200 | sed "s|^|lost$T$i$T|")$IFS; fi
+    fi
+  fi
+  printf '%s\n%s' "tree$T$i$T$p$T$h$T$b$T$k$T$x$T$at$T$own$T$late$T$into$T$base$T$young$T$dirty$T$sum$T$push$T$mid$T$stat$T$lost" "$out"
+}
+git worktree list --porcelain | {
+  i=0 top= p= h= b= k= x=
+  while read -r l || [ "$p" ]; do
+    case $l in
+      worktree\ *) p=${l#worktree };;
+      HEAD\ *) h=${l#HEAD };;
+      branch\ *) b=${l#branch refs/heads/};;
+      locked*) k=1;;
+      prunable*) x=1;;
+      bare) p=;;
+      '') if [ "$p" ]; then [ $i = 0 ] && top=$p; one $i "$p" "$h" "$b" "$k" "$x" & i=$((i+1)); [ $((i % 8)) = 0 ] && wait; fi; p= h= b= k= x=;;
+    esac
+  done
+  wait
+}
+git for-each-ref --sort=-committerdate --count=40 --format="gone$T%(refname)$T%(parent)$T%(committerdate:unix)$T%(contents:body)" refs/ttb/trash refs/ttb59/trash | grep "^gone$T"
+"#
+
+/// Seconds between two readings while they show, and while only their number does.
+const TREES_SOON: u64 = 6
+const TREES_LATER: u64 = 45
+
+/// A tab with a pane in a worktree; one with several agents there is said once for each.
+pub struct TreeTab {
+    pub tab: u64
+    pub ws: str
+    pub pane: u64
+    pub label: str
+    pub agent: str = ""
+    pub status: str = ""
+}
+
+pub struct Worktree {
+    pub path: str
+    pub head: str = ""
+    /// "" when no branch is checked out there.
+    pub branch: str = ""
+    /// It is the checkout that the others belong to.
+    pub main: bool = false
+    pub locked: bool = false
+    /// Its folder was deleted by hand.
+    pub gone: bool = false
+    /// When its last commit was made.
+    pub at: u64 = 0
+    /// Commits of its own, those of the main branch that it lacks, the one that brought it there, and the one it began at.
+    pub own: u64 = 0
+    pub late: u64 = 0
+    pub into: str = ""
+    pub base: str = ""
+    /// It was made within the last hour.
+    pub young: bool = false
+    /// Files that aren't committed, some of their names, and their lines as `+3 −1`.
+    pub changed: u64 = 0
+    pub files: Vec<str> = []
+    pub counts: str = ""
+    /// Commits that aren't pushed, when it has a branch elsewhere.
+    pub push: Option<u64> = .None
+    /// What git is in the middle of, from the file it leaves.
+    pub midway: str = ""
+    /// What its commits changed, as git says it.
+    pub sum: str = ""
+    /// Ignored files that nothing would bring back, and some of their names.
+    pub lost: u64 = 0
+    pub loses: Vec<str> = []
+    /// The branches it is part of, by their commits.
+    pub part_of: Vec<str> = []
+    pub tabs: Vec<TreeTab> = []
+}
+
+/// One that was removed: what is kept of it.
+pub struct Removed {
+    /// Its name below `refs/ttb/trash`, and all of that.
+    pub name: str
+    pub refname: str
+    /// Where its branch was, when it was removed, the branch and the folder; those two are "" in old ones.
+    pub head: str
+    pub at: u64
+    pub branch: str = ""
+    pub path: str = ""
+}
+
+pub struct TreeList {
+    /// The main branch: its commit and its name.
+    pub trunk: str = ""
+    pub main: str = "main"
+    pub list: Vec<Worktree> = []
+    pub gone: Vec<Removed> = []
+}
+
+pub fn trees_line() -> Vec<str> { ["sh", "-c", TREES_READ.clone()] }
+
+/// Reads what the script printed.
+pub fn trees_in(out: str) -> TreeList {
+    let all: TreeList = TreeList {}
+    let places: Map<str, u64> = Map.new()
+    let rest: Vec<Vec<str>> = []
+    let some: Vec<(u64, Worktree)> = []
+    for l in out.lines() {
+        let f: Vec<str> = l.split("\t")
+        match f[0] {
+            "main" if f.len() == 3 => {
+                all.trunk = f[1].clone()
+                all.main = f[2].clone()
+            },
+            "tree" if f.len() == 19 => some.push((num_of(f[1]), Worktree {
+                path: f[2].clone(), head: f[3].clone(), branch: f[4].clone(), main: f[1] == "0", locked: f[5] != "", gone: f[6] != "", at: num_of(f[7]), own: num_of(f[8]), late: num_of(f[9]),
+                into: f[10].clone(), base: f[11].clone(), young: f[12] != "", changed: num_of(f[13]), counts: counts_of(f[14]), push: if f[15] == "-" { .None } else { .Some(num_of(f[15])) },
+                midway: f[16].clone(), sum: f[17].clone(), lost: num_of(f[18]),
+            })),
+            "file" | "lost" | "in" if f.len() == 3 => rest.push(f),
+            "gone" if f.len() >= 5 => {
+                let name: str = last_part(f[1])
+                all.gone.push(Removed { name, refname: f[1].clone(), head: f[2].split(" ")[0].clone(), at: num_of(f[3]), branch: f[4].clone(), path: if f.len() > 5 { f[5].clone() } else { "" } })
+            },
+            _ => {},
+        }
+    }
+    some.sort_by { a, b => a.0.cmp(b.0) }
+    for x in some {
+        places.insert("${x.0}", all.list.len())
+        all.list.push(x.1.clone())
+    }
+    for f in rest { if places.lookup(f[1]) is .Some(i) { match f[0] {
+        "file" => all.list[i].files.push(f[2].clone()),
+        "lost" => all.list[i].loses.push(f[2].clone()),
+        _ => all.list[i].part_of.push(f[2].clone()),
+    } } }
+    all
+}
+
+/// Reads them on this machine and waits for it, for the command line.
+pub fn trees_here(root: str) -> TreeList needs { ttb.sys.Sys, std.sys.Host } {
+    let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"]
+    let all: TreeList = trees_in(ttb.sys.finish(trees_line(), root, env, 60000).out)
+    let d: Landed = Landed {}
+    // It compares some at a time.
+    for _ in 0..20 { if !d.take(ttb.sys.finish(d.line(), root, env, 60000).out) { break } }
+    all.settle(d)
+    try {
+        let l: Link = open(false)?
+        all.seat(list_in(l.call("pane.list", "{}")?, "panes"), list_in(l.call("agent.list", "{}")?, "agents"), Map.new())
+        ttb.sys.close(l.fd)
+    } catch { Fail { .. } => {} }
+    all
+}
+
+fn num_of(s: str) -> u64 { std.num.parse_u64(s) catch { _ => 0 } }
+
+/// Finds the commit that brought each to the main branch where git can't say it: the branch was squashed, or it is
+/// part of another one that was.
+pub fn TreeList.settle(mut t: TreeList, d: Landed) {
+    for x in mut t.list { if !x.main && x.into == "" && x.own > 0 {
+        if d.into.lookup(x.head) is .Some(c) { x.into = c }
+        for h in x.part_of.clone() { if x.into == "" && d.into.lookup(h) is .Some(c) { x.into = c } }
+    } }
+}
+
+/// Puts the tabs where their panes are: into the innermost worktree that has the folder.
+pub fn TreeList.seat(mut t: TreeList, panes: Vec<std.json.Value>, agents: Vec<std.json.Value>, names: Map<u64, str>) {
+    for x in mut t.list { x.tabs.clear() }
+    let plain: Vec<(u64, TreeTab)> = []
+    for p in panes {
+        let cwd: str = ttb.server.text(p, "cwd")
+        let at: Option<u64> = .None
+        let long: u64 = 0
+        for i in 0..t.list.len() { if (cwd == t.list[i].path || cwd.starts_with("${t.list[i].path}/")) && t.list[i].path.len() > long {
+            at = .Some(i)
+            long = t.list[i].path.len()
+        } }
+        let .Some(i) = at else { continue }
+        let tab: u64 = ttb.server.num(p, "tab") ?? 0
+        let pane: u64 = ttb.server.num(p, "pane") ?? 0
+        if tab == 0 { continue }
+        let label: str = names.lookup(tab) ?? ttb.server.text(p, "title")
+        let one: TreeTab = TreeTab { tab, ws: "${ttb.server.num(p, "workspace") ?? 0}", pane, label: if label == "" { last_part(cwd) } else { label } }
+        for a in agents { if ttb.server.num(a, "pane") == Option.Some(pane) && ttb.server.text(a, "status") != "exited" {
+            one.agent = ttb.server.text(a, "agent")
+            one.status = ttb.server.text(a, "status")
+        } }
+        if one.agent == "" { plain.push((i, one)) } else { t.list[i].tabs.push(one) }
+    }
+    for x in plain { if !t.list[x.0].tabs.any({ y => y.tab == x.1.tab }) { t.list[x.0].tabs.push(x.1.clone()) } }
+    for x in mut t.list { x.tabs.sort_by { a, b => urgent(b.status).cmp(urgent(a.status)) } }
+}
+
+/// How much an agent needs somebody: one that asks comes before one that is done.
+pub fn urgent(status: str) -> u64 { match status { "waiting" => 3, "done" => 2, "working" => 1, _ => 0 } }
+
+pub fn Worktree.name(t: Worktree) -> str { last_part(t.path) }
+
+/// Whether its work is in the main branch.
+pub fn Worktree.landed(t: Worktree) -> bool { !t.main && t.into != "" }
+
+/// Nothing is left to do there and nothing would be lost: its work is in the main branch, or it never had any, and
+/// nobody is in it. A new one without commits may only just be getting its first task.
+pub fn Worktree.finished(t: Worktree) -> bool { !t.main && !t.locked && t.midway == "" && t.changed == 0 && t.tabs.is_empty() && (t.into != "" || (t.own == 0 && !t.young && t.base != "")) }
+
+/// Where a commit says it came from: `#211`, or its own short name.
+pub fn pull_in(subject: str) -> str {
+    let s: str = subject.trim()
+    if s.starts_with("Merge pull request #") {
+        let rest: str = s["Merge pull request ".len()..s.len()].clone()
+        return rest.split(" ")[0].clone()
+    }
+    if s.ends_with(")") {
+        let f: Vec<str> = s.split("(#")
+        let n: str = f[f.len() - 1].replace(")", "")
+        if f.len() > 1 && ttb.server.whole_number(n).is_some() { return "#$n" }
+    }
+    ""
+}
+
+/// How many of each agent are there, the one that needs somebody first in front: `claude 2`.
+pub fn kinds_of(tabs: Vec<TreeTab>) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for t in tabs { if t.agent != "" {
+        let had: bool = false
+        for x in mut out { if x.0 == t.agent {
+            x.1 += 1
+            had = true
+        } }
+        if !had { out.push((t.agent.clone(), 1)) }
+    } }
+    out
+}
+
+/// What an agent is called.
+pub fn agent_said(name: str) -> str { match name { "claude" => "Claude Code", "codex" => "Codex", "gemini" => "Gemini", "opencode" => "OpenCode", _ => name.clone() } }
+
+/// What it does, in a word.
+pub fn status_said(status: str) -> str { match status { "waiting" => "asks", "done" => "done", "working" => "works", _ => "" } }
+
+/// `1 done, 2 work`: what the agents there do.
+fn Ui.agents_do(u: Ui, tabs: Vec<TreeTab>) -> str {
+    let n: Map<str, u64> = Map.new()
+    let all: u64 = 0
+    for t in tabs { if status_said(t.status) != "" {
+        n.insert(t.status.clone(), (n.lookup(t.status) ?? 0) + 1)
+        all += 1
+    } }
+    let out: Vec<str> = []
+    for s in ["waiting", "done", "working"] { if n.lookup(s) is .Some(k) { out.push(if all == 1 { u.say(status_said(s)).clone() } else { "$k ${u.say(if k == 1 { status_said(s) } else { match s { "waiting" => "ask", "working" => "work", _ => "done" } })}" }) } }
+    std.text.join(out, ", ")
+}
+
+/// Everything the window knows of worktrees.
+struct Trees {
+    /// The repository it is about, as it was asked for, and what was found.
+    root: str = ""
+    known: TreeList = TreeList {}
+    read: bool = false
+    /// What the time was, for how long ago something is.
+    now: u64 = 0
+    /// When it was read, and whether it has to be at once.
+    at: u64 = 0
+    due: bool = false
+    /// Goes up when something in it changed, and what it was then.
+    turn: u64 = 0
+    was: str = ""
+    landed: Landed = Landed {}
+    /// Time and subject of the commits that brought a worktree to the main branch.
+    says: Map<str, (u64, str)> = Map.new()
+    /// How much room each takes, in KB.
+    sizes: Map<str, u64> = Map.new()
+    /// The pull requests of its branches: number, title, state, branch; and for which repository they were asked.
+    pulls: Vec<TreePull> = []
+    pulls_of: str = ""
+    /// The one whose row is open, whether all of its tabs show, and whether the removed ones do.
+    open: str = ""
+    every: bool = false
+    old: bool = false
+    /// Only those with this in their name.
+    only: str = ""
+    /// Those that are being removed or brought back.
+    errands: Vec<Errand> = []
+    /// What was just removed, and until when that is said.
+    done: Option<Tidied> = .None
+    /// The question whether to turn the module on: its repository and how many there are; and what was looked at.
+    hint: Option<(str, u64)> = .None
+    looked: Vec<str> = []
+    /// What a press on the page does: row, columns, action, argument.
+    spots: Vec<(u64, u64, u64, str, str)> = []
+    /// The box that cleans up.
+    box: Tidy = Tidy {}
+}
+
+pub struct TreePull { pub n: u64, pub title: str, pub state: str, pub head: str }
+
+/// The repository the page is about: that of the panel, or while that is closed the one of the tab in front.
+fn Ui.trees_root(u: Ui) -> str {
+    if u.panel.open && u.panel.repo != "" { return u.panel.repo.clone() }
+    for x in u.side { if x.tab == u.current() && x.tab != 0 && x.repo != "" && !x.repo.starts_with("ssh:") { return x.repo.clone() } }
+    ""
+}
+
+/// Whether the page is in front.
+fn Ui.shows_trees(u: Ui) -> bool { u.panel.open && u.panel.tab == TREE_TAB && u.panel_width() > 0 }
+
+fn Ui.tree_at(u: Ui, path: str) -> Option<Worktree> {
+    for x in u.trees.known.list { if x.path == path { return .Some(x.clone()) } }
+    .None
+}
+
+fn Ui.removed_at(u: Ui, name: str) -> Option<Removed> {
+    for x in u.trees.known.gone { if x.name == name { return .Some(x.clone()) } }
+    .None
+}
+
+/// Those that can go.
+fn Ui.finished_trees(u: Ui) -> Vec<Worktree> {
+    let out: Vec<Worktree> = []
+    if u.trees.read { for x in u.trees.known.list { if x.finished() { out.push(x.clone()) } } }
+    out
+}
+
+/// Keeps what is known of the worktrees up to date, without holding up the window.
+fn Ui.tend_trees(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    u.trees.now = ttb.server.epoch()
+    u.watch_errands(mut l)?
+    let now: u64 = std.sys.Clock.now()
+    if u.trees.done is .Some(d) && now > d.until && !u.finder.open { u.trees.done = .None }
+    if !u.conf.trees {
+        u.look_for_many(mut l)
+        return
+    }
+    let root: str = u.trees_root()
+    if root == "" { return }
+    // Any folder of the repository does, so another tab of it asks nothing anew.
+    if root != u.trees.root && !u.trees.known.list.any({ x => x.path == root }) {
+        let errands: Vec<Errand> = std.mem.replace(mut u.trees.errands, [])
+        u.trees = Trees { root: root.clone(), done: u.trees.done.clone(), looked: u.trees.looked.clone(), due: true, now: u.trees.now }
+        u.trees.errands = errands
+        l.plans("trees", trees_asks(root))
+        if u.shows_trees() { u.tree_rows() }
+    }
+    let wait: u64 = if u.shows_trees() || u.history_there() { TREES_SOON } else { TREES_LATER }
+    if ((u.trees.due && now > u.trees.at + 700 * MS) || now > u.trees.at + wait * 1000 * MS || l.asked("trees")) && l.soon("trees") { u.read_trees(mut l) }
+    if !u.trees.read { return }
+    u.trace_trees(mut l)
+    if !u.shows_trees() { return }
+    u.weigh_trees(mut l)
+    if u.conf.github && u.trees.pulls_of != root {
+        u.trees.pulls_of = root.clone()
+        // Those from a fork can't be told by the name of their branch alone, which is enough to find one's own.
+        let (slug, _) = u.github_here(mut l, "")
+        if slug != "" { u.ask_github(["repos/$slug/pulls?state=open&per_page=100"], "trees", "trees $slug", 0) }
+    }
+}
+
+fn trees_asks(root: str) -> Vec<(str, str)> { [("exec", exec_of(trees_line(), root)), ("pane.list", "{}"), ("agent.list", "{}")] }
+
+/// Takes the answers of a reading.
+fn Ui.read_trees(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.trees.at = std.sys.Clock.now()
+    u.trees.due = false
+    let r: ttb.sys.Done = u.run(mut l, trees_line(), u.trees.root)
+    let panes: Vec<std.json.Value> = list_in(l.call("pane.list", "{}") catch { Fail { .. } => .Null }, "panes")
+    let agents: Vec<std.json.Value> = list_in(l.call("agent.list", "{}") catch { Fail { .. } => .Null }, "agents")
+    l.over()
+    if r.code != 0 && r.out == "" { return }
+    let names: Map<u64, str> = Map.new()
+    for k in u.names.keys_view() { if u.names.lookup(k) is .Some(x) && x.label != "" { names.insert(k, x.label.clone()) } }
+    let t: TreeList = trees_in(r.out)
+    t.seat(panes, agents, names)
+    t.settle(u.trees.landed)
+    u.trees.known = t
+    u.trees.read = true
+    u.trees_changed("${r.out}${u.tabs_said()}")
+}
+
+/// What is shown of the tabs, to see whether that changed.
+fn Ui.tabs_said(u: Ui) -> str {
+    let out: str = ""
+    for t in u.trees.known.list { for x in t.tabs { out.push("${x.tab} ${x.pane} ${x.label} ${x.agent} ${x.status}\n") } }
+    out
+}
+
+fn Ui.trees_changed(mut u: Ui, now: str) {
+    if now == u.trees.was { return }
+    u.trees.was = now.clone()
+    u.trees.turn += 1
+    u.trees_shown()
+}
+
+/// Draws again what shows them.
+fn Ui.trees_shown(mut u: Ui) {
+    if u.shows_trees() { u.tree_rows() }
+    u.stale = true
+}
+
+/// Finds out for those with commits of their own whether these were squashed into the main branch, and then what those
+/// commits say. Each is asked once for as long as it stays where it is.
+fn Ui.trace_trees(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    let trunk: str = u.trees.known.trunk
+    let open: bool = false
+    for x in u.trees.known.list { if !x.main && x.own > 0 && x.into == "" && !(u.trees.landed.trunk == trunk && u.trees.landed.apart.contains(x.head)) { open = true } }
+    let tips: str = ""
+    for x in u.trees.known.list { tips.push(x.head) }
+    let key: str = "$trunk $tips"
+    if open && trunk != "" && u.trees.landed.key != key {
+        let argv: Vec<str> = u.trees.landed.line()
+        let asks: str = exec_of(argv, u.trees.root)
+        if u.trees.landed.asking != key {
+            u.trees.landed.asking = key.clone()
+            l.plans("trees landed", [("exec", asks.clone())])
+        }
+        if !l.soon("trees landed") { return }
+        if !l.has("exec", asks) {
+            l.over()
+            u.trees.landed.key = key
+            return
+        }
+        let r: ttb.sys.Done = u.run(mut l, argv, u.trees.root)
+        l.over()
+        u.trees.landed.asking = ""
+        if !u.trees.landed.take(r.out) { u.trees.landed.key = key }
+        let t: TreeList = u.trees.known.clone()
+        t.settle(u.trees.landed)
+        u.trees.known = t
+        u.trees.turn += 1
+        u.trees_shown()
+        return
+    }
+    let some: Vec<str> = []
+    for x in u.trees.known.list { if x.into != "" && !u.trees.says.contains(x.into) && !some.contains(x.into) { some.push(x.into.clone()) } }
+    if some.is_empty() { return }
+    let argv: Vec<str> = says_line(some)
+    l.expects("trees say", [("exec", exec_of(argv, u.trees.root))])
+    if !l.soon("trees say") { return }
+    let r: ttb.sys.Done = u.run(mut l, argv, u.trees.root)
+    l.over()
+    for x in says_in(r.out) { u.trees.says.insert(x.0.clone(), (x.1, x.2.clone())) }
+    // One that git doesn't tell is not asked for again.
+    for x in some { if !u.trees.says.contains(x) { u.trees.says.insert(x.clone(), (0, "")) } }
+    u.trees.turn += 1
+    u.trees_shown()
+}
+
+pub fn says_line(some: Vec<str>) -> Vec<str> {
+    let argv: Vec<str> = ["git", "log", "--no-walk", "--format=%H%x09%ct%x09%s"]
+    for x in some { argv.push(x.clone()) }
+    argv.push("--")
+    argv
+}
+
+pub fn says_in(out: str) -> Vec<(str, u64, str)> {
+    let all: Vec<(str, u64, str)> = []
+    for l in out.lines() {
+        let f: Vec<str> = l.split("\t")
+        if f.len() > 2 { all.push((f[0].clone(), num_of(f[1]), std.text.join(f.slice(2, f.len()), " "))) }
+    }
+    all
+}
+
+/// Looks how much room those take that can go, and the one that is open.
+fn Ui.weigh_trees(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    let argv: Vec<str> = ["du", "-sk"]
+    for x in u.trees.known.list { if !x.main && !x.gone && (x.finished() || x.path == u.trees.open) && !u.trees.sizes.contains(x.path) && argv.len() < 34 { argv.push(x.path.clone()) } }
+    if argv.len() == 2 { return }
+    let asks: str = exec_of(argv, u.trees.root)
+    if !l.asked("trees weigh") { l.plans("trees weigh", [("exec", asks.clone())]) }
+    if !l.soon("trees weigh") { return }
+    if l.has("exec", asks) { for x in u.run(mut l, argv, u.trees.root).out.lines() {
+        let f: Vec<str> = x.split("\t")
+        if f.len() == 2 { u.trees.sizes.insert(f[1].clone(), num_of(f[0])) }
+    } }
+    l.over()
+    for i in 2..argv.len() { if !u.trees.sizes.contains(argv[i]) { u.trees.sizes.insert(argv[i].clone(), 0) } }
+    u.trees_shown()
+}
+
+/// Without the module: counts the worktrees of a repository once, to say that there is something for so many. That is
+/// one short question to git.
+fn Ui.look_for_many(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    if u.conf.trees_hint is .Bool(on) && !on { return }
+    let root: str = u.trees_root()
+    // They pile up while a window stays open.
+    let now: u64 = std.sys.Clock.now()
+    if now > u.trees.at + LOOK_AGAIN * 1000 * MS {
+        u.trees.at = now
+        u.trees.looked = []
+    }
+    // A tab more may be one in a new worktree.
+    let key: str = "$root\t${u.side.len()}"
+    if root == "" || u.trees.looked.contains(key) { return }
+    let argv: Vec<str> = ["git", "worktree", "list", "--porcelain"]
+    let asks: str = exec_of(argv, root)
+    if !l.asked("trees many") { l.plans("trees many", [("exec", asks.clone())]) }
+    if !l.soon("trees many") { return }
+    let r: ttb.sys.Done = if l.has("exec", asks) { u.run(mut l, argv, root) } else { ttb.sys.Done { code: 1, out: "", err: "" } }
+    l.over()
+    u.trees.looked.push(key)
+    let main: str = ""
+    let n: u64 = 0
+    for x in r.out.lines() { if x.starts_with("worktree ") { if main == "" { main = x[9..x.len()].clone() } else { n += 1 } } }
+    // After *Not Now* it waits until there are twice as many.
+    let least: u64 = if ttb.server.num(u.conf.trees_hint, main) is .Some(k) { k * 2 } else { HINT_FROM }
+    if n >= std.num.max(least, HINT_FROM) {
+        u.trees.hint = .Some((main, n))
+        u.stale = true
+    }
+}
+
+/// So many worktrees beside the main one are worth a word.
+const HINT_FROM: u64 = 5
+
+/// After how many seconds they are counted again.
+const LOOK_AGAIN: u64 = 600

@@ -57,7 +57,7 @@ opens "a port of this computer is there with the workspace" $there
 check "and leads here" "$(curl -s -m 3 http://127.0.0.1:$there/mine.txt)" mine
 opens "one of the machine is here" $here 30
 cli() { near machine ports "$@"; }
-check "the command line knows that it is open" "$(cli box | grep ":$there")" open
+for _ in $(seq 50); do out=$(cli box | grep ":$there"); [[ "$out" == *open* ]] && break; sleep 0.1; done; check "the command line knows that it is open" "$out" open
 
 # What changes holds at once, on the connection that is there.
 cli box add R $all:$mine --note Pages >/dev/null; opens "a port added on the command line opens at once" $all
@@ -93,4 +93,10 @@ near send $q --key C-b; near send $q d; closes "they end with the connection" $t
 # A tab with ssh has them as well.
 near send $p "clear; env -u TTB_PANE -u TTB_WS $t attach second" --enter; sleep 1.5; pre ' '; key 'connect'; sleep 0.3; key --key escape; pre ' '; key 'ssh machines' --enter; key 'box' --enter; key 'connect' --enter
 opens "an ssh tab opens them" $there 80; opens "and the other way" $here 60
+
+# A machine that isn't saved: a port of it can be, together with the machine.
+cli box rm $all:$port >/dev/null; pre ' '; key "$(id -un)@two" --enter; sleep 2.5; pre i; key + ; see "a port for a machine that isn't saved" "New Port for two"; check "can't be kept yet" "$(screen | grep -c 'Save to the Machine')" 0
+key "$all"; key --key tab; key "$mine" --enter; opens "it opens" $all
+hit 2 "localhost:$all"; key 'save machine' --enter; see "saving it asks for the machine first" "Add a Machine"; key --key C-u; key 'second' --enter; sleep 1
+check "both are kept" "$(tr -d ' \n' < "$TTB_CONFIG_DIR/servers.json")" "\"here\":\"$all\""; check "under its name" "$(cli second)" "$mine → localhost:$all"
 exit $bad

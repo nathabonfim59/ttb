@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## Not released yet
 
+- A module *Worktrees*, off at first, adds a page to the panel with every checkout of the repository: which agents are in it, what isn't committed, what is to push, and whether its work was merged, also when it was squashed. A click opens a row with its tabs, Enter shows its history. When a repository has five worktrees or more, ttb offers it once.
+- *Clean Up…* removes the worktrees that are finished, after showing which and why, and *Undo* brings them back. What was removed stays on the page and can be restored with what wasn't committed.
+- With the module, the history has rows for what isn't committed in each worktree, their names, and *Clean Up* where one was merged. *Changes* says when other worktrees have changes, and the menu of branches leads to the worktree that has one.
+- `ttb worktree ls` says how far each is, `rm` takes any worktree, and `clean` and `restore` are new.
+- Fixed: a notice at the lower right lost its edge and background in the window when an open page had text right above its corner.
 - Ports can be saved to a machine, and open with every connection to it, in both directions: a port of this computer for the programs over there, or one of that machine here. Right-click a port on the Info page and choose *Save to …*, or press `s`.
 - *Remote machines* in the settings lists the saved machines, whether you are connected, and whether a port of theirs isn't open. The page of a machine has its ports, each with a switch. *Every Machine* has those that all of them get.
 - A saved port keeps its number. When that is taken, ttb says so and tries again until it is free. With several connections to a machine, one has the port and another takes over when it ends.

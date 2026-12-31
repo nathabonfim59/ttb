@@ -10,6 +10,7 @@ repositório.
 | [Arquivos](files.md) | Ctrl-Shift-E | Ctrl-B `e` |
 | [Busca](search.md#in-files) | *Painel lateral: busca* | Ctrl-B `f` |
 | [Alterações](changes.md) | Ctrl-Shift-G | Ctrl-B `g` |
+| [Worktrees](worktrees.md#the-page-of-all-worktrees), com o módulo ligado | *Painel lateral: Worktrees* | |
 | [GitHub](github.md) | *Painel lateral: GitHub* | Ctrl-B `G` |
 
 A mesma tecla de novo o fecha. Ctrl-Shift-J só mostra ou esconde o painel lateral, na página em que estava.

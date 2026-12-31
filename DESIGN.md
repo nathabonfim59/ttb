@@ -114,7 +114,8 @@ What lies inside something round is less round by its distance from the edge: a 
 | A line to type, or several fields | *Cancel* and a button with the verb at the right end, what else can be done at the left; choices that fit stand beside each other |
 | Something that failed | what was said, in red below the button that was pressed, 3 lines of it and a line that opens the rest; what was typed stays |
 | Something that loads | nothing for 800 ms, then *Loading…* |
-| Views of the panel | a strip of 42 px on the right edge with a sign for each in a box of 32 px; the one shown is lit, a number is a pill in its corner |
+| Views of the panel | a strip of 42 px on the right edge with a sign for each in a box of 32 px; the one shown is lit, a number is a pill in its corner: in the accent for changed files, gray for worktrees that can go, as that is no call to do it |
+| Agents of a worktree | one letter in a cap for each kind, at the end of the row, with how many as a small pill on its upper right corner when there are several |
 | The rest of a word that is typed | a menu right under the word, in the font of the text; nothing is marked at first |
 | A question that came by itself | a notice in the lower right corner: what it is about, one filled button, an arrow with the other answers, and *Not Now*. It takes no keys, dims nothing, takes no click in its first half second and goes away |
 | Many fields | the ones that most people need, and *More options* |
