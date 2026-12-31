@@ -10,7 +10,7 @@ settings to use Ctrl-B there too.
 | Reopen a closed tab | `T` | Alt-Shift-T |
 | Next, previous tab | `n`, `p` | Ctrl-PageDown, Ctrl-PageUp |
 | Recent tabs; in the window hold Ctrl to walk the list | | Ctrl-Tab, Ctrl-Shift-Tab |
-| Tab 1 to 9 | `1` … `9` | Alt-1 … Alt-9 |
+| [Tab 1 to 9](tabs.md#go-to-a-tab-by-its-number) | `1` … `9` | Alt-1 … Alt-9 |
 | Split right, down | `%`, `"` | Ctrl-Shift-D, Ctrl-Alt-Shift-D |
 | Next, previous pane | `o`, `;` | Ctrl-Shift-], Ctrl-Shift-[ |
 | Zoom a pane | `z` | Ctrl-Shift-Enter |

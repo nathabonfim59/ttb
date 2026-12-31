@@ -85,6 +85,9 @@ says "${q[1]}" claude UserPromptSubmit '"prompt":"Fix the rounding of coupons"';
 says "${q[3]}" codex Stop
 k alt+1; k ctrl+shift+d; "$t" send %$(panes | tail -1) "clear; printf '\\033[32m✓\\033[0m 42 tests passed\\n\\033[33m!\\033[0m 1 skipped: gift cards\\n\\n'; ls" --enter; sleep 2.5; at $((W / 2)) $((H - 90))
 shot main
+# The numbers that show while Alt is held: those of all tabs, and with the setting those of a group's, or with Shift of the groups.
+xdotool keydown alt; sleep 0.5; shot numbers; xdotool keyup alt; sleep 0.3; cp "$dir/conf/config.json" "$dir/kept"
+sed -i 's/^{/{"tab_group_shortcuts": true, /' "$dir/conf/config.json"; sleep 2.3; xdotool keydown alt; sleep 0.5; shot numbers-group; xdotool keydown shift; sleep 0.5; shot numbers-groups; xdotool keyup shift keyup alt; cp "$dir/kept" "$dir/conf/config.json"; sleep 2.3
 at 80 60; shot main-hover; at 80 60 3; shot menu; k Escape; at $((W / 2)) $((H - 90))
 k ctrl+shift+p; shot search; w 'pane'; shot search-typed; k Escape; k ctrl+shift+p; w 'zzqx'; shot nothing; k Escape
 k ctrl+comma; shot settings; w 'sidebar'; shot settings-typed; k Escape
@@ -100,5 +103,6 @@ k alt+6; k ctrl+shift+g; sleep 1; shot no-repository; k ctrl+shift+g; k alt+1; f
 cp "$dir/conf/config.json" "$dir/kept"; echo '{"theme_preset": dark' > "$dir/conf/config.json"; sleep 2.3; shot mistake; cp "$dir/kept" "$dir/conf/config.json"; sleep 2.3
 k alt+2; sleep 0.5; k ctrl+shift+i; w 'Please also check the empty cart'; shot message; k ctrl+shift+i
 printf '{"theme_preset": "%s"'"${MORE:-}"', "tab_bar_position": "top"}' "$theme" > "$dir/conf/config.json"; sleep 2.3; shot tabs-top
+xdotool keydown alt; sleep 0.5; shot tabs-top-numbers; xdotool keyup alt; sleep 0.3
 xdotool windowsize --sync "$id" $((720 * Z)) $((480 * Z)); sleep 1; shot small
 echo "$(ls "$pics" | grep -c "^$theme-") pictures"; cat "$dir/win.log" "$dir/hook.log" | tail -5

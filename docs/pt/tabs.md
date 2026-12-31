@@ -27,6 +27,24 @@ Ao fechar, o ttb só pergunta quando algo se perderia: um programa que ainda rod
 salvas. A primeira resposta é *Manter aberto*. *Perguntar antes de fechar* nas configurações faz com que pergunte
 sempre, ou nunca.
 
+## Ir para uma aba pelo número
+{: #go-to-a-tab-by-its-number}
+
+Segure Alt na janela, Cmd no Mac, e as nove primeiras abas mostram seus números. Alt-1 a Alt-9 levam até elas. Enquanto
+a barra lateral lista *Agentes*, são eles que contam.
+
+![A barra lateral com Alt pressionado: cada uma das primeiras abas tem seu número em uma pequena tecla.](../assets/manual/numbers-light.webp "Enquanto Alt está pressionado, cada aba mostra seu número.")
+
+Com muitas abas em muitos projetos, ligue *Alt-1 a 9 contam dentro do grupo, Alt-Shift vai aos grupos* nas configurações,
+*Atalhos*. No [arquivo de configurações](all-settings.md) é `tab_group_shortcuts`.
+
+| Com isso ligado, a tecla | leva a |
+|---|---|
+| Alt-1 … Alt-9 | uma aba do grupo em que você está |
+| Alt-Shift-1 … Alt-Shift-9 | um grupo; o número aparece no fim do cabeçalho enquanto as duas estão pressionadas |
+
+![A barra lateral com Alt e Shift pressionados: o cabeçalho de cada grupo tem seu número em uma pequena tecla.](../assets/manual/numbers-groups-light.webp "Com Alt e Shift pressionados, os grupos mostram os deles.")
+
 ## Dividir uma aba
 {: #split-a-tab}
 

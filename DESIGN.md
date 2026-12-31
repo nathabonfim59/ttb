@@ -132,6 +132,10 @@ Each key is a small cap of its own, 20 px high with a thicker lower edge, and wh
 the end of the row, in lines of hints, on empty pages and in the settings, where a dash says there is none. Keys pressed
 one after the other have *then* between them. A terminal shows the letters alone.
 
+While the key for it is held, the number that goes to a tab, a group or an agent is such a cap too. It stands where the dot,
+the letter or the sign of its row was and leaves the mark of the row as it is. Only in a tab on top without a letter does
+the name make room for it; no tab gets wider.
+
 A sign without a word says its name and keys on a small card when the pointer has rested on it for half a second, and the
 next one at once. It is 6 px below its sign, or above it where there is no room, and 8 px clear of the edges of the
 window. A press or a key puts it away.
