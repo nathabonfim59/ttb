@@ -12,7 +12,7 @@ When the pane is in `ssh`, Files shows [the other machine](remote-files.md).
 - `m` or a right click offers new files and folders, renaming, deleting and copying the path.
 - Ctrl-C copies the file or folder that is picked, Ctrl-X cuts it and Ctrl-V pastes it, with Cmd on a Mac; the menu has
   them too, and *Duplicate*. On a folder it is pasted into it, on a file beside that. Where the name is taken a copy
-  becomes `name copy.md`, then `name copy 2.md`. Escape forgets what was cut. After Ctrl-C the path can be pasted into a
+  becomes `name copy.md`, then `name copy 2.md`. In a remote workspace all of it happens on that machine. Escape forgets what was cut. After Ctrl-C the path can be pasted into a
   terminal.
 - *Go to File* lists names first, each with its folder, and those used lately at the top. Enter opens one and Alt-Enter
   opens it beside the file in front; `name:12` goes to a line.

@@ -486,8 +486,42 @@ fn Ui.make_file(mut u: Ui, mut l: Link, act: str, name: str, path: str) -> bool 
     true
 }
 
-/// What was open in a folder is open under its new name.
-fn Ui.now_called(mut u: Ui, path: str, to: str) { for p in mut u.panel.unfolded { if p == path { p = to.clone() } else if p.starts_with("$path/") { p = "$to${p[path.len()..p.len()]}" } } }
+/// Where a path leads once `from` is called `to`, `.None` when that changes nothing for it.
+pub fn renamed_path(path: str, from: str, to: str) -> Option<str> { if path == from { .Some(to.clone()) } else if is_below(path, from) { .Some("$to${path[from.len()..path.len()]}") } else { .None } }
+
+/// A file or folder has another name, or is somewhere else: folders that were open in the tree stay open, and
+/// files that are open are saved where they are now, not where they were.
+fn Ui.now_called(mut u: Ui, from: str, to: str) needs { std.sys.Clock } {
+    for p in mut u.panel.unfolded { if renamed_path(p, from, to) is .Some(x) { p = x } }
+    let base: str = if u.root() == "" { "" } else { "${u.root()}/" }
+    u.doc.now_called(from, to, base)
+    for d in mut u.files { d.now_called(from, to, base) }
+    for s in mut u.stash {
+        s.doc.now_called(from, to, base)
+        for d in mut s.files { d.now_called(from, to, base) }
+    }
+    // A buffer is known by the path when the file isn't one that `ssh` leads to.
+    let told: Vec<(u64, str)> = []
+    for b in mut u.nvim.bufs { if ttb.sys.rooted(b.key) && renamed_path(b.key, from, to) is .Some(x) {
+        b.key = x.clone()
+        told.push((b.buf, x))
+    } }
+    for (buf, path) in told { u.nvim.call("moved", path, "moved", [.Uint(buf), nv_str(path)]) }
+}
+
+/// The same for one that is open. Titles have the path from `base` on, and some say more after it.
+fn Doc.now_called(mut d: Doc, from: str, to: str, base: str) {
+    if !d.stays() || !d.far.is_empty() || d.hub != "" { return }
+    let .Some(path) = renamed_path(d.path, from, to) else { return }
+    for cut in [base.clone(), ""] {
+        if !d.path.starts_with(cut) { continue }
+        let was: str = d.path[cut.len()..d.path.len()].clone()
+        if !d.title.starts_with(was) { continue }
+        d.title = "${if cut != "" && path.starts_with(cut) { path[cut.len()..path.len()].clone() } else { path.clone() }}${d.title[was.len()..d.title.len()]}"
+        break
+    }
+    d.path = path
+}
 
 /// Moves a file without replacing one, not even a link that leads nowhere or what came there a moment ago. Where
 /// large and small letters are the same, a name can change from one to the other.

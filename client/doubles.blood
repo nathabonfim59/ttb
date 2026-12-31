@@ -22,6 +22,32 @@ put "$$t/new" "$$2"
 echo ok
 """
 
+/// Has the script $1 go on by itself with the other arguments, where no time limit ends it, and prints the folder
+/// that tells how it goes. A request to another machine is ended after a few seconds.
+const APART: str = """
+s=$$(mktemp -d "$${TMPDIR:-/tmp}/ttb-copy-XXXXXX") || exit 1; job=$$1; shift
+sh -c "$$job" sh "$$@" </dev/null >"$$s/said" 2>&1 &
+echo $$! >"$$s/pid"; echo "$$s"
+"""
+
+/// How that is going: "going", or what it said once it ended.
+const HOW_IT_GOES: str = """
+if kill -0 "$$(cat "$$1/pid")" 2>/dev/null; then echo going; else cat "$$1/said"; fi
+exit 0
+"""
+
+/// How long until that is asked again.
+const ASK_AGAIN: u64 = 300
+
+/// Something that is copied or moved on another machine, and the folder there that tells how it goes.
+struct Away {
+    dir: str
+    took: Took
+    lands: str
+    back: str
+    at: u64 = 0
+}
+
 /// The name for a copy in a folder that has `taken`: its own when that is free, else `a copy.txt`, `a copy 2.txt`
 /// and so on. Large and small letters count as the same, as they do on some disks.
 pub fn copy_name(name: str, folder: bool, taken: Vec<str>) -> str {
@@ -118,6 +144,8 @@ fn Ui.lay_down(mut u: Ui, mut l: Link, took: Took, dir: str) needs { ttb.sys.Sys
     }
     let taken: Vec<str> = x.dirs.clone()
     for f in x.files { taken.push(f.clone()) }
+    // What is still on its way has its name already.
+    for to in u.on_their_way(l.host) { if (std.path.parent(to) ?? "/") == into { taken.push(last_part(to)) } }
     if took.cut && taken.contains(name) {
         u.note = "$name is already there"
         return
@@ -129,18 +157,56 @@ fn Ui.lay_down(mut u: Ui, mut l: Link, took: Took, dir: str) needs { ttb.sys.Sys
         u.landed(mut l, took, to, back, if why == "" { "ok" } else { why })?
         return
     }
-    let argv: Vec<str> = ["sh", "-c", LAND, "sh", took.path.clone(), to.clone(), if took.cut { "cut" } else { "" }]
     if l.far {
-        let r: ttb.sys.Done = u.run(mut l, argv, "/")
-        u.landed(mut l, took, to, back, "${r.out}${r.err}".trim())?
+        let r: ttb.sys.Done = u.run(mut l, ["sh", "-c", APART, "sh", LAND, took.path.clone(), to.clone(), if took.cut { "cut" } else { "" }], "/")
+        let dir: str = r.out.trim()
+        if r.code != 0 || dir == "" {
+            u.note = if r.err.trim() == "" { "the copy didn't start" } else { r.err.trim().replace("\n", " ") }
+            return
+        }
+        u.note = if took.cut { "Moving…" } else { "Copying…" }
+        u.carry.aways.push(Away { dir, took: took.clone(), lands: to, back })
         return
     }
-    let c: ttb.sys.Child = behind(argv) catch { e => {
+    let c: ttb.sys.Child = behind(["sh", "-c", LAND, "sh", took.path.clone(), to.clone(), if took.cut { "cut" } else { "" }]) catch { e => {
         u.note = e.text()
         return
     } }
     u.note = if took.cut { "Moving…" } else { "Copying…" }
     u.carry.jobs.push(Job { child: c, out: std.bytes.Bytes.new(), done: "", took: took.clone(), lands: to, back })
+}
+
+/// The paths that copies on a machine will have.
+fn Ui.on_their_way(u: Ui, host: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for j in u.carry.jobs { if j.lands != "" && j.took.host == host { out.push(j.lands.clone()) } }
+    for a in u.carry.aways { if a.took.host == host { out.push(a.lands.clone()) } }
+    out
+}
+
+/// Hears how copies on the other machine go, without waiting for its answers.
+fn Ui.watch_aways(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let now: u64 = std.sys.Clock.now()
+    for i in 0..u.carry.aways.len() {
+        let a: Away = u.carry.aways[i].clone()
+        // Those of a machine that was left are heard of when it is come back to.
+        if a.took.host != l.host || now < a.at { continue }
+        let ask: Vec<str> = ["sh", "-c", HOW_IT_GOES, "sh", a.dir.clone()]
+        let name: str = "away ${a.dir}"
+        l.expects(name, [("exec", exec_of(ask, "/"))])
+        if !l.soon(name) { continue }
+        let r: ttb.sys.Done = u.run(mut l, ask, "/")
+        l.over()
+        if r.code != 0 || r.out.trim() == "going" {
+            u.carry.aways[i].at = now + ASK_AGAIN * MS
+            continue
+        }
+        let _ = u.carry.aways.remove(i) catch { _ => return }
+        let _ = l.ahead.plans.remove(name)
+        l.mention("exec", exec_of(["rm", "-rf", "--", a.dir.clone()], "/"))
+        u.landed(mut l, a.took, a.lands, a.back, "${r.out}${r.err}".trim())?
+        return
+    }
 }
 
 /// It is where it was to go, or `said` is why not. Its row is picked, unless another one was in the meantime.
@@ -151,7 +217,7 @@ fn Ui.landed(mut u: Ui, mut l: Link, took: Took, to: str, back: str, said: str) 
         u.now_called(took.path, to)
     }
     u.side_stale = true
-    let stays: bool = u.picked_path() == back
+    let stays: bool = took.host == l.host && u.picked_path() == back
     u.fill_panel(mut l)?
     if fine && stays && u.tree_there() && !u.panel.tree.naming.on { u.show_path(mut l, to) }
     u.note = if fine { "${if took.cut { "moved" } else { "made" }} ${last_part(to)}" } else if said == "" { "the copy ended early" } else { said.replace("\n", " ") }
