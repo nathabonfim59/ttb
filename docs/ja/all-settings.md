@@ -79,7 +79,7 @@
 | `sidebar_auto_grouping` | `true` | オフ：固定グループにないタブを、一つの平らな一覧にする |
 | `tab_group_activation` | `"recent"` | そのときグループが表示するタブ：最後に使ったもの、または `first` |
 | `restore_session` | `true` | サーバーの起動時にタブを復元 |
-| `restore_programs` | `true` | 再開方法を伝えるプログラム（OSC 7577）を再び起動。root では、ファイルで `true` と書いたときだけ |
+| `restore_programs` | `true` | 再開方法を伝えるプログラム（[Program Resume Protocol](overview.md#programs-that-come-back)）を再び起動。root では、ファイルで `true` と書いたときだけ |
 | `confirm_close` | `"when-busy"` | または `never`、`always` |
 | `dim_inactive_panes` | `false` | |
 | `focus_follows_mouse` | `false` | ウィンドウで有効 |

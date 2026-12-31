@@ -36,6 +36,7 @@ Estas também existem:
 |---|---|---|
 | Painel ao lado deste | uma seta | Alt e uma seta |
 | Trocar com o próximo painel, com o anterior | `}`, `{` | |
+| Mover o painel para uma aba própria | `!` | |
 | Renomear a aba, o espaço de trabalho | `,`, `$` | |
 | Novo espaço de trabalho | | Ctrl-Shift-N |
 | Mostrar ou esconder a barra lateral, o painel lateral | `b`, nenhuma | Ctrl-Shift-B, Ctrl-Shift-J |

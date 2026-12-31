@@ -28,12 +28,19 @@ ttb は、シェルが専用のサーバーの中で動く端末です。ウィ�
 
 最後の場合、各ペインは元のフォルダーで新しいシェルになり、コーディングエージェントは、ttb がセッションを知っていれば続きから再開します。画面の内容は 2,000 行まで戻ります。五秒ごとに記録されます。
 
+### 戻ってくるプログラム
+{: #programs-that-come-back}
+
+プログラムは [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume)（OSC 7577）で、自分の再開方法を ttb に伝えられます。再起動のあとや、タブが休止から戻ったとき、ttb はペインの最初のプロンプトに `ttb resume` と入力します。これはコマンドを表示してそのプログラムに変わり、元のフォルダーで、シェルのジョブとして動きます。`ttb split --v -- nvim` のようにプログラムを直接開いたペインでは、シェルと入れ替わるので、終了すると以前と同じくペインも閉じます。PowerShell とコマンドプロンプトはこのように場所を譲れないので、残ります。自分で終了したプログラムや、前回起動できなかったプログラムは戻りません。
+
+これができるのは、このコンピューターのペインで動くプログラムだけです。環境にある秘密の値（`OSC7577_TOKEN`）で、そのことを証明します。表示したファイルや、`ssh` で接続しているマシンにはできません。ただし、ペインであなたとして動くものは、どんなコマンドでも指定できます。「再起動後にプログラムを再開」をオフにすると、すべて無効になり、その後の新しいペインには秘密の値が渡されません。root では、[設定ファイル](settings.md)に `"restore_programs": true` がなければ、何も戻りません。
+
 ## どこに何があるか
 {: #where-to-find-what}
 
 - **はじめに：** [インストール](install.md)、[macOS で使う](macos.md)、[Windows で使う](windows.md)、[最初の一歩](first-steps.md)。
 - **ウィンドウ：** [タブとペイン](tabs.md)、[サイドバー](sidebar.md)、[何でも探す](search.md)方法、[プロンプト](prompt.md)、[コピーとリンク](copy.md)。
-- **ファイルとコード：** [パネル](panel.md)、[ファイル](files.md)、[エディター](editor.md)か自分の [Neovim](neovim.md)、git の[変更](changes.md)、[GitHub](github.md)。
+- **ファイルとコード：** [パネル](panel.md)、[ファイル](files.md)、[エディター](editor.md)か自分の [Neovim](neovim.md)、git の[変更](changes.md)と[履歴](history.md)、[GitHub](github.md)。
 - **エージェント：** [動かす](agents.md)、[誰が待っているかを見る](inbox.md)、[正確な状態](hooks.md)を得る、作業ごとに[チェックアウト](worktrees.md)を分ける、エージェントやスクリプトに [ttb を操作させる](scripts.md)。
 - **ほかのマシン：** [接続](remote.md)、[ファイルのコピー](remote-files.md)、[ポートの転送](ports.md)、[向こうに残るシェル](remote-workspaces.md)、[スマートフォン](phone.md)。
 - **リファレンス：** [キー](keys.md)、[設定](settings.md)と[その一覧](all-settings.md)、[テーマ](themes.md)、[コマンド](commands.md)、[更新](update.md)、[うまくいかないとき](problems.md)。

@@ -22,6 +22,18 @@ Ctrl-Alt-C copies them as shown.
 A program on this computer may put text and pictures on the clipboard, as in other terminals. *Programs may copy* in the
 settings turns that off. A program on another machine [has to be allowed first](remote-files.md#copying-from-there).
 
+## See what an agent made
+
+A coding agent ends with a path: the screenshot it took, the report or the page it wrote. Hold Ctrl and click that path,
+and the file opens beside the terminal: a picture as a picture, code in the editor, a folder in *Files*. Ctrl-O renders
+[Markdown and diagrams](files.md#markdown-and-diagrams).
+
+![An agent has written the path of a screenshot in its terminal at the left. The picture is open beside it, with Download in its title.](assets/manual/made-wide-light.webp "Ctrl-click on the path, and the screenshot is there. Download is in its title.")
+
+It works the same in `ssh` and in a [remote workspace](remote-workspaces.md): the file comes from the machine that the
+agent runs on. *Download* in the title puts it into `~/Downloads` of this computer, and never replaces a file there. A
+right click on a picture has *Copy the Picture* too.
+
 ## Addresses and paths
 
 In the window, a path or address that leads somewhere gets faint dots below it when the pointer rests on it. Hold Ctrl

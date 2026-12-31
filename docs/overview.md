@@ -52,7 +52,7 @@ secret. As root nothing comes back unless `"restore_programs": true` is in the [
 - **The window:** [tabs and panes](tabs.md), [the sidebar](sidebar.md), how to [find anything](search.md),
   [the prompt](prompt.md), and [copying and links](copy.md).
 - **Files and code:** [the panel](panel.md), [files](files.md), [the editor](editor.md) or your own [Neovim](neovim.md),
-  [changes](changes.md) in git, and [GitHub](github.md).
+  [changes](changes.md) and the [history](history.md) in git, and [GitHub](github.md).
 - **Agents:** [run them](agents.md), [see who needs you](inbox.md), get their [exact status](hooks.md), give each task
   [a checkout](worktrees.md), and let agents and scripts [run ttb](scripts.md).
 - **Other machines:** [connect](remote.md), [copy files](remote-files.md), [forward ports](ports.md), keep

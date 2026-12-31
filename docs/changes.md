@@ -1,7 +1,7 @@
-# Changes and history
+# Changes
 
 Ctrl-Shift-G, or Ctrl-B `g`, shows what git says about the repository of the pane, in groups: conflicts, changed files
-and new files. Above them is the message of the next commit.
+and new files. Above them is the message of the next commit. The commits are on [a page of their own](history.md).
 
 ![The Changes page: the message, the button and the changed files with their boxes.](assets/manual/changes-light.webp "The Changes page. M is changed, ? is new to git.")
 
@@ -68,47 +68,6 @@ is one until there is room again. A click on the `+5 −1` of a tab in the sideb
 
 `/` shows only files with some text in their path, and `t` puts the files under their folders, where the box of a
 folder, or `s` on it, stages all of it.
-
-## History
-
-*History* below the changed files shows the last commits of this branch, and stays open or closed as you left it. What
-is still to pull and to push comes first, with hollow dots. A click on a commit, or Enter, shows its files below it, and
-a click on one of those shows what the commit changed in it. `o` shows all changes of a commit at once. In the window,
-resting the pointer on a commit shows its whole message, who made it and how much it changed.
-
-`h` on this page, or *Commit History* in Search Everywhere, shows the commits of all branches on a page of their own.
-Beside the list, or below it where there is less room, stands what is known of the commit you are on: who made it and
-when, its whole message, and its files. A click on a file opens its changes, and closing them leads back to the list.
-
-| Key | |
-|---|---|
-| Up, Down, PageUp, PageDown, Home, End | go through the commits; older ones are read as you come near the end |
-| Enter, double click | the changes of the commit |
-| Tab, Right | to its files, where Enter opens one; Left or Esc goes back |
-| `/` | search |
-| `a` | all branches, or only this one |
-| `b` | show or fold the merged branches |
-| `m`, right click | the commit's menu: check it out, branch from it, cherry-pick, revert, reset the branch to it, copy its SHA |
-| `y` | copy its SHA |
-| Esc | clear the search, then close |
-
-A hard reset asks first, as it loses changes that aren't committed.
-
-A search looks through the messages of all commits, not only of those in the list, or finds a commit by its SHA. With a
-word in front it looks elsewhere: `author:ada`, `file:cart` for commits that changed a file with that in its path, and
-`code:total(` for commits that added or removed that text. Several words narrow it down, and quotes keep words together.
-
-Branches whose pull request was squashed into the main branch are folded, although git itself doesn't count them as
-merged: ttb compares what a branch changed with the commits on the main branch. The page says how many there are, and a
-switch shows them; the details then say which commit has their changes. A branch that was changed while it was merged
-stays in the list.
-
-In a project with very many commits git can take seconds for a list, and the page says *Loading…* meanwhile. `git
-commit-graph write --reachable`, once, makes that quick; it changes nothing about the commits.
-
-*File History* in the menu of a file, in *Files*, in the changes, in a commit or at the top of an open file, shows only
-the commits that changed that file, also from before it was renamed. Enter shows what a commit did to it, `o` all that
-the commit changed.
 
 ## When something is in the way
 

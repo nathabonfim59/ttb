@@ -13,5 +13,5 @@ This page has become several. The [overview](overview.md) leads to all of them. 
 - [Files](files.md)
 - [The editor](editor.md)
 - [Neovim](neovim.md)
-- [Changes and history](changes.md)
+- [Changes](changes.md)
 - [GitHub](github.md)

@@ -14,5 +14,5 @@
 - [文件](files.md)
 - [编辑器](editor.md)
 - [Neovim](neovim.md)
-- [更改和历史](changes.md)
+- [更改](changes.md)
 - [GitHub](github.md)

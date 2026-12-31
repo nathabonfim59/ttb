@@ -28,12 +28,19 @@ ttb 是一个终端，其中的 shell 运行在自己的服务器里。窗口、
 
 在最后一种情况下，每个窗格会在原来的文件夹里得到一个新的 shell；ttb 知道会话的编程智能体会接着原来的会话继续。屏幕上的内容最多恢复 2,000 行，每五秒记录一次。
 
+### 会回来的程序
+{: #programs-that-come-back}
+
+程序可以通过 [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume)（OSC 7577）告诉 ttb 如何重新启动它。重启之后，或它的标签页被唤醒时，ttb 会在窗格的第一个提示符处输入 `ttb resume`。这会显示命令并变成该程序，在它原来的文件夹中运行，并作为 shell 的一个作业。如果窗格是直接用程序打开的，例如 `ttb split --v -- nvim`，程序会取代 shell，因此退出程序时窗格会像以前一样关闭；PowerShell 和命令提示符无法这样让位，会留在那里。你自己退出的程序不会回来，上次未能启动的也不会。
+
+只有在这台电脑的窗格中运行的程序才能这样做：它们用环境中的密钥（`OSC7577_TOKEN`）来证明。你输出的文件，或通过 `ssh` 连接的机器都不行。但在窗格中以你的身份运行的任何程序都可以指定任意命令。“重启后恢复程序”可以关闭这一切；关闭后，新窗格不再得到密钥。以 root 运行时什么都不会回来，除非[设置文件](settings.md)中写有 `"restore_programs": true`。
+
 ## 在哪里找什么
 {: #where-to-find-what}
 
 - **开始：**[安装](install.md)、[在 macOS 上](macos.md)、[在 Windows 上](windows.md)和[第一步](first-steps.md)。
 - **窗口：**[标签页和窗格](tabs.md)、[侧边栏](sidebar.md)、如何[查找任何内容](search.md)、[提示符](prompt.md)，以及[复制和链接](copy.md)。
-- **文件和代码：**[面板](panel.md)、[文件](files.md)、[编辑器](editor.md)或你自己的 [Neovim](neovim.md)、git 中的[更改](changes.md)，以及 [GitHub](github.md)。
+- **文件和代码：**[面板](panel.md)、[文件](files.md)、[编辑器](editor.md)或你自己的 [Neovim](neovim.md)、git 中的[更改](changes.md)和[历史](history.md)，以及 [GitHub](github.md)。
 - **智能体：**[运行它们](agents.md)、[看谁需要你](inbox.md)、获得[准确的状态](hooks.md)、给每项任务[一个工作树](worktrees.md)，让智能体和脚本[操作 ttb](scripts.md)。
 - **其他机器：**[连接](remote.md)、[复制文件](remote-files.md)、[转发端口](ports.md)、把 [shell 留在那边](remote-workspaces.md)，以及[在手机上](phone.md)使用。
 - **参考：**[按键](keys.md)、[设置](settings.md)及[全部设置的列表](all-settings.md)、[主题](themes.md)、[命令](commands.md)、[更新](update.md)，以及[出问题时怎么办](problems.md)。

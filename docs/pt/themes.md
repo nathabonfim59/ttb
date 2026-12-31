@@ -61,6 +61,7 @@ motivo. Gradientes, imagens e a cor de seleção aparecem na janela, não em um 
 ```
 
 ## As cores dos programas
+{: #the-colors-of-programs}
 
 Os programas indicam a maioria das cores por número. As dezesseis primeiras são do tema, e as outras 240 são misturadas a
 partir delas, para que prompts, diffs e programas de tela cheia também combinem. *Cores completas* desliga isso; aí são as
