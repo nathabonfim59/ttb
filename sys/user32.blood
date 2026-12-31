@@ -724,6 +724,53 @@ pub fn put_key(key: str, name: str, value: str, kind: u32) -> bool needs { Sys }
     false
 }
 
+/// Calls a function of an object by its place in the table, with numbers and addresses; answers Windows' code, 0 when it went well.
+fn ask_object(it: u64, which: u64, args: Vec<u64>) -> u32 needs { Sys } {
+    if std.os.target() is .Windows {
+        // Three words for the answer, and three for each thing it gets: the kind, a number of 64 bits, and that.
+        let m: Vec<u64> = [0, 0, 0]
+        for a in args {
+            m.push(21)
+            m.push(a)
+            m.push(0)
+        }
+        let n: u64 = m.len()
+        let here: u64 = Sys.w_address(mut m.items.slice_mut(0, n), NUL, 0)
+        let kinds: Vec<u16> = std.Vec.filled(args.len(), 21u16)
+        let places: Vec<u64> = []
+        for i in 0..args.len() { places.push(here + 24 + i * 24) }
+        if Sys.u_ask(it, which * 8, 4, 3, args.len().to_u32(), kinds, places, mut m.items.slice_mut(0, n)) != 0 { return 0x8000_ffff }
+        return (m[1] & 0xffff_ffff).to_u32()
+    }
+    0x8000_4001
+}
+
+/// Makes a shortcut to a program, which starts in `cwd`; answers Windows' code, 0 when it is there. Without another
+/// program: PowerShell can take minutes to start on a busy machine.
+pub fn make_shortcut(link: str, program: str, cwd: str) -> u32 needs { Sys } {
+    if std.os.target() is .Windows {
+        let _ = Sys.u_ole(0)
+        let made: Vec<u64> = [0]
+        // CLSID_ShellLink and IID_IShellLinkW, in this process.
+        let r: i32 = Sys.u_new_object([0x0000_0000_0002_1401, 0x4600_0000_0000_00c0], 0, 1, [0x0000_0000_0002_14f9, 0x4600_0000_0000_00c0], mut made.items.slice_mut(0, 1))
+        if r != 0 { return (r.to_i64() & 0xffff_ffff).to_u32() }
+        defer { let_loose(made[0]) }
+        // Its texts stay until this program ends. SetPath, then SetWorkingDirectory.
+        let bad: u32 = ask_object(made[0], 20, [Sys.a_text(wide(program))])
+        if bad != 0 { return bad }
+        bad = ask_object(made[0], 9, [Sys.a_text(wide(cwd))])
+        if bad != 0 { return bad }
+        // IID_IPersistFile, and where the object that can write the file goes.
+        let file: Vec<u64> = [0x0000_0000_0000_010b, 0x4600_0000_0000_00c0, 0]
+        let here: u64 = Sys.w_address(mut file.items.slice_mut(0, 3), NUL, 0)
+        bad = ask_object(made[0], 0, [here, here + 16])
+        if bad != 0 { return bad }
+        defer { let_loose(file[2]) }
+        return ask_object(file[2], 6, [Sys.a_text(wide(link)), 1])
+    }
+    0x8000_4001
+}
+
 /// Takes a key out of it with all below.
 pub fn forget_key(key: str) needs { Sys } { if std.os.target() is .Windows { let _ = Sys.u_registry_drop(0xffff_ffff_8000_0001, wide(key)) } }
 

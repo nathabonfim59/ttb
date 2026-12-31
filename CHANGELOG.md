@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed on Windows: installing ttb, or `ttb setup`, started PowerShell for the entry in the Start menu. On a busy computer that could take minutes, and then it gave up halfway without saying why, so that ttb was missing in the Start menu and among the installed apps. It makes the entry itself now, at once, and says Windows' code if that fails.
+
 ## 0.3.5 (2026-12-31)
 
 - Files and folders can be copied, cut and pasted in the tree of *Files*, with Ctrl-C, Ctrl-X and Ctrl-V (Cmd on a Mac) or from the menu, which has *Duplicate* too. Pasted where its name is taken, a copy becomes `name copy.md`; nothing is ever replaced. In a remote workspace this happens on its machine, however long it takes, and nothing is downloaded.

@@ -20,6 +20,16 @@ pub fn path_with(path: str, dir: str, there: bool) -> str {
     std.text.join(all, ";")
 }
 
+/// A code of Windows as it is written everywhere, to be looked up.
+fn windows_code(c: u32) -> str {
+    let s: str = "0x"
+    for i in 0..8u32 {
+        let d: u64 = ((c >> (28 - i * 4)) & 15).to_u64()
+        s.push("0123456789abcdef"[d..d + 1])
+    }
+    s
+}
+
 fn own_folder() -> str needs { ttb.sys.Sys, std.sys.Host } { (std.path.parent(ttb.client.own_program()) ?? ".").replace("/", "\\") }
 
 fn explorer_menu(on: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
@@ -61,10 +71,8 @@ fn setup(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.c
         }
     } else {
         if w.has("--explorer") { explorer_menu(true)? }
-        // Names go as variables, so nothing in them is read as code.
-        let line: str = "$$s = (New-Object -ComObject WScript.Shell).CreateShortcut($$env:TTB_LINK); $$s.TargetPath = $$env:TTB_TO; $$s.WorkingDirectory = $$env:USERPROFILE; $$s.Save()"
-        let r: ttb.sys.Done = ttb.sys.finish(["powershell", "-NoProfile", "-NonInteractive", "-Command", line], "/", ["TTB_LINK=$menu", "TTB_TO=$dir\\ttbw.exe"], 120000)
-        if r.code != 0 { fail ttb.client.Fail { msg: "can't make the entry in the Start menu: ${r.err.trim()}" } }
+        let bad: u32 = ttb.sys.make_shortcut(menu, "$dir\\ttbw.exe", std.sys.Env.var("USERPROFILE") ?? "")
+        if bad != 0 { fail ttb.client.Fail { msg: "can't make the entry in the Start menu: ${windows_code(bad)}" } }
         for (name, value) in [("DisplayName", "ttb"), ("DisplayVersion", ttb.VERSION), ("DisplayIcon", "$dir\\ttbw.exe"), ("InstallLocation", dir.clone()), ("Publisher", "ttb"), ("URLInfoAbout", "https://github.com/nathabonfim59/ttb"), ("UninstallString", "\"$dir\\ttb.exe\" setup --remove${if w.has("--files") { " --files" } else { "" }}")] { let _ = ttb.sys.put_key(APP, name, value, 1) }
     }
     if json { say("{\"folder\":${q(dir)},\"installed\":${!away}}") } else if away && w.has("--files") { say("ttb is gone. Your settings stay in %APPDATA%\\ttb.") } else if away { say("ttb is out of the Start menu, PATH and Explorer. The folder $dir is left for you to delete.") } else { say("ttb is in the Start menu, and new terminals know the command.") }
