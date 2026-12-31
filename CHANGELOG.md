@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Files and folders can be copied, cut and pasted in the tree of *Files*, with Ctrl-C, Ctrl-X and Ctrl-V (Cmd on a Mac) or from the menu, which has *Duplicate* too. Pasted where its name is taken, a copy becomes `name copy.md`; nothing is ever replaced. In a remote workspace this happens on its machine, however long it takes, and nothing is downloaded.
+- Fixed: a file that was open while it, or a folder it is in, got another name in the tree of *Files* was saved under its old name, which made that file again. It is saved where it is now, in Neovim too.
+- Fixed: saving in the editor put a new file in place of the old one. A link became an ordinary file, other names of the same file (hard links) kept the old text, and programs that had it open didn't see the change. It writes into the same file now. Changes by other programs to a file opened through a link are noticed too. On another machine this needs the new version there too.
 - Fixed: in the window, scrolling a full-screen program such as Claude Code left small dots at the left edge of the terminal. They were the edges of `●` signs that had been there.
 - Everything that scrolls shows a faint scrollbar while it moves and for a moment after, so that one sees how far down one is: the panel's lists, the sidebar, menus and Search Everywhere, the settings, diffs and pages, the agents' views, long messages and the suggestions while typing. Before, only terminals and files had one.
 - Fixed: the sign that shows and hides the right panel stood a little to the left of the signs above it.

@@ -21,6 +21,16 @@ to "  c.txt"; key m; key 'rename' --enter; key 'd'; check "the name is typed ove
 ln -s nowhere src/gone.txt; key r; to "  c.txt"; key m; key 'rename' --enter; echo late > src/late.txt; key --key C-u; key 'late.txt' --enter; check "nor what came since" "$(cat src/late.txt) $(ls src/c.txt)" "late src/c.txt"; check "and it says so" "$(screen)" "already there"
 key --key C-u; key 'gone.txt' --enter; check "nor a link that leads nowhere" "$(readlink src/gone.txt) $(ls src/c.txt)" "nowhere src/c.txt"; key --key escape; rm src/gone.txt src/late.txt; key r
 to "  c.txt"; key m; key 'delete' --enter; key 'yes' --enter; check "deleting isn't what Enter does" "$(ls src)" c.txt; to "  c.txt"; key m; key 'delete' --enter; key --key right; key --key enter; check "its button does" "$(ls src | grep -c c.txt)" 0
+# Copy, cut and paste.
+printf 'one\n' > src/twin.md; mkdir -p src/pack/in; echo x > src/pack/in/x.txt; echo y > src/pack/y.txt; key r; to "  twin.md"; key --key C-c; key --key C-v; sleep 0.8; check "ctrl-c and ctrl-v make a copy beside it" "$(cat 'src/twin copy.md')$(screen)" "one"; check "which is shown" "$(screen)" "twin copy.md"
+key --key C-v; sleep 0.8; check "and another one" "$(ls src)" "twin copy 2.md"
+to "▸ box"; key --key C-v; sleep 0.8; check "on a folder it goes into it, with its own name" "$(ls src/box)" "twin.md"
+to "▸ pack"; key --key C-c; key --key C-v; sleep 0.8; check "a folder goes with all that is in it" "$(cat 'src/pack copy/in/x.txt')" x
+to "▸ pack copy"; key --key C-x; key --key escape; key --key C-v; sleep 0.8; check "escape forgets what was cut" "$(ls -d 'src/pack copy') $(screen)" "No file was copied yet"
+to "  twin copy 2.md"; key --key C-x; to "▾ box"; key --key C-v; sleep 0.8; check "ctrl-x and ctrl-v move it" "$(ls src/box | tr '\n' ' ')$(ls src | grep -c 'copy 2')" "twin copy 2.md twin.md 0"
+to "    twin.md"; key --key C-x; to "  twin.md"; echo late > src/twin.md; key --key C-v; sleep 0.8; check "what is there isn't replaced" "$(cat src/twin.md src/box/twin.md | tr '\n' ' ')$(screen)" "late one "; key --key escape; pre e
+to "  a.txt"; key m; check "the menu has them" "$(screen)" "Duplicate"; key 'duplicate' --enter; sleep 0.8; check "and duplicates at once" "$(cat 'src/a copy.txt')" "needles"; check "no leftovers" "$(ls -A src src/box | grep -c '^.ttb')" 0
+rm -r src/pack "src/pack copy" src/box/* src/twin* "src/a copy.txt"; key r
 key /; key 'deepb' --enter; check "going to a file" "$(screen)" "src/deep/b.txt"
 # The tree goes along with the file in front, and the shell keeps its keys. An empty folder says so.
 key --key escape; key --key escape; pre e; key r; to "▾ src"; key --key enter; check "a folder folds" "$(screen | grep -c 'a.txt')" 0; key --key escape

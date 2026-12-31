@@ -51,6 +51,8 @@ check "lines stand further apart" "$([ "$(rows)" -lt $((r1 * 3 / 4)) ] && echo y
 sed -i 's/"window_opacity": 0.5, "line_height": 2.4, //' "$dir/conf/config.json"; sleep 1
 cd "$dir" && git init -q -b main shown && printf 'fn main() {\n    let x = "text" // note\n}\n' > shown/main.rs && "$t" new "$dir/shown" --name shown >/dev/null
 keys -M ctrl -M shift p -m shift -m ctrl; keys 'switch workspace'; keys -k Return; keys 'shown'; keys -k Return; sleep 0.4; keys -M ctrl -M shift e -m shift -m ctrl; sleep 0.3; keys -k Return; sleep 0.4
+keys -M ctrl -M shift e -m shift -m ctrl; sleep 0.3; keys -M ctrl c -m ctrl; sleep 0.3; check "ctrl-c in the tree of files copies the path" "$(timeout 2 wl-paste -n)" "$dir/shown/main.rs"
+keys -M ctrl v -m ctrl; sleep 0.8; check "and ctrl-v makes a copy of the file" "$(ls "$dir/shown")" "main copy.rs"; rm -f "$dir/shown/main copy.rs"
 grim "$dir/shot.png" && [ "$pic" != /dev/null ] && cp "$dir/shot.png" "$pic"
 check "it draws something" "$(stat -c %s "$dir/shot.png" 2>/dev/null | awk '$1>6000{print "big"}')" big
 kill $win; mkdir -m 700 "$dir/far" "$dir/bin"; far new "$dir" --name there >/dev/null
