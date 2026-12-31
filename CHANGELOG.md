@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Claude Code shows the pictures it reads and gets in a terminal of ttb (2.1.353 or newer, started anew). It asks for the name of the terminal and shows them only where it knows that; ttb gives one it knows now, with its own after it. Before, programs heard the name of a library.
+- *Pictures from other machines* (`remote_images`) lets programs behind `ssh` and in remote workspaces do the same. It is off at first, as pictures take much more data than text.
+
 ## 0.3.6 (2026-12-31)
 
 0.3.5 was never published; what it would have brought is here.

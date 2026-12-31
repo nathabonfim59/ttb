@@ -129,6 +129,52 @@ fn with_pictures(mut p: Pane, got: std.bytes.Bytes) -> std.bytes.Bytes needs { t
     }
 }
 
+/// Programs such as Claude Code show pictures only in terminals whose name they know (XTVERSION), whatever else
+/// these say they can do. So the first word is a name they know, and ours follows.
+fn name_told(pictures: bool) -> str { if pictures { "ghostty (ttb ${ttb.VERSION})" } else { "ttb ${ttb.VERSION}" } }
+
+/// Answers to a program, with `name` where the engine gave its own.
+fn renamed(answers: std.bytes.Bytes, name: str) -> std.bytes.Bytes {
+    let b: [u8] = answers.view_of()
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        let from: u64 = at_of(b, at, 0x1b, 'P')
+        out.push_bytes(b[at..from])
+        if from == b.len() { return out }
+        let end: u64 = std.num.min(at_of(b, from, 0x1b, '\\') + 2, b.len())
+        if from + 3 < b.len() && b[from + 2] == '>' && b[from + 3] == '|' { out.push_str("\x1bP>|$name\x1b\\") } else { out.push_bytes(b[from..end]) }
+        at = end
+    }
+}
+
+/// The answers of a pane, with our name. Which one depends on where the program is, and who looks at it: pictures
+/// are many times what text is, so over a network only those who want them get them.
+fn named(d: Daemon, i: u64, answers: std.bytes.Bytes) -> std.bytes.Bytes needs { ttb.sys.Sys, ttb.sys.PtySys, std.sys.Host } {
+    if at_of(answers.view_of(), 0, 0x1b, 'P') == answers.len() { return answers.clone() }
+    let ws: u64 = d.panes[i].ws
+    let far: bool = remote(ttb.sys.command_line(d.panes[i].pty.foreground())) != ""
+    let wanted: bool = !far || flag(read_config() ?? .Null, "remote_images")
+    renamed(answers, name_told(wanted && !d.spaces.any({ w => w.id == ws && w.plain })))
+}
+
+/// It shows a workspace over a network, without the pictures of programs.
+fn Conn.unpictured(c: Conn) -> bool { c.kind.contains(" on ") && !c.pictures }
+
+fn answers_to(asked: str) -> std.bytes.Bytes {
+    let t: ttb.vt.Term = ttb.vt.Term.new(4, 10)
+    t.feed_str(asked)
+    t.replies.clone()
+}
+
+test "answers give our name" {
+    let ask: std.bytes.Bytes = answers_to("\x1b[>0q\x1b[6n")
+    assert std.text.from_utf8_lossy(renamed(ask, name_told(false)).view_of()) == "\x1bP>|ttb ${ttb.VERSION}\x1b\\\x1b[1;1R"
+    assert std.text.from_utf8_lossy(renamed(ask, name_told(true)).view_of()) == "\x1bP>|ghostty (ttb ${ttb.VERSION})\x1b\\\x1b[1;1R"
+    let other: std.bytes.Bytes = answers_to("\x1b[6n\x1bP$$qm\x1b\\")
+    assert !other.is_empty() && renamed(other, "x").view_of() == other.view_of()
+}
+
 test "what a picture command says" {
     let c: str = "a=T,f=24,t=s,s=10,v=2,S=60,O=4,i=3"
     assert picture_key(c, "t") == "s" && picture_key(c, "x") == "" && picture_direct(c) == "a=T,f=24,s=10,v=2,i=3"

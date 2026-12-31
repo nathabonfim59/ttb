@@ -56,6 +56,25 @@ caminhos. Quando o painel está em ssh, tudo isso é copiado antes para aquela m
 assim como arquivos cujos caminhos você cola. Eles vão para uma nova pasta em `~/.cache/ttb/pasted` lá, que só você pode
 ler; o ttb remove as que têm mais de uma semana quando copia de novo.
 
+## Imagens que um agente mostra
+{: #pictures-an-agent-shows}
+
+O Claude Code mostra versões pequenas das imagens que lê e recebe, na tela cheia dele, e um clique as aumenta. Ele só faz
+isso em terminais que conhece pelo nome; por isso o ttb responde com um nome que ele conhece, seguido do seu próprio. É
+preciso o Claude Code 2.1.353 ou mais novo; um que já estava rodando tem de ser iniciado de novo. Em um terminal, em vez
+da janela, o ttb desenha as imagens como blocos coloridos.
+
+![Um agente em um terminal leu checkout.png e mostra a imagem abaixo dessa linha, depois continua a resposta.](../assets/manual/agent-picture-light.webp "A imagem fica onde o agente a leu.")
+
+Pela rede isso fica desligado: uma imagem gasta muito mais dados que texto e é enviada de novo quando muda de tamanho.
+*Imagens de outras máquinas*, na página *Máquinas remotas* das configurações, liga isso para programas atrás de `ssh` e em
+[espaços de trabalho em outra máquina](remote-workspaces.md#workspaces-over-there). O agente pergunta uma vez, ao
+iniciar; então inicie-o de novo depois de mudar isso. Um que foi iniciado na própria máquina continua com as imagens
+quando você o vê de outro lugar.
+
+No `tmux`, o Claude Code precisa de `allow-passthrough` e `focus-events` ligados. Para não ter imagem nenhuma, defina
+`CLAUDE_CODE_IMAGE_THUMBNAILS=0`.
+
 ## Continuar uma sessão
 {: #go-on-with-a-session}
 

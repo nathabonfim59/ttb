@@ -141,6 +141,7 @@ O que começa em um painel novo só está no arquivo:
 | `verify_host_keys` | `true` | desligado: o `ssh` aceita qualquer chave que uma máquina mostre |
 | `ssh_warn_on_close` | `false` | pergunta antes de fechar um painel que está em `ssh` |
 | `ssh_loopback_forward` | `true` | encaminha portas de espaços de trabalho remotos |
+| `remote_images` | `false` | programas atrás de `ssh` e em espaços de trabalho remotos também podem [mostrar imagens](agents.md#pictures-an-agent-shows); vale a partir do próximo início do programa |
 
 ## Atalhos
 {: #shortcuts}
