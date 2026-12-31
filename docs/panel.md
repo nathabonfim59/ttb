@@ -44,7 +44,7 @@ Enter copies a branch or host, opens the changes, or offers what can be done wit
   message there and back takes.
 - Ports that a program listens on are at the end. Enter opens one in the browser.
 
-*Add a Forward…* below the ports (or `+`) opens a form: a port is enough. In a pane on this machine it asks which saved
-machine it is for.
+*Add a Port…* below the ports (or `+`) opens a form: one port is enough. In a pane on this machine it asks which saved
+machine it is for. A right click on a port, or `m`, has a menu, which can save it to the machine.
 
 [Ports](ports.md) has more on that.

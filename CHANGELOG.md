@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Ports can be saved to a machine, and open with every connection to it, in both directions: a port of this computer for the programs over there, or one of that machine here. Right-click a port on the Info page and choose *Save to …*, or press `s`.
+- *Remote machines* in the settings lists the saved machines, whether you are connected, and whether a port of theirs isn't open. The page of a machine has its ports, each with a switch. *Every Machine* has those that all of them get.
+- A saved port keeps its number. When that is taken, ttb says so and tries again until it is free. With several connections to a machine, one has the port and another takes over when it ends.
+- The form of a port asks for the port here and the port there, says below what will happen, and one of them is enough.
+- `ttb machine ports` lists, adds, removes and switches them. `ttb machine forward` takes ports of this computer too, as in `R 11434`.
+- Fixed: ports that were saved for a machine never opened in its remote workspaces, only in `ssh` tabs. When one was taken, nothing said so.
+- Fixed: `ttb machine add` for a machine that was there already forgot how it signs in and whether its shell gets the integration.
+
 ## 0.3.7 (2026-12-31)
 
 - Claude Code shows the pictures it reads and gets in a terminal of ttb (2.1.353 or newer, started anew). It asks for the name of the terminal and shows them only where it knows that; ttb gives one it knows now, with its own after it. Before, programs heard the name of a library.

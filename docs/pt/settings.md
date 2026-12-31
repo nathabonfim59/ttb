@@ -26,7 +26,7 @@ máquina que servem para um terminal; *Outro nome…* aceita qualquer outra.
 | Agentes | a caixa de entrada, continuar depois de um reinício, [hooks](hooks.md) |
 | Editor | como os arquivos abrem, servidores de linguagem, [Neovim](neovim.md), diffs |
 | Notificações | o aviso sonoro, quando avisar você, o ícone na bandeja |
-| Máquinas remotas | verificações e encaminhamentos de [SSH](remote.md) |
+| Máquinas remotas | [máquinas salvas](remote.md#save-a-machine) com as suas [portas](ports.md#ports-of-a-machine), e o que vale para todas as conexões |
 | Atalhos | [teclas](keys.md) |
 | Atualizações | [quando e como](update.md) |
 | Módulos | o que nem todos usam: [GitHub](github.md), [Tailscale](phone.md#with-tailscale) e [servidores de linguagem](editor.md#language-servers) |

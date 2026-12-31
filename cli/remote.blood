@@ -124,10 +124,13 @@ fn machines(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { tt
             let to: str = w.word(3)
             if host == "" || host.starts_with("-") || to == "" || to.starts_with("-") { fail usage("machine add takes a name and an address, like `devbox me@10.0.0.5:2222`, and options for ssh after `--`") }
             let all: Vec<ttb.client.Host> = ttb.client.saved_hosts()
-            let clipboard: bool = all.any({ h => h.name == host && h.clipboard })
-            let workspaces: bool = all.any({ h => h.name == host && h.workspaces })
+            // What else is known of it stays, its ports too.
+            let one: ttb.client.Host = ttb.client.Host { name: host.clone(), host: "", options: [] }
+            for h in all { if h.name == host { one = h.clone() } }
+            one.host = to
+            one.options = w.rest.clone()
             all.retain { h => h.name != host }
-            all.push(ttb.client.Host { name: host.clone(), host: to, options: w.rest.clone(), clipboard, workspaces })
+            all.push(one)
             if !ttb.client.save_hosts(all) { fail ttb.client.Fail { msg: "can't write servers.json" } }
             if !json { say("saved $host") }
         },
@@ -178,15 +181,11 @@ fn machines(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { tt
             say(if json { "{\"machine\":${q(host)},\"path\":\"~/.local/bin/ttb\"}" } else { "installed ~/.local/bin/ttb on $host; try `ttb -m $host ls`" })
         },
         "forward" => {
-            if host == "" || host.starts_with("-") || w.word(3) == "" { fail usage("machine forward takes a machine and ports, like `devbox 3000 8080:80`") }
+            if host == "" || host.starts_with("-") || w.word(3) == "" { fail usage("machine forward takes a machine and ports, like `devbox 3000 8080:80 R 11434`") }
             let argv: Vec<str> = ["ssh", "-N", "-o", "ExitOnForwardFailure=yes"]
-            for p in w.plain.slice(3, w.plain.len()) {
-                let f: Vec<str> = p.split(":")
-                let near: str = f[0].clone()
-                let far: str = f[f.len() - 1].clone()
-                if f.len() > 2 || number(near).is_none() || number(far).is_none() { fail usage("$p is not a port, or here:there") }
-                argv.push("-L")
-                argv.push("127.0.0.1:$near:localhost:$far")
+            for p in ports_said(w.plain.slice(3, w.plain.len()))? {
+                argv.push("-${p.kind}")
+                argv.push(p.rule())
             }
             for a in ttb.client.ssh_args(host) { argv.push(a.clone()) }
             let env: Vec<str> = []
@@ -195,6 +194,7 @@ fn machines(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { tt
             ttb.sys.replace("ssh", argv, env)
             fail ttb.client.Fail { msg: "there is no ssh program" }
         },
-        _ => fail usage("machine takes ls, add, rm, clipboard, install or forward"),
+        "ports" => machine_ports(w, json)?,
+        _ => fail usage("machine takes ls, add, rm, ports, clipboard, install or forward"),
     }
 }

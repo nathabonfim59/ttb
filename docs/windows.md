@@ -68,7 +68,8 @@ ttb machine install wsl:Ubuntu
   and then hangs. Only when `SSH_AUTH_SOCK` names an agent of Git's does it keep that one, and ttb starts it again when
   it stops answering.
 - Windows' `ssh` can't share a connection, so a tab, its files and each forwarded port sign in on their own. Keys, the
-  agent and passwords that ttb keeps make that unnoticeable.
+  agent and passwords that ttb keeps make that unnoticeable. In an `ssh` tab, saved ports open with the tab's own `ssh`, so
+  one that is changed holds from the next connection on.
 - Setup scripts of worktrees run in Git's `sh`.
 - Settings are in `%APPDATA%\ttb`; layout, saved screens and logs in `%LOCALAPPDATA%\ttb`.
 - It uses Cascadia Mono, or Consolas, unless the settings name a font. Windows' emoji font has no flags.

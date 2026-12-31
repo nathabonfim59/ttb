@@ -1,0 +1,100 @@
+/// The ports that are kept for machines, on the command line.
+namespace ttb.cli
+
+/// Ports as one types them: `3000`, `8080:80`, and with `R` before it one of this computer for the machine.
+/// The letter can be a word of its own.
+pub fn ports_said(words: Vec<str>) -> Vec<ttb.client.Port> fails { ttb.client.Fail } {
+    let out: Vec<ttb.client.Port> = []
+    let way: str = ""
+    for w in words {
+        let up: str = std.text.ascii_upper_str(w)
+        if way == "" && (up == "R" || up == "L" || up == "D") {
+            way = up
+            continue
+        }
+        let .Some(p) = ttb.client.port_typed("$way $w".trim()) else { fail usage("$w is not a port, or one like 8080:80, 8080:db:5432 or `R 11434`") }
+        way = ""
+        out.push(p)
+    }
+    if way != "" { fail usage("a port comes after $way") }
+    out
+}
+
+/// The port that somebody means by its number or by all of it.
+fn port_meant(all: Vec<(ttb.client.Port, bool)>, words: Vec<str>) -> ttb.client.Port fails { ttb.client.Fail } {
+    let said: Vec<ttb.client.Port> = ports_said(words)?
+    if said.len() != 1 { fail usage("name one port") }
+    let plain: bool = words.len() == 1 && number(words[0]).is_some()
+    let found: Vec<ttb.client.Port> = []
+    for p in all { if p.0.spec() == said[0].spec() || plain && p.0.at == said[0].at { found.push(p.0.clone()) } }
+    if found.is_empty() { fail ttb.client.Fail { msg: "there is no such port; `ttb machine ports` lists them" } }
+    if found.len() > 1 { fail ttb.client.Fail { msg: "that is more than one port; say which, like `${found[0].spec()}`" } }
+    found[0].clone()
+}
+
+fn machine_ports(w: Words, json: bool) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let every: bool = w.has("--every")
+    let hosts: Vec<ttb.client.Host> = ttb.client.saved_hosts()
+    let shared: Vec<ttb.client.Port> = ttb.client.shared_ports()
+    let name: str = if every { "*" } else { w.word(2) }
+    let called: str = if every { "every machine" } else { name.clone() }
+    let from: u64 = if every { 2 } else { 3 }
+    if !every && name != "" && !hosts.any({ h => h.name == name }) { fail ttb.client.Fail { msg: "no saved machine is called $name; `ttb machine add` saves one" } }
+    let what: str = w.word(from)
+    let words: Vec<str> = if w.plain.len() > from + 1 { w.plain.slice(from + 1, w.plain.len()) } else { [] }
+    let mine: Vec<(ttb.client.Port, bool)> = []
+    if every { for p in shared { mine.push((p.clone(), false)) } }
+    for h in hosts { if h.name == name { mine = ttb.client.ports_of(h, shared) } }
+    match what {
+        "" => {
+            let out: Vec<str> = []
+            if !json { say("MACHINE\tPORT\tSTATE\tNOTE") }
+            for h in hosts {
+                if name != "" && h.name != name { continue }
+                if every { continue }
+                for p in ttb.client.ports_of(h, shared) {
+                    let state: str = if !p.0.on { "off" } else if ttb.client.port_open_now(h.name, p.0) { "open" } else { "closed" }
+                    out.push("{\"machine\":${q(h.name)},\"port\":${q(p.0.spec())},\"state\":\"$state\",\"every\":${p.1},\"note\":${q(p.0.name)}}")
+                    if !json { say("${h.name}\t${ttb.client.port_words(p.0, h.name)}\t$state\t${p.0.name}${if p.1 { "${if p.0.name == "" { "" } else { ", " }}every machine" } else { "" }}") }
+                }
+            }
+            if every { for p in shared {
+                out.push("{\"machine\":\"*\",\"port\":${q(p.spec())},\"state\":\"${if p.on { "on" } else { "off" }}\",\"every\":true,\"note\":${q(p.name)}}")
+                if !json { say("every machine\t${ttb.client.port_words(p, "each machine")}\t${if p.on { "on" } else { "off" }}\t${p.name}") }
+            } }
+            if json { say("{\"ports\":[${std.text.join(out, ",")}]}") }
+        },
+        "add" => {
+            let all: Vec<ttb.client.Port> = ports_said(words)?
+            if all.is_empty() { fail usage("machine ports takes a machine, `add` and ports, like `devbox add 3000 R 11434`") }
+            for p in all {
+                let one: ttb.client.Port = p.clone()
+                if w.has("--note") { one.name = w.value("--note") }
+                if !ttb.client.put_port(name, "", .Some(one)) { fail ttb.client.Fail { msg: "can't write servers.json" } }
+                if !json { say("${ttb.client.port_words(p, if every { "each machine" } else { name })} opens with every connection to $called") }
+            }
+        },
+        "rm" => {
+            let p: ttb.client.Port = port_meant(mine, words)?
+            if mine.any({ x => x.1 && x.0.spec() == p.spec() }) { fail ttb.client.Fail { msg: "it belongs to every machine: `off` switches it off for $name, `--every rm` removes it" } }
+            if !ttb.client.put_port(name, p.spec(), .None) { fail ttb.client.Fail { msg: "can't write servers.json" } }
+            if !json { say("removed ${ttb.client.port_words(p, if every { "each machine" } else { name })}") }
+        },
+        "on" | "off" => {
+            let p: ttb.client.Port = port_meant(mine, words)?
+            let bad: str = ttb.client.switch_port(name, p.spec(), what == "on")
+            if bad != "" { fail ttb.client.Fail { msg: bad } }
+            if !json { say("${ttb.client.port_words(p, if every { "each machine" } else { name })} is $what for $called") }
+        },
+        _ => fail usage("machine ports takes a machine or --every, then nothing, add, rm, on or off"),
+    }
+}
+
+test "ports on the command line" {
+    let all: Vec<ttb.client.Port> = ports_said(["3000", "R", "11434", "R 9000:3000", "d", "1080", "8080:db:5432"]) catch { _ => [] }
+    let said: Vec<str> = []
+    for p in all { said.push(p.spec()) }
+    assert said == ["3000:localhost:3000", "R 11434:localhost:11434", "R 9000:localhost:3000", "D 1080", "8080:db:5432"]
+    let wrong: Vec<Vec<str>> = [["x"], ["R"], ["70000"], ["3000", "-R"]]
+    for bad in wrong { assert (try { ports_said(bad)? }).is_err() }
+}

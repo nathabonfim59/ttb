@@ -401,18 +401,37 @@ pub fn local_url(url: str) -> (str, u64, str) {
     ("", 0, "")
 }
 
-/// The Ports section: what is forwarded, then what listens without being.
-fn Ui.port_rows(u: Ui, mut l: Link, procs: std.json.Value, mut rows: Vec<PanelRow>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+/// The machine at the other end of the active pane: the name it is saved under, or else how it is reached.
+fn Ui.far_name(u: Ui, mut l: Link) -> (str, bool) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let to: str = l.host.clone()
+    if !l.far {
+        let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
+        if st.get_view("remote") is .Some(x) { to = ttb.server.text(x, "target") }
+    }
+    let named: str = u.kept.name_of(to)
+    if named == "" { (without_user(to), false) } else { (named, true) }
+}
+
+/// The Ports section: what goes there, what comes from there, then what listens without being forwarded.
+fn Ui.port_rows(mut u: Ui, mut l: Link, procs: std.json.Value, mut rows: Vec<PanelRow>) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     let via: str = u.via(mut l, u.active)?
     let shown: Vec<PanelRow> = []
+    let going: Vec<PanelRow> = []
     let known: Vec<str> = []
-    for i in 0..u.forwards.len() {
-        let f: Forward = u.forwards[i].clone()
+    let (name, saved) = if via == "" { ("", false) } else { u.far_name(mut l)? }
+    // A tab that was there before this window has ports to open too.
+    if saved && !l.far { u.hold_ports(name, via) }
+    for f in u.forwards {
         if f.via != via || f.gone { continue }
-        known.push(f.to.clone())
-        let on: str = if f.bind == "127.0.0.1" { "localhost" } else { f.bind.clone() }
-        let label: str = match f.kind { "R" => "there ${if on == "localhost" { "" } else { "$on:" }}${f.at} → here ${f.to}", "D" => "SOCKS proxy at $on:${f.at}", _ => "${f.to.replace("localhost:", "")} → $on:${f.at}" }
-        shown.push(PanelRow { label, detail: if f.on { f.name.clone() } else { "off  ${f.name}".trim() }, color: if f.on { ttb.vt.PALETTE + 2 } else { 0 }, depth: 1, act: "forward", arg: "$i" })
+        if f.kind == "L" { known.push(f.to.clone()) }
+        let bad: bool = f.saved && f.want && !f.on && f.why != "" && f.why != ELSEWHERE
+        let more: Vec<str> = []
+        if f.why == ELSEWHERE { more.push(u.say(ELSEWHERE).clone()) } else if f.saved && f.want && !f.on && !bad { more.push(u.say("opening…").clone()) } else if !f.on && !bad { more.push(u.say("off").clone()) }
+        if f.saved { more.push(u.say("saved").clone()) }
+        if f.name != "" { more.push(f.name.clone()) }
+        let two: Vec<PanelRow> = [PanelRow { label: port_words(f.port(), short_host(name)), detail: std.text.join(more, " · "), color: if f.on || f.why == ELSEWHERE { ttb.vt.PALETTE + 2 } else { 0 }, depth: 1, act: "forward", arg: f.id() }]
+        if bad { two.push(PanelRow { label: u.say(f.why).clone(), color: ttb.vt.PALETTE + 1, depth: 2 }) }
+        for r in two { if f.kind == "R" { going.push(r.clone()) } else { shown.push(r.clone()) } }
     }
     let listed: Vec<(u64, str, str)> = []
     if via != "" && !l.far {
@@ -427,15 +446,21 @@ fn Ui.port_rows(u: Ui, mut l: Link, procs: std.json.Value, mut rows: Vec<PanelRo
         known.push(to.clone())
         shown.push(PanelRow { label: "${x.0}", detail: "${if x.2 == "" { "" } else { "${x.2} on " }}${x.1}", depth: 1, act: if via == "" { "port" } else { "port-there" }, arg: if via == "" { "${x.0}" } else { "${x.0} $to" } })
     }
-    rows.push(header(if via == "" || u.paints() { "Ports" } else { "Ports (f forward, + other, space on/off, s keep, x remove)" }))
+    if !going.is_empty() {
+        rows.push(header(u.say("Ports to $name")))
+        for r in going { rows.push(r.clone()) }
+    }
+    rows.push(header(if via == "" { "Ports" } else if u.paints() { u.say("Ports from $name") } else { "Ports (f forward, + other, space on/off, s save, x remove)" }))
     for r in shown { rows.push(r.clone()) }
-    rows.push(PanelRow { label: u.say("Add a Forward…"), depth: 1, act: "forward-add" })
+    rows.push(PanelRow { label: u.say("Add a Port…"), depth: 1, act: "forward-add" })
 }
 
 /// Asks for a forward: through this pane's connection, or for a saved machine when it has none.
 fn Ui.forward_new(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if u.via(mut l, u.active)? != "" {
-        u.forward_form(["", "", "localhost:", ""])
+        let (name, saved) = u.far_name(mut l)?
+        u.kept.said_of = name.clone()
+        u.port_form(u.say("New Port for $name"), "PortForward", "\t", Port {}, if saved { "Save to the Machine" } else { "" }, false)
         return
     }
     let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
@@ -459,28 +484,10 @@ const WAYS: [str; 3] = ["Bring Here", "Take There", "SOCKS Proxy"]
 /// The letter ssh has for what was chosen.
 fn way_of(s: str) -> str { if s == WAYS[2] { "D" } else if s == WAYS[1] { "R" } else { "L" } }
 
-/// A port alone is enough.
-fn Ui.forward_form(mut u: Ui, had: Vec<str>) {
-    let ways: Vec<str> = []
-    for w in WAYS { ways.push(w.clone()) }
-    u.form("Port Forward", "PortForward", "", [Field { label: "What", value: if had[0] == "" { WAYS[0].clone() } else { had[0].clone() }, choices: ways }, Field { label: "On Port", value: had[1].clone() }, Field { label: "Target", value: had[2].clone() }, Field { label: "Note", value: had[3].clone() }])
-    u.finder.at = 1
-}
-
 /// Where a forward leads when only some of it was said: the same port, on the machine itself.
 pub fn whole_target(to: str, port: str) -> str {
     let s: str = to.trim()
     if s == "" { "localhost:$port" } else if s.ends_with(":") { "$s$port" } else if ttb.server.whole_number(s).is_some() { "localhost:$s" } else if s.contains(":") { s } else { "$s:$port" }
-}
-
-/// What the form says, written as one would type it.
-pub fn form_forward(f: Vec<str>) -> str {
-    let port: str = f[1].trim()
-    let note: str = if f[3].trim() == "" { "" } else { " # ${f[3].trim()}" }
-    // All of it can be in the field for the port.
-    if ttb.server.whole_number(port).is_none() { return "$port$note" }
-    let way: str = way_of(f[0])
-    if way == "D" { "D $port$note" } else { "${if way == "L" { "" } else { "R " }}$port:${whole_target(f[2], port)}$note" }
 }
 
 fn Ui.port_open(mut u: Ui, at: u64) needs { ttb.sys.Sys, std.sys.Host } {
@@ -499,46 +506,173 @@ fn Ui.port_letter(mut u: Ui, mut l: Link, s: str, act: str, arg: str) needs { tt
         let via: str = u.via(mut l, u.active)?
         let at: u64 = u.bring(port_in(w[0]), w[1], "", via, l.far, false)
         if at != 0 { u.note = "${w[0]} is at http://localhost:$at" }
-    } else if act == "port" && s == "y" { u.to_copy = "http://localhost:$arg" } else if act == "forward" {
-        let i: u64 = std.num.parse_u64(arg) ?? 0
-        if i >= u.forwards.len() { return }
-        match s {
-            "y" => u.to_copy = if u.forwards[i].kind == "D" { "socks5://localhost:${u.forwards[i].at}" } else { "http://localhost:${u.forwards[i].at}" },
-            " " | "x" => {
-                let on: bool = u.forwards[i].on
-                if !on && s == " " { if u.holder_of(u.forwards[i]) is .Some(h) {
-                    u.note = "port ${h.at} is taken by the forward to ${h.to}: switch that off first"
-                    return
-                } }
-                let failed: str = if s == "x" && !on { "" } else { forward_ask(mut u.forwards[i], if on { "cancel" } else { "forward" }) }
-                if failed == "" || on { u.forwards[i].on = !on && s == " " } else { u.note = failed }
-                if s == "x" { u.forwards[i].gone = true }
-            },
-            "s" => {
-                u.keep_forward(mut l, u.forwards[i].clone())?
-                return
-            },
-            _ => return,
-        }
+    } else if act == "port" && s == "y" { u.to_copy = "http://localhost:$arg" } else if s == "m" {
+        u.port_menu(mut l, act, arg)?
+        return
+    } else if act == "forward" {
+        let what: str = match s { "y" => "PortCopy", " " => "PortSwitch", "x" => "PortDrop", "s" => "PortKeep", _ => return }
+        let _ = u.port_act(mut l, what, arg)?
+        return
     } else { return }
     u.fill_panel(mut l)?
 }
 
-/// The answer to `+`.
-fn Ui.forward_asked(mut u: Ui, mut l: Link, said: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    let form: Vec<str> = said.split("\t")
-    let spec: str = if form.len() >= 4 { form_forward(form) } else { said.clone() }
-    let .Some(f) = forward_of(spec) else {
-        // What was typed stays.
-        if form.len() >= 4 { u.forward_form(form) }
-        u.note = "$spec is not a port, or here:there"
+/// The menu of a row of the Ports section.
+fn Ui.port_menu(mut u: Ui, mut l: Link, act: str, arg: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let all: Vec<(str, str, str)> = []
+    if act == "port" { all = [("Open in Browser", "OpenLink", "http://localhost:$arg"), ("Copy Address", "PortAddress", arg.clone())] }
+    if act == "port-there" {
+        let (name, saved) = u.far_name(mut l)?
+        all.push(("Forward to This Computer", "PortBring", arg.clone()))
+        if saved { all.push((u.say("Forward and Save to $name").clone(), "PortBringKeep", arg.clone())) }
+    }
+    if act == "forward" && u.forward_at(arg) is .Some(i) {
+        let f: Forward = u.forwards[i].clone()
+        let (name, saved) = u.far_name(mut l)?
+        if f.kind == "L" && f.on { all.push(("Open in Browser", "PortOpen", arg.clone())) }
+        if f.kind != "R" { all.push(("Copy Address", "PortCopy", arg.clone())) }
+        if !f.shared { all.push((if f.saved { "Stop Saving" } else if saved { u.say("Save to $name") } else { "Save Machine and Port…" }, "PortKeep", arg.clone())) }
+        if f.saved { all.push(("Show in Settings", "PortShow", arg.clone())) }
+        if !f.shared { all.push(("Edit…", "PortChange", arg.clone())) }
+        let on: bool = f.on || f.saved && f.want
+        all.push((if f.shared { u.say(if on { "Turn Off for $name" } else { "Turn On for $name" }) } else if on { "Turn Off" } else { "Turn On" }, "PortSwitch", arg.clone()))
+        if !f.shared { all.push(("Remove", "PortDrop", arg.clone())) }
+    }
+    if !all.is_empty() { u.menu(if act == "forward" && u.forward_at(arg) is .Some(i) { port_words(u.forwards[i].port(), "") } else { arg.split(" ")[0].clone() }, all) }
+}
+
+/// What the keys and the menu do with a forward, which `id` names. False when `name` is something else.
+fn Ui.port_act(mut u: Ui, mut l: Link, name: str, id: str) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !name.starts_with("Port") { return false }
+    match name {
+        "PortForward" => {
+            if id == "" { u.show_panel(mut l, 0)? } else { u.forward_asked(mut l, id)? }
+            return true
+        },
+        "PortAddress" => {
+            u.to_copy = "http://localhost:$id"
+            return true
+        },
+        "PortBring" | "PortBringKeep" => {
+            let w: Vec<str> = id.split(" ")
+            let via: str = u.via(mut l, u.active)?
+            if w.len() < 2 || via == "" { return true }
+            if name == "PortBring" { u.port_letter(mut l, "f", "port-there", id)? } else if port_typed("${w[0]}:${w[1]}") is .Some(p) { u.keep_port(mut l, p, "")? }
+            return true
+        },
+        "PortChange" if id.contains("\t") => {
+            u.forward_asked(mut l, id)?
+            return true
+        },
+        _ => {},
+    }
+    let .Some(i) = u.forward_at(id) else { return true }
+    let f: Forward = u.forwards[i].clone()
+    let spec: str = f.port().spec()
+    match name {
+        "PortOpen" => u.port_open(f.at),
+        "PortCopy" => u.to_copy = if f.kind == "D" { "socks5://localhost:${f.at}" } else { "http://localhost:${f.at}" },
+        "PortShow" => {
+            u.show_hosts(if f.shared { "*" } else { f.host })
+            u.find_row("HostPort", "${u.machine}\t$spec")
+        },
+        "PortChange" => {
+            let (host, saved) = u.far_name(mut l)?
+            u.kept.said_of = host.clone()
+            u.port_form(u.say("Port for $host"), name, "\t$id", f.port(), if saved { "Save to the Machine" } else { "" }, f.saved)
+        },
+        "PortKeep" => {
+            if f.shared { u.note = "it belongs to every machine: see its settings" } else if f.saved {
+                f.unclaim()
+                u.forwards[i].saved = false
+                if put_port(f.host, spec, .None) { u.note = "no longer saved: it closes with this connection" } else { u.note = UNWRITTEN.clone() }
+                u.kept_now(l)
+            } else { u.keep_port(mut l, f.port(), id)? }
+        },
+        "PortSwitch" => if f.saved {
+            u.note = switch_port(f.host, spec, !f.want)
+            u.kept_now(l)
+        } else {
+            if !f.on { if u.holder_of(f) is .Some(h) {
+                u.note = "port ${h.at} is taken by the forward to ${h.to}: switch that off first"
+                return true
+            } }
+            let failed: str = forward_ask(mut u.forwards[i], if f.on { "cancel" } else { "forward" })
+            if failed == "" || f.on { u.forwards[i].on = !f.on } else { u.note = failed }
+        },
+        "PortDrop" => {
+            if f.shared {
+                u.note = "it belongs to every machine: switch it off here, or remove it in the settings"
+                return true
+            }
+            if f.saved && !put_port(f.host, spec, .None) { u.note = UNWRITTEN.clone() }
+            u.forwards[i].shut()
+            // Remembered, so that it isn't offered again.
+            if f.auto { u.forwards[i].gone = true } else { let _ = u.forwards.remove(i) catch { _ => return true } }
+            u.kept_now(l)
+        },
+        _ => {},
+    }
+    if u.panel.open && u.panel.tab == 0 { u.fill_panel(mut l)? }
+    true
+}
+
+/// Keeps a port for the machine of this pane, which opens it with every connection from then on. `id` is that of the
+/// forward it is already.
+fn Ui.keep_port(mut u: Ui, mut l: Link, p: Port, id: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let (name, saved) = u.far_name(mut l)?
+    let one: Port = p.clone()
+    one.on = true
+    if !saved {
+        // Where to keep it has to be there first.
+        if u.host_here(mut l) is .Some(h) { u.machine_form("", h) } else { u.machine_form("", Host { name: "", host: l.host.clone(), options: [] }) }
+        u.kept.waits = .Some(one)
         return
+    }
+    if !put_port(name, "", .Some(one)) {
+        u.note = UNWRITTEN.clone()
+        return
+    }
+    if u.forward_at(id) is .Some(i) {
+        u.forwards[i].saved = true
+        u.forwards[i].want = true
+        u.forwards[i].host = name.clone()
+        u.forwards[i].auto = false
+        if u.forwards[i].on { u.forwards[i].claim() }
+    }
+    u.kept_now(l)
+    u.note = "opens with every connection to $name now"
+    if u.panel.open && u.panel.tab == 0 { u.fill_panel(mut l)? }
+}
+
+/// The answer to the form of a port in the panel: the fields, and which forward it was.
+fn Ui.forward_asked(mut u: Ui, mut l: Link, said: str) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    let f: Vec<str> = said.split("\t")
+    let id: str = f[f.len() - 1].clone()
+    let v: Vec<str> = f.slice(0, f.len() - 1)
+    let p: Port = match port_said(v) {
+        .Ok(p) => p,
+        .Err(why) => {
+            u.note = why.1.clone()
+            return
+        },
     }
     let via: str = u.via(mut l, u.active)?
     if via == "" { return }
-    let one: Forward = f.clone()
-    one.via = via
-    one.far = l.far
+    if u.forward_at(id) is .Some(i) {
+        let old: Forward = u.forwards[i].clone()
+        if old.saved && !put_port(old.host, old.port().spec(), .None) { u.note = UNWRITTEN.clone() }
+        u.forwards[i].shut()
+        let _ = u.forwards.remove(i) catch { _ => return }
+    }
+    if last_said(v) ?? false {
+        u.keep_port(mut l, p, "")?
+        return
+    }
+    let one: Forward = Forward { kind: p.kind.clone(), at: p.at, bind: p.bind.clone(), to: p.to.clone(), name: p.name.clone(), via, far: l.far }
+    // What it was before, it isn't any more.
+    u.forwards.retain { x => x.id() != one.id() || x.saved }
+    if u.forward_at(one.id()).is_some() { return }
     if u.holder_of(one) is .Some(h) {
         u.note = "port ${h.at} is taken by the forward to ${h.to}: switch that off first"
         // It is kept, to be switched on instead.
@@ -556,23 +690,4 @@ fn Ui.forward_asked(mut u: Ui, mut l: Link, said: str) needs { ttb.sys.Sys, std.
 fn Ui.holder_of(u: Ui, f: Forward) -> Option<Forward> {
     for x in u.forwards { if x.on && x.at == f.at && (x.kind == "R") == (f.kind == "R") && (f.kind != "R" || x.via == f.via) && !(x.via == f.via && x.to == f.to && x.kind == f.kind) { return .Some(x.clone()) } }
     .None
-}
-
-/// Writes a forward to the saved machine, which opens it with every connection from then on.
-fn Ui.keep_forward(mut u: Ui, mut l: Link, f: Forward) needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
-    let to: str = l.host.clone()
-    if !l.far {
-        let st: std.json.Value = l.call("pane.state", "{\"pane\":${u.active}}")?
-        if st.get_view("remote") is .Some(x) { to = ttb.server.text(x, "target") }
-    }
-    let all: Vec<Host> = saved_hosts()
-    let named: str = ""
-    let rule: str = "${if f.bind == "127.0.0.1" { "" } else { "${f.bind}:" }}${f.at}${if f.kind == "D" { "" } else { ":${f.to}" }}"
-    for h in mut all { if named == "" && (h.name == to || address(h.host).0 == to || h.host == to) {
-        named = h.name.clone()
-        let s: Sorted = sort_options(h.options)
-        if !s.ports.any({ x => x.0 == "-${f.kind}" && x.1 == rule }) { s.ports.push(("-${f.kind}", rule.clone())) }
-        h.options = s.options()
-    } }
-    u.note = if named == "" { "$to isn't a saved machine: save it first" } else if save_hosts(all) { "opens with every connection to $named now" } else { "couldn't write servers.json" }
 }

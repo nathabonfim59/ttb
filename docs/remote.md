@@ -26,11 +26,12 @@ not connected to Tailscale.
 
 ## Save a machine
 
-**SSH Machines…** in Search Everywhere or the settings lists saved machines, with a form for each: address, key, jump
-host, proxy, how to sign in and more. *Defaults for Every Machine* holds what isn't set there. It also adds and removes
-port forwards that open with the connection, and imports what `~/.ssh/config` has.
+**SSH Machines…** in Search Everywhere opens *Remote machines* in the settings: the saved machines, and below them what
+holds for all connections. A click on a machine opens its page with [its ports](ports.md#ports-of-a-machine). *Edit…* there
+has the form: address, key, jump host, proxy, how to sign in and more. *More* connects, duplicates and deletes. *Every
+Machine* holds the ports and options that all of them share, and *Import from ~/.ssh/config…* brings in what is there.
 
-![The saved machines build, devbox and shop-server, and rows to add one or to import them from the configuration of ssh.](assets/manual/machines-light.webp "SSH Machines…")
+![Remote machines in the settings: devbox is connected and one of its ports isn't open; Every Machine has one port. Below are rows to add a machine or to import them, and the settings for all connections.](assets/manual/machines-light.webp "Remote machines")
 
 **Edit or Save This SSH Machine…** in the menu of an `ssh` tab opens the form for where you are.
 

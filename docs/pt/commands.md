@@ -72,6 +72,7 @@
 |---|---|
 | `ttb machine ls`, `add`, `rm` | [máquinas salvas](remote.md) |
 | `ttb machine install HOST` | põe o ttb lá |
+| `ttb machine ports [HOST]`, depois `add`, `rm`, `on` ou `off` | [portas que abrem a cada conexão](ports.md#ports-of-a-machine) |
 | `ttb machine forward HOST PORT...` | [portas](ports.md) |
 | `ttb machine forget NAME` | tira as senhas dela do chaveiro |
 | `ttb machine clipboard NAME on` ou `off` | se os programas dela podem copiar para cá |

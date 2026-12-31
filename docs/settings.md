@@ -24,7 +24,7 @@ suit a terminal; *Another Name…* takes any other.
 | Agents | the inbox, going on after a restart, [hooks](hooks.md) |
 | Editor | how files open, language servers, [Neovim](neovim.md), diffs |
 | Notifications | the bell, when to tell you, the tray icon |
-| Remote machines | checks and forwards of [SSH](remote.md) |
+| Remote machines | [saved machines](remote.md#save-a-machine) with their [ports](ports.md#ports-of-a-machine), and what holds for all connections |
 | Shortcuts | [keys](keys.md) |
 | Updates | [when and how](update.md) |
 | Modules | what not everyone uses: [GitHub](github.md), [Tailscale](phone.md#with-tailscale) and [language servers](editor.md#language-servers) |

@@ -1,4 +1,378 @@
-/// The machines on the settings page *Remote machines*, and the page of one with its ports.
+/// The machines on the settings page *Remote machines*, the page of one with its ports, and the form of a port.
+/// In a terminal the same rows are lists.
 namespace ttb.client
 
-fn Ui.fresh_hosts(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {}
+const HOST_PAGE: str = "Remote machines"
+/// Rows that only show when one looks for them.
+const FOUND_PAGE: u64 = 98
+/// The buttons in the header of a page are rows of this kind, so that the keys reach them.
+const HEAD_ROW: str = "head"
+
+fn Ui.on_hosts(u: Ui) -> bool { u.finder.paged && u.finder.query == "" && u.finder.page == page_named(HOST_PAGE) }
+
+/// Whether they are on the screen now.
+fn Ui.hosts_show(u: Ui) -> bool { u.finder.open && (u.on_hosts() || !u.finder.paged && u.finder.about == HOST_PAGE) }
+
+fn Ui.host_called(u: Ui, name: str) -> str { if name == "*" { u.say("Every Machine").clone() } else { name.clone() } }
+
+/// How a port of a machine is doing: "open", "off", "closed" while nobody is connected, or why it isn't open.
+fn Ui.port_state(u: Ui, name: str, p: Port) -> str {
+    if !p.on { return "off" }
+    let why: str = "closed"
+    for f in u.forwards {
+        if !f.saved || f.host != name || f.port().spec() != p.spec() { continue }
+        if f.on || f.why == ELSEWHERE { return "open" }
+        if f.why != "" { why = f.why.clone() }
+    }
+    why
+}
+
+fn is_fault(state: str) -> bool { state != "open" && state != "off" && state != "closed" }
+
+/// The ports of a machine, or with `*` those that all of them have.
+fn Keeping.ports(k: Keeping, name: str) -> Vec<(Port, bool)> {
+    if name == "*" {
+        let out: Vec<(Port, bool)> = []
+        for p in k.shared { out.push((p.clone(), false)) }
+        return out
+    }
+    let i: u64 = host_at(k.hosts, name)
+    if i < k.hosts.len() { ports_of(k.hosts[i], k.shared) } else { [] }
+}
+
+/// The machines, and what is done about all of them.
+fn Ui.host_list(u: Ui) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    let names: Vec<(str, str)> = []
+    for h in u.kept.hosts { names.push((h.name.clone(), h.host.clone())) }
+    names.push(("*", u.say("Ports and options that all of them share").clone()))
+    for n in names {
+        let all: Vec<(Port, bool)> = u.kept.ports(n.0)
+        let bad: u64 = 0
+        for p in all { if is_fault(u.port_state(n.0, p.0)) { bad += 1 } }
+        let said: Vec<str> = if u.kept.reaches(n.0) { [u.say("connected").clone()] } else { [] }
+        if bad > 0 { said.push(u.say("$bad of ${all.len()} ports not open").clone()) } else if all.len() == 1 { said.push(u.say("1 port").clone()) } else if !all.is_empty() { said.push(u.say("${all.len()} ports").clone()) }
+        out.push(Hit { label: u.host_called(n.0), more: n.1.clone(), detail: std.text.join(said, "  "), act: "HostOpen", arg: n.0.clone(), kind: "go", bad: bad > 0, part: "Machines", keys: "ssh machines ports forwards defaults" })
+    }
+    out.push(Hit { label: "Add a Machine…", act: "HostEdit", part: "Machines" })
+    out.push(Hit { label: "Import from ~/.ssh/config…", act: "HostImport", part: "Machines" })
+    out
+}
+
+/// A row for each port of a machine that goes this way.
+fn Ui.port_hits(u: Ui, name: str, there: bool) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for p in u.kept.ports(name) {
+        if (p.0.kind == "R") != there { continue }
+        let state: str = u.port_state(name, p.0)
+        let more: Vec<str> = if p.0.name == "" { [] } else { [p.0.name.clone()] }
+        if is_fault(state) { more = [u.say(state).clone()] }
+        if p.1 { more.push(u.say("every machine").clone()) }
+        out.push(Hit { label: port_words(p.0, if name == "*" { u.say("each machine").clone() } else { name.clone() }), more: std.text.join(more, " · "), act: "HostPort", arg: "$name\t${p.0.spec()}", kind: if p.0.on { "on" } else { "off" }, bad: is_fault(state) })
+    }
+    out
+}
+
+/// The page of a machine: its ports, one card for each way.
+fn Ui.host_card(u: Ui, name: str) -> Vec<Hit> {
+    let called: str = if name == "*" { u.say("each machine").clone() } else { name.clone() }
+    let out: Vec<Hit> = [Hit { label: if name == "*" { "Options…" } else { "Edit…" }, act: "HostEdit", arg: name.clone(), kind: HEAD_ROW }]
+    if name != "*" { out.push(Hit { label: "More", act: "HostMenu", arg: name.clone(), kind: HEAD_ROW }) }
+    for way in ["R", "L"] {
+        let there: bool = way == "R"
+        let part: str = if there { u.say("Ports from this computer to $called").clone() } else { u.say("Ports from $called to this computer").clone() }
+        let all: Vec<Hit> = u.port_hits(name, there)
+        all.push(Hit { label: "Add a Port…", more: if !all.is_empty() { "" } else if there { u.say("Programs on $called can then reach a program of yours").clone() } else { u.say("Your browser can then reach what runs on $called").clone() }, act: "HostPortAdd", arg: "$way\t$name" })
+        for h in all {
+            let one: Hit = h.clone()
+            one.part = part.clone()
+            out.push(one)
+        }
+    }
+    out
+}
+
+/// What the settings list for the page, and what they find besides.
+fn Ui.host_rows(u: Ui) -> Vec<Hit> {
+    let nr: u64 = page_named(HOST_PAGE)
+    let out: Vec<Hit> = []
+    for h in u.host_list() {
+        let one: Hit = h.clone()
+        one.page = if u.machine == "" { nr } else { FOUND_PAGE }
+        out.push(one)
+    }
+    if u.machine != "" { for h in u.host_card(u.machine) {
+        let one: Hit = h.clone()
+        one.page = nr
+        out.push(one)
+    } }
+    let names: Vec<str> = ["*"]
+    for h in u.kept.hosts { names.push(h.name.clone()) }
+    for n in names { if n != u.machine { for there in [true, false] { for h in u.port_hits(n, there) {
+        // One of every machine is found once.
+        if n != "*" && u.kept.shared.any({ p => h.arg == "$n\t${p.spec()}" }) { continue }
+        let one: Hit = h.clone()
+        one.page = FOUND_PAGE
+        one.keys = "port forward"
+        one.more = if h.more == "" { u.host_called(n) } else { "${u.host_called(n)} · ${h.more}" }
+        out.push(one)
+    } } } }
+    out
+}
+
+/// Shows the list of machines, or the page of `u.machine`, with the row of an action picked.
+fn Ui.show_hosts(mut u: Ui, name: str) needs { ttb.sys.Sys, std.sys.Host } {
+    let _ = u.read_kept()
+    u.machine = if name == "*" || u.kept.hosts.any({ h => h.name == name }) { name.clone() } else { "" }
+    if u.paints() {
+        u.only_changed = false
+        u.finder.paged = true
+        u.finder.page = page_named(HOST_PAGE)
+        u.settings_page("")
+    } else if u.machine == "" { u.host_page() } else {
+        let all: Vec<Hit> = []
+        for h in u.host_card(u.machine) { if h.kind != HEAD_ROW {
+            let one: Hit = h.clone()
+            one.detail = if one.kind == "on" || one.kind == "off" { if one.bad { one.more.clone() } else { "${u.say(one.kind)}  ${one.more}".trim() } } else { "" }
+            // Both cards are one list there, and each way has a row to add one.
+            if one.act == "HostPortAdd" { one.label = if one.arg.starts_with("R") { "Take a Port There…" } else { "Bring a Port Here…" } }
+            all.push(one)
+        } }
+        u.finder = Finder { open: true, mode: "pick", title: u.say("Ports of ${u.host_called(u.machine)}").clone(), all, about: HOST_PAGE }
+        u.filter_hits()
+    }
+    // The buttons in the header are not what one came for.
+    while u.finder.at + 1 < u.finder.hits.len() && u.finder.hits[u.finder.at].kind == HEAD_ROW { u.finder.at += 1 }
+}
+
+/// Shows them anew when they are there and say something else now.
+fn Ui.fresh_hosts(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    if !u.hosts_show() { return }
+    let (act, arg, at) = if u.finder.at < u.finder.hits.len() { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone(), u.finder.at) } else { ("", "", 0u64) }
+    let query: str = u.finder.query.clone()
+    u.show_hosts(u.machine.clone())
+    if query != "" {
+        u.finder.query = query
+        u.filter_hits()
+    }
+    u.finder.at = std.num.min(at, u.finder.hits.len().saturating_sub(1))
+    u.find_row(act, arg)
+    u.stale = true
+}
+
+/// From the page of a machine back to the list, at its row.
+fn Ui.leave_host(mut u: Ui) needs { ttb.sys.Sys, std.sys.Host } {
+    let name: str = u.machine.clone()
+    u.show_hosts("")
+    u.find_row("HostOpen", name)
+}
+
+/// Reads what was just written, and has it hold at once.
+fn Ui.kept_now(mut u: Ui, l: Link) needs { ttb.sys.Sys, std.sys.Host } {
+    u.kept.age = 0
+    u.kept.at = 0
+    u.watch_kept(l)
+}
+
+/// Where the parts of the header are: the way back, and its buttons with their rows.
+fn Ui.host_spots(u: Ui, from: u64, end: u64) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = [(from, from + breadth(u.say(HOST_PAGE)), NOWHERE)]
+    let c: u64 = end
+    let i: u64 = 0
+    while i < u.finder.hits.len() && u.finder.hits[i].kind == HEAD_ROW { i += 1 }
+    while i > 0 {
+        i -= 1
+        let n: u64 = breadth(u.say(u.finder.hits[i].label)) + (if u.finder.hits[i].act == "HostMenu" { 4 } else { 2 })
+        out.push((c.saturating_sub(n), c, i))
+        c = c.saturating_sub(n + 1)
+    }
+    out
+}
+
+/// The header of the page of a machine: the way back and its name, its buttons, and below them where it is.
+fn Ui.draw_host_head(mut u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, from: u64, end: u64, first: bool) {
+    if !first {
+        let i: u64 = host_at(u.kept.hosts, u.machine)
+        let said: str = if u.machine == "*" || i == u.kept.hosts.len() { u.say("A machine can switch a shared port off for itself").clone() } else { "${u.kept.hosts[i].host} · ${if u.kept.reaches(u.machine) { u.say("connected") } else { u.say("its ports open when you connect") }}" }
+        put(mut rows, row, from, end - from, clipped(said, end - from), 0, ttb.vt.DIM)
+        return
+    }
+    let stop: u64 = end
+    for s in u.host_spots(from, end) {
+        if s.2 == NOWHERE { continue }
+        let h: Hit = u.finder.hits[s.2].clone()
+        put(mut rows, row, s.0, s.1 - s.0, " ${u.say(h.label)} ${if h.act == "HostMenu" { "${std.text.from_scalar(SIGN_DOWN)} " } else { "" }}", 0, 0)
+        tag(mut rows, row, s.0, s.1, TAG_BUTTON)
+        if u.finder.at == s.2 { mark_state(mut rows, row, s.0, s.1, STATE_RING) }
+        u.hot(row, s.0, s.1)
+        stop = std.num.min(stop, s.0)
+    }
+    let c: u64 = from + put(mut rows, row, from, stop.saturating_sub(from), u.say(HOST_PAGE), 0, ttb.vt.DIM)
+    u.hot(row, from, c)
+    if c + 6 < stop {
+        put(mut rows, row, c + 1, 1, std.text.from_scalar(SIGN_RIGHT), 0, ttb.vt.DIM)
+        let _ = put(mut rows, row, c + 3, stop - c - 4, clipped(u.host_called(u.machine), stop - c - 4), 0, ttb.vt.BOLD)
+    }
+}
+
+/// A click on that header; false when it isn't there.
+fn Ui.click_host_head(mut u: Ui, mut l: Link, row: u64, col: u64) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
+    if !u.on_hosts() || u.finder.hits.is_empty() || u.finder.hits[0].kind != HEAD_ROW { return false }
+    let (y, x, _, w) = u.finder_box()
+    let shown: Vec<(u8, u64)> = u.box_shown()
+    if row != y + u.box_heads().len() || shown.is_empty() || shown[0] != (LINE_HEAD, 0) { return false }
+    for s in u.host_spots(x + PAGE_COLS + 4, x + w - 4) { if col >= s.0 && col < s.1 {
+        if s.2 == NOWHERE { u.leave_host() } else {
+            // The menu hangs on its button.
+            u.right_at = .Some(u.click_cell(row, s.0))
+            u.finder.at = s.2
+            let _ = u.finder_keys(mut l, [13])?
+        }
+        return true
+    } }
+    true
+}
+
+/// The fields of a port. A proxy leads nowhere, so there it has no second port. `last` is a switch at the end.
+fn Ui.port_form(mut u: Ui, title: str, act: str, extra: str, p: Port, last: str, on: bool) {
+    let ways: Vec<str> = []
+    for w in WAYS { ways.push(w.clone()) }
+    let opens: str = if p.at == 0 { "" } else { "${if p.bind == "127.0.0.1" { "" } else { "${p.bind}:" }}${p.at}" }
+    let to: str = if p.to.starts_with("localhost:") { p.to[10..p.to.len()].clone() } else { p.to.clone() }
+    let there: bool = p.kind == "R"
+    let nth: u64 = if there { 1 } else if p.kind == "D" { 2 } else { 0 }
+    u.form(title, act, extra, [Field { label: "What", value: ways[nth].clone(), choices: ways.clone() }, Field { label: "Port Here", value: if there { to.clone() } else { opens.clone() } }, Field { label: "Port There", value: if there { opens } else { to } }, Field { label: "Note", value: p.name.clone() }])
+    if last != "" { u.finder.fields.push(Field { label: last.clone(), value: if on { "yes" } else { "no" }, choices: ["yes", "no"] }) }
+    u.finder.at = 1
+    u.fit_port_form()
+}
+
+fn is_port_form(act: str) -> bool { act == "PortForward" || act == "PortChange" || act == "HostPortNew" || act == "HostPortSet" }
+
+fn Ui.fit_port_form(mut u: Ui) {
+    if u.finder.mode != "form" || !is_port_form(u.finder.act) || u.finder.fields.len() < 3 { return }
+    let proxy: bool = way_of(u.finder.fields[0].value) == "D"
+    let has: bool = u.finder.fields[2].label == "Port There"
+    if proxy && has { let _ = u.finder.fields.remove(2) catch { _ => return } }
+    if !proxy && !has { u.finder.fields.insert(2, Field { label: "Port There" }) catch { _ => {} } }
+}
+
+/// The machine that a form of a port is about.
+fn Ui.port_form_host(u: Ui) -> str {
+    let f: Vec<str> = u.finder.extra.split("\t")
+    if u.finder.act.starts_with("Host") { if f[f.len() - 1] == "*" { u.say("each machine").clone() } else { f[f.len() - 1].clone() } } else { u.kept.said_of }
+}
+
+/// What the port in the form will do, in a sentence.
+fn Ui.port_tells(u: Ui) -> str {
+    let v: Vec<str> = []
+    for x in u.finder.fields { v.push(x.value.clone()) }
+    let host: str = u.port_form_host()
+    let p: Port = match port_said(v) {
+        .Ok(p) => p,
+        .Err(_) => return u.say("One port is enough: the other side has the same").clone(),
+    }
+    let to: str = p.to
+    match p.kind {
+        "R" => u.say("On $host, localhost:${p.at} reaches $to here").clone(),
+        "D" => u.say("A SOCKS proxy at localhost:${p.at} goes out through $host").clone(),
+        _ => u.say("Here, localhost:${p.at} reaches $to on $host").clone(),
+    }
+}
+
+const NO_PORT: str = "a port is a number from 1 to 65535"
+const NO_TARGET: str = "this is a port, or an address like db:5432"
+
+/// The port that a filled in form means, or which field is wrong and why.
+pub fn port_said(f: Vec<str>) -> Result<Port, (u64, str)> {
+    if f.len() < 3 { return .Err((1, NO_PORT.clone())) }
+    let way: str = way_of(f[0])
+    let here: str = f[1].trim()
+    let there: str = if way == "D" || f.len() < 4 { "" } else { f[2].trim() }
+    let last: u64 = if way == "D" { 2 } else { 3 }
+    let note: str = if last < f.len() { f[last].trim() } else { "" }
+    let made: Option<Port> = .None
+    if way == "D" { made = port_typed("D $here") } else if there == "" && here.contains(":") && here.split(":").len() != 2 || here.contains(" ") {
+        // All of it can be in the first field, as one would type it.
+        made = port_typed(if here.contains(" ") { here } else { "$way $here" })
+    } else {
+        let (opens, to) = if way == "L" { (here.clone(), there.clone()) } else { (there.clone(), here.clone()) }
+        let (first, second) = if way == "L" { (1u64, 2u64) } else { (2u64, 1u64) }
+        if opens == "" && to == "" { return .Err((1, NO_PORT.clone())) }
+        let mine: str = if opens == "" { to.split(":")[to.split(":").len() - 1].clone() } else { opens.clone() }
+        let nr: str = mine.split(":")[mine.split(":").len() - 1].clone()
+        if port_in(nr) == 0 { return .Err((if opens == "" { second } else { first }, NO_PORT.clone())) }
+        let goal: str = whole_target(to, nr)
+        if port_in(goal.split(":")[goal.split(":").len() - 1]) == 0 { return .Err((second, NO_TARGET.clone())) }
+        made = port_typed("$way $mine:$goal")
+        if made.is_none() { return .Err((if to == "" || port_typed("$way $nr:$goal").is_some() { first } else { second }, NO_TARGET.clone())) }
+    }
+    let .Some(p) = made else { return .Err((1, NO_PORT.clone())) }
+    if note != "" { p.name = note }
+    .Ok(p)
+}
+
+/// The switch at the end of the form, when it has one.
+fn last_said(f: Vec<str>) -> Option<bool> {
+    let base: u64 = if way_of(f[0]) == "D" { 3 } else { 4 }
+    if f.len() > base { .Some(f[base] == "yes") } else { .None }
+}
+
+/// What is wrong with a form of a port; `f` ends with what the form knows besides.
+fn Ui.fault_of_port(u: Ui, act: str, f: Vec<str>) -> Option<(u64, str)> {
+    let more: u64 = if act.starts_with("Host") { 2 } else { 1 }
+    if f.len() < more + 3 { return .None }
+    let p: Port = match port_said(f.slice(0, f.len() - more)) {
+        .Ok(p) => p,
+        .Err(why) => return .Some(why),
+    }
+    if more == 2 && p.spec() != f[f.len() - 2] && u.kept.ports(f[f.len() - 1]).any({ x => x.0.spec() == p.spec() }) { return .Some((1, "this port is there already")) }
+    .None
+}
+
+/// The actions of ports on these pages; false when `name` isn't one.
+fn Ui.host_port_act(mut u: Ui, l: Link, name: str, f: Vec<str>) -> bool needs { ttb.sys.Sys, std.sys.Host } {
+    let last: str = f[f.len() - 1].clone()
+    match name {
+        "HostOpen" | "HostPorts" => u.show_hosts(last),
+        "HostPortAdd" => {
+            let way: str = if f.len() > 1 { f[0].clone() } else { "L" }
+            u.port_form(u.say("New Port for ${u.host_called(last)}"), "HostPortNew", "\t\t$last", Port { kind: way }, "", true)
+        },
+        "HostPort" => if f.len() == 2 { for p in u.kept.ports(f[0]) { if p.0.spec() == last {
+            if p.1 {
+                // It is changed where it belongs.
+                u.show_hosts("*")
+                u.find_row("HostPort", "*\t$last")
+                u.note = "this one is of every machine"
+                return true
+            }
+            u.port_form(u.say("Port for ${u.host_called(f[0])}"), "HostPortSet", "\t$last\t${f[0]}", p.0, "Switched On", p.0.on)
+        } } },
+        "HostPortNew" | "HostPortSet" => if f.len() > 4 {
+            let said: Vec<str> = f.slice(0, f.len() - 2)
+            if port_said(said).ok() is .Some(p) {
+                p.on = last_said(said) ?? true
+                if !put_port(last, f[f.len() - 2], .Some(p.clone())) { u.note = UNWRITTEN.clone() }
+                u.kept_now(l)
+                u.show_hosts(last)
+                u.find_row("HostPort", "$last\t${p.spec()}")
+            }
+        },
+        "HostPortSwitch" => if f.len() == 2 {
+            let on: bool = u.kept.ports(f[0]).any({ p => p.0.spec() == last && p.0.on })
+            u.note = switch_port(f[0], last, !on)
+            u.finder.open = true
+            u.kept_now(l)
+            u.fresh_hosts()
+        },
+        "HostPortDrop" => if f.len() == 2 {
+            if !put_port(f[0], last, .None) { u.note = UNWRITTEN.clone() }
+            u.kept_now(l)
+            u.show_hosts(f[0])
+        },
+        "HostKeep" => u.show_hosts(u.machine.clone()),
+        _ => return false,
+    }
+    true
+}

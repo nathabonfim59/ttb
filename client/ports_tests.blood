@@ -23,14 +23,60 @@ test "control sockets are found where they are named" {
     assert control_in("user me\ncontrolpath /home/me/.ssh/cm-box\n") == "/home/me/.ssh/cm-box" && control_in("controlpath none\n") == ""
 }
 
-test "a forward from the form" {
-    assert form_forward(["Bring Here", "3000", "localhost:", ""]) == "3000:localhost:3000"
-    assert form_forward(["Bring Here", "8080", "db:5432", "the site"]) == "8080:db:5432 # the site"
-    assert form_forward(["Take There", "9000", "3000", ""]) == "R 9000:localhost:3000" && form_forward(["SOCKS Proxy", "1080", "localhost:", ""]) == "D 1080"
-    // What one is used to typing goes into the field for the port.
-    assert form_forward(["Bring Here", "8080:db:5432", "localhost:", ""]) == "8080:db:5432"
-    for s in ["3000:localhost:3000", "8080:db:5432 # the site", "R 9000:localhost:3000", "D 1080"] { assert forward_of(s).is_some() }
+fn from_form(f: Vec<str>) -> str {
+    match port_said(f) {
+        .Ok(p) => "${p.spec()}${if p.name == "" { "" } else { " # ${p.name}" }}",
+        .Err(why) => "${why.0}",
+    }
+}
+
+test "a port from the form" {
+    // One is enough: the other side has the same.
+    assert from_form(["Bring Here", "3000", "", ""]) == "3000:localhost:3000" && from_form(["Bring Here", "", "3000", ""]) == "3000:localhost:3000"
+    assert from_form(["Bring Here", "8080", "db:5432", "the site"]) == "8080:db:5432 # the site"
+    // What is of this computer stays in the field of this computer.
+    assert from_form(["Take There", "11434", "", ""]) == "R 11434:localhost:11434" && from_form(["Take There", "3000", "9000", ""]) == "R 9000:localhost:3000"
+    // A proxy has no second port, and so one field less.
+    assert from_form(["SOCKS Proxy", "1080", "all of it"]) == "D 1080 # all of it"
+    // What one is used to typing goes into the first field.
+    assert from_form(["Bring Here", "8080:db:5432", "", ""]) == "8080:db:5432" && from_form(["Bring Here", "R 9000:3000", "", ""]) == "R 9000:localhost:3000"
+    // What is wrong is said at its field.
+    assert from_form(["Bring Here", "", "", ""]) == "1" && from_form(["Bring Here", "3000x", "", ""]) == "1" && from_form(["Bring Here", "70000", "80", ""]) == "1"
+    assert from_form(["Bring Here", "3000", "db:x", ""]) == "2" && from_form(["Take There", "3000", "0", ""]) == "2"
     assert whole_target("db", "80") == "db:80" && whole_target("", "80") == "localhost:80"
+}
+
+test "a port in words" {
+    assert port_words(Port { kind: "R", at: 11434, to: "localhost:11434" }, "devbox") == "11434 → devbox:11434"
+    assert port_words(Port { kind: "L", at: 3000, to: "localhost:80" }, "devbox") == "80 → localhost:3000"
+    assert port_words(Port { kind: "L", at: 5432, to: "db:5432", bind: "0.0.0.0" }, "devbox") == "db:5432 → 0.0.0.0:5432"
+    assert port_words(Port { kind: "D", at: 1080 }, "devbox") == "SOCKS proxy at localhost:1080"
+}
+
+test "why a port isn't open" {
+    let f: Forward = Forward { kind: "R", at: 9222, to: "localhost:9222", host: "devbox" }
+    assert f.reason("Error: remote port forwarding failed for listen port 9222") == "port 9222 is taken on devbox, or not allowed there"
+    f.kind = "L"
+    assert f.reason("mux_client_forward: forwarding request failed: Port forwarding failed") == "port 9222 is taken on this computer"
+    assert f.reason("debug1: x\nme@box: Permission denied (publickey).\n") == "me@box: Permission denied (publickey)."
+}
+
+test "the page of a machine" {
+    let u: Ui = Ui { ws: "1", rows: 30, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.kept.hosts = [Host { name: "devbox", host: "sam@devbox", options: [], ports: [Port { kind: "R", at: 11434, to: "localhost:11434", name: "Ollama" }, Port { kind: "L", at: 3000, to: "localhost:3000" }], without: ["R 9222:localhost:9222"] }]
+    u.kept.shared = [Port { kind: "R", at: 9222, to: "localhost:9222" }]
+    let there: Vec<Hit> = u.port_hits("devbox", true)
+    assert there.len() == 2 && there.any({ h => h.label == "11434 → devbox:11434" && h.more == "Ollama" && h.kind == "on" })
+    // One of every machine says so, and this machine has it off.
+    assert there.any({ h => h.arg == "devbox\tR 9222:localhost:9222" && h.kind == "off" && h.more == "every machine" })
+    // Nobody is connected, so nothing is wrong. Then one fails.
+    assert !u.host_list()[0].bad && u.host_list()[0].detail == "3 ports"
+    u.forwards = [Forward { kind: "R", at: 11434, to: "localhost:11434", host: "devbox", saved: true, want: true, why: "port 11434 is taken on devbox, or not allowed there" }]
+    assert u.host_list()[0].bad && u.host_list()[0].detail == "1 of 3 ports not open"
+    assert u.port_hits("devbox", true).any({ h => h.bad && h.more.starts_with("port 11434 is taken") })
+    // Open over another connection is open.
+    u.forwards[0].why = ELSEWHERE.clone()
+    assert !u.host_list()[0].bad
 }
 
 test "headings of the Info page are passed over" {
@@ -52,13 +98,20 @@ test "the ways of a forward stand beside each other" {
     u.conf.painted = true
     u.unit = 1.0
     u.sizes = .Some((8, 32, 8, 17))
-    u.forward_form(["", "", "localhost:", ""])
+    u.port_form("New Port for devbox", "PortForward", "\t", Port {}, "", false)
     let (c, room) = u.form_cols()
     let few: Vec<(u64, u64, str)> = u.field_few(u.finder.fields[0], c, room)
     assert few.len() == 3 && few[0].2 == "Bring Here" && u.finder.at == 1
     u.finder.at = 0
     let _ = u.finder.form_key(.Right)
-    assert u.finder.fields[0].value == "Take There"
+    assert u.finder.fields[0].value == "Take There" && u.finder.fields.len() == 4
+    // A proxy leads nowhere in particular.
+    let _ = u.finder.form_key(.Right)
+    u.fit_port_form()
+    assert u.finder.fields[0].value == "SOCKS Proxy" && u.finder.fields.len() == 3
+    let _ = u.finder.form_key(.Left)
+    u.fit_port_form()
+    assert u.finder.fields.len() == 4 && u.finder.fields[2].label == "Port There"
 }
 
 test "choices stand beside each other as long as they fit, in a terminal too" {
