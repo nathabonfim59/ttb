@@ -36,4 +36,18 @@ check "and goes in" "$(side)" "◆ Mine b1 one a2 a1 three c1 two b2"
 a=$(line 'b1'); b=$(line 'c1'); move "$a" "$b"; check "out of it, it goes where its folder is" "$held" "b1 → two"; check "which is marked" "$held" "▌two"; drop "$b"
 check "and it does" "$(side)" "one a2 a1 three c1 two b1 b2"
 a=$(line ' two'); b=$(line 'Mine'); move "$a" "$b"; drop "$b"; check "a group with a folder is pinned beside one" "$(side)" "◆ two b1 b2 ◆ Mine"
+# Held over a tab for three seconds it opens, and what is held goes beside its panes.
+double() { inner pane ls --json | grep -o '"tab":[0-9]*' | sort | uniq -d; }
+count() { inner tab ls --json | grep -o '"id":[0-9]*' | wc -l; }
+was=$(count); a=$(line 'c1'); b=$(line 'a1'); move "$a" "$b"; sleep 1; check "a moment is not enough" "$(screen | grep -c "→")" 0; sleep 2.8
+check "a tab that a tab is held over opens" "$(screen)" "c1 → a1"; key $'\e'; sleep 0.8; key $'\e[<0;8;'"$b"m
+check "Escape leaves all tabs" "$(count)" "$was"
+a=$(line 'c1'); b=$(line 'a1'); move "$a" "$b"; sleep 3.8; drop "$b"
+check "let go of there it is a split of that tab" "$(count)" "$((was - 1))"; check "beside its pane" "$(screen | sed -n 5p | grep -c '│.*│')" 1
+key --key C-b; key '!'; sleep 0.8; check "Ctrl-B ! gives a split a tab of its own" "$(count)" "$was"
+key --key C-b; key ' '; key 'move tab into a split'; key --enter; sleep 0.5; check "a tab can be moved without the mouse" "$(screen)" "Move into the Tab"; key --enter; sleep 0.8
+check "into the one that is picked" "$(count)" "$((was - 1))"
+# With Alt a pane is held by any of its cells; the rows of the terminals begin after the sidebar.
+split=$(double); c=$(line 'b2'); key $'\e[<8;70;5M'; key $'\e[<40;60;6M'; key $'\e[<40;8;'"$c"M; sleep 3.8; held=$(screen); check "a pane opens a tab too" "$held" "→ b2"
+key $'\e[<8;8;'"$c"m; sleep 0.9; check "and goes into it" "$(double | wc -l) $([ "$(double)" = "$split" ] && echo same || echo other)" "1 other"; check "which shows both" "$(screen | sed -n 5p | grep -c '│.*│')" 1; check "no tab came or went" "$(count)" "$((was - 1))"
 exit $bad

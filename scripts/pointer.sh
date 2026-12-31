@@ -21,8 +21,8 @@ sleep 1.5; p=%$("$t" pane ls --json | grep -o '"pane":[0-9]*' | head -1 | cut -d
 "$t" split $p --h >/dev/null; "$t" send $p 'echo word-one two' --enter; sleep 0.5
 check "two panes" "$(sizes)" "31x47 31x46"
 # The first pane is from 238 to 661 pixels, the second from 670.
-(sleep 0.9; grim "$pics/grip.png"; sleep 0.6; grim "$pics/landing.png") & shots=$!
-mouse 'to 870 100' 'to 878 14' 'sleep 0.5' down 'to 700 300' 'to 450 500' 'sleep 0.6' up; wait $shots
+(sleep 1.05; grim "$pics/grip.png"; sleep 0.6; grim "$pics/landing.png") & shots=$!
+mouse 'to 870 100' 'to 878 14' 'sleep 0.9' down 'to 700 300' 'to 450 500' 'sleep 0.6' up; wait $shots
 check "a pane is dragged by its grip" "$(sizes)" "15x94 15x94"
 mouse 'to 500 285' down 'to 500 200' 'to 500 150' up
 check "so is the line between panes" "$(sizes | tr ' ' '\n' | sort -n | head -1)" "8x94"

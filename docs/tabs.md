@@ -46,7 +46,7 @@ Shift-PageUp and Shift-PageDown go by pages. Typing goes back to the end. A pane
 ## Dragging
 
 - Drag the line between two panes to give one of them more room.
-- In the window, a pane shows a grip in the middle of its top row when the pointer is there: drag the pane by it. With
+- In the window, a pane shows a small button with three dots in the middle of its top row when the pointer rests near there for half a second: drag the pane by it. Before that a press selects the text there. With
   Alt held, drag from anywhere in the pane, which works in a terminal too.
 - What you drag goes with the pointer as a small card, and Escape puts it back. The place it would land is tinted. Beside a pane it joins that row or column; in a pane's middle the two trade places;
   at the outer edge it gets that whole side.
@@ -54,6 +54,12 @@ Shift-PageUp and Shift-PageDown go by pages. Typing goes back to the end. A pane
   edge goes back to the usual width, and for a file from half to two thirds to a third.
 - Drop a pane on the sidebar and it gets a tab of its own. Drag a tab from the sidebar over the panes and it becomes
   part of the tab you see. Nothing restarts.
+- To put a tab or a pane into another tab, hold it over that tab's name in the sidebar, or in the strip on top, for
+  three seconds. That tab opens and the place is tinted: let go to take it, or drag on to the side of a pane you want.
+  Escape brings back the tab you were in.
+
+Without dragging, *Move Split to New Tab*, Ctrl-B `!`, *Move Split to Another Tab…* and *Move Tab into a Split…* in
+Search Everywhere do the same. They are in the menus of a pane and of a tab too.
 
 ## Workspaces
 

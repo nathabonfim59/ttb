@@ -48,18 +48,23 @@ pub fn side_of(r: ttb.server.Rect, row: u64, col: u64) -> str {
 
 /// Where the pane or tab being dragged would go; `.None` where nothing would change.
 fn Ui.landing(u: Ui) -> Option<Landing> {
-    if u.zoom || !u.over || (u.lifted == 0 && u.side_drag == 0) || u.side_drag == u.current() { return .None }
+    let joins: bool = u.joins()
+    if u.zoom || (!u.over && !joins) || (u.lifted == 0 && u.side_drag == 0) || u.side_drag == u.current() { return .None }
     let all: ttb.server.Rect = u.pane_area()
     let (row, col) = (u.pointer.line, u.pointer.col)
-    if row < all.row || row >= all.row + all.rows || col < all.col || col >= all.col + all.cols { return .None }
+    if !joins && (row < all.row || row >= all.row + all.rows || col < all.col || col >= all.col + all.cols) { return .None }
     let .Some(root) = u.root_of(u.current()) else { return .None }
     let what: ttb.server.Node = if u.lifted != 0 { .Leaf(u.lifted) } else { u.root_of(u.side_drag) ?? return .None }
     let right: u64 = all.col + all.cols - 1
-    let edge: str = if col < all.col + 2 { "left" } else if col + 1 >= right { "right" } else if row == all.row { "up" } else if row + 1 == all.row + all.rows { "down" } else { "" }
+    let edge: str = if joins { "" } else if col < all.col + 2 { "left" } else if col + 1 >= right { "right" } else if row == all.row { "up" } else if row + 1 == all.row + all.rows { "down" } else { "" }
     let to: u64 = u.active
     let side: str = edge.clone()
     let place: ttb.server.Rect = all
-    if edge == "" {
+    if joins {
+        // The pointer is on the name of the tab, not on one of its panes.
+        for r in u.rects { if r.pane == u.active { place = r } }
+        side = roomy_side(place)
+    } else if edge == "" {
         let found: bool = false
         for r in u.rects { if row >= r.row && row < r.row + r.rows && col >= r.col && col < r.col + r.cols {
             found = true
@@ -68,8 +73,8 @@ fn Ui.landing(u: Ui) -> Option<Landing> {
         } }
         if !found || to == u.lifted { return .None }
         side = side_of(place, row, col)
-        // A tab has nothing here to trade places with.
-        if side == "middle" && u.lifted == 0 { side = if place.rows * 2 > place.cols { "down" } else { "right" } }
+        // What isn't in this tab yet has nothing here to trade places with.
+        if side == "middle" && u.drag_home() != u.current() { side = roomy_side(place) }
     }
     let .Some(next) = ttb.server.moved(root, what, to, side, edge != "") else { return .None }
     let spots: Vec<ttb.server.Rect> = []
@@ -91,12 +96,14 @@ fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } f
         let what: str = if pane != 0 { "\"pane\":$pane" } else { "\"tab\":${u.side_drag}" }
         let _ = l.call("pane.move", "{$what,\"to\":${x.to},\"side\":\"${x.side}\",\"edge\":${x.edge}}")?
         u.side_drag = 0
+        u.end_linger(true)
         return true
     }
     let (row, col) = (u.pointer.line, u.pointer.col)
-    let aside: bool = pane != 0 && was_over && u.rects.len() > 1
+    let aside: bool = pane != 0 && was_over && u.shares_tab(pane)
     if aside && row < u.strip() && col >= u.side_width() {
         let _ = l.call("pane.move", "{\"pane\":$pane,\"at\":${u.strip_place(col)}}")?
+        u.leave_linger()
         return true
     }
     if aside && u.on_side(row, col) {
@@ -109,8 +116,10 @@ fn Ui.land(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.Host } f
         let r: std.json.Value = l.call("pane.move", "{\"pane\":$pane,\"at\":$at}")?
         let tab: u64 = ttb.server.num(r, "tab") ?? 0
         if group != 0 { let _ = l.call("tab.group", "{\"tab\":$tab,\"group\":$group}")? }
+        u.leave_linger()
         return true
     }
+    u.end_linger(false)
     pane != 0 || (was_over && u.side_drag != 0 && col >= u.side_width() && row >= u.strip())
 }
 
@@ -126,7 +135,10 @@ fn Ui.draw_landing(u: Ui, mut rows: Vec<ttb.vt.Row>, landing: Option<Landing>) {
         for r in x.spots { for i in r.row..r.row + r.rows { for c in r.col..r.col + r.cols { if i < rows.len() && c < rows[i].cells.len() && rows[i].cells[c].ch != PIECE { rows[i].cells[c].bg = tint } } } }
         return
     }
-    for r in u.rects { if r.pane == u.grip && u.lifted == 0 && r.cols > 6 { for c in 0..3u64 { rows[r.row].cells[r.col + r.cols / 2 - 1 + c] = ttb.vt.Cell { ch: 0x2022, fg: ACCENT, attr: ttb.vt.INVERSE } } } }
+    if u.floats_grip() { return }
+    let .Some(g) = u.grip_shown() else { return }
+    let look: Look = look_of(u.theme, u.theme.back, TAG_BUTTON, g.state, false)
+    for r in u.rects { if r.pane == u.grip { for c in 0..GRIP_COLS { rows[r.row].cells[r.col + r.cols / 2 - GRIP_COLS / 2 + c] = ttb.vt.Cell { ch: if c == 0 || c + 1 == GRIP_COLS { 32 } else { 0x2022 }, fg: ttb.vt.RGB | look.text, bg: ttb.vt.RGB | look.fill } } } }
 }
 
 pub fn mixed(a: u32, b: u32, much: f64) -> u32 {
@@ -138,17 +150,63 @@ pub fn mixed(a: u32, b: u32, much: f64) -> u32 {
     out
 }
 
+/// How many cells of a pane's top row its grip takes.
+const GRIP_COLS: u64 = 5
+
+/// The grip of a pane where the window paints it: its first cell from that of the panes, how many it takes, and its state.
+@derive(Copy, Eq)
+pub struct Grip { pub row: u64, pub col: u64, pub cols: u64, pub state: u32 }
+
+/// Whether the grip is painted over the terminals and not in their cells.
+fn Ui.floats_grip(u: Ui) -> bool { u.paints() && u.apart() }
+
+/// The grip with the state of a button: at rest, under the pointer, or pressed until what it holds is moved.
+fn Ui.grip_shown(u: Ui) -> Option<Grip> {
+    if u.grip == 0 || u.finder.open || (u.lifted != 0 && (u.lifted != u.grip || u.touch.pulled)) { return .None }
+    let all: ttb.server.Rect = u.pane_area()
+    for r in u.rects { if r.pane == u.grip && r.cols > 6 {
+        let over: bool = if u.touch.at is .Some(p) { u.on_grip(p.0, p.1) } else { false }
+        let state: u32 = if u.lifted != 0 { STATE_DOWN } else if over { STATE_OVER } else { 0 }
+        return .Some(Grip { row: r.row.saturating_sub(all.row), col: (r.col + r.cols / 2 - GRIP_COLS / 2).saturating_sub(all.col), cols: GRIP_COLS, state })
+    } }
+    .None
+}
+
+/// The one to paint over the terminals.
+pub fn Ui.grip_button(u: Ui) -> Option<Grip> { if u.floats_grip() && !(u.doc.open && u.doc_room() == 0) { u.grip_shown() } else { .None } }
+
 /// Whether a spot is on the grip that shows.
 fn Ui.on_grip(u: Ui, row: u64, col: u64) -> bool {
-    for r in u.rects { if r.pane == u.grip && row == r.row && col + 1 >= r.col + r.cols / 2 && col <= r.col + r.cols / 2 + 1 { return true } }
+    for r in u.rects { if r.pane == u.grip && row == r.row && col + GRIP_COLS / 2 >= r.col + r.cols / 2 && col <= r.col + r.cols / 2 + GRIP_COLS / 2 { return true } }
     false
 }
 
-/// Shows the grip while the pointer is near the middle of a pane's top row.
-fn Ui.find_grip(mut u: Ui, row: u64, col: u64) {
+/// How long the pointer rests there before the grip shows, in milliseconds: until then a press is one on the text.
+const GRIP_REST: u64 = 500
+
+/// The pane whose grip is waited for, 0 after a press; the cell that the pointer rests on, and since when.
+struct GripWait { pane: u64 = 0, row: u64 = 0, col: u64 = 0, since: u64 = 0 }
+
+/// Waits for the grip while the pointer is near the middle of a pane's top row. Once it shows it stays until the pointer
+/// is somewhere else.
+fn Ui.find_grip(mut u: Ui, row: u64, col: u64, now: u64) {
+    let near: u64 = 0
+    if !u.zoom && !u.finder.open && u.rects.len() > 1 {
+        for r in u.rects { if row == r.row && r.cols > 6 && col + 5 >= r.col + r.cols / 2 && col <= r.col + r.cols / 2 + 5 { near = r.pane } }
+    }
+    if near != 0 && near == u.grip { return }
     u.grip = 0
-    if u.zoom || u.finder.open || u.rects.len() < 2 { return }
-    for r in u.rects { if row == r.row && r.cols > 6 && col + 5 >= r.col + r.cols / 2 && col <= r.col + r.cols / 2 + 5 { u.grip = r.pane } }
+    if near == 0 { u.grip_wait = GripWait {} } else if (row, col) != (u.grip_wait.row, u.grip_wait.col) { u.grip_wait = GripWait { pane: near, row, col, since: now } }
+}
+
+/// Shows it once the pointer rested long enough.
+fn Ui.settle_grip(mut u: Ui, now: u64) { if u.grip_wait.pane != 0 && now >= u.grip_wait.since + GRIP_REST * MS { u.grip = std.mem.replace(mut u.grip_wait.pane, 0) } }
+
+/// A press beside it is for the text there, and so are those that follow at the same place.
+fn Ui.hush_grip(mut u: Ui, row: u64, col: u64) {
+    if u.on_grip(row, col) { return }
+    u.grip = 0
+    u.grip_wait = GripWait { row, col }
 }
 
 /// Moves the line between panes that was taken hold of.
