@@ -253,10 +253,14 @@ fn Ui.history_doc(mut u: Ui, row: u64) {
     u.doc.row = std.num.min(row, u.doc.lines.len() - 1)
 }
 
-/// Takes the commits that git found. The one that was picked stays picked and where it was on the page.
-fn Ui.take_history(mut u: Ui, out: str, named: str) needs { std.sys.Host } {
+/// Takes the commits that git found. The one that was picked stays picked, and what is at the top stays there, also when
+/// one scrolled away from the one picked.
+fn Ui.take_history(mut u: Ui, out: str, named: str, now: u64) {
     let was: str = if u.history_commit() is .Some(c) { c.id.clone() } else { "" }
-    let off: u64 = u.history.row_of(u.doc.row).saturating_sub(u.history.top)
+    let place: u64 = u.history.row_of(u.doc.row)
+    let seen: bool = place >= u.history.top && place < u.history.top + u.history.shown
+    let first: HistoryRow = if u.history.top < u.history.rows.len() { u.history.rows[u.history.top].clone() } else { HistoryRow {} }
+    let head: str = if first.at < u.history.list.len() { u.history.list[first.at].id.clone() } else { "" }
     let row: u64 = if u.history_there() { u.doc.row } else { 0 }
     let all: Vec<Commit> = commits_in(out)
     u.history.whole = all.len() < u.history.count
@@ -268,21 +272,23 @@ fn Ui.take_history(mut u: Ui, out: str, named: str) needs { std.sys.Host } {
     u.history.found = u.history.query.clone()
     // What a search leaves has gaps, so no line would be true.
     u.history.drawn = if u.history.found.trim() == "" && u.history.file == "" { lanes(all) } else { [] }
-    u.history.rows = history_rows(all, seconds_now())
+    u.history.rows = history_rows(all, now)
     u.history.days = many_a_day(all)
-    u.history.today = if all.is_empty() { "" } else { days_now(all[0], seconds_now()).0 }
+    u.history.today = if all.is_empty() { "" } else { days_now(all[0], now).0 }
     for i in 0..all.len() { if all[i].id == was { row = i } }
     let found: bool = row < all.len() && all[row].id == was
     if !found && was != "" { row = 0 }
     u.history.list = all
     u.history_doc(row)
-    if found { u.history.top = u.history.row_of(row).saturating_sub(off) } else {
+    u.history.reveal = seen || !found
+    if found {
+        for i in 0..u.history.rows.len() { if u.history.list[u.history.rows[i].at].id == head && (u.history.rows[i].day != "") == (first.day != "") { u.history.top = i } }
+    } else {
         u.history.top = 0
         u.history.detail_top = 0
         u.history.file_at = 0
         u.history.inside = false
     }
-    u.history.reveal = true
     u.stale = true
 }
 
@@ -299,7 +305,7 @@ fn Ui.read_history(mut u: Ui, mut l: Link) -> bool needs { ttb.sys.Sys, std.sys.
     u.history.asking = ""
     u.history.due = 0
     let named: str = if like_sha(u.history.query) { u.run(mut l, u.named_line(), u.history.root).out } else { "" }
-    u.take_history(r.out, named)
+    u.take_history(r.out, named, seconds_now())
     true
 }
 
@@ -374,7 +380,7 @@ fn Ui.tend_history(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
         if l.has("exec", exec_of(argv, root)) {
             let r: ttb.sys.Done = u.run(mut l, argv, root)
             let named: str = if like_sha(u.history.query) { u.run(mut l, u.named_line(), root).out } else { "" }
-            if r.code == 0 { u.take_history(r.out, named) } else { u.note = "git: ${r.err.trim()}" }
+            if r.code == 0 { u.take_history(r.out, named, seconds_now()) } else { u.note = "git: ${r.err.trim()}" }
         } else { u.note = "git takes too long for this search" }
         l.over()
         u.history.asking = ""
@@ -551,7 +557,7 @@ fn Ui.draw_history_field(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64) {
     let q: str = u.history.query.clone()
     let shown: Written = u.history.pen.show(q, false, 1, c, end - c)
     for k in c..end { rows[1].cells[k].attr = ttb.vt.UNDERLINE }
-    if q == "" { put(mut rows, 1, c, end - c, clipped(u.say("Message or SHA, author:, file: or code:"), end - c), 0, ttb.vt.DIM | ttb.vt.UNDERLINE) } else { put(mut rows, 1, c, end - c, shown.text, 0, ttb.vt.UNDERLINE) }
+    if q == "" { put(mut rows, 1, c, end - c, clipped(u.say(if u.history.file == "" { "Message or SHA, author:, file: or code:" } else { "Message, author: or code:" }), end - c), 0, ttb.vt.DIM | ttb.vt.UNDERLINE) } else { put(mut rows, 1, c, end - c, shown.text, 0, ttb.vt.UNDERLINE) }
     u.show_picked_text(mut rows, 1, c, shown)
     if !u.history.field || !u.doc.focus || u.panel.focus { return }
     if painted { tag(mut rows, 1, x + 3, x + 4, TAG_FIELD) }

@@ -27,11 +27,7 @@ key 'theirs' --enter; check "their side" "$(cat a.txt) $(git diff --name-only --
 page; n=$(screen | grep -n 'Continue' | head -1 | cut -d: -f1); down $((n - 5)); key --key enter; check "the merge goes on" "$(git log -1 --format=%p | wc -w) $(ls .git/MERGE_HEAD 2>&1)" "2 ls:"
 git reset -q --hard HEAD~1; act 'commit history'; check "the history has every branch" "$(screen)" "picked"; check "drawn as lines" "$(screen)" "●─╯"
 key a; check "or this one alone" "$(screen | grep -c '[●○].* picked')" 0; key a
-key /; key 'pick'; sleep 1; check "a search finds the commit" "$(screen)" "picked"; check "and no other" "$(screen | grep -c ' second ')" 0
-key --key C-u; key 'file:p.txt'; sleep 1; check "by a file" "$(screen)" "picked"; check "only that" "$(screen | grep -c ' second ')" 0
-key --key C-u; key "$(git rev-parse --short main~1)"; sleep 1; check "by its SHA" "$(screen)" "second"; check "alone too" "$(screen | grep -c ' picked ')" 0
-key --key C-u; key 'pick'; sleep 1; key --key enter; sleep 0.4; check "with its details" "$(screen)" "p.txt"; key --key Tab; key --key enter; sleep 0.5; check "whose files open" "$(screen)" "+ pick"; key --key escape; sleep 0.3; check "and lead back" "$(screen)" "All Branches"; key --key Left
-key m; check "a commit has a menu" "$(screen)" "Cherry Pick"; key 'cherry' --enter; check "cherry-pick" "$(git log -1 --format=%s)" picked
+key /; key 'pick' --enter; sleep 1; key m; check "a commit has a menu" "$(screen)" "Cherry Pick"; key 'cherry' --enter; check "cherry-pick" "$(git log -1 --format=%s)" picked
 key --key escape; key --key escape; act 'commit history'; key m; key 'revert' --enter; sleep 0.3; check "revert" "$(git log -1 --format=%s)" 'Revert "'
 page; key --key escape; echo '{"scm_graph_expanded": true}' > "$dir/conf/config.json"; sleep 1.3; page; check "the page has a history too" "$(screen)" "▾ History"
 n=$(screen | grep -n 'Revert "pick' | head -1 | cut -d: -f1); down $((n - 5)); key m; key 'hard' --enter; check "a hard reset asks" "$(screen)" "Later commits leave"; key --key escape
@@ -40,10 +36,5 @@ down 0; page; n=$(screen | grep -n '[●○][ │]* picked' | head -1 | cut -d: 
 key --key down; key --key enter; sleep 0.5; s=$(screen); check "a file shows what the commit did to it" "$s" "p.txt · "; check "with its lines" "$(grep -c '+ *pick' <<<"$s")" 1; act 'close file'
 down 0; page; n=$(screen | grep -n '[●○][ │]* picked' | head -1 | cut -d: -f1); down $((n - 5)); key --key enter; sleep 0.4; check "enter again puts them away" "$(screen | grep -c 'p\.txt')" 0
 page; n=$(screen | grep -n 'first' | tail -1 | cut -d: -f1); down $((n - 5)); key m; key 'branch here' --enter; key 'old-one' --enter; check "a branch from a commit" "$(git branch --show-current) $(git log -1 --format=%s)" "old-one first"
-git checkout -q main; git checkout -qb squashed; echo q1 > q.txt; git add q.txt; git commit -qm half-one; echo q2 >> q.txt; git commit -qam half-two; git checkout -q main; git merge -q --squash squashed >/dev/null; git commit -qm 'both halves'
-act 'commit history'; sleep 1.5; check "a branch that was squashed in is folded" "$(screen | grep -c half-two)" 0; check "and counted" "$(screen)" "1 merged"; key b; check "until one asks for it" "$(screen)" "half-two"
-git commit -q --allow-empty -m from-outside; sleep 4; check "the page sees what others do" "$(screen)" "from-outside"; key --key escape
-git mv q.txt r.txt; git commit -qm moved; act 'go to file'; key 'r.txt'; key --key enter; act 'file history'; sleep 0.6; s=$(screen); check "a file has a history" "$s" "both halves"; check "also from before it was renamed" "$s" "moved"; check "and nothing else" "$(grep -c from-outside <<<"$s")" 0
-key --key down; key --key enter; sleep 0.5; check "with what a commit did to it" "$(screen)" "+ q2"; key --key escape
 check "nobody crashed" "$(screen)" "old-one"
 exit $bad

@@ -82,6 +82,10 @@ In a list of commits the lines come first, two cells for each branch, and never 
 a hollow one isn't on both sides yet. Names of branches and tags stand in a frame before the age; there is one at most,
 with `+2` for the others, so that the message keeps its place.
 
+The page of all commits is written like the panel and not like a file: rows of 32 px, the list first and what is known of
+the commit picked beside it from 96 columns on, below it otherwise. A day stands above its commits when there are many a
+day; else each has its own date. Lines take only as many lanes as the rows that show need.
+
 ## Corners
 
 What lies inside something round is less round by its distance from the edge: a box or card has 8, a row or button in it
