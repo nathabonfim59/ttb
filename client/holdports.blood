@@ -163,7 +163,15 @@ fn Ui.open_kept(mut u: Ui, nth: u64, now: u64) needs { ttb.sys.Sys, std.sys.Host
     if now < f.again || u.kept.openings.any({ o => o.f.id() == f.id() }) { return }
     if f.on && !f.lent {
         // Where each has an `ssh` of its own, that can end alone.
-        if f.pid == 0 || ttb.sys.is_alive(f.pid) { return }
+        if f.pid == 0 { return }
+        if ttb.sys.is_alive(f.pid) {
+            if f.end == "" { return }
+            // A program that started later may answer at the other address.
+            u.forwards[k].again = now + KEPT_AGAIN
+            let at: str = answering(f.to, ttb.sys.listeners())
+            if at == "" || at == f.end { return }
+            u.forwards[k].shut()
+        }
         u.forwards[k].on = false
         u.forwards[k].pid = 0
     }
@@ -206,6 +214,10 @@ fn Ui.open_kept(mut u: Ui, nth: u64, now: u64) needs { ttb.sys.Sys, std.sys.Host
     }
     u.forwards[k].on = false
     u.forwards[k].lent = false
+    if f.kind == "R" && std.os.windows() && f.to.starts_with("localhost:") {
+        let at: str = answering(f.to, ttb.sys.listeners())
+        u.forwards[k].end = if at == "" { "127.0.0.1:${f.to[10..f.to.len()]}" } else { at }
+    }
     let one: Forward = u.forwards[k].clone()
     let (argv, env) = one.asked_for()
     let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/" }) catch { e => {

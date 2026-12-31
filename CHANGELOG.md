@@ -15,6 +15,8 @@
 - The form of a port asks for the port here and the port there, says below what will happen, and one of them is enough.
 - `ttb machine ports` lists, adds, removes and switches them. `ttb machine forward` takes ports of this computer too, as in `R 11434`.
 - Fixed: ports that were saved for a machine never opened in its remote workspaces, only in `ssh` tabs. When one was taken, nothing said so.
+- On Windows a port of this computer reaches programs that listen on `127.0.0.1` too. Its `ssh` takes `localhost` for `::1` alone.
+- Fixed: opening the settings in a very low window ended ttb.
 - Fixed: `ttb machine add` for a machine that was there already forgot how it signs in and whether its shell gets the integration.
 
 ## 0.3.7 (2026-12-31)

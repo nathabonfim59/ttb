@@ -37,6 +37,21 @@ pub struct Port {
 /// What `ssh` takes after `-L`, `-R` or `-D`.
 pub fn Port.rule(p: Port) -> str { if p.kind == "D" { "${p.bind}:${p.at}" } else { "${p.bind}:${p.at}:${p.to}" } }
 
+/// The same, with the address that a program of this computer answers at. Windows' `ssh` takes `localhost` for `::1`, and
+/// says that it is connected there also when nothing listens, so it never gets to `127.0.0.1`.
+pub fn Port.asked(p: Port) -> str needs { ttb.sys.Sys } {
+    if p.kind != "R" || !std.os.windows() || !p.to.starts_with("localhost:") { return p.rule() }
+    let at: str = answering(p.to, ttb.sys.listeners())
+    "${p.bind}:${p.at}:${if at == "" { "127.0.0.1:${p.to[10..p.to.len()]}" } else { at }}"
+}
+
+/// Where something answers for `localhost:port`, among what listens; "" when nothing does.
+pub fn answering(to: str, heard: Vec<(i32, u64, str)>) -> str {
+    let port: u64 = ttb.server.whole_number(to[10..to.len()]) ?? 0
+    if heard.any({ x => x.1 == port && (x.2 == "0.0.0.0" || x.2.starts_with("127.")) }) { return "127.0.0.1:$port" }
+    if heard.any({ x => x.1 == port && (x.2 == "::" || x.2 == "::1") }) { "[::1]:$port" } else { "" }
+}
+
 /// Written as one would type it, without the note. It tells the ports of a machine apart.
 pub fn Port.spec(p: Port) -> str { "${if p.kind == "L" { "" } else { "${p.kind} " }}${if p.bind == "127.0.0.1" { "" } else { "${p.bind}:" }}${p.at}${if p.kind == "D" { "" } else { ":${p.to}" }}" }
 
