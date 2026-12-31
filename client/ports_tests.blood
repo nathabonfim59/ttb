@@ -60,3 +60,50 @@ test "the ways of a forward stand beside each other" {
     let _ = u.finder.form_key(.Right)
     assert u.finder.fields[0].value == "Take There"
 }
+
+test "choices stand beside each other as long as they fit, in a terminal too" {
+    let u: Ui = Ui { ws: "1", rows: 30, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    for painted in [false, true] {
+        u.windowed = painted
+        u.conf.painted = painted
+        u.unit = 1.0
+        u.sizes = if painted { .Some((8, 32, 8, 17)) } else { .None }
+        let some: Vec<Vec<str>> = [["Shell"], ["Shell", "claude", "codex", "gemini", "opencode"]]
+        for all in some {
+            u.form("New Worktree Tab", "WorktreeMake", "", [Field { label: "Worktree Name" }, Field { label: "Open With", value: "Shell", choices: all.clone() }])
+            u.finder.at = 1
+            let (c, room) = u.form_cols()
+            let few: Vec<(u64, u64, str)> = u.field_few(u.finder.fields[1], c, room)
+            assert few.len() == all.len() && !u.field_lists(1) && !u.field_lists(0)
+            let rows: Vec<ttb.vt.Row> = ttb.vt.blank_rows(u.rows, u.cols)
+            let (r, _) = u.draw_form(mut rows)
+            assert u.draw_finder(mut rows).is_none() == painted
+            assert rows[r].cells[few[0].0 + 1].base() == 0x53 && rows[r].cells[few[0].0 + 1].attr & ttb.vt.INVERSE != 0
+            assert (rows[r].cells[few[0].0].bg == TAG_FEW | STATE_RING) == painted
+        }
+    }
+}
+
+test "choices without room are in a list, which goes back to the form" {
+    let u: Ui = Ui { ws: "1", rows: 40, cols: 100, space: .Null, theme: built_in()[0].clone() }
+    u.form("Add a Machine", "HostSave", "", host_form(Host { name: "dev", host: "b", options: [] }, true))
+    let i: u64 = 0
+    for k in 0..u.finder.fields.len() { if u.finder.fields[k].label == "Sign In With" { i = k } }
+    let (c, room) = u.form_cols()
+    // The first ones show, and the chosen one wherever it is in the list.
+    for v in ["Anything", "gssapi-with-mic"] {
+        u.finder.fields[i].value = v.clone()
+        let few: Vec<(u64, u64, str)> = u.field_few(u.finder.fields[i], c, room)
+        assert u.field_lists(i) && few.len() >= 2 && few.len() < 6 && few[few.len() - 1].2 == FIELD_MORE && few[few.len() - 1].1 <= c + room && few.any({ x => x.2 == v })
+    }
+    // Without room for one there is only the value, with an arrow.
+    assert u.field_few(u.finder.fields[i], c, 12).is_empty()
+    u.open_field(i)
+    assert u.finder.mode == "pick" && u.finder.hits.len() == 5 && u.finder.at == 4 && u.finder.hits[1].act == "FieldPick"
+    u.close_field(.Some("password"))
+    assert u.finder.mode == "form" && u.finder.open && u.finder.at == i && u.finder.fields[i].value == "password" && u.finder.fields[0].value == "dev" && u.behind.is_empty()
+    u.open_field(i)
+    assert u.finder.at == 2
+    u.close_field(.None)
+    assert u.finder.fields[i].value == "password"
+}

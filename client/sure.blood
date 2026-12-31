@@ -211,18 +211,42 @@ fn Ui.draw_feet(mut u: Ui, mut rows: Vec<ttb.vt.Row>, row: u64, from: u64, to: u
     true
 }
 
-/// Two or three choices of a field, beside each other where there is room.
+/// What stands for the choices that have no room, and opens the list of all.
+const FIELD_MORE: str = "\t"
+
+/// The choices of a field beside each other. Where there is no room for all, those that come first and the
+/// chosen one, with `FIELD_MORE` at the end; none where not even that fits.
 fn Ui.field_few(u: Ui, f: Field, from: u64, room: u64) -> Vec<(u64, u64, str)> {
-    if !u.paints() || f.choices.len() < 2 || f.choices.len() > FEW { return [] }
+    let wide: u64 = 0
+    for x in f.choices { wide += breadth(u.say(x)) + 2 }
+    let some: Vec<str> = f.choices.clone()
+    if wide > room + 1 {
+        some.clear()
+        let left: u64 = room.saturating_sub(breadth(u.say("More…")) + 1)
+        // What the chosen one needs is kept for it until it has come.
+        let kept: u64 = if f.choices.contains(f.value) { breadth(u.say(f.value)) + 2 } else { 0 }
+        if kept > left { return [] }
+        wide = 0
+        for x in f.choices {
+            let n: u64 = breadth(u.say(x)) + 2
+            if x == f.value { kept = 0 }
+            if wide + n + kept > left { break }
+            wide += n
+            some.push(x.clone())
+        }
+        if kept > 0 { some.push(f.value.clone()) }
+        if some.is_empty() { return [] }
+        some.push(FIELD_MORE.clone())
+    }
     let out: Vec<(u64, u64, str)> = []
     // They begin where the edge of a field does, which is before its text.
     let c: u64 = from - 1
-    for x in f.choices {
-        let n: u64 = breadth(u.say(x)) + 2
+    for x in some {
+        let n: u64 = breadth(u.say(if x == FIELD_MORE { "More…" } else { x })) + 2
         out.push((c, c + n, x.clone()))
         c += n
     }
-    if c > from + room { [] } else { out }
+    out
 }
 
 test "a question is taken apart" {

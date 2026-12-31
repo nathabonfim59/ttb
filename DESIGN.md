@@ -100,8 +100,8 @@ What lies inside something round is less round by its distance from the edge: a 
 | For | Use |
 |---|---|
 | On or off | a switch, at the end of the row |
-| Two or three choices | all of them beside each other; the one in use lies on top |
-| More choices, a theme, a font | the value with an arrow; it opens a list that starts at the one in use |
+| Two or three choices, in a form any number | all of them beside each other; the one in use lies on top. In a form without room for all, the first ones and the one in use, and *More…* opens the list |
+| More choices, a theme, a font | the value with an arrow; it opens a list that starts at the one in use. Esc goes back to where it was opened, as picking does |
 | A number or text | the value as a button; Enter asks for a new one |
 | Something to do | a button with a verb; in the header of a file a small muted word without a surface, in that of the panel a sign with a tooltip; words stay where something is saved, committed or lost |
 | Files that are open | tabs: the one in front is part of the page, one that is only previewed is slanted; a line of 1 px between two in the back, one of 2 px in the accent where a dragged one lands |
