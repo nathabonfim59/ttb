@@ -10,7 +10,7 @@
 | 重新打开关闭的标签页 | `T` | Alt-Shift-T |
 | 下一个、上一个标签页 | `n`、`p` | Ctrl-PageDown、Ctrl-PageUp |
 | 最近的标签页；在窗口中按住 Ctrl 可在列表中移动 | | Ctrl-Tab、Ctrl-Shift-Tab |
-| 标签页 1 到 9 | `1` … `9` | Alt-1 … Alt-9 |
+| [标签页 1 到 9](tabs.md#go-to-a-tab-by-its-number) | `1` … `9` | Alt-1 … Alt-9 |
 | 向右、向下拆分 | `%`、`"` | Ctrl-Shift-D、Ctrl-Alt-Shift-D |
 | 下一个、上一个窗格 | `o`、`;` | Ctrl-Shift-]、Ctrl-Shift-[ |
 | 放大窗格 | `z` | Ctrl-Shift-Enter |

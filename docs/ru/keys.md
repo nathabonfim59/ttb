@@ -11,7 +11,7 @@
 | Вернуть закрытую вкладку | `T` | Alt-Shift-T |
 | Следующая, предыдущая вкладка | `n`, `p` | Ctrl-PageDown, Ctrl-PageUp |
 | Недавние вкладки; в окне удерживайте Ctrl, чтобы идти по списку | | Ctrl-Tab, Ctrl-Shift-Tab |
-| Вкладки с 1 по 9 | `1` … `9` | Alt-1 … Alt-9 |
+| [Вкладки с 1 по 9](tabs.md#go-to-a-tab-by-its-number) | `1` … `9` | Alt-1 … Alt-9 |
 | Разделить вправо, вниз | `%`, `"` | Ctrl-Shift-D, Ctrl-Alt-Shift-D |
 | Следующая, предыдущая панель | `o`, `;` | Ctrl-Shift-], Ctrl-Shift-[ |
 | Развернуть панель | `z` | Ctrl-Shift-Enter |

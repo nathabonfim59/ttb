@@ -24,6 +24,23 @@ splits and folders.
 Closing asks only when something would be lost: a program that still runs, or a file with unsaved changes. The first
 answer is *Keep it open*. *Ask before closing* in the settings makes it always ask, or never.
 
+## Go to a tab by its number
+
+Hold Alt in the window, Cmd on a Mac, and the first nine tabs show their numbers. Alt-1 to Alt-9 go there. While the
+sidebar lists *Agents*, these are counted instead.
+
+![The sidebar with Alt held: each of the first tabs has its number on a small key.](assets/manual/numbers-light.webp "While Alt is held, each tab shows its number.")
+
+With many tabs in many projects, turn on *Alt-1 to 9 count within a group, Alt-Shift goes to groups* in the settings,
+*Shortcuts*. It is `tab_group_shortcuts` in the [settings file](all-settings.md).
+
+| With it on, the key | goes to |
+|---|---|
+| Alt-1 … Alt-9 | a tab of the group you are in |
+| Alt-Shift-1 … Alt-Shift-9 | a group; its number shows at the end of its header while both are held |
+
+![The sidebar with Alt and Shift held: the header of each group has its number on a small key.](assets/manual/numbers-groups-light.webp "With Alt and Shift held, the groups show theirs.")
+
 ## Split a tab
 
 Ctrl-Shift-D puts a new shell to the right, Ctrl-Alt-Shift-D below. In a tab that is on another machine, or runs a shell

@@ -33,6 +33,7 @@
 - Fixed: in the window, fields, buttons and switches stood half a letter beside the text above and below them: on the page of all commits, in every view of the panel, in boxes with one line to type, in Search Everywhere and in the agents' views. Everything in a column begins and ends at the same place now, letters such as `M` for a changed file are in the middle of theirs, and the line above the details of a commit reaches the edge.
 - Every form shows its choices beside each other, as *Port Forward* does: what a new worktree opens with, and those of a machine. Before, some stood between `‹` and `›`, and one had to go through them one by one. Where not all of them fit, as with many agents, *More…* or Space opens a list of them. A terminal shows them the same way.
 - OpenCode comes third among the agents, after Claude and Codex, until you have used others more.
+- The numbers of tabs, groups and agents that show while Alt is held (Cmd on a Mac) are key caps in the window, like all other keys, in place of blocks in the accent color.
 
 ## 0.3.4 (2026-12-30)
 
