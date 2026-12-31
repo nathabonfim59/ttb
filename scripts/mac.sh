@@ -180,6 +180,8 @@ pull "${a[@]}" 600 620; shot drag-out; up 600 620; sleep 1; shot drag-out-after;
 osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1; events 'set frontmost of process "ttb" to true' >/dev/null; sleep 1
 # Clicks and drags in texts: columns and rows of the pane in front. Presses so often at one place, drags to another; a last 1 holds Cmd.
 events 'set size of window "ttb" of process "ttb" to {1000, 600}' >/dev/null; sleep 1; mkdir -p "$dir/tree/far"; echo from-given > "$dir/tree/far/given.txt"
+# The keys go from the tree back to the terminal.
+events 'key code 53'; sleep 0.5; "$t" tab new --cwd "$dir/tree" >/dev/null; sleep 1.5
 taps() { timeout 20 osascript -l JavaScript - "$@" <<'J' 2>&1
 ObjC.import('CoreGraphics'); ObjC.import('unistd')
 function run(a) {
@@ -202,7 +204,7 @@ events 'keystroke "p" using command down'; sleep 0.6; text 'iiii mmmm'; sleep 0.
 taps $((f[0] + f[2] / 2)) $((f[1] + f[3] / 2)) 3 $((f[0] + f[2] / 2 - 30)) $((f[1] + f[3] / 2)); shot pull-field; text zz; sleep 0.5; check "three clicks and a drag take all of a field" "$(reader | grep -m1 AXTextField)" "= zz @"; events 'key code 53'; sleep 0.5
 line "clear; echo 'Run(T=./far; go)'"; events 'key down command'; taps "$(px 8)" "$(py 0)" 1 "$(px 8)" "$(py 0)" 1; events 'key up command'; sleep 1.5; shot given-folder; check "cmd-click shows a folder that a variable gets" "$(reader)" "'▾ far"
 events 'key code 53'; sleep 0.5; line "clear; echo 'Run(S=./far/given.txt; go)'"; events 'key down command'; taps "$(px 12)" "$(py 0)" 1 "$(px 12)" "$(py 0)" 1; events 'key up command'; sleep 1.5; shot given-file; check "and opens a file" "$(reader)" "from-given"; events 'key code 53'; sleep 0.5
-"$t" tab close "$(order | awk '{ print $NF }')" >/dev/null; sleep 1
+for _ in 1 2; do "$t" tab close "$(order | awk '{ print $NF }')" >/dev/null; sleep 1; done
 events 'keystroke "q" using command down\'; sleep 1.5
 check "cmd-q closes the window and keeps the shells" "$(kill -0 $win 2>/dev/null || echo gone; panes | wc -l)" gone
 cat "$dir/win.log"
