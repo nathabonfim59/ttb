@@ -479,6 +479,11 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
                 u.drop_trial()
             }
             if u.finder.fault && !(k is .Enter) { u.drop_fault() }
+            // Space opens a list of choices, as on a button.
+            if k is .Text(s) && s == " " && u.field_lists(u.finder.at) {
+                u.open_field(u.finder.at)
+                continue
+            }
             if u.finder.form_key(k) is .Some(said) {
                 if u.fault_in(mut l, u.finder.act.clone(), said) is .Some(x) {
                     u.show_fault(x.0, x.1)
@@ -495,7 +500,7 @@ fn Ui.finder_keys(mut u: Ui, mut l: Link, b: [u8]) -> bool needs { ttb.sys.Sys, 
                 if u.finder.mode == "theme" { u.theme = theme_named(u.theme_now()) }
                 u.unpeek()
                 // Choices of a setting go back to it.
-                if u.finder.back == TONGUE_PAGE { u.leave_tongue() } else if u.finder.back != "" { u.settings_page(u.finder.back.clone()) }
+                if u.finder.back == TONGUE_PAGE { u.leave_tongue() } else if u.finder.back == FIELD_LIST { u.close_field(.None) } else if u.finder.back != "" { u.settings_page(u.finder.back.clone()) }
             },
             .Enter => {
                 let (act, arg) = if u.finder.mode == "ask" { (u.finder.act.clone(), if u.finder.secret { u.finder.query.clone() } else if u.finder.query.trim() == "" { if u.finder.act == "NewWorkspace" { "\t" } else if u.finder.act == "MakeWindow" { u.finder.extra.clone() } else { "" } } else { "${u.finder.query.trim()}${u.finder.extra}" }) } else if count > 0 { (u.finder.hits[u.finder.at].act.clone(), u.finder.hits[u.finder.at].arg.clone()) } else { ("", "") }
@@ -602,7 +607,11 @@ fn Ui.roll_box(mut u: Ui, mut rows: Vec<ttb.vt.Row>, shown: Vec<(u8, u64)>, y: u
 
 /// Draws the finder over everything else; answers where the cursor goes, if there is a field for it.
 fn Ui.draw_finder(mut u: Ui, mut rows: Vec<ttb.vt.Row>) -> Option<(u64, u64)> {
-    if u.finder.mode == "form" { return .Some(u.draw_form(mut rows)) }
+    if u.finder.mode == "form" {
+        let at: (u64, u64) = u.draw_form(mut rows)
+        // Nothing is typed into choices, and the window shows with a ring that the keys are there.
+        return if u.paints() && u.finder.at < u.finder.fields.len() && !u.finder.fields[u.finder.at].choices.is_empty() { .None } else { .Some(at) }
+    }
     if u.finder.mode == "write" { return .Some(u.draw_writing(mut rows)) }
     if u.finder.mode == "code" { return .Some(u.draw_code(mut rows)) }
     if u.finder.mode == "sure" {

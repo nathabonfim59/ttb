@@ -9,7 +9,10 @@ k alt+1; "$t" send "%${q[0]}" "clear; git log --oneline; git status -s; cat $dir
 shot tabs; at 80 86 3; shot menu; k Escape; at $((W / 2)) $((H - 70))
 k ctrl+shift+p; w 'pane'; shot search; k Escape
 find 'keyboard shortcuts'; sleep 0.4; shot keys; k Escape; k Escape
+# With the same agents wherever this runs.
+for n in claude codex opencode gemini; do printf '#!/bin/sh\n' > "$fake/bin/$n"; chmod +x "$fake/bin/$n"; done
 find 'new worktree tab'; sleep 0.8; shot worktree; k Escape; k Escape
+for n in claude codex opencode gemini; do rm "$fake/bin/$n"; done
 k ctrl+shift+g; sleep 1.5; shot changes
 at $((W - 21)) 26 1; sleep 1; shot info; at $((W - 21)) 170 1; sleep 2; shot github; at $((W - 200)) 125 1; sleep 1.5; shot issue; at $((W / 2)) $((H - 90)) 1; k Escape; k Escape; at $((W - 21)) 62 1; sleep 0.8; k ctrl+shift+e; sleep 0.4
 # At the prompt, in a tab whose history has what a person ran.

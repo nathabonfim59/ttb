@@ -13,6 +13,8 @@ Right choose, Enter makes it.
 
 - *Base Branch* is the main branch of the remote, or the one you are on when there is no remote.
 - *New Branch* can stay empty: the branch then has the name of the worktree.
+- *Open With* has the shell and the agents you have beside each other, those you start often first. Where there is no
+  room for all, *More…* or Space opens a list of them.
 - *First Task* works with Claude Code, Codex and Gemini. Other agents start without one.
 
 A tab shows git at work; then the new tab opens and the task begins.

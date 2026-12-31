@@ -15,6 +15,8 @@ as setas esquerda e direita escolhem, Enter cria.
 
 - *Branch de base* é a branch principal do remoto, ou aquela em que você está quando não há remoto.
 - *Nova branch* pode ficar vazia: a branch então tem o nome da worktree.
+- *Abrir com* mostra lado a lado o shell e os agentes que você tem, primeiro os que você mais inicia. Quando não há
+  espaço para todos, *Mais…* ou Espaço abre a lista deles.
 - *Primeira tarefa* funciona com Claude Code, Codex e Gemini. Outros agentes começam sem uma.
 
 Uma aba mostra o git trabalhando; depois a aba nova abre e a tarefa começa.
