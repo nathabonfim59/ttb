@@ -214,6 +214,12 @@ fn Ui.open_kept(mut u: Ui, nth: u64, now: u64) needs { ttb.sys.Sys, std.sys.Host
     }
     u.forwards[k].on = false
     u.forwards[k].lent = false
+    if f.taken_here() {
+        // This asks nobody to sign in, so it can be tried again soon.
+        u.opened(f, f.taken_said(), now)
+        u.forwards[k].again = now + KEPT_AGAIN
+        return
+    }
     if f.kind == "R" && std.os.windows() && f.to.starts_with("localhost:") {
         let at: str = answering(f.to, ttb.sys.listeners())
         u.forwards[k].end = if at == "" { "127.0.0.1:${f.to[10..f.to.len()]}" } else { at }
@@ -295,12 +301,25 @@ fn Ui.opened(mut u: Ui, f: Forward, failed: str, now: u64) needs { ttb.sys.Sys, 
     u.fresh_hosts()
 }
 
+fn Forward.taken_said(f: Forward) -> str { "port ${f.at} is taken on this computer" }
+
+/// Whether another program of this computer has the port. Windows lets `ssh` open one beside a program that allows it, as
+/// Python's web server does, and then either may get what connects. Elsewhere `ssh` is refused, and says so.
+fn Forward.taken_here(f: Forward) -> bool needs { ttb.sys.Sys } {
+    std.os.windows() && f.kind != "R" && in_the_way(f.bind, f.at, ttb.sys.listeners())
+}
+
+fn in_the_way(bind: str, port: u64, heard: Vec<(i32, u64, str)>) -> bool {
+    let at: str = match bind { "localhost" => "127.0.0.1", "*" => "0.0.0.0", _ => bind.clone() }
+    heard.any({ x => x.1 == port && !x.2.contains(":") && (x.2 == at || x.2 == "0.0.0.0" || at == "0.0.0.0") })
+}
+
 /// Why it isn't open, from what `ssh` said, which is little.
 fn Forward.reason(f: Forward, said: str) -> str {
     let low: str = std.text.ascii_lower_str(said)
     if f.kind == "R" && low.contains("forwarding failed") { return "port ${f.at} is taken on ${f.host}, or not allowed there" }
     if low.contains("forwarding failed") || low.contains("in use") || low.contains("cannot listen") || low.contains("could not request") {
-        return if f.at < 1024 && !std.os.windows() { "port ${f.at} is taken here, or needs an administrator" } else { "port ${f.at} is taken on this computer" }
+        return if f.at < 1024 && !std.os.windows() { "port ${f.at} is taken here, or needs an administrator" } else { f.taken_said() }
     }
     let last: str = "the connection for it didn't come about"
     for x in said.lines() { if !x.starts_with("debug1:") && !x.starts_with("OpenSSH") && x.trim() != "" { last = x.trim() } }
