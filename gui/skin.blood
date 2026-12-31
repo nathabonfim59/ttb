@@ -1133,7 +1133,9 @@ fn Picture.around(mut p: Picture, mut ui: Vec<Face>, mut g: Face, mut u: ttb.cli
         let own: ttb.vt.Row = rows[r].clone()
         for c in mut own.cells { c.attr &= 0xffff ^ ttb.vt.INVERSE }
         p.fill(0, a.y, p.w, p.h - a.y, if u.flash { look.held } else { look.side })
+        let sign: Option<ttb.vt.Cell> = lift_panel_sign(mut own)
         p.strip(mut ui, own, 0, n, cw, a, look.side, t, cursor, false)
+        if sign is .Some(x) { p.panel_sign(x, a, t) }
         return (a.y, p.h)
     }
     let doc: (u64, u64) = o.doc ?? (n, n)
@@ -1654,6 +1656,32 @@ fn Picture.knob(mut p: Picture, mut ui: Vec<Face>, cells: Vec<ttb.vt.Cell>, x: u
     p.edged(x.to_i64(), mid - (high / 2).to_i64(), w, high, ttb.client.CORNER_ROW * unit, line, look.fill, look.edge)
     let long: f64 = ui[1].long(text, 0)
     let _ = p.word(mut ui[1], text, x.to_f64() + (w.to_f64() - long) / 2.0, mid + (ui[1].size * 0.36).round().to_i64(), look.text, 0)
+}
+
+/// How far the middle of the signs of the views is from the window's right edge.
+fn rail_middle(a: Place) -> f64 {
+    let box: u64 = a.px(ttb.client.RAIL_BOX)
+    ((a.px(ttb.client.RAIL_WIDE) + box) / 2).to_f64() - box.to_f64() / 2.0
+}
+
+/// Takes the sign of the panel out of the status row, with the state its cells are in.
+fn lift_panel_sign(mut r: ttb.vt.Row) -> Option<ttb.vt.Cell> {
+    let n: u64 = r.cells.len()
+    if n < 5 || r.cells[n - 4].base() != ttb.client.SIGN_PANEL { return .None }
+    let sign: ttb.vt.Cell = r.cells[n - 4]
+    for c in n - 5..n { r.cells[c] = ttb.vt.Cell {} }
+    .Some(sign)
+}
+
+/// That sign, below those of the views: cells begin elsewhere than the strip, which is measured from the edge.
+fn Picture.panel_sign(mut p: Picture, cell: ttb.vt.Cell, a: Place, t: ttb.client.Theme) {
+    let state: u32 = state_of(cell.bg)
+    let look: ttb.client.Look = ttb.client.look_of(t, tint(t).side, ttb.client.TAG_WORD, state, false)
+    let (x, y): (f64, f64) = (p.w.to_f64() - rail_middle(a), (a.y + a.high / 2).to_f64())
+    let box: u64 = std.num.min(a.px(ttb.client.BUTTON_HIGH), a.high)
+    let half: f64 = box.to_f64() / 2.0
+    if state != 0 { p.round((x - half).round().to_i64(), (y - half).round().to_i64(), box, box, ttb.client.CORNER_ROW * a.unit, look.fill, 255) }
+    p.sign(cell.base(), x, y, ttb.client.ICON_SIZE * a.unit, ttb.client.ICON_LINE * a.unit, look.text)
 }
 
 /// The sign of a view of the panel in its box, and how much there is to see.
