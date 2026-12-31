@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.5 (2026-12-31)
 
 - Files and folders can be copied, cut and pasted in the tree of *Files*, with Ctrl-C, Ctrl-X and Ctrl-V (Cmd on a Mac) or from the menu, which has *Duplicate* too. Pasted where its name is taken, a copy becomes `name copy.md`; nothing is ever replaced. In a remote workspace this happens on its machine, however long it takes, and nothing is downloaded.
 - Fixed: a file that was open while it, or a folder it is in, got another name in the tree of *Files* was saved under its old name, which made that file again. It is saved where it is now, in Neovim too.
