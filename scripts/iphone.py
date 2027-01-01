@@ -31,7 +31,9 @@ try:
         end = time.time() + wait
         while True:
             got = ask("POST", session + "/elements", {"using": "xpath", "value": xpath})
-            if got: return list(got[0].values())[0]
+            # Of several the one that shows: what is behind a tab is there too.
+            seen = [e for e in got if run("return arguments[0].getClientRects().length > 0", e)]
+            if seen: return list(seen[0].values())[0]
             if time.time() > end: raise RuntimeError(f"nothing like {xpath} in: " + run("return document.body.innerText"))
             time.sleep(0.3)
     # What reaches the page is written down: a driver that loses a tap is not the page's fault, and only then is it tapped again.
