@@ -16,6 +16,7 @@
 - `ttb machine ports` lists, adds, removes and switches them. `ttb machine forward` takes ports of this computer too, as in `R 11434`.
 - Fixed: ports that were saved for a machine never opened in its remote workspaces, only in `ssh` tabs. When one was taken, nothing said so.
 - Fixed: `ttb machine add` for a machine that was there already forgot how it signs in and whether its shell gets the integration.
+- Fixed: where git takes long, as on Windows with many worktrees, the page about worktrees showed only some of them or none. Now it says that it loads until it has all, and reads less often.
 
 ## 0.3.7 (2026-12-31)
 
