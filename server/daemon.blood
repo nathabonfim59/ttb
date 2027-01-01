@@ -833,7 +833,14 @@ fn colors_in(v: std.json.Value, key: str) -> Vec<u32> fails { Fail } {
     all
 }
 
-fn cells_json(p: Pane, back: u64, look: Vec<u32>) -> str {
+/// Tells one screen of a pane from another without reading it: what was printed so far, its size and its colors.
+fn cells_mark(p: Pane, back: u64, look: Vec<u32>) -> str {
+    let hue: u64 = 0
+    for c in look { hue = (hue * 31 + c.to_u64()) % 0xffff_fffb }
+    "${p.made}.${p.fed}.${p.term.rows}.${p.term.cols}.$back.$hue"
+}
+
+fn cells_json(p: Pane, back: u64, look: Vec<u32>, mark: str) -> str {
     let t: view ttb.vt.Term = p.term
     let above: u64 = std.num.min(back, t.old())
     let rows: Vec<str> = []
@@ -863,7 +870,7 @@ fn cells_json(p: Pane, back: u64, look: Vec<u32>) -> str {
     }
     let m: ttb.vt.Modes = t.modes()
     let cursor: str = if m.cursor_visible { "[${t.cur().row},${t.cur().col}]" } else { "null" }
-    "{\"rows\":[${std.text.join(rows, ",")}],\"cursor\":$cursor,\"size\":[${t.rows},${t.cols}],\"old\":${t.old()},\"mouse\":${m.mouse >= 1000 && m.mouse_sgr},\"paste\":${m.bracketed_paste},\"app_keys\":${m.cursor_keys},\"look\":${std.json.encode(look)}}"
+    "{\"rows\":[${std.text.join(rows, ",")}],\"cursor\":$cursor,\"size\":[${t.rows},${t.cols}],\"old\":${t.old()},\"mouse\":${m.mouse >= 1000 && m.mouse_sgr},\"paste\":${m.bracketed_paste},\"app_keys\":${m.cursor_keys},\"alt\":${t.in_alt()},\"mark\":\"$mark\",\"look\":${std.json.encode(look)}}"
 }
 
 fn pane_json(d: Daemon, p: Pane) -> str {
@@ -1280,8 +1287,11 @@ fn handle(mut d: Daemon, conn: u64, method: str, v: std.json.Value) -> str needs
         // The screen in runs of one look, with `back` rows of what was above it, for the page on the phone.
         "pane.cells" => {
             let at: u64 = find_pane(d, num(v, "pane") ?? 0)?
+            // Asked again many times a second, so the same screen isn't told twice.
+            let mark: str = cells_mark(d.panes[at], num(v, "back") ?? 0, d.look)
+            if text(v, "seen") == mark { return "{\"mark\":\"$mark\"}" }
             if (num(v, "back") ?? 0) > 0 { d.panes[at].warm(num(v, "back") ?? 0) }
-            cells_json(d.panes[at], num(v, "back") ?? 0, d.look)
+            cells_json(d.panes[at], num(v, "back") ?? 0, d.look, mark)
         },
         "agent.report" => {
             let name: str = text(v, "agent")

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `ttb phone` is an app now. Over HTTPS a phone, a tablet or a browser can install it, with its own icon and without the bars of the browser, and it opens without a connection too.
+- Notifications on the phone when an agent needs you, and if you like when a turn is done, also while the app is closed. They are sent empty, and the phone asks your computer what happened, so nobody in between learns it.
+- With Tailscale, `ttb phone --tailscale` and *Connect a Phone…* use its HTTPS where it is turned on, which installing and notifications need.
+- On a tablet all panes of a tab show at once, with lines to drag, the list of tabs at the left, and files or changes beside them.
+- An inbox and a board of the agents, where a question can be answered with a key or a message without leaving it.
+- In a shell each letter goes as you type it. The row of keys can be ordered and has room for text of your own. Two fingers change the size of the text, and a finger scrolls in programs that fill the screen.
+- Files can be edited, made, renamed, deleted, and carried to the phone and back. Changes can be staged, discarded, committed, pushed and pulled, with branches and the history. Pull requests, issues, worktrees, processes and ports are there as well.
+- Tabs can be opened with an agent, in a worktree or on another machine, and grouped, put to sleep and reopened. A search finds tabs, actions, past sessions and files.
+- A paired device can show a code for one more, and forget others.
+
 ## 0.3.8 (2026-12-31)
 
 0.3.7 was never published; what it would have brought is here.

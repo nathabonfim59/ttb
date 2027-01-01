@@ -1,0 +1,183 @@
+/// Word to a phone whose page is closed. Its browser gave an address at Apple, Google or Mozilla that wakes it up;
+/// what is sent there is empty, so they learn that something happened and not what. The page then asks this computer.
+namespace ttb.phone
+
+/// An agent that is answered within that time at the computer is no news.
+const PATIENCE: u64 = 8000
+/// Whoever asked for something this long ago has the page open.
+const OPEN_FOR: u64 = 30000
+
+/// Something that a phone may have to hear of.
+struct Due {
+    pane: u64
+    status: str
+    at: u64
+}
+
+/// A message on its way: whose it is, by the hash of the token.
+struct Sending {
+    child: ttb.sys.Child
+    out: std.bytes.Bytes
+    hash: str
+    until: u64
+}
+
+/// An address that goes into the settings of `curl` as it is.
+pub fn plain_address(s: str) -> bool {
+    if !s.starts_with("https://") || s.len() > 1000 { return false }
+    for c in std.bytes.of_str(s) { if c <= 32 || c > 126 || c == '"' || c == '\\' || c == '<' || c == '>' { return false } }
+    origin_of(s) != "https://"
+}
+
+/// `https://push.example.com` of an address there.
+pub fn origin_of(s: str) -> str {
+    let end: u64 = s.find_from("/", 8) catch { NotFound { .. } => s.len() }
+    s[0..end].clone()
+}
+
+/// The two numbers of a signature, 32 bytes each, out of the form in which it is made: `30 n 02 n r 02 n s`.
+pub fn two_numbers(der: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 2
+    for _ in 0..2 {
+        if at + 2 > der.len() || der[at] != 2 || at + 2 + der[at + 1].to_u64() > der.len() { return [] }
+        let n: u64 = der[at + 1].to_u64()
+        let from: u64 = at + 2
+        at = from + n
+        while from < at && der[from] == 0 { from += 1 }
+        if at - from > 32 { return [] }
+        for _ in 0..32 - (at - from) { out.push(0) }
+        for i in from..at { out.push(der[i]) }
+    }
+    out
+}
+
+fn url64(b: [u8]) -> str { std.enc.base64_str(b, .UrlNoPad) }
+
+fn push_file() -> str needs { ttb.sys.Sys, std.sys.Host } { "${ttb.server.state_dir(ttb.server.socket_path())}/push.key" }
+
+/// The key that signs what this computer sends, made the first time. Empty when there is none to be had.
+fn push_key() -> Vec<u8> needs { ttb.sys.Sys, std.sys.Host } {
+    let kept: str = std.sys.Fs.read_text(push_file()) catch { _ => "" }
+    let old: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(kept.trim()), .Standard) catch { std.Malformed { .. } => [] }
+    if old.len() == 32 { return old }
+    for _ in 0..8 {
+        let d: Vec<u8> = std.sys.Random.bytes(32) catch { _ => return [] }
+        if d.len() != 32 || !tls.p256_scalar_valid(thirty_two(d)) { continue }
+        return if ttb.server.write_private(push_file(), "${std.enc.base64_str(d, .Standard)}\n") { d } else { [] }
+    }
+    []
+}
+
+fn thirty_two(b: [u8]) -> [u8; 32] {
+    let d: [u8; 32] = [0; 32]
+    for i in 0..32 { d[i] = b[i] }
+    d
+}
+
+/// The half of it that browsers want to know.
+fn push_public(key: [u8]) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    tls.p256_public(thirty_two(key), mut b)
+    url64(b.view_of())
+}
+
+/// Who sends this, signed, for one of those services and half a day (RFC 8292).
+pub fn signed_word(key: [u8], to: str, now: u64) -> str {
+    let body: str = "${url64(std.bytes.of_str("{\"typ\":\"JWT\",\"alg\":\"ES256\"}"))}.${url64(std.bytes.of_str("{\"aud\":${std.json.encode(origin_of(to))},\"exp\":${now + 43200},\"sub\":\"https://github.com/nathabonfim59/ttb\"}"))}"
+    "$body.${url64(two_numbers(tls.ecdsa_p256_sign(thirty_two(key), std.crypto.sha256(std.bytes.of_str(body)))))}"
+}
+
+/// Wakes one device up. `curl` reads the address from its input, where nobody else on the computer sees it.
+fn send_push(to: Device, key: [u8]) -> Option<Sending> needs { ttb.sys.Sys, std.sys.Host } {
+    if !plain_address(to.push) { return .None }
+    let conf: str = "url = \"${to.push}\"\nheader = \"Authorization: vapid t=${signed_word(key, to.push, now_secs())}, k=${push_public(key)}\"\n"
+    let env: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { env.push("$k=$v") }
+    let argv: Vec<str> = ["curl", "-sS", "--proto", "=https", "--globoff", "--connect-timeout", "10", "--max-time", "20", "-X", "POST", "-H", "TTL: 3600", "-H", "Urgency: high", "-H", "Content-Length: 0", "-o", if std.os.windows() { "NUL" } else { "/dev/null" }, "-w", "%{http_code}", "-K", "-"]
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env, cwd: "/", stdin: true }) catch { ttb.sys.SysError { .. } => return .None }
+    // Far less than a pipe holds.
+    let _ = ttb.sys.write_some(c.stdin, std.bytes.of_str(conf))
+    ttb.sys.close(c.stdin)
+    c.stdin = -1
+    .Some(Sending { child: c, out: std.bytes.Bytes.new(), hash: to.hash.clone(), until: std.sys.Clock.now() + 25000 * MS })
+}
+
+/// Hears of an agent.
+fn Phone.hear(mut p: Phone, v: std.json.Value) needs { std.sys.Host } {
+    if ttb.server.text(v, "event") != "agent" { return }
+    let pane: u64 = ttb.server.num(v, "pane") ?? 0
+    let status: str = ttb.server.text(v, "status")
+    p.due.retain { d => d.pane != pane }
+    if status == "waiting" || status == "done" { p.due.push(Due { pane, status, at: std.sys.Clock.now() + PATIENCE * MS }) }
+}
+
+/// Sends what is still true after a while, and sees what came of what was sent.
+fn Phone.push_due(mut p: Phone, mut l: ttb.client.Link) needs { ttb.sys.Sys, std.sys.Host } fails { ttb.client.Fail } {
+    let now: u64 = std.sys.Clock.now()
+    if p.due.any({ d => now >= d.at }) {
+        let agents: Vec<std.json.Value> = ttb.client.list_in(l.call("agent.list", "{}")?, "agents")
+        let (waits, done) = (false, false)
+        for d in p.due { if now >= d.at {
+            for a in agents { if ttb.server.num(a, "pane") == Option.Some(d.pane) && ttb.server.text(a, "status") == d.status && !ttb.server.flag(a, "handled") {
+                if d.status == "waiting" { waits = true } else { done = true }
+            } }
+        } }
+        p.due.retain { d => now < d.at }
+        if waits || done { p.push_to_all(waits) }
+    }
+    let gone: Vec<str> = []
+    for s in mut p.sending {
+        let ended: bool = ttb.sys.read_some(s.child.stdout, mut s.out, 256) is .Closed
+        if !ended && now < s.until { continue }
+        let said: str = std.text.from_utf8_lossy(s.out.view_of())
+        // The browser there no longer wants any.
+        if said == "404" || said == "410" { gone.push(s.hash.clone()) }
+        if !ended { let _ = s.child.kill_group() }
+        s.child.close_pipes()
+        ttb.sys.end_child(s.child.pid)
+        s.until = 0
+    }
+    p.sending.retain { s => s.until != 0 }
+    if !gone.is_empty() {
+        p.devices = devices()
+        for d in mut p.devices { if gone.contains(d.hash) { d.push = "" } }
+        let _ = keep_devices(p.devices)
+    }
+}
+
+fn Phone.push_to_all(mut p: Phone, waits: bool) needs { ttb.sys.Sys, std.sys.Host } {
+    let all: Vec<Device> = devices()
+    if !all.any({ d => d.push != "" }) { return }
+    let key: Vec<u8> = push_key()
+    if key.len() != 32 { return }
+    let now: u64 = std.sys.Clock.now()
+    for d in all {
+        if d.push == "" || (!waits && !d.done_too) { continue }
+        if p.open.lookup(d.hash) is .Some(at) && now < at + OPEN_FOR * MS { continue }
+        if send_push(d, key) is .Some(s) { p.sending.push(s) }
+    }
+}
+
+test "addresses that wake a browser up" {
+    assert plain_address("https://web.push.apple.com/QGx-1_a") && origin_of("https://web.push.apple.com/QGx/2") == "https://web.push.apple.com"
+    for s in ["http://a.example/x", "https://", "https:///x", "https://a.example/\"\nurl=x", "https://a.example/a b", "file:///etc/passwd", ""] { assert !plain_address(s) }
+}
+
+test "the numbers of a signature" {
+    let short: Vec<u8> = two_numbers([0x30, 8, 2, 2, 0, 0x81, 2, 2, 1, 2])
+    assert short.len() == 64 && short[31] == 0x81 && short[30] == 0 && short[62] == 1 && short[63] == 2
+    assert two_numbers([0x30, 3, 2, 9, 1]).is_empty() && two_numbers([]).is_empty()
+}
+
+test "a signed word holds" {
+    let key: Vec<u8> = Vec.filled<u8>(32, 7)
+    let f: Vec<str> = signed_word(key, "https://push.example/a", 1000).split(".")
+    assert f.len() == 3 && f[2].len() == 86
+    let body: str = "${f[0]}.${f[1]}"
+    let public: std.bytes.Bytes = std.bytes.Bytes.new()
+    tls.p256_public(thirty_two(key), mut public)
+    let der: Vec<u8> = tls.ecdsa_p256_sign(thirty_two(key), std.crypto.sha256(std.bytes.of_str(body)))
+    let ok: bool = try { tls.ecdsa_verify(.P256, public.view_of(), std.crypto.sha256(std.bytes.of_str(body)), der)?; true } catch { _ => false }
+    assert ok && url64(two_numbers(der)) == f[2]
+}

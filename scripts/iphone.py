@@ -56,21 +56,21 @@ try:
     def screen(want, wait=15):
         end = time.time() + wait
         while True:
-            s = run("return (document.getElementById('screen') || document.body).innerText")
+            s = run("return (document.querySelector('.in-tab .screen') || document.body).innerText")
             if want in s or time.time() > end: return s
             time.sleep(0.3)
     if len(sys.argv) > 4: ask("POST", session + "/url", {"url": sys.argv[4]}); print("     on a plain page"); tap("//button"); lost.clear()
     ask("POST", session + "/url", {"url": url}); print(run("return navigator.userAgent"))
     check("it is an iPhone", "iPhone" in run("return navigator.userAgent")); shot("iphone-pair")
-    button("Pair"); find("//h1[.='desk'] | //h2[.='desk']"); shot("iphone-spaces"); check("pairs, and shows the workspaces", True)
-    tap("(//*[contains(@class,'row')])[1]"); find("//*[@id='screen']")
-    write("echo typed-$((6*7))"); button("Send"); s = screen("typed-42"); check("what it types runs", "typed-42" in s, s); shot("iphone-pane")
-    button("Fit to this screen"); time.sleep(1.5); wide = run("const s = document.getElementById('screen'); return s.scrollWidth - s.clientWidth"); check("the pane fits the screen", wide <= 1, wide); shot("iphone-fit")
+    button("Pair"); find("//*[@id='side']//*[contains(@class,'row')]"); shot("iphone-spaces"); check("pairs, and shows the workspaces", True)
+    tap("//*[@id='side']//*[contains(@class,'tab')]//*[contains(@class,'row')]"); find("//*[contains(@class,'screen')]"); button("Write a whole message")
+    write("echo typed-$((6*7))"); button("Send"); s = screen("typed-42"); check("what it types runs", "typed-42" in s, s); shot("iphone-pane"); time.sleep(1)
+    wide = run("const s = document.querySelector('.screen'); return s.scrollWidth - s.clientWidth"); check("the pane fits the screen", wide <= 1, wide)
     check("the page is no wider than the phone", run("return document.documentElement.scrollWidth <= innerWidth + 1"))
-    write("cat"); button("Send"); time.sleep(0.6); button("Ctrl"); write("c"); s = screen("^C"); check("ctrl and a letter", "^C" in s, s)
-    button("Changes"); tap("//button[contains(., 'fresh.txt')]"); s = screen("+new line"); check("changes", "+new line" in s, s); shot("iphone-diff")
-    button("Back"); find("//button[contains(., 'fresh.txt')]"); button("Back"); button("Files"); tap("//button[contains(., 'sub/')]"); tap("//button[contains(., 'deep.txt')]"); s = screen("inside"); check("files", "inside" in s, s)
-    ask("POST", session + "/refresh", {}); find("//h1[.='desk'] | //h2[.='desk']"); check("stays paired", True)
+    write("cat"); button("Send"); time.sleep(0.6); button("Control C"); s = screen("^C"); check("a key of the row", "^C" in s, s)
+    button("Changes"); tap("//*[@id='page']//button[contains(., 'fresh.txt')]"); s = screen("new line"); check("changes", "new line" in s, s); shot("iphone-diff")
+    button("Files"); tap("//*[@id='page']//button[contains(., 'sub')]"); tap("//*[@id='page']//button[contains(., 'deep.txt')]"); s = screen("inside"); check("files", "inside" in s, s)
+    ask("POST", session + "/refresh", {}); find("//*[contains(@class,'reader')]"); check("stays paired, where it was", True)
 except Exception as e:
     check("goes on to the end", False, e)
     try: shot("iphone-trouble")
