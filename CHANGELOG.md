@@ -1,6 +1,8 @@
 # Changelog
 
-## Not released yet
+## 0.3.8 (2026-12-31)
+
+0.3.7 was never published; what it would have brought is here.
 
 - A module *Worktrees*, off at first, adds a page to the panel with every checkout of the repository: which agents are in it, what isn't committed, what is to push, and whether its work was merged, also when it was squashed. A click opens a row with its tabs, Enter shows its history. When a repository has five worktrees or more, ttb offers it once.
 - *Clean Up…* removes the worktrees that are finished, after showing which and why, and *Undo* brings them back. What was removed stays on the page and can be restored with what wasn't committed.
@@ -19,9 +21,6 @@
 - Fixed: opening the settings in a very low window ended ttb.
 - Fixed: `ttb machine add` for a machine that was there already forgot how it signs in and whether its shell gets the integration.
 - Fixed: where git takes long, as on Windows with many worktrees, the page about worktrees showed only some of them or none. Now it says that it loads until it has all, and reads less often.
-
-## 0.3.7 (2026-12-31)
-
 - Claude Code shows the pictures it reads and gets in a terminal of ttb (2.1.353 or newer, started anew). It asks for the name of the terminal and shows them only where it knows that; ttb gives one it knows now, with its own after it. Before, programs heard the name of a library.
 - *Pictures from other machines* (`remote_images`) lets programs behind `ssh` and in remote workspaces do the same. It is off at first, as pictures take much more data than text.
 - Fixed: a window that lost another machine took no keys and clicks until it was back, and didn't say why it stayed away. A box now has the reason of the last attempt, with *Try Now*, which can ask for a password, *Back to This Computer* and *Wait*. A short break still mends itself without it. It is the same in a terminal.
