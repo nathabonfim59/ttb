@@ -61,11 +61,16 @@ git worktree list --porcelain | {
   wait
 }
 git for-each-ref --sort=-committerdate --count=40 --format="gone$T%(refname)$T%(parent)$T%(committerdate:unix)$T%(contents:body)" refs/ttb/trash refs/ttb59/trash | grep "^gone$T"
+echo whole
 "#
 
 /// Seconds between two readings while they show, and while only their number does.
 const TREES_SOON: u64 = 6
 const TREES_LATER: u64 = 45
+/// How long a reading may take, in milliseconds: programs start slowly on Windows, and there can be very many. Between
+/// two there is at least so many times what the last one took.
+const TREES_LIMIT: u64 = 60000
+const TREES_REST: u64 = 5
 
 /// A tab with a pane in a worktree; one with several agents there is said once for each.
 pub struct TreeTab {
@@ -127,6 +132,8 @@ pub struct Removed {
 }
 
 pub struct TreeList {
+    /// The reading came to its end.
+    pub whole: bool = false
     /// The main branch: its commit and its name.
     pub trunk: str = ""
     pub main: str = "main"
@@ -159,6 +166,7 @@ pub fn trees_in(out: str) -> TreeList {
                 let name: str = last_part(f[1])
                 all.gone.push(Removed { name, refname: f[1].clone(), head: f[2].split(" ")[0].clone(), at: num_of(f[3]), branch: f[4].clone(), path: if f.len() > 5 { f[5].clone() } else { "" } })
             },
+            "whole" => all.whole = true,
             _ => {},
         }
     }
@@ -301,6 +309,9 @@ struct Trees {
     /// When it was read, and whether it has to be at once.
     at: u64 = 0
     due: bool = false
+    /// When the last reading was asked for, and how long it took.
+    began: u64 = 0
+    took: u64 = 0
     /// Goes up when something in it changed, and what it was then.
     turn: u64 = 0
     was: str = ""
@@ -381,7 +392,14 @@ fn Ui.tend_trees(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
         if u.shows_trees() { u.tree_rows() }
     }
     let wait: u64 = if u.shows_trees() || u.history_there() { TREES_SOON } else { TREES_LATER }
-    if ((u.trees.due && now > u.trees.at + 700 * MS) || now > u.trees.at + wait * 1000 * MS || l.asked("trees")) && l.soon("trees") { u.read_trees(mut l) }
+    let asked: bool = l.asked("trees")
+    if asked || (u.trees.due && now > u.trees.at + 700 * MS) || now > u.trees.at + std.num.max(wait * 1000 * MS, TREES_REST * u.trees.took) {
+        if !asked { u.trees.began = now }
+        if l.soon("trees") {
+            u.trees.took = now - u.trees.began
+            u.read_trees(mut l)
+        }
+    }
     if !u.trees.read { return }
     u.trace_trees(mut l)
     if !u.shows_trees() { return }
@@ -394,20 +412,34 @@ fn Ui.tend_trees(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } fai
     }
 }
 
-fn trees_asks(root: str) -> Vec<(str, str)> { [("exec", exec_of(trees_line(), root)), ("pane.list", "{}"), ("agent.list", "{}")] }
+fn trees_exec(root: str) -> str { "{\"argv\":${std.json.encode(trees_line())},\"cwd\":${std.json.encode(root)},\"limit\":$TREES_LIMIT}" }
+
+fn trees_asks(root: str) -> Vec<(str, str)> { [("exec", trees_exec(root)), ("pane.list", "{}"), ("agent.list", "{}")] }
 
 /// Takes the answers of a reading.
 fn Ui.read_trees(mut u: Ui, mut l: Link) needs { ttb.sys.Sys, std.sys.Host } {
     u.trees.at = std.sys.Clock.now()
     u.trees.due = false
-    let r: ttb.sys.Done = u.run(mut l, trees_line(), u.trees.root)
+    let ask: str = trees_exec(u.trees.root)
+    let r: ttb.sys.Done = ttb.sys.Done { code: 1, out: "", err: "" }
+    if l.far || l.has("exec", ask) {
+        let said: std.json.Value = l.call("exec", ask) catch { Fail { .. } => .Null }
+        r.out = ttb.server.text(said, "out")
+    } else if l.ahead.now == "" {
+        l.ahead.outdated()
+        r = ttb.sys.finish(trees_line(), u.trees.root, ["GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "GIT_OPTIONAL_LOCKS=0"], TREES_LIMIT)
+    }
     let panes: Vec<std.json.Value> = list_in(l.call("pane.list", "{}") catch { Fail { .. } => .Null }, "panes")
     let agents: Vec<std.json.Value> = list_in(l.call("agent.list", "{}") catch { Fail { .. } => .Null }, "agents")
     l.over()
-    if r.code != 0 && r.out == "" { return }
+    let t: TreeList = trees_in(r.out)
+    // One that was ended on the way lacks some. Then what was known stays.
+    if !t.whole {
+        l.plans("trees", trees_asks(u.trees.root))
+        return
+    }
     let names: Map<u64, str> = Map.new()
     for k in u.names.keys_view() { if u.names.lookup(k) is .Some(x) && x.label != "" { names.insert(k, x.label.clone()) } }
-    let t: TreeList = trees_in(r.out)
     t.seat(panes, agents, names)
     t.settle(u.trees.landed)
     u.trees.known = t
