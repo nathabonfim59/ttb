@@ -25,6 +25,8 @@ pub struct Tailnet {
     pub state: str = ""
     pub why: str = ""
     pub ip: str = ""
+    /// This computer's whole name there, when the tailnet has certificates for it.
+    pub domain: str = ""
     pub near: Vec<Near> = []
 }
 
@@ -67,6 +69,9 @@ pub fn tailnet_in(raw: str) -> Tailnet {
         _ => "failed",
     }
     if t.state != "on" { return t }
+    // It has certificates for that name once they are turned on for the tailnet.
+    let names: Vec<str> = ttb.server.texts(v, "CertDomains")
+    if !names.is_empty() && !names[0].starts_with("-") && !names[0].split(".").any({ x => x == "" || !plain_name(x) }) { t.domain = names[0].clone() }
     let peers: std.json.Value = v.get("Peer") catch { NotFound { .. } => return t }
     let .Object { values, .. } = peers else { return t }
     for i in 0..values.len() {
@@ -98,6 +103,38 @@ fn ask_tailscale(args: Vec<str>) -> (Vec<str>, ttb.sys.Done) needs { ttb.sys.Sys
         if last.code != 127 && last.code != 126 { return (way.clone(), last) }
     }
     ([], last)
+}
+
+/// Has Tailscale take HTTPS at a port of this computer's name in the tailnet and hand it on to the same port here. It
+/// does so for as long as the child lives. `.None` when it doesn't want to, with what it said.
+pub fn serve_https(domain: str, port: u16) -> (Option<ttb.sys.Child>, str) needs { ttb.sys.Sys, std.sys.Host } {
+    let (way, _) = ask_tailscale(["version"])
+    if way.is_empty() { return (.None, "Tailscale isn't installed") }
+    // A shell between us ends it when our end of its input closes, however we go.
+    let argv: Vec<str> = if std.os.windows() { [] } else { ["sh", "-c", "\"$$@\" & p=$$!; exec > /dev/null 2>&1; cat; kill $$p", "sh"] }
+    for a in way { argv.push(a.clone()) }
+    for a in ["serve", "--https=$port", "http://127.0.0.1:$port"] { argv.push(a.clone()) }
+    let c: ttb.sys.Child = ttb.sys.spawn(ttb.sys.Spawn { argv, env: own_env(), cwd: "/", stdin: true }) catch { e => return (.None, e.text()) }
+    let (out, err) = (std.bytes.Bytes.new(), std.bytes.Bytes.new())
+    let until: u64 = std.sys.Clock.now() + 8000 * MS
+    while std.sys.Clock.now() < until {
+        let ended: bool = ttb.sys.read_some(c.stdout, mut out, 16384) is .Closed
+        let _ = ttb.sys.read_some(c.stderr, mut err, 16384)
+        // When something has to be turned on first, it names a page for that and waits.
+        if std.text.from_utf8_lossy(out.view_of()).contains("https://$domain") { return (.Some(c), "") }
+        if ended { break }
+        ttb.sys.pause(50)
+    }
+    let _ = c.kill_group()
+    c.close_pipes()
+    ttb.sys.end_child(c.pid)
+    let said: Vec<str> = "${std.text.from_utf8_lossy(err.view_of())}\n${std.text.from_utf8_lossy(out.view_of())}".trim().lines()
+    (.None, if said.is_empty() { "tailscale serve didn't answer" } else { said[0].trim() })
+}
+
+pub fn end_https(c: ttb.sys.Child) needs { ttb.sys.Sys } {
+    let _ = c.kill_group()
+    ttb.sys.end_child(c.pid)
 }
 
 /// Asks Tailscale, and with `look` the machines whether `ssh` finds something there. Takes a moment.

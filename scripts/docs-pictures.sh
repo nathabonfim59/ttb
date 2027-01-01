@@ -43,10 +43,6 @@ if command -v nvim >/dev/null; then
     find 'go to file'; w 'total.ts'; sleep 0.8; k Return; sleep 2.5; w ':vsplit src/checkout/types.ts'; k Return; sleep 0.6; k ctrl+w; w 'l'; w '3GVjj'; sleep 0.8; shot neovim; k Escape
     sed -i 's/"editor_neovim": true, //' "$dir/conf/config.json"
 fi
-# The page for the phone, in a browser as wide as one; node has to find puppeteer-core.
-port=$((20000 + $$ % 20000)); mkfifo "$dir/keys"; sleep 60 > "$dir/keys" & held=$!
-"$t" phone --port $port < "$dir/keys" > "$dir/said" 2>&1 & phone=$!
-trap 'kill $phone $held 2>/dev/null; "$t" server stop >/dev/null 2>&1; kill $win $wm $x 2>/dev/null; wait 2>/dev/null; rm -rf "$dir"' EXIT
-for _ in $(seq 40); do grep -q '^Code' "$dir/said" && break; sleep 0.1; done
-timeout 60 node "$here/docs-phone.js" "http://127.0.0.1:$port/$(grep -oE '#[A-Z0-9]{8}' "$dir/said" | tail -1)" "$pics" "$theme"
+# The web app, in a browser as large as a phone and a tablet.
+. "$here/phone-pictures.sh"
 echo "$(ls "$pics" | grep -c "^$theme-") pictures"; cat "$dir/win.log" "$dir/hook.log" | tail -5

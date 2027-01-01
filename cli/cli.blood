@@ -300,6 +300,16 @@ pub fn command(args: Vec<str>) -> u8 needs { ttb.sys.Sys, ttb.sys.PtySys, ttb.sy
                 let t: ttb.client.Tailnet = ttb.client.tailnet_now(false)
                 if t.state != "on" { fail ttb.client.Fail { msg: t.lacks() } }
                 at = t.ip.clone()
+                if t.domain != "" && w.value("--url") == "" {
+                    // Only a page that came over HTTPS can be installed and may send notifications.
+                    let (child, why) = ttb.client.serve_https(t.domain, port.to_u16())
+                    if child is .Some(c) {
+                        defer ttb.client.end_https(c)
+                        ttb.phone.run(mut l, "127.0.0.1", port.to_u16(), "https://${t.domain}:$port", true, json)?
+                        return 0
+                    }
+                    std.sys.Stdio.eprintln("Tailscale gives no HTTPS: $why. Going on without, so the page can't be installed as an app.")
+                }
             }
             ttb.phone.run(mut l, at, port.to_u16(), w.value("--url"), w.has("--tailscale"), json)?
         },

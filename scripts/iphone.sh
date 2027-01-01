@@ -41,7 +41,7 @@ for y in range(0, h, 4):
     line = []
     for x in range(0, w, 4):
         o = start + (h - 1 - y if up else y) * row + x * n; blue, green, red = b[o], b[o + 1], b[o + 2]
-        if blue > 230 and 90 < red < 160 and 150 < green < 210: line.append(x)
+        if (blue > 230 and 90 < red < 160 and 150 < green < 210) or (red < 75 and 90 < green < 130 and 140 < blue < 185): line.append(x)
     # Safari's own signs are blue too, but not that wide.
     if len(line) > w / 8: xs += line; ys.append(y)
 print((min(xs) + max(xs)) / 2 / w, (min(ys) + max(ys)) / 2 / h) if xs else print("none")

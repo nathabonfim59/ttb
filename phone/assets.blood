@@ -1,0 +1,1691 @@
+/// Made by scripts/phone-web.py out of phone/web; change it there.
+namespace ttb.phone
+
+const PAGE: str = """
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ttb</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#111318"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ttb"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/app.webmanifest"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-apple.png"><link rel="stylesheet" href="/app.css"></head>
+<body><div id="app"></div><div id="toasts" role="status" aria-live="polite"></div><noscript>ttb needs JavaScript.</noscript><script src="/app.js"></script></body></html>
+"""
+
+const SCRIPT: str = """
+"use strict"
+// What everything else here is made of: small helpers, what is remembered, signs, and the talk with the computer.
+const ESC = "\\x1b", CR = "\\r", LF = "\\n"
+const $$ = (id) => document.getElementById(id)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const leaf = (path) => path.split(/[\\\\/]/).filter(Boolean).pop() || path || "/"
+const above = (path) => { const at = path.replace(/[\\\\/]+$$/, "").search(/[\\\\/][^\\\\/]*$$/); return at < 0 ? path : at === 0 ? "/" : path.slice(0, at) }
+const under = (dir, name) => dir.replace(/\\/$$/, "") + "/" + name
+const many = (n, word) => n + " " + word + (n === 1 ? "" : "s")
+
+function el(kind, props, ...kids) {
+  const e = document.createElement(kind)
+  for (const k in props || {}) {
+    const v = props[k]
+    if (v === undefined || v === null || v === false) continue
+    if (k.startsWith("on")) e.addEventListener(k.slice(2), v)
+    else if (k === "text") e.textContent = v
+    else if (k === "class") e.className = v
+    else if (k === "value" || k === "checked" || k === "disabled" || k === "hidden") e[k] = v
+    else e.setAttribute(k, v === true ? "" : v)
+  }
+  e.append(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false && k !== ""))
+  return e
+}
+
+// Signs of our own, drawn on a field of 24.
+const SIGNS = {
+  back: "M15 5l-7 7 7 7", next: "M9 5l7 7-7 7", down: "M5 9l7 7 7-7", close: "M6 6l12 12M18 6L6 18", plus: "M12 5v14M5 12h14", more: "M5 12h.01M12 12h.01M19 12h.01",
+  work: "M3 5h18v14H3zM7 9l3 3-3 3M13 15h4", inbox: "M3 13l3-8h12l3 8v6H3zM3 13h5l1.5 3h5L16 13h5", files: "M3 6h6l2 2h10v11H3z", changes: "M7 4v10M7 20v-2M17 20V10M17 4v2M7 16m-2 0a2 2 0 104 0 2 2 0 10-4 0M17 8m-2 0a2 2 0 104 0 2 2 0 10-4 0",
+  search: "M10.5 4a6.5 6.5 0 110 13 6.5 6.5 0 010-13M15.5 15.5L20 20", settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800v4.400M9 14.800v4.400", send: "M12 19V5M6 11l6-6 6 6", clip: "M19 11l-7.500 7.500a4 4 0 01-5.700-5.700L13 5.600a2.700 2.700 0 013.800 3.800L9.700 16.500a1.300 1.300 0 01-1.900-1.900L14 8.400",
+  edit: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3", keys: "M3 7h18v10H3zM7 10.500h.01M11 10.500h.01M15 10.500h.01M8 14h8", fit: "M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4", file: "M6 3h8l4 4v14H6zM14 3v4h4", check: "M5 12l5 5 9-10", branch: "M7 5v14M7 14c0-4 10-2 10-7M7 5m-2 0a2 2 0 104 0 2 2 0 10-4 0M7 19m-2 0a2 2 0 104 0 2 2 0 10-4 0M17 6m-2 0a2 2 0 104 0 2 2 0 10-4 0",
+  hub: "M12 3a9 9 0 110 18 9 9 0 010-18M12 8v5M12 16h.01", split: "M3 5h18v14H3zM12 5v14", info: "M4 19V9M10 19V5M16 19v-7M21 19H3", trees: "M12 21v-7M12 14l-6-4V5M12 14l6-4V5M6 5h.01M18 5h.01", sidebar: "M3 5h18v14H3zM9 5v14", moon: "M19 14A8 8 0 1110 5a6.500 6.500 0 009 9", pull: "M12 4v12M6 11l6 6 6-6M5 20h14", history: "M12 7v5l3 2M4 12a8 8 0 108-8 8 8 0 00-7 4M4 4v4h4",
+}
+function sign(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS("http://www.w3.org/2000/svg", "path")
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); s.setAttribute("class", "sign"); p.setAttribute("d", SIGNS[name]); s.append(p)
+  return s
+}
+const tool = (name, label, onclick, more) => el("button", { class: "tool", "aria-label": label, title: label, onclick, ...more }, sign(name))
+
+// What this device remembers. Nothing of it is about what is in the terminals but messages that weren't sent yet.
+const USUAL = { theme: "ttb", size: 0, fit: "free", keys: null, own: [], awake: false, done: false, typing: {}, sidebar: true }
+const kept = { ...USUAL }
+try { Object.assign(kept, JSON.parse(localStorage.getItem("kept") || "{}")) } catch (e) { /* As new. */ }
+function keep(k, v) { kept[k] = v; localStorage.setItem("kept", JSON.stringify(kept)) }
+const drafts = { get: (p) => sessionStorage.getItem("draft-" + p) || "", set: (p, s) => s ? sessionStorage.setItem("draft-" + p, s) : sessionStorage.removeItem("draft-" + p) }
+
+let token = localStorage.getItem("token") || ""
+function setToken(t) {
+  token = t
+  if (t) localStorage.setItem("token", t); else localStorage.removeItem("token")
+  // The worker that shows notifications can't read the other place.
+  try {
+    const r = indexedDB.open("ttb", 1)
+    r.onupgradeneeded = () => r.result.createObjectStore("kept")
+    r.onsuccess = () => { const s = r.result.transaction("kept", "readwrite").objectStore("kept"); if (t) s.put(t, "token"); else s.delete("token") }
+  } catch (e) { /* Private windows have none. */ }
+}
+const machine = () => localStorage.getItem("machine") || "ttb"
+
+class Unpaired extends Error {}
+const offline = (e) => e instanceof TypeError || e.name === "AbortError" || e.name === "TimeoutError" || e.gateway
+
+async function ask(path, query, body, signal) {
+  const r = await fetch(path + (query ? "?" + new URLSearchParams(query) : ""), { method: body === undefined ? "GET" : "POST", body, signal, headers: { Authorization: "Bearer " + token } })
+  if (r.status === 204) return null
+  let v
+  try { v = await r.json() } catch (x) { if (x.name === "AbortError") throw x; const e = new Error("The computer doesn't answer."); e.gateway = true; throw e }
+  if (r.status === 401) { if (token) { setToken(""); pairing(v.error) } throw new Unpaired(v.error) }
+  if (!r.ok) throw new Error(v.error || "That didn't work.")
+  return v
+}
+const call = (method, params) => ask("/api/call", { method }, JSON.stringify(params || {}))
+
+// A program on the computer: what it printed, or why it failed.
+async function run(argv, cwd, limit) { return call("exec", { argv, cwd: cwd || "~", limit: limit || 15000 }) }
+async function must(argv, cwd, limit) {
+  const r = await run(argv, cwd, limit)
+  if (r.code === 124) throw new Error(argv[0] + " took too long and was ended.")
+  if (r.code) throw new Error((r.err || r.out).trim() || argv[0] + " failed with code " + r.code + ".")
+  return r.out
+}
+const unix = (path) => path.startsWith("/") || path.startsWith("~")
+
+function bytesOf(b64) { const s = atob(b64), a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a }
+function b64Of(bytes) { let s = ""; for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768)); return btoa(s) }
+const b64Text = (s) => b64Of(new TextEncoder().encode(s))
+
+// Keys have to arrive in the order in which they were typed, so each pane has one request on its way at most.
+const typing = new Map()
+function type(pane, text) {
+  let q = typing.get(pane)
+  if (!q) typing.set(pane, q = { text: "", busy: null })
+  q.text += text
+  if (!q.busy) q.busy = (async () => {
+    try { while (q.text) { const now = q.text; q.text = ""; await call("pane.send", { pane, data: b64Text(now) }) } } catch (e) { q.text = ""; failed(e) } finally { q.busy = null }
+  })()
+  return q.busy
+}
+const pasted = (text, bracketed) => bracketed ? ESC + "[200~" + text.split(ESC).join("").split(LF).join(CR) + ESC + "[201~" : text.split(LF).join(CR)
+
+function ago(secs) {
+  const d = Math.max(0, Date.now() / 1000 - secs)
+  return d < 60 ? "now" : d < 3600 ? Math.floor(d / 60) + " min" : d < 86400 ? Math.floor(d / 3600) + " h" : d < 86400 * 30 ? many(Math.floor(d / 86400), "day") : new Date(secs * 1000).toLocaleDateString()
+}
+// Notices, sheets that come up from below, questions and forms.
+function toast(text, act, go) {
+  const t = el("div", { class: "toast" }, el("span", { text }), act ? el("button", { class: "quiet", text: act, onclick: () => { t.remove(); go() } }) : null)
+  $$("toasts").replaceChildren(t)
+  setTimeout(() => t.remove(), 6000)
+}
+function failed(e) { if (!(e instanceof Unpaired)) toast(offline(e) ? "No connection to " + machine() + "." : e.message) }
+// Runs something that a press asked for; what goes wrong is said.
+async function doing(work, done) { try { const v = await work(); if (done) toast(done); return v === undefined ? true : v } catch (e) { failed(e); return undefined } }
+
+function dialog(title, body, kind) {
+  const d = el("dialog", { class: kind || "sheet", "aria-label": title }, el("div", { class: "grip", "aria-hidden": "true" }), title ? el("h2", { text: title }) : null, body)
+  d.addEventListener("close", () => d.remove())
+  // Beside the box is a way out, but not out of a form or a question.
+  if (!kind || kind === "sheet") d.addEventListener("click", (e) => { if (e.target === d) d.close() })
+  document.body.append(d); d.showModal()
+  return d
+}
+
+// Things to choose from: { icon, label, more, go, bad, on }.
+function menu(title, items) {
+  const list = el("div", { class: "list" }), d = dialog(title, list)
+  for (const i of items.filter(Boolean)) list.append(i.head ? el("h3", { text: i.head }) : el("button", { class: "row" + (i.bad ? " bad" : ""), onclick: () => { d.close(); i.go() }, disabled: i.off }, i.icon ? sign(i.icon) : null, el("span", {}, el("b", { text: i.label }), i.more ? el("small", { text: i.more }) : null), i.on ? sign("check") : null))
+  return d
+}
+
+// A question; what keeps things as they are has the focus.
+function sure(title, text, verb, bad) {
+  return new Promise((done) => {
+    let yes = false
+    const no = el("button", { text: "Cancel", autofocus: true, onclick: () => d.close() })
+    const d = dialog(title, el("div", { class: "ask" }, el("p", { text }), el("div", { class: "buttons" }, no, el("button", { class: bad ? "loss" : "go", text: verb, onclick: () => { yes = true; d.close() } }))), "box")
+    d.addEventListener("close", () => done(yes)); no.focus()
+  })
+}
+
+// A form: fields are { name, label, value, kind: text | area | choice | tick, choices, hint }. `send` may fail; then it stays open.
+function form(title, fields, verb, send) {
+  const said = el("p", { class: "bad", role: "alert", hidden: true }), inputs = {}
+  const rows = fields.filter(Boolean).map((f) => {
+    let i
+    if (f.kind === "choice") i = el("select", {}, f.choices.map((c) => el("option", { value: c[0], text: c[1], selected: c[0] === f.value })))
+    else if (f.kind === "tick") i = el("input", { type: "checkbox", checked: f.value })
+    else if (f.kind === "area") i = el("textarea", { rows: 4, value: f.value || "" })
+    else i = el("input", { type: f.type || "text", value: f.value || "", autocapitalize: "off", autocorrect: "off", autocomplete: "off", spellcheck: "false", placeholder: f.place })
+    inputs[f.name] = i
+    return el("label", { class: f.kind === "tick" ? "tick" : "" }, el("span", { text: f.label }), i, f.hint ? el("small", { text: f.hint }) : null)
+  })
+  const go = el("button", { class: "go", text: verb, type: "submit" })
+  const d = dialog(title, el("form", { onsubmit: async (e) => {
+    e.preventDefault(); said.hidden = true; go.disabled = true
+    const v = {}
+    for (const k in inputs) v[k] = inputs[k].type === "checkbox" ? inputs[k].checked : inputs[k].value
+    try { await send(v); d.close() } catch (x) { said.textContent = offline(x) ? "No connection to " + machine() + ". Nothing was lost; try again." : x.message; said.hidden = false } finally { go.disabled = false }
+  } }, rows, said, el("div", { class: "buttons" }, el("button", { type: "button", text: "Cancel", onclick: () => d.close() }), go)), "box")
+  const first = d.querySelector("input:not([type=checkbox]), textarea"); if (first) { first.focus(); if (first.select) first.select() }
+  return d
+}
+
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); toast((what || "It") + " was copied.") } catch (e) {
+    // Without HTTPS the browser has no clipboard for pages: the text is there to be copied by hand.
+    const area = el("textarea", { rows: 8, readonly: true, value: text }); dialog("Copy this", area); area.select()
+  }
+}
+
+// Shows what a page is made of once it is there, and the reason when it isn't.
+async function fill(node, work) {
+  const wait = setTimeout(() => node.replaceChildren(el("p", { class: "note", text: "Loading…" })), 800)
+  try { const v = await work(); clearTimeout(wait); node.replaceChildren(...[v].flat(3).filter(Boolean)) } catch (e) {
+    clearTimeout(wait)
+    if (!(e instanceof Unpaired)) node.replaceChildren(el("div", { class: "note" }, el("p", { class: "bad", role: "alert", text: offline(e) ? "No connection to " + machine() + "." : e.message }), el("button", { text: "Try Again", onclick: () => fill(node, work) })))
+  }
+}
+const empty = (text, button) => el("div", { class: "note" }, el("p", { text }), button)
+
+// Colors: those of ttb's own theme as the window last had it, or one of our own two.
+const OWN = { dark: { back: "#15171c", front: "#d6dae2", accent: "#7fb4ca", ansi: "23262e e06b74 8fbf7f d9b26a 6ea3e0 b58ad6 5fb8b8 c3c8d2 5b6170 f0868e a9d698 ebc886 8dbbf0 caa5e6 7fd0d0 f1f3f7" }, light: { back: "#fbfbfa", front: "#2b2f36", accent: "#2f6f9f", ansi: "2b2f36 b3303b 3d7a35 8a6100 2f62b0 84489f 1f7a7a 6d737d 8b919b c94651 4d8d44 9c7212 4374c4 985bb3 2f8c8c 4a4f58" } }
+const hex = (n) => "#" + n.toString(16).padStart(6, "0")
+const bright = (c) => { const n = parseInt(c.slice(1), 16); return ((n >> 16) * 299 + (n >> 8 & 255) * 587 + (n & 255) * 114) / 255000 }
+let colors = null
+const dusk = matchMedia("(prefers-color-scheme: dark)")
+function paint() {
+  let look = null
+  try { look = JSON.parse(localStorage.getItem("look")) } catch (e) { /* None yet. */ }
+  const dark = kept.theme === "dark" || (kept.theme !== "light" && dusk.matches), own = dark ? OWN.dark : OWN.light
+  const t = kept.theme === "ttb" && look && look.length === 19 ? { back: hex(look[0]), front: hex(look[1]), ansi: look.slice(3).map(hex) } : { ...own, ansi: own.ansi.split(" ").map((c) => "#" + c) }
+  const isDark = bright(t.back) < 0.5, root = document.documentElement, set = (k, v) => root.style.setProperty(k, v)
+  root.style.colorScheme = isDark ? "dark" : "light"
+  // The accent of a theme isn't told. Ours are known; of others its blue, or the brighter one where that is too dark, comes closest.
+  const ours = Object.values(OWN).find((o) => o.back === t.back && t.ansi.map((c) => c.slice(1)).join(" ") === o.ansi), accent = (ours && ours.accent) || (isDark && bright(t.ansi[4]) < 0.45 ? t.ansi[12] : t.ansi[4])
+  set("--back", t.back); set("--text", t.front); set("--accent", accent); set("--on", bright(accent) > 0.5 ? "#101216" : "#ffffff")
+  set("--bad", t.ansi[isDark ? 9 : 1]); set("--good", t.ansi[isDark ? 10 : 2]); set("--warn", t.ansi[isDark ? 11 : 3]); set("--deep", isDark ? "#000" : t.front)
+  colors = t.ansi
+  requestAnimationFrame(() => { const m = document.querySelector("meta[name=theme-color]"); m.content = isDark ? mixed(t.back, "#000000", 0.25) : mixed(t.back, t.front, 0.05) })
+}
+function mixed(a, b, part) { const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16); return hex([16, 8, 0].reduce((n, s) => n * 256 + Math.round((x >> s & 255) * (1 - part) + (y >> s & 255) * part), 0)) }
+dusk.addEventListener("change", paint)
+function wear(look) { const s = JSON.stringify(look); if (look && look.length === 19 && s !== localStorage.getItem("look")) { localStorage.setItem("look", s); paint(); return true } return false }
+// A terminal on a small screen: what the pane shows, scrolling back, touches, and typing into it.
+const WIDE = /[\\u1100-\\u115f\\u2e80-\\u303e\\u3041-\\ua4cf\\uac00-\\ud7a3\\uf900-\\ufaff\\ufe30-\\ufe6f\\uff00-\\uff60\\uffe0-\\uffe6\\u{1f300}-\\u{1f64f}\\u{1f680}-\\u{1f6ff}\\u{1f900}-\\u{1faff}\\u{20000}-\\u{3fffd}]/u
+const LINK = /https?:\\/\\/[^\\s"'<>`│]+[^\\s"'<>`│.,;:!?)\\]}]/g
+const cellsOf = (c) => WIDE.test(c) ? 2 : 1
+
+function hue(c, other) {
+  if (!c) return other
+  const n = c % 16777216
+  if (c >= 33554432) return hex(n)
+  if (n < 16) return colors[n]
+  if (n > 231) return hex((8 + (n - 232) * 10) * 65793)
+  const k = n - 16, f = (x) => x ? 55 + x * 40 : 0
+  return "rgb(" + f(Math.floor(k / 36)) + "," + f(Math.floor(k / 6) % 6) + "," + f(k % 6) + ")"
+}
+
+// One row, from runs of [text, front, back, looks]. Wide letters get two cells whatever the font thinks of them.
+function drawnRow(row, cursor) {
+  const line = el("div", { class: "line" }); let col = 0
+  const whole = row.map((r) => r[0]).join(""), links = []
+  for (const m of whole.matchAll(LINK)) links.push([m.index, m.index + m[0].length, m[0]])
+  let at = 0
+  for (const [text, fg, bg, attr] of row) {
+    let a = hue(fg, ""), b = hue(bg, "")
+    if (attr & 32) { const t = a || "var(--text)"; a = b || "var(--back)"; b = t }
+    let run = "", link = null
+    const put = (s, kind) => {
+      if (!s) return
+      const e = link ? el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: s }) : el("span", { text: s }), css = e.style
+      if (a) css.color = a; if (b) css.background = b
+      if (attr & 1) css.fontWeight = "bold"; if (attr & 2) css.opacity = ".7"; if (attr & 4) css.fontStyle = "italic"
+      if (attr & 136) css.textDecoration = (attr & 8 ? "underline " : "") + (attr & 128 ? "line-through" : ""); if (attr & 64) css.visibility = "hidden"
+      if (kind) e.className = kind
+      line.append(e)
+    }
+    // Marks that lie on the letter before them stay with it.
+    for (const c of text.match(/\\P{M}[\\p{M}\\u200d\\ufe0f]*|\\p{M}+/gu) || []) {
+      const wide = cellsOf(c), here = cursor >= col && cursor < col + wide, l = links.find((x) => at >= x[0] && at < x[1]), to = l ? l[2] : null
+      if (to !== link) { put(run); run = ""; link = to }
+      if (here || wide === 2) { put(run); run = ""; put(c, (wide === 2 ? "two" : "") + (here ? " cursor" : "")) } else run += c
+      col += wide; at += c.length
+    }
+    put(run)
+  }
+  if (cursor >= col) { if (cursor > col) line.append(" ".repeat(cursor - col)); line.append(el("span", { class: "cursor", text: " " })) }
+  return line
+}
+
+// All panes that are on the screen are asked for together: a browser only has few connections to one place.
+const watched = new Set()
+let looking = null
+async function lookAll() {
+  while (watched.size && !document.hidden && token) {
+    looking = new AbortController()
+    const timer = setTimeout(() => looking && looking.abort(), 30000), all = [...watched].slice(0, 16)
+    try {
+      const v = await ask("/api/screens", { panes: all.map((t) => t.pane + ":" + t.back + ":" + t.mark).join(",") }, undefined, looking.signal)
+      reached(true)
+      for (const s of v ? v.screens : []) { const t = all[s.at]; if (t && watched.has(t)) t.take(s) }
+      // Something is marked there, so it stays as it is for a while.
+      if (all.some((t) => t.still())) await sleep(400)
+    } catch (e) {
+      if (e instanceof Unpaired) break
+      if (e.name !== "AbortError") { reached(!offline(e)); await sleep(1500) }
+    } finally { clearTimeout(timer) }
+  }
+  looking = null
+}
+function lookAgain() { if (looking) looking.abort(); else lookAll() }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) lookAgain(); else if (looking) looking.abort() })
+
+const textSize = () => kept.size || (innerWidth >= 760 ? 13 : 12)
+
+// So many rows above the screen are always there: without them there is nothing a finger could pull at.
+const ABOVE = 60
+
+class Term {
+  // `small` shows only the last rows, as in the inbox.
+  constructor(pane, options) {
+    Object.assign(this, { pane, back: 0, mark: "", rows: [], lines: [], view: null, old: 0, asleep: false }, options)
+    if (!this.small) this.back = ABOVE
+    this.node = el("div", { class: "screen" + (this.small ? " small" : ""), tabindex: "0", role: "group", "aria-label": "Terminal" })
+    this.page = el("div", { class: "page" }); this.node.append(this.page)
+    this.low = el("button", { class: "low", "aria-label": "To the end", hidden: true, onclick: () => this.toEnd() }, sign("down"))
+    this.box = el("div", { class: "term" }, this.node, this.low)
+    this.node.style.fontSize = textSize() + "px"
+    this.node.addEventListener("scroll", () => this.scrolled(), { passive: true })
+    this.node.addEventListener("keydown", (e) => this.key(e))
+    this.node.addEventListener("paste", (e) => { e.preventDefault(); const f = [...e.clipboardData.files]; if (f.length) this.give(f); else this.paste(e.clipboardData.getData("text")) })
+    this.touches()
+  }
+  start() { if (!watched.has(this)) { watched.add(this); lookAgain() } }
+  stop() { if (watched.delete(this)) lookAgain() }
+  send(s) { this.toEnd(); return type(this.pane, s) }
+  paste(s) { if (s) this.send(pasted(s, this.view && this.view.paste)) }
+  // The size of a cell in pixels.
+  cell() {
+    if (this.sized && this.sized[2] === this.node.style.fontSize) return this.sized
+    const s = el("span", { text: "0".repeat(40) }), d = el("div", { class: "line" }, s)
+    this.page.append(d); const w = s.getBoundingClientRect().width / 40, h = d.getBoundingClientRect().height; d.remove()
+    if (!w) return [8, 15]
+    return this.sized = [w, h, this.node.style.fontSize]
+  }
+  atEnd() { return this.node.scrollHeight - this.node.scrollTop - this.node.clientHeight < 30 }
+  toEnd() { this.node.scrollTop = this.node.scrollHeight }
+  still() { const s = document.getSelection(); return s && !s.isCollapsed && this.page.contains(s.anchorNode) }
+  take(s) {
+    if (s.mark === "gone") { this.mark = "gone"; if (this.gone) this.gone(); return }
+    if (this.still()) return
+    this.mark = s.mark; this.draw(s.screen)
+  }
+  draw(v) {
+    const was = this.view, end = !was || this.atEnd(), high = this.node.scrollHeight, top = this.node.scrollTop
+    if (wear(v.look)) this.lines = []
+    this.view = v
+    const at = v.cursor ? v.rows.length - v.size[0] + v.cursor[0] : -1, rows = this.small ? this.lastOf(v, at) : v.rows, skip = v.rows.length - rows.length
+    const more = was ? rows.length - this.lines.length : 0
+    // When more of what was before came, the rows that are there move down; only rows that differ are made anew.
+    if (more > 50) for (let i = 0; i < more; i++) { const d = el("div"); this.page.prepend(d); this.lines.unshift({ said: null, node: d }) }
+    rows.forEach((r, i) => {
+      const c = i + skip === at ? v.cursor[1] : -1, said = JSON.stringify(r) + c, had = this.lines[i]
+      if (had && had.said === said) return
+      const node = drawnRow(r, c)
+      if (had) had.node.replaceWith(node); else this.page.append(node)
+      this.lines[i] = { said, node }
+    })
+    while (this.lines.length > rows.length) this.lines.pop().node.remove()
+    if (end) this.toEnd()
+    else if (more > 50) this.node.scrollTop = top + this.node.scrollHeight - high
+    // What one reads stays where it is while the program goes on printing.
+    else if (was && v.old > was.old) this.node.scrollTop = top - (v.old - was.old) * this.cell()[1]
+    if (this.drawn) this.drawn(v, was)
+  }
+  lastOf(v, at) { let n = v.rows.length; while (n > 1 && !v.rows[n - 1].length && n - 1 > at) n--; return v.rows.slice(Math.max(0, n - 14), n) }
+  scrolled() {
+    const end = this.atEnd()
+    this.low.hidden = end || !!this.small
+    if (this.small || !this.view) return
+    // At the top there is more of what was before; back at the end it isn't needed.
+    if (this.node.scrollTop < 200 && this.back < Math.min(5000, this.view.old) && this.view.rows.length >= this.view.size[0] + Math.min(this.back, this.view.old)) this.reach(this.back + 400)
+    else if (end && this.back > 900) this.reach(ABOVE)
+  }
+  reach(back) { this.back = Math.min(5000, back); this.mark = ""; lookAgain() }
+  // Goes to a row, counted from the end of everything.
+  async show(fromEnd) {
+    this.reach(Math.max(this.back, fromEnd + 20))
+    for (let i = 0; i < 40 && this.lines.length < Math.min(fromEnd, this.view.old); i++) await sleep(50)
+    const l = this.lines[this.lines.length - fromEnd]
+    if (l) { l.node.scrollIntoView({ block: "center" }); l.node.classList.add("found"); setTimeout(() => l.node.classList.remove("found"), 2000) }
+  }
+  text() { return this.lines.map((l) => l.node.textContent.trimEnd()).join(LF).trim() }
+  // Which cell of the pane a touch is on, from 1.
+  spot(e) {
+    const r = this.page.getBoundingClientRect(), [w, h] = this.cell(), v = this.view
+    const col = Math.floor((e.clientX - r.left) / w) + 1, row = Math.floor((e.clientY - r.top) / h) + 1 - (this.lines.length - v.size[0])
+    return row < 1 || row > v.size[0] || col < 1 || col > v.size[1] ? null : [col, row]
+  }
+  wheel(up, e) {
+    const at = this.spot(e) || [1, 1]
+    if (this.view.mouse) type(this.pane, ESC + "[<" + (up ? 64 : 65) + ";" + at[0] + ";" + at[1] + "M")
+    else type(this.pane, ESC + (this.view.app_keys ? "O" : "[") + (up ? "A" : "B"))
+  }
+  touches() {
+    const n = this.node, down = new Map(); let first = null, pinch = null, left = 0
+    const own = () => this.view && !this.small && (this.view.alt || this.view.mouse) && n.scrollHeight <= n.clientHeight + 4
+    n.addEventListener("pointerdown", (e) => {
+      down.set(e.pointerId, e); left = 0
+      first = down.size === 1 ? { x: e.clientX, y: e.clientY, at: e.timeStamp, last: e.clientY } : null
+      if (down.size === 2) { const [a, b] = [...down.values()]; pinch = { far: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), size: parseFloat(n.style.fontSize) } }
+    })
+    n.addEventListener("pointermove", (e) => {
+      if (!down.has(e.pointerId)) return
+      down.set(e.pointerId, e)
+      if (pinch && down.size === 2) {
+        const [a, b] = [...down.values()], size = Math.round(Math.min(28, Math.max(6, pinch.size * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.far)) * 2) / 2
+        if (size !== parseFloat(n.style.fontSize)) { n.style.fontSize = size + "px"; keep("size", size) }
+      } else if (first && own() && e.pointerType !== "mouse") {
+        // A program that fills the screen scrolls by itself, so it gets what a wheel would say.
+        left += e.clientY - first.last; first.last = e.clientY
+        const h = this.cell()[1] * 1.5
+        while (Math.abs(left) > h) { this.wheel(left > 0, e); left -= Math.sign(left) * h }
+      }
+    })
+    const up = (e) => {
+      down.delete(e.pointerId)
+      if (pinch && down.size < 2) { pinch = null; first = null; if (this.resized) this.resized() }
+      const f = first; first = null
+      if (e.type !== "pointerup" || !f || !this.view || this.still() || e.timeStamp - f.at > 350 || Math.hypot(e.clientX - f.x, e.clientY - f.y) > 10 || e.target.closest("a")) return
+      if (this.tapped) this.tapped()
+      const at = this.view.mouse && !this.small ? this.spot(e) : null
+      if (!at) return
+      type(this.pane, ESC + "[<0;" + at.join(";") + "M" + ESC + "[<0;" + at.join(";") + "m")
+      const r = n.getBoundingClientRect(), dot = el("i", { class: "tap", style: "left:" + (e.clientX - r.left) + "px;top:" + (e.clientY - r.top) + "px" })
+      this.box.append(dot); setTimeout(() => dot.remove(), 450)
+    }
+    n.addEventListener("pointerup", up); n.addEventListener("pointercancel", up)
+    n.addEventListener("touchmove", (e) => { if (e.touches.length > 1 || own()) e.preventDefault() }, { passive: false })
+    n.addEventListener("wheel", (e) => { if (own() && e.deltaY) { e.preventDefault(); this.wheel(e.deltaY < 0, e) } }, { passive: false })
+  }
+  // A real keyboard, as on a tablet.
+  key(e) {
+    if (e.isComposing || e.metaKey || e.target !== this.node) return
+    if (e.ctrlKey && e.shiftKey && "CV".includes(e.key.toUpperCase())) return
+    if (e.ctrlKey && e.key === "c" && this.still()) return
+    const s = keyText(e.key, { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }, this.view && this.view.app_keys)
+    if (s) { e.preventDefault(); this.send(s) }
+  }
+  // The size that fills what there is of the screen without the keyboard.
+  fits() {
+    const [w, h] = this.cell(), high = Math.max(this.node.clientHeight, this.node.clientHeight + (keyboardHigh || 0))
+    return { rows: Math.max(5, Math.floor((high - 12) / h)), cols: Math.max(20, Math.floor((this.node.clientWidth - 12) / w)) }
+  }
+}
+
+// What a key says to a program. Names are those of the browser.
+const MOVES = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F" }, FAR = { PageUp: 5, PageDown: 6, Delete: 3, Insert: 2, F5: 15, F6: 17, F7: 18, F8: 19, F9: 20, F10: 21, F11: 23, F12: 24 }, NEAR = { F1: "P", F2: "Q", F3: "R", F4: "S" }
+function keyText(key, held, app) {
+  const m = 1 + (held.shift ? 1 : 0) + (held.alt ? 2 : 0) + (held.ctrl ? 4 : 0)
+  if (MOVES[key]) return m > 1 ? ESC + "[1;" + m + MOVES[key] : ESC + (app ? "O" : "[") + MOVES[key]
+  if (FAR[key]) return ESC + "[" + FAR[key] + (m > 1 ? ";" + m : "") + "~"
+  if (NEAR[key]) return m > 1 ? ESC + "[1;" + m + NEAR[key] : ESC + "O" + NEAR[key]
+  const alt = held.alt ? ESC : ""
+  if (key === "Enter") return held.shift ? ESC + CR : alt + CR
+  if (key === "Tab") return held.shift ? ESC + "[Z" : alt + "\\t"
+  if (key === "Escape") return ESC
+  if (key === "Backspace") return alt + (held.ctrl ? "\\x17" : "\\x7f")
+  if ([...key].length !== 1) return ""
+  if (held.ctrl) {
+    const c = key.toUpperCase().charCodeAt(0)
+    if (key === " ") return alt + "\\0"
+    if (key === "?") return alt + "\\x7f"
+    return c > 63 && c < 96 ? alt + String.fromCharCode(c - 64) : ""
+  }
+  return alt + (held.shift && key.length === 1 ? key.toUpperCase() : key)
+}
+// Below a terminal: a row of keys that a phone lacks, and either a box for a message or a field that passes on each letter.
+const KEYS = { Esc: "Escape", Tab: "Tab", Ctrl: "", Alt: "", Shift: "", "↑": "ArrowUp", "↓": "ArrowDown", "←": "ArrowLeft", "→": "ArrowRight", Enter: "Enter", Home: "Home", End: "End", PgUp: "PageUp", PgDn: "PageDown", Del: "Delete", F1: "F1", F2: "F2", F3: "F3", F4: "F4", F5: "F5", F6: "F6", F7: "F7", F8: "F8", F9: "F9", F10: "F10", F11: "F11", F12: "F12" }
+const CTRL = { "^C": "c", "^D": "d", "^Z": "z", "^L": "l", "^R": "r", "^A": "a", "^E": "e", "^W": "w", "^U": "u" }
+const PLAIN = ["/", "|", "~", "-", "_", "`", "\\\\", "y", "n", "1", "2", "3", "4"]
+const USUAL_KEYS = ["Esc", "Tab", "Ctrl", "Alt", "↑", "↓", "←", "→", "Enter", "^C", "/", "|", "~", "PgUp", "PgDn", "1", "2", "3"]
+const SPOKEN = { "↑": "Up", "↓": "Down", "←": "Left", "→": "Right", "^C": "Control C", "^D": "Control D", "^Z": "Control Z", "^L": "Control L", "^R": "Control R" }
+const COMMANDS = {
+  claude: "agents clear compact config context cost doctor help hooks init mcp memory model permissions resume review status", codex: "compact diff init mention model new permissions resume review status",
+  gemini: "chat clear compress copy help mcp memory restore stats theme tools", opencode: "compact export help init models new redo sessions share undo",
+}
+const OWN_COMMANDS = { claude: [[".claude/commands", ".md"], [".claude/skills", "/"]], codex: [[".codex/prompts", ".md"], [".codex/skills", "/"]], gemini: [[".gemini/commands", ".toml"]], opencode: [[".opencode/command", ".md"], [".opencode/commands", ".md"]], cursor: [[".cursor/commands", ".md"]] }
+
+class Typing {
+  constructor(term, pane, agent) {
+    Object.assign(this, { term, agent, held: {}, past: [] })
+    this.id = pane.pane; this.cwd = pane.cwd
+    this.bar = el("div", { class: "keys", role: "toolbar", "aria-label": "Keys" })
+    this.line = el("div", { class: "write" }); this.offers = el("div", { class: "offers", hidden: true, role: "listbox", "aria-label": "Suggestions" })
+    this.node = el("div", { class: "typing" }, this.offers, this.bar, this.line)
+    const how = kept.typing[agent ? "agent" : "shell"]
+    this.direct = how ? how === "keys" : !agent
+    this.keys(); this.lay()
+  }
+  lay() {
+    const other = tool(this.direct ? "work" : "keys", this.direct ? "Write a whole message" : "Type each key", () => { this.direct = !this.direct; keep("typing", { ...kept.typing, [this.agent ? "agent" : "shell"]: this.direct ? "keys" : "line" }); this.lay(); this.focus() })
+    const clip = tool("clip", "Send a picture or file", () => this.pick())
+    if (this.direct) this.line.replaceChildren(other, this.field(), clip); else { this.line.replaceChildren(other, this.message(), clip, el("button", { class: "go round", "aria-label": "Send", onclick: () => this.write() }, sign("send"))); this.grow() }
+  }
+  focus() { this.input.focus({ preventScroll: true }) }
+  // Each letter goes at once. Keyboards on phones change whole words while one types, so what goes is how the field differs
+  // from before; the spaces in front are there to be deleted.
+  field() {
+    const START = "  "; let was = START
+    const f = this.input = el("input", { class: "direct", "aria-label": "Type into the terminal", placeholder: "", autocapitalize: "off", autocorrect: "off", autocomplete: "off", spellcheck: "false", enterkeyhint: "enter", value: START })
+    const anew = () => { was = START; f.value = START; f.setSelectionRange(2, 2) }
+    f.addEventListener("focus", () => { anew(); this.term.toEnd() })
+    f.addEventListener("input", (e) => {
+      const now = f.value, a = [...was], b = [...now]; let n = 0
+      while (n < a.length && n < b.length && a[n] === b[n]) n++
+      const gone = a.length - n, more = b.slice(n).join("")
+      if (this.modified() && more) { this.term.send([...more].map((c) => keyText(c, this.held, false) || c).join("")); this.release(); anew(); return }
+      if (gone || more) this.term.send("\\x7f".repeat(gone) + more.split(LF).join(CR))
+      was = now
+      if (!e.isComposing && (now.length > 120 || now.length < 2)) anew()
+    })
+    f.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.metaKey) return
+      const held = { ctrl: e.ctrlKey || this.held.ctrl, alt: e.altKey || this.held.alt, shift: e.shiftKey || this.held.shift }
+      if (e.key.length === 1 && !held.ctrl && !(e.altKey && !e.getModifierState("AltGraph")) && !this.held.alt) return
+      if (e.key === "Backspace" && !held.ctrl && !held.alt) return
+      if (e.key === "Unidentified" || e.key === "Process") return
+      const s = keyText(e.key, held, this.term.view && this.term.view.app_keys)
+      if (s) { e.preventDefault(); this.term.send(s); this.release(); anew() }
+    })
+    f.addEventListener("paste", (e) => { e.preventDefault(); const files = [...e.clipboardData.files]; if (files.length) this.give(files); else this.term.paste(e.clipboardData.getData("text")) })
+    return f
+  }
+  message() {
+    const t = this.input = el("textarea", { rows: 1, "aria-label": "Message", placeholder: this.agent ? "Message " + this.agent : "A line for the shell", autocapitalize: this.agent ? "sentences" : "off", autocorrect: this.agent ? "on" : "off", autocomplete: "off", spellcheck: this.agent ? "true" : "false", enterkeyhint: this.agent ? "enter" : "send", value: drafts.get(this.id) })
+    t.addEventListener("input", () => { drafts.set(this.id, t.value); this.grow(); this.offer() })
+    t.addEventListener("keydown", (e) => {
+      if (e.isComposing) return
+      if (!this.offers.hidden && (e.key === "Tab" || e.key === "Escape")) { e.preventDefault(); if (e.key === "Tab") this.offers.firstChild.click(); else this.offers.hidden = true; return }
+      // A finger finds "send" beside the box, so Enter makes a new line there for an agent. A real keyboard sends with it.
+      if (e.key === "Enter" && !e.shiftKey && (!this.agent || e.ctrlKey || e.metaKey || !matchMedia("(pointer: coarse)").matches)) { e.preventDefault(); this.write() }
+      else if (e.key === "ArrowUp" && !t.value && this.past.length) { e.preventDefault(); t.value = this.past[this.past.length - 1]; this.grow() }
+    })
+    t.addEventListener("paste", (e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); this.give(files) } })
+    t.addEventListener("focus", () => this.term.toEnd())
+    return t
+  }
+  grow() { const t = this.input; if (t.tagName !== "TEXTAREA") return; t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight + 2, innerHeight * 0.3) + "px" }
+  put(text) {
+    if (this.direct) { this.term.paste(text); return }
+    const t = this.input, at = t.selectionStart, before = t.value.slice(0, at), gap = before && !/\\s$$/.test(before) ? " " : ""
+    t.value = before + gap + text + t.value.slice(t.selectionEnd); t.selectionStart = t.selectionEnd = at + gap.length + text.length
+    drafts.set(this.id, t.value); this.grow(); this.focus()
+  }
+  async write() {
+    const s = this.input.value, v = this.term.view
+    this.offers.hidden = true
+    if (s) { this.past.push(s); this.term.send(s.includes(LF) || this.agent ? pasted(s, v && v.paste) : s) }
+    this.input.value = ""; drafts.set(this.id, ""); this.grow()
+    // An agent takes a moment to see that what was pasted has ended.
+    if (s && this.agent) await sleep(120)
+    this.term.send(CR); this.focus()
+  }
+  modified() { return this.held.ctrl || this.held.alt || this.held.shift }
+  release() { if (!this.modified()) return; this.held = {}; this.keys() }
+  press(k) {
+    const app = this.term.view && this.term.view.app_keys
+    if (k in KEYS) this.term.send(keyText(KEYS[k], this.held, app))
+    else if (CTRL[k]) this.term.send(keyText(CTRL[k], { ctrl: true }, app))
+    else this.term.send(this.modified() && [...k].length === 1 ? keyText(k, this.held, app) : k.endsWith("⏎") ? k.slice(0, -1) + CR : k)
+    this.release()
+  }
+  keys() {
+    const at = this.bar.scrollLeft, off = (e) => e.preventDefault()
+    this.bar.replaceChildren(...(kept.keys || USUAL_KEYS).map((k) => {
+      const mod = k.toLowerCase()
+      if (k === "Ctrl" || k === "Alt" || k === "Shift") return el("button", { text: k, "aria-pressed": String(!!this.held[mod]), onpointerdown: off, onclick: () => { this.held = { ...this.held, [mod]: !this.held[mod] }; this.keys(); if (this.held[mod] && !this.direct) { this.direct = true; this.lay() } this.focus() } })
+      // Arrows and the like go on for as long as they are held.
+      let timer = 0
+      const end = () => { clearTimeout(timer); timer = 0 }
+      const again = () => { this.press(k); timer = setTimeout(again, 70) }
+      return el("button", { text: k, "aria-label": SPOKEN[k], onpointerdown: (e) => { e.preventDefault(); if ("↑↓←→".includes(k) || k.startsWith("Pg")) timer = setTimeout(again, 400) }, onpointerup: end, onpointercancel: end, onpointerleave: end, onclick: () => this.press(k) })
+    }), el("button", { text: "Edit keys", onclick: () => go("#/settings/keys") }))
+    this.bar.scrollLeft = at
+  }
+  pick() {
+    const i = el("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.give([...i.files]); i.remove() } })
+    document.body.append(i); i.click()
+  }
+  // Files go to the computer, and their paths into the message.
+  async give(files) {
+    for (const f of files) {
+      if (f.size > 16777216) { toast(f.name + " is larger than 16 MiB."); continue }
+      toast("Sending " + f.name + "…")
+      const r = await doing(async () => ask("/api/upload", { name: f.name || "picture.png" }, b64Of(new Uint8Array(await f.arrayBuffer()))))
+      if (r) { this.put((/[\\s()&;]/.test(r.path) ? "'" + r.path + "'" : r.path) + " "); toast(f.name + " is on " + machine() + ".") }
+    }
+  }
+  // After an @ files of the project, after a / at the start the agent's commands.
+  async offer() {
+    const t = this.input, before = t.value.slice(0, t.selectionStart), m = before.match(/(^|\\s)@([^\\s]*)$$/), c = this.agent && before.match(/^\\/([^\\s/]*)$$/)
+    if (!m && !c) { this.offers.hidden = true; return }
+    const typed = (m ? m[2] : c[1]).toLowerCase(), all = await (m ? (this.files = this.files || filesIn(this.cwd)) : (this.commands = this.commands || this.named()))
+    if (t.value.slice(0, t.selectionStart) !== before) return
+    const found = best(all, typed).slice(0, 6)
+    this.offers.hidden = !found.length
+    this.offers.replaceChildren(...found.map((x) => el("button", { class: "row", role: "option", onpointerdown: (e) => e.preventDefault(), onclick: () => {
+      const start = before.length - (m ? m[2].length : c[1].length)
+      t.value = t.value.slice(0, start) + x + " " + t.value.slice(t.selectionStart); t.selectionStart = t.selectionEnd = start + x.length + 1
+      drafts.set(this.id, t.value); this.offers.hidden = true; this.grow(); this.focus()
+    } }, el("b", { text: (m ? "" : "/") + x }))))
+  }
+  async named() {
+    const out = new Set((COMMANDS[this.agent] || "").split(" ").filter(Boolean))
+    for (const [dir, end] of OWN_COMMANDS[this.agent] || []) for (const base of [this.cwd, "~"]) {
+      try { const v = await call("file.list", { path: under(base, dir) }); for (const x of end === "/" ? v.dirs : v.files) if (end === "/") out.add(x); else if (x.endsWith(end)) out.add(x.slice(0, -end.length)) } catch (e) { /* Most have none. */ }
+    }
+    return [...out]
+  }
+}
+async function filesIn(cwd) { const r = await run(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard"], cwd).catch(() => null); return r && r.code === 0 ? [...new Set(r.out.split("\\0").filter(Boolean))] : [] }
+
+// Those that have the letters in their order, the closest together and the shortest first.
+function best(all, typed) {
+  if (!typed) return all
+  const out = []
+  for (const x of all) {
+    const low = x.toLowerCase(), whole = low.lastIndexOf(typed)
+    if (whole >= 0) { out.push([x, (low.length - whole - typed.length) + (whole && !/[\\s/._-]/.test(low[whole - 1]) ? 40 : 0) + low.length / 100]); continue }
+    let at = -1, start = -1, ok = true
+    for (const c of typed) { at = low.indexOf(c, at + 1); if (at < 0) { ok = false; break } if (start < 0) start = at }
+    if (ok) out.push([x, 200 + at - start + low.length / 100])
+  }
+  return out.sort((a, b) => a[1] - b[1]).map((x) => x[0])
+}
+// Everything that runs on the computer, as last heard, and the lists made of it.
+let all = null, allMark = "", hearing = null, reachable = true
+const listeners = new Set()
+const panes = () => all ? all.panes.panes : []
+const agents = () => all ? all.agents.agents : []
+const spaces = () => all ? all.spaces.workspaces : []
+const paneOf = (id) => panes().find((p) => p.pane === id)
+const agentOf = (id) => agents().find((a) => a.pane === id)
+const leaves = (n) => !n ? [] : n.Leaf ? [n.Leaf.pane] : n.Split ? leaves(n.Split.a).concat(leaves(n.Split.b)) : []
+const SAYS = { waiting: "needs you", working: "working", done: "done", exited: "ended" }
+const waiting = () => agents().filter((a) => a.status === "waiting" && !a.handled)
+function tabOf(id) { for (const w of spaces()) for (const t of w.tabs) if (t.id === id) return { space: w, tab: t, view: viewOf(id) }; return null }
+function tabWith(pane) { for (const w of spaces()) for (const t of w.tabs) if (leaves(t.root).includes(pane)) return { space: w, tab: t, view: viewOf(t.id) }; return null }
+function viewOf(id) { for (const v of all ? all.views : []) for (const t of v.tabs) if (t.id === id) return t; return null }
+const nameOf = (id) => { const f = tabOf(id); return f ? f.tab.name || (f.view && f.view.label) || "Tab" : "Tab" }
+const paneName = (p) => !p ? "Pane" : !p.title || p.title.startsWith("/") || p.title.includes("--rcfile") ? leaf(p.cwd) : p.title
+
+function reached(yes) {
+  if (yes === reachable) return
+  reachable = yes; document.body.classList.toggle("away", !yes)
+  if (yes) hearAgain()
+}
+async function hear() {
+  if (hearing) return
+  while (token && !document.hidden) {
+    hearing = new AbortController()
+    const timer = setTimeout(() => hearing && hearing.abort(), 30000)
+    try { const v = await ask("/api/all", { seen: allMark }, undefined, hearing.signal); reached(true); if (v) { all = v; allMark = v.mark; heard() } } catch (e) {
+      if (e instanceof Unpaired) break
+      if (e.name !== "AbortError") { reached(!offline(e)); await sleep(2000) }
+    } finally { clearTimeout(timer) }
+  }
+  hearing = null
+}
+function hearAgain() { if (hearing) hearing.abort(); else hear() }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) hearAgain(); else if (hearing) hearing.abort() })
+
+// A list that changes under a finger would lose the tap.
+let held = 0, late = 0
+addEventListener("pointerdown", () => { held = Date.now() + 5000 }, true)
+for (const k of ["pointerup", "pointercancel"]) addEventListener(k, () => { held = Date.now() + 350 }, true)
+function heard() {
+  clearTimeout(late)
+  if (Date.now() < held) { late = setTimeout(heard, 150); return }
+  for (const f of [...listeners]) f()
+  const n = waiting().length
+  document.title = (n ? "(" + n + ") " : "") + machine() + " – ttb"
+  if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {})
+  for (const e of document.querySelectorAll("[data-waiting]")) { e.textContent = n || ""; e.hidden = !n }
+}
+// Asks the server to do something, and for the lists right after it.
+const act = (method, params, done) => doing(async () => { const v = await call(method, params); hearAgain(); return v }, done)
+
+// The list of workspaces: groups of one's own first, then by repository, as in the sidebar of the window.
+function workList(box, chosen) {
+  const draw = () => {
+    if (!all) { box.replaceChildren(el("p", { class: "note", text: reachable ? "Loading…" : "No connection to " + machine() + ". It is tried again by itself." })); return }
+    const out = [], need = waiting()
+    if (need.length) out.push(el("button", { class: "row need", onclick: () => go("#/inbox") }, sign("inbox"), el("span", {}, el("b", { text: need.length === 1 ? need[0].agent + " needs you" : many(need.length, "agent") + " need you" }), el("small", { text: need[0].prompt || need[0].message || need[0].title || leaf(need[0].cwd) })), sign("next")))
+    for (const w of spaces()) {
+      const views = new Map(((all.views.find((v) => v.tabs.some((t) => w.tabs.some((x) => x.id === t.id))) || {}).tabs || []).map((t) => [t.id, t]))
+      out.push(el("div", { class: "head" }, el("h2", { text: w.name }), tool("plus", "New tab in " + w.name, () => newTab(w)), tool("more", "More for " + w.name, () => spaceMenu(w))))
+      const groups = (w.groups || []).map((g) => ({ key: "g" + g.id, name: g.name, color: g.color, group: g, tabs: w.tabs.filter((t) => t.group === g.id) })), rest = w.tabs.filter((t) => !w.groups || !w.groups.some((g) => g.id === t.group))
+      const repos = new Map()
+      for (const t of rest) { const v = views.get(t.id), r = (v && v.repo) || ""; if (!repos.has(r)) repos.set(r, []); repos.get(r).push(t) }
+      const parts = groups.concat([...repos].map(([r, tabs]) => ({ key: r, name: r.startsWith("ssh:") ? r.slice(4) : r ? leaf(r) : "Elsewhere", tabs })))
+      if (!w.tabs.length) out.push(empty("There is no tab here.", el("button", { text: "New Tab", onclick: () => newTab(w) })))
+      for (const g of parts) {
+        const shut = (w.folded || []).includes(g.key), titled = groups.length || repos.size > 1
+        if (titled) out.push(el("div", { class: "group" }, el("button", { class: "fold" + (shut ? " shut" : ""), "aria-expanded": String(!shut), onclick: () => act("group.fold", { ws: String(w.id), key: g.key }) }, sign("down"), g.color ? el("i", { class: "dot", style: "background:" + groupColor(g.color) }) : null, el("span", { text: g.name }), el("small", { text: String(g.tabs.length) })), g.group ? tool("more", "More for " + g.name, () => groupMenu(w, g.group)) : null))
+        if (shut && titled) continue
+        for (const t of g.tabs) out.push(tabRow(w, t, views.get(t.id) || {}, chosen && chosen() === t.id))
+      }
+    }
+    out.push(el("button", { class: "row faint", onclick: newSpace }, sign("plus"), el("span", {}, el("b", { text: "New Workspace" }))))
+    const at = box.scrollTop; box.replaceChildren(...out); box.scrollTop = at
+  }
+  listeners.add(draw); draw()
+  return () => listeners.delete(draw)
+}
+const groupColor = (c) => c.startsWith("#") ? c : colors[{ red: 1, green: 2, yellow: 3, blue: 4, magenta: 5, cyan: 6 }[c]] || "var(--accent)"
+
+function tabRow(w, t, v, on) {
+  const ids = leaves(t.root), a = agents().filter((x) => ids.includes(x.pane) && x.status !== "exited").sort((x, y) => "waiting working done".indexOf(x.status) - "waiting working done".indexOf(y.status))[0] || null
+  const what = t.asleep ? "asleep" : a && a.status === "waiting" ? a.prompt || a.message || "needs you" : [v.branch, v.counts].filter(Boolean).join("  ") || v.cwd || ""
+  return el("div", { class: "tab" + (on ? " on" : ""), oncontextmenu: (e) => { e.preventDefault(); tabMenu(t.id) } }, el("button", { class: "row", "aria-current": on ? "true" : null, onclick: () => go("#/tab/" + t.id) },
+    a ? el("i", { class: "letter " + a.status, "aria-hidden": "true", text: a.agent[0].toUpperCase() }) : t.asleep ? sign("moon") : sign("work"),
+    el("span", {}, el("b", { text: t.name || v.label || "Tab" }), el("small", { text: what })),
+    a && SAYS[a.status] ? el("em", { class: "tag " + a.status, text: SAYS[a.status] }) : ids.length > 1 ? el("em", { class: "tag", "aria-label": many(ids.length, "pane"), text: String(ids.length) }) : null), tool("more", "More for " + (t.name || v.label || "this tab"), () => tabMenu(t.id)))
+}
+
+// A new tab is opened and shown.
+async function openTab(params) {
+  const v = await act("tab.new", params)
+  if (v) { await act("tab.select", { tab: v.tab }); await until(() => tabOf(v.tab)); go("#/tab/" + v.tab) }
+}
+async function until(what) { for (let i = 0; i < 40 && !what(); i++) await sleep(50) }
+const here = () => { const f = current && tabOf(current.id), p = f && paneOf(current.pane); return p ? p.cwd : panes().length ? (paneOf((spaces()[0] && spaces()[0].tabs[0] || {}).active) || panes()[0]).cwd : "~" }
+
+let installed = null
+async function newTab(w) {
+  const ws = String(w.id), from = (w.tabs.find((t) => t.id === (current && current.id)) || w.tabs.find((t) => t.id === w.active_tab) || {}).active, cwd = (paneOf(from) || {}).cwd
+  installed = installed || ask("/api/agents").then((v) => v.agents).catch(() => { installed = null; return [] })
+  const list = await installed
+  menu("New tab in " + w.name, [
+    { icon: "work", label: "Shell", more: cwd ? "in " + cwd : "", go: () => openTab({ ws, from }) },
+    ...list.map((a) => ({ icon: "inbox", label: a.name, more: "an agent" + (cwd ? " in " + leaf(cwd) : ""), go: () => openTab({ ws, from, type: a.start }) })),
+    { icon: "trees", label: "In a Worktree…", more: "A checkout of its own for one task", go: () => newTree(cwd || "~", ws) },
+    { icon: "files", label: "In Another Folder…", go: () => form("New tab in a folder", [{ name: "cwd", label: "Folder", value: cwd || "~" }], "Open", async (v) => { const r = await call("file.stat", { path: v.cwd }); if (r.kind !== "dir") throw new Error("There is no folder " + v.cwd + "."); openTab({ ws, cwd: v.cwd }) }) },
+    { icon: "hub", label: "On Another Machine…", more: "with ssh", go: () => sshTab(ws) },
+    { icon: "history", label: "Reopen a Closed Tab…", go: async () => { const v = await act("tab.closed", { ws }); if (v) menu("Closed tabs", v.tabs.length ? v.tabs.map((t) => ({ icon: "history", label: t.label, more: t.cwd, go: async () => { const r = await act("tab.reopen", { ws, tab: t.tab }); if (r) { await until(() => tabOf(r.tab)); go("#/tab/" + r.tab) } } })) : [{ label: "No tab was closed here", off: true, go: () => {} }]) } },
+  ])
+}
+async function sshTab(ws) {
+  const r = await doing(async () => JSON.parse(await must(["@self", "machine", "ls", "--json"])))
+  if (!r) return
+  // Typed at a prompt, so only what names and addresses are made of.
+  const line = (to) => { const m = /^([\\w.@\\[\\]:-]*?)(?::(\\d+))?$$/.exec(to); return m && m[1] && !m[1].startsWith("-") ? "ssh " + (m[2] ? "-p " + m[2] + " " : "") + m[1] : "" }
+  const open = (to) => { const s = line(to); if (!s) throw new Error("That is no address such as me@host:22."); return openTab({ ws, type: s }) }
+  menu("Another machine", [...r.machines.filter((m) => m.kind === "saved" || m.kind === "ssh").map((m) => ({ icon: "hub", label: m.key, more: m.host, go: () => doing(() => open(m.host || m.key)) })), { icon: "plus", label: "Another Address…", go: () => form("Connect with ssh", [{ name: "to", label: "Address", place: "me@host:22" }], "Connect", (v) => open(v.to)) }])
+}
+const newSpace = () => form("New workspace", [{ name: "name", label: "Name", hint: "Left empty, one is made up." }, { name: "cwd", label: "Folder", value: "~" }], "Create", async (v) => { const r = await call("ws.new", { name: v.name, cwd: v.cwd, invent: !v.name }); hearAgain(); await until(() => tabOf(r.tab)); go("#/tab/" + r.tab) })
+
+function spaceMenu(w) {
+  const ws = String(w.id)
+  menu(w.name, [
+    { icon: "plus", label: "New Tab…", go: () => newTab(w) },
+    { icon: "files", label: "New Group…", go: () => form("New group", [{ name: "name", label: "Name" }, { name: "folder", label: "Folder", hint: "Tabs in it join by themselves. It may be empty." }], "Create", async (v) => { await call("group.new", { ws, ...v }); hearAgain() }) },
+    { icon: "settings", label: "Rename…", go: () => form("Rename the workspace", [{ name: "name", label: "Name", value: w.name }], "Rename", async (v) => { await call("ws.rename", { ws, name: v.name }); hearAgain() }) },
+    { icon: "moon", label: "Put to Sleep", more: "Ends its shells; they come back where they were", go: async () => { try { await call("ws.stop", { ws }); hearAgain() } catch (e) { if (await sure("Put " + w.name + " to sleep?", e.message + " It ends then.", "Put to Sleep", true)) act("ws.stop", { ws, force: true }) } } },
+    { icon: "close", label: "Close Workspace…", bad: true, go: async () => { if (await sure("Close " + w.name + "?", "Its " + many(w.tabs.length, "tab") + " and all that runs in them end.", "Close Workspace", true)) { await act("ws.close", { ws }); go("#/") } } },
+  ])
+}
+function groupMenu(w, g) {
+  menu(g.name, [
+    { icon: "settings", label: "Edit…", go: () => form("Edit the group", [{ name: "name", label: "Name", value: g.name }, { name: "folder", label: "Folder", value: g.folder }, { name: "color", label: "Color", kind: "choice", value: g.color || "", choices: [["", "None"], ["red", "Red"], ["yellow", "Yellow"], ["green", "Green"], ["cyan", "Cyan"], ["blue", "Blue"], ["magenta", "Magenta"]].concat(g.color && g.color.startsWith("#") ? [[g.color, g.color]] : []) }], "Save", async (v) => { await call("group.edit", { group: g.id, ...v }); hearAgain() }) },
+    w.groups.length > 1 ? { icon: "down", label: "Move to the Top", go: () => act("group.move", { group: g.id, to: 0 }) } : null,
+    { icon: "close", label: "Remove Group", more: "Its tabs stay", bad: true, go: () => act("group.rm", { group: g.id }) },
+  ])
+}
+
+function tabMenu(id) {
+  const f = tabOf(id); if (!f) return
+  const { space: w, tab: t } = f, ids = leaves(t.root), a = agents().find((x) => ids.includes(x.pane) && x.session_id), at = w.tabs.findIndex((x) => x.id === id), cwd = (paneOf(t.active) || {}).cwd
+  menu(nameOf(id), [
+    { icon: "settings", label: "Rename…", go: () => form("Rename the tab", [{ name: "name", label: "Name", value: t.name, hint: "Left empty, it goes by what runs in it." }], "Rename", async (v) => { await call("tab.rename", { tab: id, name: v.name }); hearAgain() }) },
+    a ? { icon: "branch", label: "Fork Agent Session", more: "A second one that knows the same", go: () => fork(a, w) } : null,
+    w.groups.length || t.group ? { icon: "files", label: "Move to a Group…", go: () => menu("Move to a group", w.groups.map((g) => ({ label: g.name, on: g.id === t.group, go: () => act("tab.group", { tab: id, group: g.id }) })).concat({ label: "No Group", on: !t.group, go: () => act("tab.group", { tab: id, group: 0 }) })) } : null,
+    at > 0 ? { icon: "back", label: "Move Up", go: () => act("tab.move", { tab: id, to: at - 1 }) } : null, at < w.tabs.length - 1 ? { icon: "next", label: "Move Down", go: () => act("tab.move", { tab: id, to: at + 1 }) } : null,
+    cwd ? { icon: "files", label: "Files", go: () => go("#/files/" + encodeURIComponent(cwd)) } : null, cwd ? { icon: "changes", label: "Changes", go: () => go("#/changes/" + encodeURIComponent(cwd)) } : null,
+    t.asleep ? { icon: "work", label: "Wake Up", go: () => act("tab.wake", { tab: id }) } : { icon: "moon", label: "Put to Sleep", go: async () => { try { await call("tab.sleep", { tab: id }); hearAgain() } catch (e) { if (await sure("Put this tab to sleep?", e.message + " It ends then.", "Put to Sleep", true)) act("tab.sleep", { tab: id, force: true }) } } },
+    { icon: "close", label: "Close Tab", bad: true, go: () => closeTab(id) },
+  ])
+}
+async function closeTab(id) {
+  const f = tabOf(id); if (!f) return
+  const busy = agents().filter((a) => leaves(f.tab.root).includes(a.pane) && a.status === "working"), ws = String(f.space.id)
+  if (busy.length && !await sure("Close " + nameOf(id) + "?", busy[0].agent + " is still working in it.", "Close Tab", true)) return
+  if (!await act("tab.close", { tab: id })) return
+  if (current && current.id === id) go("#/", true)
+  toast("The tab was closed.", "Reopen", async () => { const r = await act("tab.reopen", { ws, tab: id }); if (r) { await until(() => tabOf(r.tab)); go("#/tab/" + r.tab) } })
+}
+async function fork(a, w) {
+  const v = await doing(() => call("agent.line", { pane: a.pane }))
+  if (!v) return
+  if (!v.fork) { toast(a.agent + " can't be forked."); return }
+  if (a.status === "working" && !await sure("Fork it now?", a.agent + " is in the middle of a turn. The fork has only what came before that.", "Fork")) return
+  openTab({ ws: String(w.id), cwd: a.cwd, type: v.fork })
+}
+// One tab: all its panes side by side on a tablet, one at a time on a phone.
+let current = null, keyboardHigh = 0
+const broad = matchMedia("(min-width: 760px)")
+
+class Tab {
+  constructor(id, pane) {
+    const f = tabOf(id)
+    Object.assign(this, { id, pane: pane || (f ? f.tab.active : 0), terms: new Map(), shape: "", kept: new Map(), zoomed: false })
+    this.title = el("h1", {}); this.sub = el("small", {})
+    this.dots = el("div", { class: "dots", role: "tablist", "aria-label": "Panes" }); this.area = el("div", { class: "panes" }); this.foot = el("div", { class: "foot" })
+    this.fitter = tool("fit", "Fit to this screen", () => this.fit())
+    this.node = el("section", { class: "view tabview", "aria-label": "Tab" }, el("header", {}, el("button", { class: "tool back", "aria-label": "Back", onclick: back }, sign("back")), tool("sidebar", "Show or hide the sidebar", () => { keep("sidebar", !kept.sidebar); shape() }, { class: "tool wide" }),
+      el("button", { class: "titles", "aria-label": "Tabs", onclick: () => this.others() }, this.title, this.sub), this.fitter, tool("changes", "Changes", () => go("#/changes/" + encodeURIComponent(here()))), tool("more", "More", () => this.more())), this.dots, this.area, this.foot)
+    this.swipe(); this.draw = this.draw.bind(this); listeners.add(this.draw); this.draw()
+  }
+  stop() { listeners.delete(this.draw); for (const t of this.terms.values()) t.stop(); this.giveBack() }
+  draw() {
+    const f = tabOf(this.id)
+    if (!f) { if (all) { this.stop(); current = null; if (location.hash === "#/tab/" + this.id) go("#/", true); else shape() } return }
+    const ids = leaves(f.tab.root), v = f.view || {}
+    if (!ids.includes(this.pane)) this.pane = ids.includes(f.tab.active) ? f.tab.active : ids[0]
+    const a = agentOf(this.pane)
+    this.title.textContent = nameOf(this.id)
+    this.sub.textContent = [a && SAYS[a.status] ? a.agent + " " + SAYS[a.status] : "", v.branch, v.counts].filter(Boolean).join("  ·  ") || (paneOf(this.pane) || {}).cwd || ""
+    const shape = JSON.stringify([f.tab.root, f.tab.asleep, broad.matches, this.zoomed, broad.matches && !this.zoomed ? 0 : this.pane])
+    if (shape !== this.shape) { this.shape = shape; this.lay(f, ids) }
+    for (const [id, t] of this.terms) t.box.classList.toggle("on", id === this.pane && this.terms.size > 1)
+    this.dots.hidden = ids.length < 2 || (broad.matches && !this.zoomed)
+    this.dots.replaceChildren(...ids.map((id) => { const x = agentOf(id); return el("button", { role: "tab", "aria-selected": String(id === this.pane), class: x ? x.status : "", onclick: () => this.pick(id), text: x ? x.agent : paneName(paneOf(id)) }) }))
+  }
+  lay(f, ids) {
+    const shown = f.tab.asleep ? [] : broad.matches && !this.zoomed ? ids : [this.pane]
+    for (const [id, t] of this.terms) if (!shown.includes(id)) { t.stop(); this.terms.delete(id) }
+    for (const id of shown) if (!this.terms.has(id)) {
+      const t = new Term(id, { tapped: () => { if (this.pane !== id) this.pick(id); else if (this.input.direct) this.input.focus() }, drawn: (v, was) => { if (!was) this.auto(id) }, gone: () => hearAgain(), give: (files) => this.input.give(files), resized: () => { if (this.kept.has(id)) this.size(id) } })
+      t.node.addEventListener("focus", () => { if (this.pane !== id) this.pick(id) })
+      this.terms.set(id, t)
+    }
+    if (f.tab.asleep) { this.area.replaceChildren(empty("This tab is asleep. Its shells start again where they were.", el("button", { class: "go", text: "Wake Up", onclick: () => act("tab.wake", { tab: this.id }) }))); this.foot.replaceChildren(); this.input = null; return }
+    const build = (n, path) => {
+      if (n.Leaf) return this.terms.get(n.Leaf.pane).box
+      const s = n.Split, down = s.axis === "Vertical", a = build(s.a, path + "a"), b = build(s.b, path + "b"), box = el("div", { class: "split" + (down ? " down" : "") })
+      const cell = (x, part) => el("div", { class: "half", style: "flex:" + part + " 1 0" }, x), one = cell(a, s.ratio), two = cell(b, 1 - s.ratio), bar = el("div", { class: "bar", role: "separator", "aria-orientation": down ? "horizontal" : "vertical" })
+      bar.addEventListener("pointerdown", (e) => {
+        bar.setPointerCapture(e.pointerId); const r = box.getBoundingClientRect(); let to = s.ratio
+        const move = (m) => { to = Math.min(0.95, Math.max(0.05, down ? (m.clientY - r.top) / r.height : (m.clientX - r.left) / r.width)); one.style.flex = to + " 1 0"; two.style.flex = 1 - to + " 1 0" }
+        bar.onpointermove = move; bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = bar.onpointerup = null; if (to !== s.ratio) act("pane.ratio", { tab: this.id, path, ratio: to }) }
+      })
+      box.append(one, bar, two); return box
+    }
+    this.area.replaceChildren(shown.length > 1 ? build(f.tab.root, "") : this.terms.get(shown[0]).box)
+    this.rest(this.resting)
+    this.type()
+  }
+  // Behind another page it isn't asked for.
+  rest(yes) { this.resting = yes; for (const t of this.terms.values()) if (yes) t.stop(); else { t.start(); t.toEnd() } }
+  type() {
+    const a = agentOf(this.pane), name = a && a.status !== "exited" ? a.agent : ""
+    if (this.input && this.input.id === this.pane && this.input.agent === name) return
+    this.input = new Typing(this.terms.get(this.pane), paneOf(this.pane) || { pane: this.pane, cwd: "~" }, name)
+    this.foot.replaceChildren(this.input.node)
+  }
+  pick(id) { this.pane = id; this.draw(); if (this.terms.has(id)) this.type(); call("pane.focus", { pane: id }).catch(() => {}) }
+  // A swipe along the header or the names of the panes goes to the next one.
+  swipe() {
+    let from = null
+    for (const n of [this.node.firstChild, this.dots]) {
+      n.addEventListener("pointerdown", (e) => { from = [e.clientX, e.clientY] })
+      n.addEventListener("pointerup", (e) => {
+        if (!from) return
+        const x = e.clientX - from[0], far = Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(e.clientY - from[1]); from = null
+        const f = tabOf(this.id); if (!far || !f) return
+        const ids = leaves(f.tab.root), at = ids.indexOf(this.pane) + (x < 0 ? 1 : -1)
+        if (this.dots.hidden || at < 0 || at >= ids.length) { const i = f.space.tabs.findIndex((t) => t.id === this.id) + (x < 0 ? 1 : -1); if (f.space.tabs[i]) go("#/tab/" + f.space.tabs[i].id, true) } else this.pick(ids[at])
+      })
+    }
+  }
+  // Nobody else looks at it, so it may have the size of this screen without being asked.
+  auto(id) {
+    const f = tabOf(this.id); if (!f) return
+    if (kept.fit === "always" || (kept.fit === "free" && !f.space.clients.length)) this.size(id)
+  }
+  size(id) {
+    const t = this.terms.get(id); if (!t || !t.view || !t.node.clientWidth) return
+    const to = t.fits(), [rows, cols] = t.view.size
+    if (!this.kept.has(id)) this.kept.set(id, { rows, cols })
+    if (to.rows !== rows || to.cols !== cols) call("pane.resize", { pane: id, ...to }).catch(failed)
+    this.fitter.setAttribute("aria-pressed", "true")
+  }
+  fit() {
+    if (this.kept.size) { this.giveBack(true); toast("It has its former size again."); return }
+    for (const id of this.terms.keys()) this.size(id)
+    toast("It has the size of this screen until you leave it.")
+  }
+  // A window that shows it gets its size back; where there is none the next one to come sets its own.
+  giveBack(asked) {
+    const f = tabOf(this.id)
+    if (asked || (f && f.space.clients.length)) for (const [id, s] of this.kept) call("pane.resize", { pane: id, ...s }).catch(() => {})
+    this.kept.clear(); this.fitter.removeAttribute("aria-pressed")
+  }
+  turned() { this.draw(); requestAnimationFrame(() => { for (const [id, t] of this.terms) { if (this.kept.has(id)) this.size(id); t.toEnd() } }) }
+  others() {
+    const f = tabOf(this.id); if (!f) return
+    menu(f.space.name, f.space.tabs.map((t) => { const a = agents().find((x) => leaves(t.root).includes(x.pane)); return { icon: a ? "inbox" : "work", label: nameOf(t.id), more: a && SAYS[a.status] ? a.agent + " " + SAYS[a.status] : "", on: t.id === this.id, go: () => go("#/tab/" + t.id, true) } }).concat({ icon: "plus", label: "New Tab…", go: () => newTab(f.space) }))
+  }
+  more() {
+    const f = tabOf(this.id), t = this.terms.get(this.pane), p = paneOf(this.pane); if (!f) return
+    const ids = leaves(f.tab.root), cwd = p ? p.cwd : "~", at = encodeURIComponent(cwd), a = agentOf(this.pane)
+    const split = async (down) => { const r = await act("pane.split", { pane: this.pane, down }); if (r) { await until(() => paneOf(r.pane)); this.pane = r.pane; this.draw() } }
+    menu(nameOf(this.id), [
+      { head: "Here" },
+      { icon: "files", label: "Files", go: () => go("#/files/" + at) }, { icon: "hub", label: "GitHub", go: () => go("#/hub/" + at) }, { icon: "trees", label: "Worktrees", go: () => go("#/trees/" + at) }, { icon: "info", label: "Processes and Ports", go: () => go("#/info/" + this.pane) },
+      { head: "Terminal" },
+      t && { icon: "search", label: "Find in the Scrollback…", go: () => this.find() },
+      t && { icon: "file", label: "Copy What Is Shown", go: () => copy(t.text(), "The text") },
+      t && { icon: "clip", label: "Paste", go: () => doing(async () => { if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error("This browser lets no page read the clipboard. Hold a finger on the line below and choose Paste."); t.paste(await navigator.clipboard.readText()) }) },
+      !a && { icon: "history", label: "Recent Commands…", go: () => this.recent(cwd) },
+      a && { icon: "changes", label: "Have It Review the Changes", go: () => this.review(cwd) },
+      a && a.session_id ? { icon: "branch", label: "Fork Agent Session", go: () => fork(a, f.space) } : null,
+      t && { icon: "close", label: "Clear the Scrollback", go: () => act("pane.clear", { pane: this.pane }) },
+      { head: "Panes" },
+      { icon: "split", label: "Split to the Right", go: () => split(false) }, { icon: "split", label: "Split Below", go: () => split(true) },
+      ids.length > 1 && broad.matches ? { icon: "fit", label: this.zoomed ? "Show All Panes" : "Show Only This Pane", go: () => { this.zoomed = !this.zoomed; this.draw() } } : null,
+      ids.length > 1 ? { icon: "next", label: "Swap With the Next", go: () => act("pane.swap", { pane: this.pane, with: ids[(ids.indexOf(this.pane) + 1) % ids.length] }) } : null,
+      ids.length > 1 ? { icon: "work", label: "Give It a Tab of Its Own", go: async () => { const r = await act("pane.move", { pane: this.pane }); if (r) { await until(() => tabOf(r.tab)); go("#/tab/" + r.tab) } } } : null,
+      ids.length > 1 ? { icon: "close", label: "Close Pane", bad: true, go: async () => { if (await sure("Close this pane?", "What runs in it ends.", "Close Pane", true)) act("pane.close", { pane: this.pane }) } } : null,
+      { head: "Tab" },
+      { icon: "more", label: "Rename, Group, Sleep…", go: () => tabMenu(this.id) }, { icon: "close", label: "Close Tab", bad: true, go: () => closeTab(this.id) },
+    ])
+  }
+  find() {
+    const list = el("div", { class: "list" }), input = el("input", { type: "search", "aria-label": "Find", placeholder: "Find in the scrollback", autocapitalize: "off", autocorrect: "off", spellcheck: "false" }), t = this.terms.get(this.pane); let text = null
+    const d = dialog("Find", el("div", {}, input, list))
+    const look = async () => {
+      const q = input.value.toLowerCase()
+      text = text || call("pane.capture", { pane: this.pane, scrollback: true }).then((v) => v.text.replace(/\\n$$/, "").split(LF))
+      const lines = await text, out = []
+      if (q) for (let i = lines.length - 1; i >= 0 && out.length < 100; i--) if (lines[i].toLowerCase().includes(q)) out.push(i)
+      list.replaceChildren(...(q && !out.length ? [empty("Nothing has “" + input.value + "” in it.")] : out.map((i) => el("button", { class: "row", onclick: () => { d.close(); t.show(lines.length - i) } }, el("span", {}, el("b", { class: "mono", text: lines[i].trim() }))))))
+    }
+    input.addEventListener("input", () => look().catch(failed)); input.focus()
+  }
+  async recent(cwd) {
+    const v = await doing(() => call("ran.list", { cwd })); if (!v) return
+    const rows = v.ran.sort((a, b) => b.here - a.here || b.at - a.at).slice(0, 80)
+    menu("Recent commands", rows.length ? rows.map((r) => ({ icon: r.code ? "close" : "check", label: r.cmd, more: ago(Date.now() / 1000 - (v.now - r.at)) + (r.here ? ", here" : ""), go: () => this.input.put(r.cmd) })) : [{ label: "No command ran here yet", off: true, go: () => {} }])
+  }
+  async review(cwd) {
+    const d = await doing(() => must(["git", "diff", "--no-ext-diff", "--no-color", "HEAD"], cwd)); if (d === undefined) return
+    if (d === true || !d.trim()) { toast("Nothing has changed."); return }
+    if (d.length > 200000) { toast("The changes are too large to paste. Ask the agent to run git diff itself."); return }
+    this.input.direct = false; this.input.lay(); this.input.put("Please review these changes:" + LF + LF + d)
+  }
+}
+// The agents: who needs you, who is done, and the rest. A question can be answered right there.
+function inbox(box) {
+  let open = 0, term = null, board = false
+  const shut = () => { if (term) { term.stop(); term = null } }
+  const show = (a) => { shut(); open = open === a.pane ? 0 : a.pane; if (open) { term = new Term(open, { small: true }); term.node.style.fontSize = "11px" } draw(true) }
+  const card = (a) => {
+    const on = open === a.pane, f = tabWith(a.pane), key = (label, s, name) => el("button", { text: label, "aria-label": name, onclick: () => type(a.pane, s) })
+    const app = () => term && term.view && term.view.app_keys
+    return el("article", { class: "card " + a.status + (on ? " open" : "") }, el("button", { class: "top", "aria-expanded": String(on), onclick: () => show(a) }, el("i", { class: "letter " + a.status, "aria-hidden": "true", text: a.agent[0].toUpperCase() }), el("span", {}, el("b", { text: f ? nameOf(f.tab.id) : a.title || a.agent }), el("small", { text: [a.agent, leaf(a.cwd), a.since ? ago(a.since) : ""].filter(Boolean).join("  ·  ") })), el("em", { class: "tag " + a.status, text: SAYS[a.status] || a.status })),
+      a.prompt || a.message ? el("p", { class: "said", text: a.prompt || a.message }) : null,
+      on ? term.box : null,
+      on ? el("div", { class: "answers", role: "group", "aria-label": "Answer" }, key("1", "1"), key("2", "2"), key("3", "3"), el("button", { text: "↑", "aria-label": "Up", onclick: () => type(a.pane, keyText("ArrowUp", {}, app())) }), el("button", { text: "↓", "aria-label": "Down", onclick: () => type(a.pane, keyText("ArrowDown", {}, app())) }), key("Enter", CR), key("Esc", ESC)) : null,
+      on ? reply(a, () => term) : null,
+      el("div", { class: "buttons" }, a.status === "waiting" || a.status === "done" ? el("button", { class: "quiet", text: "Dealt With", onclick: () => act("agent.handled", { pane: a.pane }) }) : null, el("button", { class: on ? "" : "quiet", text: "Open", onclick: () => go("#/pane/" + a.pane) })))
+  }
+  const draw = (now) => {
+    // While something is typed there, the list waits.
+    if (!now && box.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return
+    if (!all) { box.replaceChildren(el("p", { class: "note", text: "Loading…" })); return }
+    const live = agents(), by = (f) => live.filter(f).sort((a, b) => a.since - b.since), at = box.scrollTop
+    const needs = by((a) => a.status === "waiting" && !a.handled), done = by((a) => a.status === "done" && !a.handled).reverse(), works = by((a) => a.status === "working"), rest = live.filter((a) => ![...needs, ...done, ...works].includes(a))
+    if (open && !live.some((a) => a.pane === open)) { shut(); open = 0 }
+    const parts = [["Needs you", needs], ["Done", done], ["Working", works], [board ? "Idle" : "Other agents", rest]].filter((p) => board || p[1].length)
+    const top = el("div", { class: "choice", role: "group", "aria-label": "View" }, ["Inbox", "Board"].map((n, i) => el("button", { text: n, "aria-pressed": String(board === !!i), onclick: () => { board = !!i; draw(true) } })))
+    box.replaceChildren(live.length ? top : empty("No agent is running. Start one with a new tab.", spaces()[0] ? el("button", { text: "New Tab", onclick: () => newTab(spaces()[0]) }) : null), el("div", { class: board ? "board" : "cards" }, parts.map(([name, list]) => el("section", {}, el("h2", { text: name + (board ? "  " + list.length : "") }), list.map(card)))))
+    if (!board && live.length && !needs.length && !done.length) top.after(el("p", { class: "note", text: "Nobody needs you." }))
+    box.scrollTop = at
+    if (term) { term.start(); term.toEnd() }
+  }
+  listeners.add(draw); draw()
+  return () => { listeners.delete(draw); shut() }
+}
+function reply(a, term) {
+  const t = el("textarea", { rows: 1, "aria-label": "Answer " + a.agent, placeholder: "Answer " + a.agent, value: drafts.get(a.pane), oninput: () => { drafts.set(a.pane, t.value); t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px" } })
+  return el("div", { class: "write" }, t, el("button", { class: "go round", "aria-label": "Send", onclick: async () => {
+    const s = t.value; if (!s) return
+    t.value = ""; drafts.set(a.pane, ""); type(a.pane, pasted(s, term() && term().view && term().view.paste)); await sleep(120); type(a.pane, CR); t.blur()
+  } }, sign("send")))
+}
+// Files of the computer: looking around, reading, changing, and carrying them to the phone and back.
+const PICTURES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", bmp: "image/bmp", ico: "image/x-icon", avif: "image/avif" }
+const size = (n) => n < 1024 ? n + " bytes" : n < 1048576 ? (n / 1024).toFixed(1) + " KiB" : (n / 1048576).toFixed(1) + " MiB"
+const filesAt = (dir) => "#/files/" + encodeURIComponent(dir), fileAt = (path, line) => "#/file/" + encodeURIComponent(path) + (line ? "/" + line : "")
+
+function files(dir) {
+  const box = el("div", { class: "list" }), filter = el("input", { type: "search", "aria-label": "Filter", placeholder: "Filter, or Enter to find in all folders", autocapitalize: "off", autocorrect: "off", spellcheck: "false" }); let got = null, hidden = false
+  const row = (name, folder) => el("div", { class: "tab" }, el("button", { class: "row", onclick: () => go(folder ? filesAt(under(dir, name)) : fileAt(under(dir, name))) }, sign(folder ? "files" : "file"), el("span", {}, el("b", { text: name }))), tool("more", "More for " + name, () => fileMenu(under(dir, name), folder)))
+  const draw = () => {
+    const q = filter.value.toLowerCase(), ok = (n) => q ? n.toLowerCase().includes(q) : hidden || !n.startsWith("."), dirs = got.dirs.filter(ok), rest = got.files.filter(ok), dots = got.dirs.concat(got.files).filter((n) => n.startsWith(".")).length
+    box.replaceChildren(...[!q && above(dir) !== dir ? el("button", { class: "row", onclick: () => go(filesAt(above(dir)), true) }, sign("back"), el("span", {}, el("b", { text: ".." }))) : null, ...dirs.map((d) => row(d, true)), ...rest.map((f) => row(f, false)), !dirs.length && !rest.length ? empty(q ? "Nothing here is called that." : "The folder is empty.") : null, dots && !q ? el("button", { class: "row faint", onclick: () => { hidden = !hidden; draw() } }, el("span", {}, el("b", { text: hidden ? "Hide those with a dot" : many(dots, "hidden one") }))) : null].filter(Boolean))
+  }
+  filter.addEventListener("input", () => got && draw()); filter.addEventListener("keydown", (e) => { if (e.key === "Enter" && filter.value) findFiles(dir, filter.value) })
+  fill(box, async () => { got = await call("file.list", { path: dir }); setTimeout(draw); return [] })
+  return page(leaf(dir), [crumbs(dir), filter, box], { actions: [tool("search", "Find in files", () => findText(dir)), tool("plus", "New", () => menu("New in " + leaf(dir), [
+    { icon: "file", label: "New File…", go: () => form("New file", [{ name: "name", label: "Name" }], "Create", async (v) => { const p = under(dir, v.name.trim()); if (!v.name.trim()) throw new Error("It needs a name."); if ((await call("file.stat", { path: p })).kind !== "none") throw new Error("There is already something called that."); await call("file.write", { path: p, data: "" }); go(fileAt(p)) }) },
+    unix(dir) && { icon: "files", label: "New Folder…", go: () => form("New folder", [{ name: "name", label: "Name" }], "Create", async (v) => { if (!v.name.trim()) throw new Error("It needs a name."); await must(["mkdir", "--", under(dir, v.name.trim())]); go(filesAt(under(dir, v.name.trim()))) }) },
+    { icon: "clip", label: "From This Device…", go: () => bring(dir) },
+    { icon: "work", label: "Open a Tab Here", go: () => openTab({ ws: String(((current && tabOf(current.id)) || { space: spaces()[0] }).space.id), cwd: dir }) },
+  ]))] })
+}
+function crumbs(path) {
+  const parts = path.split("/").filter(Boolean); let at = path.startsWith("/") ? "" : null
+  const out = el("nav", { class: "crumbs", "aria-label": "Folder" }, path.startsWith("/") ? el("button", { text: "/", onclick: () => go(filesAt("/")) }) : null, ...parts.map((p) => { at = at === null ? p : at + "/" + p; const to = at; return el("button", { text: p, onclick: () => go(filesAt(to)) }) }))
+  requestAnimationFrame(() => { out.scrollLeft = out.scrollWidth }); return out
+}
+function bring(dir) {
+  const i = el("input", { type: "file", multiple: true, hidden: true, onchange: async () => {
+    for (const f of i.files) await doing(async () => {
+      if (f.size > 16777216) throw new Error(f.name + " is larger than 16 MiB.")
+      const p = under(dir, f.name.replace(/[/\\\\]/g, "_"))
+      if ((await call("file.stat", { path: p })).kind !== "none" && !await sure("Replace " + f.name + "?", "There is already one in " + leaf(dir) + ".", "Replace", true)) return
+      await call("file.write", { path: p, data: b64Of(new Uint8Array(await f.arrayBuffer())) }); toast(f.name + " is in " + leaf(dir) + ".")
+    })
+    i.remove(); render()
+  } })
+  document.body.append(i); i.click()
+}
+function fileMenu(path, folder) {
+  menu(leaf(path), [
+    current && { icon: "inbox", label: "Give to the Terminal", more: "Types its path in " + nameOf(current.id), go: () => { const p = path; go("#/tab/" + current.id); setTimeout(() => current && current.input && current.input.put(/[\\s'"()&;$$]/.test(p) ? "'" + p.split("'").join("'\\\\''") + "' " : p + " "), 50) } },
+    !folder && { icon: "pull", label: "Save to This Device", go: () => take(path) },
+    { icon: "file", label: "Copy Its Path", go: () => copy(path, "The path") },
+    unix(path) && { icon: "settings", label: "Rename…", go: () => form("Rename", [{ name: "name", label: "Name", value: leaf(path) }], "Rename", async (v) => { const to = under(above(path), v.name.trim()); if (!v.name.trim() || to === path) return; if ((await call("file.stat", { path: to })).kind !== "none") throw new Error("There is already something called that."); await must(["mv", "--", path, to]); if (route()[0] === "file") go(fileAt(to), true); else render() }) },
+    unix(path) && { icon: "close", label: "Delete…", bad: true, go: async () => { if (await sure("Delete " + leaf(path) + "?", (folder ? "The folder and everything in it are" : "It is") + " gone for good.", "Delete", true) && await doing(() => must(["rm", "-rf", "--", path], "~", 60000), leaf(path) + " was deleted.")) { if (route()[0] === "file") back(); else render() } } },
+  ])
+}
+// Reads a file piece by piece.
+async function whole(path, most) {
+  const out = []; let at = 0, total = 0
+  do { const v = await call("file.part", { path, at, len: 1048576 }); const b = bytesOf(v.data); total = v.size; out.push(b); at += b.length; if (!b.length) break } while (at < total && at < most)
+  return { blob: out, size: total, bytes: () => { const a = new Uint8Array(at); let n = 0; for (const b of out) { a.set(b, n); n += b.length } return a } }
+}
+const take = (path) => doing(async () => {
+  toast("Fetching " + leaf(path) + "…")
+  const w = await whole(path, 268435456); if (w.size > 268435456) throw new Error("It is larger than 256 MiB.")
+  const kind = PICTURES[path.split(".").pop().toLowerCase()] || "application/octet-stream", f = new File(w.blob, leaf(path), { type: kind })
+  // An app on an iPhone has no downloads, but it can share.
+  if (/iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }) } catch (e) { if (e.name === "NotAllowedError") menu(leaf(path), [{ icon: "pull", label: "Share or Save", go: () => navigator.share({ files: [f] }).catch(() => {}) }]) } return }
+  const to = URL.createObjectURL(f), a = el("a", { href: to, download: leaf(path) }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(to), 60000)
+})
+
+function file(path, line) {
+  const box = el("div", { class: "reader" }), ext = path.split(".").pop().toLowerCase(); let text = "", stamp = "", plain = false, cut = false
+  const edit = tool("edit", "Edit", () => editor()), p = page(leaf(path), [box], { up: filesAt(above(path)), actions: [edit, tool("more", "More", () => fileMenu(path, false))] })
+  edit.hidden = true
+  const show = () => {
+    const marked = /^(md|markdown|mdx)$$/.test(ext)
+    box.replaceChildren(...[cut ? el("p", { class: "note", text: "Only the first 2 MiB are shown." }) : null, marked ? el("div", { class: "choice" }, ["Read", "Source"].map((n, i) => el("button", { text: n, "aria-pressed": String(plain === !!i), onclick: () => { plain = !!i; show() } }))) : null, marked && !plain ? el("div", { class: "prose" }, prose(text, above(path))) : text ? code(text, ext) : empty("The file is empty.")].filter(Boolean))
+    if (line) { const l = box.querySelectorAll(".code > div")[line - 1]; if (l) { l.classList.add("found"); requestAnimationFrame(() => l.scrollIntoView({ block: "center" })) } }
+  }
+  const editor = () => {
+    const t = el("textarea", { class: "code", "aria-label": "Text of " + leaf(path), spellcheck: "false", autocapitalize: "off", autocorrect: "off", value: text })
+    edit.hidden = true; p.guard = () => t.value !== text
+    const save = async () => {
+      // Another program may have written it meanwhile.
+      const now = await call("file.stat", { path })
+      if (now.stamp !== stamp && !await sure("Write over it?", leaf(path) + " was changed by another program since you opened it.", "Write Over It", true)) return
+      await call("file.write", { path, data: b64Text(t.value) }); text = t.value; stamp = (await call("file.stat", { path })).stamp; p.guard = null; edit.hidden = false; show(); toast(leaf(path) + " was saved.")
+    }
+    box.replaceChildren(t, el("div", { class: "buttons stuck" }, el("button", { text: "Cancel", onclick: async () => { if (t.value === text || await sure("Throw away your changes?", "What you typed is gone then.", "Throw Away", true)) { p.guard = null; edit.hidden = false; show() } } }), el("button", { class: "go", text: "Save", onclick: () => doing(save) })))
+    t.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); doing(save) } else if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); t.setRangeText(text.includes("\\n\\t") ? "\\t" : "  ", t.selectionStart, t.selectionEnd, "end") } }); t.focus()
+  }
+  fill(box, async () => {
+    if (PICTURES[ext]) { const w = await whole(path, 33554432), at = URL.createObjectURL(new Blob(w.blob, { type: PICTURES[ext] })); return [el("img", { class: "picture", src: at, alt: leaf(path), onload: () => URL.revokeObjectURL(at) }), el("p", { class: "note", text: size(w.size) })] }
+    stamp = (await call("file.stat", { path })).stamp
+    const w = await whole(path, 2097152), b = w.bytes()
+    if (b.subarray(0, 8192).includes(0)) return empty("This isn't text. It has " + size(w.size) + ".", el("button", { text: "Save to This Device", onclick: () => take(path) }))
+    text = new TextDecoder().decode(b); cut = w.size > b.length
+    // What isn't whole, or wouldn't come out as it went in, is only to be read.
+    edit.hidden = cut || b64Text(text) !== b64Of(b)
+    setTimeout(show); return []
+  })
+  return p
+}
+
+// Colors for code, by rules that fit most languages.
+const WORDS = new Set("abstract as async await break case catch class const continue def default defer del do elif else end enum export extends fail fails false finally fn for from func function go if impl implements import in interface is lambda let local loop match module move mut namespace needs new nil none not null of or package pass priv private protected pub public raise return select self static struct super switch then this throw trait true try type typeof union unsafe until use using var void when where while with yield False None True and echo fi done esac".split(" "))
+function code(text, ext, from) {
+  const hash = /^(py|sh|bash|zsh|fish|rb|yml|yaml|toml|conf|ini|pl|r|nix|make|mk|cmake|dockerfile|tf)$$/.test(ext), rule = new RegExp("(" + (hash ? "#.*$$" : ext === "sql" || ext === "lua" || ext === "hs" ? "--.*$$" : "\\\\/\\\\/.*$$|\\\\/\\\\*.*?(?:\\\\*\\\\/|$$)|^\\\\s*\\\\*.*$$") + ")|(\\"(?:[^\\"\\\\\\\\]|\\\\\\\\.)*\\"?|'(?:[^'\\\\\\\\\\\\n]|\\\\\\\\.)*'|`(?:[^`\\\\\\\\]|\\\\\\\\.)*`?)|(\\\\b\\\\d[\\\\w.]*\\\\b)|([A-Za-z_$$][\\\\w$$]*)(\\\\s*\\\\()?", "g")
+  const lines = text.replace(/\\r?\\n$$/, "").split(/\\r?\\n/), box = el("div", { class: "code", tabindex: "0", style: "--wide:" + String(lines.length + (from || 1)).length + "ch" }), colored = lines.length < 6000 && !/^(txt|log|csv|md)$$/.test(ext)
+  for (const l of lines) {
+    const row = el("div"); let at = 0
+    if (colored && l.length < 2000) for (const m of l.matchAll(rule)) {
+      const kind = m[1] ? "c" : m[2] ? "s" : m[3] ? "n" : WORDS.has(m[4]) ? "k" : m[5] ? "f" : /^[A-Z]/.test(m[4]) ? "t" : ""
+      if (!kind) continue
+      const word = m[4] || m[0]; row.append(l.slice(at, m.index), el("span", { class: kind, text: word })); at = m.index + word.length
+    }
+    row.append(l.slice(at)); box.append(row)
+  }
+  return box
+}
+
+// Markdown as it is meant, made of elements one by one: nothing in a file is ever taken for HTML.
+function inline(s, dir) {
+  const out = [], rule = /`([^`]+)`|!\\[([^\\]]*)\\]\\(([^)\\s]+)[^)]*\\)|\\[([^\\]]+)\\]\\(([^)\\s]+)[^)]*\\)|\\*\\*(.+?)\\*\\*|__(.+?)__|\\*([^*\\s][^*]*)\\*|\\b_([^_]+)_\\b|~~(.+?)~~|(https?:\\/\\/[^\\s<>)]+)/g; let at = 0
+  const link = (to, kids) => /^https?:\\/\\//.test(to) ? el("a", { href: to, target: "_blank", rel: "noopener noreferrer" }, kids) : dir && !/^[a-z]+:|^#/i.test(to) ? el("a", { href: fileAt(to.startsWith("/") ? to : under(dir, to.replace(/^\\.\\//, "").split("#")[0])) }, kids) : el("span", {}, kids)
+  for (const m of s.matchAll(rule)) {
+    out.push(s.slice(at, m.index)); at = m.index + m[0].length
+    out.push(m[1] ? el("code", { text: m[1] }) : m[3] ? link(m[3], [m[2] || leaf(m[3])]) : m[5] ? link(m[5], inline(m[4], dir)) : m[6] || m[7] ? el("strong", {}, inline(m[6] || m[7], dir)) : m[8] || m[9] ? el("em", {}, inline(m[8] || m[9], dir)) : m[10] ? el("s", {}, inline(m[10], dir)) : link(m[11], [m[11]]))
+  }
+  out.push(s.slice(at)); return out
+}
+function prose(text, dir) {
+  const out = [], lines = text.replace(/\\r/g, "").replace(/<!--[\\s\\S]*?-->/g, "").split(LF); let i = 0
+  const starts = (l) => /^(#{1,6} |```|~~~|\\s*([-*+]|\\d+[.)]) |>|\\s*\\|)/.test(l) || /^\\s*([-*_])(\\s*\\1){2,}\\s*$$/.test(l)
+  while (i < lines.length) {
+    const l = lines[i]; let m
+    if (!l.trim()) { i++; continue }
+    if ((m = /^\\s*(```+|~~~+)\\s*(\\S*)/.exec(l))) { const body = []; i++; while (i < lines.length && !lines[i].trim().startsWith(m[1])) body.push(lines[i++]); i++; out.push(code(body.join(LF), m[2] || "txt")); continue }
+    if ((m = /^(#{1,6})\\s+(.*?)\\s*#*$$/.exec(l))) { out.push(el("h" + Math.min(6, m[1].length + 1), {}, inline(m[2], dir))); i++; continue }
+    if (/^\\s*([-*_])(\\s*\\1){2,}\\s*$$/.test(l)) { out.push(el("hr")); i++; continue }
+    if (l.startsWith(">")) { const body = []; while (i < lines.length && lines[i].startsWith(">")) body.push(lines[i++].replace(/^> ?/, "")); out.push(el("blockquote", {}, prose(body.join(LF), dir))); continue }
+    if (/^\\s*\\|/.test(l) && /^\\s*\\|?[\\s:|-]+$$/.test(lines[i + 1] || "")) { const cut = (x) => x.trim().replace(/^\\||\\|$$/g, "").split("|"), t = el("table", {}, el("tr", {}, cut(l).map((c) => el("th", {}, inline(c.trim(), dir))))); i += 2; while (i < lines.length && /^\\s*\\|/.test(lines[i])) t.append(el("tr", {}, cut(lines[i++]).map((c) => el("td", {}, inline(c.trim(), dir))))); out.push(el("div", { class: "table" }, t)); continue }
+    if ((m = /^(\\s*)([-*+]|\\d+[.)])\\s+/.exec(l))) {
+      const list = el(/\\d/.test(m[2]) ? "ol" : "ul"), deep = m[1].length
+      while (i < lines.length && (m = /^(\\s*)([-*+]|\\d+[.)])\\s+(.*)$$/.exec(lines[i])) && m[1].length >= deep) {
+        const body = [m[3]], inset = m[1].length + m[2].length + 1; i++
+        while (i < lines.length && lines[i].trim() && (/^\\s*/.exec(lines[i])[0].length >= Math.min(inset, m[1].length + 2) || !starts(lines[i]))) body.push(lines[i++].slice(Math.min(inset, /^\\s*/.exec(lines[i - 1])[0].length)))
+        const tick = /^\\[([ xX])\\]\\s+/.exec(body[0]); if (tick) body[0] = body[0].slice(tick[0].length)
+        const kids = prose(body.join(LF), dir); if (kids[0] && kids[0].tagName === "P") kids.splice(0, 1, ...kids[0].childNodes)
+        list.append(el("li", { class: tick ? "ticked" : "" }, tick ? el("input", { type: "checkbox", disabled: true, checked: tick[1] !== " " }) : null, kids))
+        while (i < lines.length && !lines[i].trim() && /^\\s*([-*+]|\\d+[.)])\\s/.test(lines[i + 1] || "")) i++
+      }
+      out.push(list); continue
+    }
+    const body = [l]; i++
+    while (i < lines.length && lines[i].trim() && !starts(lines[i])) body.push(lines[i++])
+    out.push(el("p", {}, inline(body.join(" "), dir)))
+  }
+  return out
+}
+
+function findFiles(dir, q) {
+  const box = el("div", { class: "list" }); dialog("Files like “" + q + "”", box)
+  fill(box, async () => { const r = best(await filesIn(dir), q.toLowerCase()).slice(0, 100); return r.length ? r.map((f) => el("button", { class: "row", onclick: (e) => { e.target.closest("dialog").close(); go(fileAt(under(dir, f))) } }, sign("file"), el("span", {}, el("b", { text: leaf(f) }), el("small", { text: f })))) : empty("No file here is called that, or this isn't in a repository.") })
+}
+function findText(dir) {
+  const list = el("div", { class: "list" }), input = el("input", { type: "search", "aria-label": "Find in files", placeholder: "Find in files", autocapitalize: "off", autocorrect: "off", spellcheck: "false", enterkeyhint: "search" }), d = dialog("Find in " + leaf(dir), el("form", { onsubmit: (e) => {
+    e.preventDefault(); const q = input.value; if (!q) return
+    input.blur(); fill(list, async () => {
+      const r = await run(["git", "-c", "core.quotePath=false", "grep", "--untracked", "-n", "-z", "-I", "-i", "-F", "--max-count=20", "-e", q], dir, 30000)
+      if (r.code > 1) throw new Error(/not a git/.test(r.err) ? "Finding in files works in a repository." : r.err.trim() || "git grep failed.")
+      const hits = r.out.split(LF).filter(Boolean).slice(0, 300).map((l) => l.split("\\0")); let last = ""
+      if (!hits.length) return empty("Nothing has “" + q + "” in it.")
+      return hits.flatMap(([f, n, s]) => { const head = f !== last ? el("h3", { text: f }) : null; last = f; return [head, el("button", { class: "row", onclick: () => { d.close(); go(fileAt(under(dir, f), n)) } }, el("small", { class: "number", text: n }), el("span", {}, el("b", { class: "mono", text: (s || "").trim().slice(0, 200) })))] })
+    })
+  } }, input, list)); input.focus()
+}
+// What has changed in a repository: staging, throwing away, committing, pushing, branches and the history.
+const WHAT = { M: "changed", A: "added", D: "deleted", R: "renamed", C: "copied", U: "conflict", "?": "new", T: "other kind" }
+const git = (top, args, limit) => must(["git", "-c", "core.quotePath=false", "--literal-pathspecs", ...args], top, limit)
+const topOf = async (cwd) => { const r = await run(["git", "rev-parse", "--show-toplevel"], cwd); return r.code ? "" : r.out.trim() }
+const noRepo = (cwd) => empty("There is no repository in " + leaf(cwd) + ".", el("button", { text: "Make One Here", onclick: () => doing(async () => { await must(["git", "init"], cwd); render() }) }))
+
+async function statusOf(top) {
+  const parts = (await git(top, ["status", "--porcelain=v1", "--branch", "--untracked-files=all", "-z"])).split("\\0").filter(Boolean), out = { branch: "", up: "", ahead: 0, behind: 0, files: [] }
+  const h = parts.length && parts[0].startsWith("## ") ? parts.shift().slice(3) : "", m = /^(?:No commits yet on )?(.+?)(?:\\.\\.\\.(\\S+))?(?: \\[(.*)\\])?$$/.exec(h)
+  if (m) { out.branch = m[1]; out.up = m[2] || ""; const n = (w) => +((new RegExp(w + " (\\\\d+)").exec(m[3] || "") || [])[1] || 0); out.ahead = n("ahead"); out.behind = n("behind") }
+  for (let i = 0; i < parts.length; i++) { const f = { x: parts[i][0], y: parts[i][1], path: parts[i].slice(3) }; if (f.x === "R" || f.x === "C" || f.y === "R") f.from = parts[++i]; out.files.push(f) }
+  return out
+}
+
+function changes(cwd) {
+  const box = el("div", { class: "list pad" }); let top = "", s = null, busy = ""
+  const key = "commit-" + cwd, words = el("textarea", { rows: 2, "aria-label": "Message of the commit", placeholder: "Message", value: drafts.get(key), oninput: () => { drafts.set(key, words.value); words.style.height = "auto"; words.style.height = Math.min(words.scrollHeight + 2, 240) + "px" } })
+  const work = async (what, f, done) => { if (busy) return; busy = what; draw(); await doing(f, done); busy = ""; await again() }
+  const again = async () => { try { s = await statusOf(top); draw() } catch (e) { failed(e) } }
+  const commit = (push) => work("Committing…", async () => {
+    if (!words.value.trim()) throw new Error("A commit needs a message.")
+    // With nothing staged, all of it is meant.
+    if (!s.files.some((f) => f.x !== " " && f.x !== "?")) await git(top, ["add", "-A"])
+    await git(top, ["commit", "-m", words.value], 60000); words.value = ""; drafts.set(key, "")
+    if (push) { busy = "Pushing…"; draw(); await pushIt() }
+  }, push ? "It was committed and pushed." : "It was committed.")
+  const pushIt = () => git(top, s.up ? ["push"] : ["push", "-u", "origin", s.branch], 60000)
+  const row = (f, staged) => {
+    const k = staged ? f.x : f.y === " " ? f.x : f.y
+    return el("div", { class: "tab" }, el("button", { class: "box" + (staged ? " on" : ""), role: "checkbox", "aria-checked": String(staged), "aria-label": (staged ? "Unstage " : "Stage ") + f.path, onclick: () => work("", () => staged ? git(top, ["reset", "-q", "--", f.path, ...(f.from ? [f.from] : [])]) : git(top, ["add", "-A", "--", f.path])) }, staged ? sign("check") : null),
+      el("button", { class: "row", onclick: () => go("#/diff/" + [top, f.path, k === "?" ? "new" : staged ? "staged" : "work"].map(encodeURIComponent).join("/")) }, el("span", {}, el("b", { text: leaf(f.path) }), f.path.includes("/") ? el("small", { text: above(f.path) }) : null), el("em", { class: "tag " + ({ A: "done", "?": "done", D: "bad", U: "bad" }[k] || ""), text: WHAT[k] || k })),
+      tool("more", "More for " + leaf(f.path), () => menu(leaf(f.path), [
+        k !== "D" && { icon: "file", label: "Open File", go: () => go(fileAt(under(top, f.path))) }, { icon: "file", label: "Copy Its Path", go: () => copy(under(top, f.path), "The path") },
+        !staged && { icon: "close", label: "Discard Changes…", bad: true, go: async () => { if (await sure("Discard the changes to " + leaf(f.path) + "?", k === "?" ? "The file is new, so it is deleted." : "The file goes back to how it was staged or committed.", "Discard", true)) work("", () => git(top, k === "?" ? ["clean", "-f", "-q", "--", f.path] : ["restore", "--", f.path])) } },
+      ])))
+  }
+  const draw = () => {
+    const staged = s.files.filter((f) => f.x !== " " && f.x !== "?" && f.x !== "U"), rest = s.files.filter((f) => f.y !== " " || f.x === "U"), off = !!busy
+    const sync = s.behind ? el("button", { disabled: off, text: "Pull " + s.behind, onclick: () => work("Pulling…", () => git(top, ["pull", "--ff-only"], 60000), "Pulled.") }) : null, out = s.ahead || (!s.up && s.branch) ? el("button", { disabled: off, text: s.up ? "Push " + s.ahead : "Publish Branch", onclick: () => work("Pushing…", pushIt, "Pushed.") }) : null
+    box.replaceChildren(...[el("div", { class: "branch" }, el("button", { onclick: () => branches(top, again) }, sign("branch"), el("span", { text: s.branch || "no branch" })), sync, out, busy ? el("span", { class: "faint", role: "status", text: busy }) : null),
+      s.files.length ? el("div", { class: "commit" }, words, el("div", { class: "buttons" }, el("button", { disabled: off, text: "Commit & Push", onclick: () => commit(true) }), el("button", { class: "go", disabled: off, text: staged.length ? "Commit " + staged.length : "Commit All", onclick: () => commit(false) }))) : empty("Nothing has changed."),
+      staged.length ? el("div", { class: "head" }, el("h2", { text: "Staged" }), el("button", { class: "quiet", text: "Unstage All", onclick: () => work("", () => git(top, ["reset", "-q"])) })) : null, ...staged.map((f) => row(f, true)),
+      rest.length ? el("div", { class: "head" }, el("h2", { text: "Changes" }), el("button", { class: "quiet", text: "Stage All", onclick: () => work("", () => git(top, ["add", "-A"])) })) : null, ...rest.map((f) => row(f, false))].filter(Boolean))
+  }
+  fill(box, async () => { top = await topOf(cwd); if (!top) return noRepo(cwd); s = await statusOf(top); setTimeout(draw); return [] })
+  return page("Changes", [box], { actions: [tool("history", "History", () => go("#/log/" + encodeURIComponent(top || cwd))), tool("more", "More", () => menu("Repository", [
+    { icon: "pull", label: "Fetch", go: () => work("Fetching…", () => git(top, ["fetch", "--prune"], 60000), "Fetched.") }, { icon: "pull", label: "Pull", go: () => work("Pulling…", () => git(top, ["pull", "--ff-only"], 60000), "Pulled.") },
+    { icon: "file", label: "All Changes as One", go: () => go("#/diff/" + [top, "", "all"].map(encodeURIComponent).join("/")) },
+    { icon: "moon", label: "Stash", more: "Puts the changes aside", go: () => work("", () => git(top, ["stash", "push", "-u"]), "The changes were put aside.") }, { icon: "moon", label: "Bring Back the Last Stash", go: () => work("", () => git(top, ["stash", "pop"]), "They are back.") },
+    { icon: "hub", label: "GitHub", go: () => go("#/hub/" + encodeURIComponent(top)) }, { icon: "trees", label: "Worktrees", go: () => go("#/trees/" + encodeURIComponent(top)) },
+  ]))] })
+}
+function branches(top, after) {
+  const list = el("div", { class: "list" }), d = dialog("Branches", el("div", {}, el("button", { class: "row", onclick: () => { d.close(); form("New branch", [{ name: "name", label: "Name", hint: "It starts at the commit you are on, and your changes come along." }], "Create", async (v) => { await git(top, ["checkout", "-b", v.name.trim()]); after() }) } }, sign("plus"), el("span", {}, el("b", { text: "New Branch…" }))), list))
+  fill(list, async () => (await must(["git", "for-each-ref", "--sort=-committerdate", "--format=%(HEAD)%09%(refname:short)%09%(committerdate:unix)%09%(worktreepath)", "refs/heads"], top)).split(LF).filter(Boolean).map((l) => { const [on, name, at, tree] = l.split("\\t"); return el("button", { class: "row", disabled: !!tree && on !== "*", onclick: () => { d.close(); if (on !== "*") doing(async () => { await must(["git", "checkout", name, "--"], top, 30000); after() }, "On " + name + " now.") } }, el("span", {}, el("b", { text: name }), el("small", { text: tree && on !== "*" ? "in the worktree " + leaf(tree) : ago(+at) })), on === "*" ? sign("check") : null) }))
+}
+
+// A diff as rows; each hunk knows its line, and a name opens the file.
+function diffRows(text, top, whole) {
+  const out = el("div", { class: "code diff", tabindex: "0" }); let n = 0, name = "", body = false
+  const lines = text.replace(/\\n$$/, "").split(LF)
+  for (const l of lines.slice(0, 20000)) {
+    if (l.startsWith("diff --git")) { body = false; name = ""; continue }
+    if (!body && l.startsWith("+++ ")) { const to = l.slice(4).replace(/^b\\//, "").replace(/\\t$$/, ""); if (to !== "/dev/null") name = to; if (whole) { const at = name; out.append(top ? el("button", { class: "file", text: at, onclick: () => go(fileAt(under(top, at))) }) : el("div", { class: "file", text: at })) } continue }
+    if (!body && l.startsWith("--- ")) { name = l.slice(4).replace(/^a\\//, ""); continue }
+    const h = /^@@ -\\d+(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@(.*)/.exec(l)
+    if (h) { body = true; n = +h[1]; const at = n, f = name; out.append(el("div", { class: "at", text: "Line " + n + h[2] })); if (top && f) out.lastChild.addEventListener("click", () => go(fileAt(under(top, f), at))); continue }
+    if (!body) { if (/^(Binary|rename|new file|deleted file|similarity)/.test(l) && !l.startsWith("similarity")) out.append(el("div", { class: "at", text: l })); continue }
+    const k = l[0]; out.append(el("div", { class: k === "+" ? "add" : k === "-" ? "del" : k === "\\\\" ? "at" : "", "data-n": k === "-" || k === "\\\\" ? "" : n, text: l.slice(1) || " " })); if (k !== "-" && k !== "\\\\") n++
+  }
+  if (lines.length > 20000) out.append(el("div", { class: "at", text: "… and " + (lines.length - 20000) + " more lines" }))
+  return out
+}
+function diff(top, path, how) {
+  const box = el("div", { class: "reader" })
+  fill(box, async () => {
+    const r = await run(["git", "-c", "core.quotePath=false", "--literal-pathspecs", "diff", "--no-ext-diff", "--no-color", "-M", ...(how === "new" ? ["--no-index", "--", "/dev/null", path] : how === "staged" ? ["--cached", "--", path] : how === "all" ? ["HEAD"] : ["--", path])], top)
+    if (r.code > 1) throw new Error(r.err.trim())
+    return r.out ? diffRows(r.out, top, how === "all") : empty("There is nothing to show for it.")
+  })
+  return page(path ? leaf(path) : "All changes", [box], { up: "#/changes/" + encodeURIComponent(top), actions: path ? [tool("file", "Open file", () => go(fileAt(under(top, path))))] : [] })
+}
+function log(cwd) {
+  const box = el("div", { class: "list" }); let n = 0
+  const load = async () => {
+    const out = (await must(["git", "log", "--no-show-signature", "--decorate=short", "-n", "60", "--skip", String(n), "--format=%H%x1f%h%x1f%aN%x1f%ct%x1f%D%x1f%s"], cwd)).split(LF).filter(Boolean).map((l) => l.split("\\x1f")); n += out.length
+    const rows = out.map(([sha, short, who, at, refs, words]) => el("button", { class: "row", onclick: () => go("#/commit/" + encodeURIComponent(cwd) + "/" + sha) }, el("span", {}, el("b", { text: words }), el("small", { text: [who, ago(+at), short].join("  ·  ") })), refs ? el("em", { class: "ref", text: refs.split(", ")[0].replace("HEAD -> ", "") }) : null))
+    if (out.length === 60) rows.push(el("button", { class: "row faint", onclick: async (e) => { const b = e.currentTarget, r = await doing(load); if (r) b.replaceWith(...r) } }, el("span", {}, el("b", { text: "Show More" }))))
+    return rows.length ? rows : empty("There is no commit yet.")
+  }
+  fill(box, load); return page("History", [box], { up: "#/changes/" + encodeURIComponent(cwd) })
+}
+function commitPage(cwd, sha) {
+  const box = el("div", { class: "reader" })
+  fill(box, async () => {
+    if (!/^[0-9a-f]{7,64}$$/.test(sha)) throw new Error("That is no commit.")
+    const [words, rest] = await Promise.all([must(["git", "log", "-1", "--format=%aN%x1f%ct%x1f%B", sha], cwd), must(["git", "show", "--no-show-signature", "--first-parent", "-m", "-M", "--no-ext-diff", "--no-color", "--format=", sha], cwd)]), [who, at, body] = words.split("\\x1f"), line = body.trim().split(LF)
+    return [el("div", { class: "prose pad" }, el("h2", { text: line[0] }), el("p", { class: "faint", text: [who, new Date(at * 1000).toLocaleString(), sha.slice(0, 9)].join("  ·  ") }), line.slice(1).join(LF).trim() ? el("p", { class: "pre", text: line.slice(1).join(LF).trim() }) : null), diffRows(rest, "", true)]
+  })
+  return page(sha.slice(0, 9), [box], { up: "#/log/" + encodeURIComponent(cwd), actions: [tool("more", "More", () => menu("Commit", [{ icon: "file", label: "Copy Its Number", go: () => copy(sha, "The number") }, { icon: "history", label: "Revert…", go: async () => { if (await sure("Revert this commit?", "A new commit takes back what it did.", "Revert")) doing(() => must(["git", "revert", "--no-edit", sha], cwd, 30000), "It was reverted.") } }]))] })
+}
+// GitHub, worktrees, and what runs in a pane.
+const gh = async (cwd, args) => { const r = await run(["gh", ...args], cwd, 40000); if (r.code === 127) throw new Error("This needs gh, the command line of GitHub, on " + machine() + "."); if (r.code) throw new Error(/auth login/.test(r.err) ? "gh isn't signed in on " + machine() + ". Run gh auth login there." : r.err.trim().split(LF)[0] || "gh failed."); return r.out }
+function hub(cwd, kind, state) {
+  kind = kind || "pr"; state = state || "open"
+  const box = el("div", { class: "list" }), to = (k, s) => () => go("#/hub/" + [cwd, k, s].map(encodeURIComponent).join("/"), true)
+  fill(box, async () => {
+    const all = JSON.parse(await gh(cwd, [kind, "list", "--state", state, "--limit", "60", "--json", "number,title,author,updatedAt,labels" + (kind === "pr" ? ",isDraft,reviewDecision,headRefName,state" : ",comments,state")]))
+    return all.length ? all.map((x) => el("button", { class: "row", onclick: () => go("#/item/" + [cwd, kind, x.number].map(encodeURIComponent).join("/")) }, el("span", {}, el("b", { text: x.title }), el("small", { text: ["#" + x.number, x.author && x.author.login, ago(Date.parse(x.updatedAt) / 1000), ...x.labels.slice(0, 2).map((l) => l.name)].filter(Boolean).join("  ·  ") })), x.isDraft ? el("em", { class: "tag", text: "draft" }) : x.reviewDecision === "APPROVED" ? el("em", { class: "tag done", text: "approved" }) : x.reviewDecision === "CHANGES_REQUESTED" ? el("em", { class: "tag waiting", text: "changes asked" }) : null)) : empty("There are no " + (state === "open" ? "open " : "") + (kind === "pr" ? "pull requests." : "issues."))
+  })
+  return page("GitHub", [el("div", { class: "choice" }, el("button", { text: "Pull requests", "aria-pressed": String(kind === "pr"), onclick: to("pr", state) }), el("button", { text: "Issues", "aria-pressed": String(kind === "issue"), onclick: to("issue", state) })), box], { actions: [tool("settings", "Which ones", () => menu("Show", ["open", "closed", "all"].map((s) => ({ label: s[0].toUpperCase() + s.slice(1), on: s === state, go: to(kind, s) })))), kind === "issue" ? tool("plus", "New issue", () => form("New issue", [{ name: "title", label: "Title" }, { name: "body", label: "Text", kind: "area" }], "Create", async (v) => { if (!v.title.trim()) throw new Error("It needs a title."); await gh(cwd, ["issue", "create", "--title", v.title, "--body", v.body]); render() })) : null] })
+}
+function item(cwd, kind, number) {
+  const box = el("div", { class: "reader" }); let x = null
+  const said = (who, at, text) => el("article", { class: "card" }, el("p", { class: "faint", text: who + "  ·  " + ago(Date.parse(at) / 1000) }), el("div", { class: "prose" }, text && text.trim() ? prose(text) : el("p", { class: "faint", text: "No text." })))
+  fill(box, async () => {
+    x = JSON.parse(await gh(cwd, [kind, "view", number, "--json", "number,title,body,author,createdAt,state,comments,url" + (kind === "pr" ? ",headRefName,baseRefName,additions,deletions,changedFiles,statusCheckRollup,mergeable,reviews,isDraft" : "")]))
+    const checks = x.statusCheckRollup || [], bad = checks.filter((c) => /FAIL|ERROR|CANCEL|TIMED/.test(c.conclusion || c.state || "")), open = checks.filter((c) => !(c.conclusion || /SUCCESS|FAIL|ERROR/.test(c.state || "")))
+    const words = el("textarea", { rows: 3, "aria-label": "Comment", placeholder: "Comment", value: drafts.get("hub-" + number), oninput: () => drafts.set("hub-" + number, words.value) })
+    return [el("div", { class: "prose pad" }, el("h2", { text: x.title }), el("p", { class: "faint", text: [x.state.toLowerCase() + (x.isDraft ? ", draft" : ""), x.headRefName ? x.headRefName + " into " + x.baseRefName : "", x.changedFiles ? many(x.changedFiles, "file") + "  +" + x.additions + " −" + x.deletions : ""].filter(Boolean).join("  ·  ") }), checks.length ? el("p", { class: bad.length ? "bad" : open.length ? "faint" : "done", text: bad.length ? many(bad.length, "check") + " failed: " + bad.map((c) => c.name || c.context).slice(0, 4).join(", ") : open.length ? many(open.length, "check") + " still running" : many(checks.length, "check") + " passed" }) : null),
+      kind === "pr" ? el("div", { class: "buttons pad" }, el("button", { text: "Check Out", onclick: () => doing(async () => { await gh(cwd, ["pr", "checkout", number]) }, "On " + x.headRefName + " now.") }), el("button", { class: "go", text: "Show Changes", onclick: () => go("#/prdiff/" + [cwd, number].map(encodeURIComponent).join("/")) })) : null,
+      el("div", { class: "cards" }, said(x.author.login, x.createdAt, x.body), (x.reviews || []).filter((r) => r.body).map((r) => said(r.author.login + " (" + r.state.toLowerCase().replace("_", " ") + ")", r.submittedAt, r.body)), x.comments.map((c) => said(c.author.login, c.createdAt, c.body))),
+      el("div", { class: "commit pad" }, words, el("div", { class: "buttons" }, el("button", { class: "go", text: "Comment", onclick: () => doing(async () => { if (!words.value.trim()) throw new Error("There is nothing to send yet."); await gh(cwd, [kind, "comment", number, "--body", words.value]); drafts.set("hub-" + number, ""); render() }) })))]
+  })
+  return page("#" + number, [box], { up: "#/hub/" + encodeURIComponent(cwd) + "/" + kind, actions: [tool("more", "More", () => x && menu("#" + number, [
+    { icon: "hub", label: "Open on GitHub", go: () => window.open(x.url, "_blank", "noopener") }, { icon: "file", label: "Copy Its Address", go: () => copy(x.url, "The address") },
+    { icon: "trees", label: "Give to an Agent…", more: "In a worktree of its own", go: () => newTree(cwd, current ? String((tabOf(current.id) || { space: spaces()[0] }).space.id) : "", (kind === "pr" ? "pr-" : "issue-") + number, x.title + LF + LF + x.url) },
+    /^OPEN$$/i.test(x.state) ? { icon: "close", label: kind === "pr" ? "Close Pull Request…" : "Close Issue…", bad: true, go: async () => { if (await sure("Close #" + number + "?", x.title, "Close", true) && await doing(() => gh(cwd, [kind, "close", number]))) render() } } : { icon: "history", label: "Reopen", go: async () => { if (await doing(() => gh(cwd, [kind, "reopen", number]))) render() } },
+  ]))] })
+}
+function prDiff(cwd, number) { const box = el("div", { class: "reader" }); fill(box, async () => diffRows(await gh(cwd, ["pr", "diff", number]), "", true)); return page("Changes of #" + number, [box], { up: "#/item/" + [cwd, "pr", number].map(encodeURIComponent).join("/") }) }
+
+function trees(cwd) {
+  const box = el("div", { class: "list" })
+  fill(box, async () => {
+    const r = await run(["@self", "worktree", "ls", "--json"], cwd, 60000); if (r.code) throw new Error(r.err.trim().replace(/^ttb: /, "") || "The worktrees couldn't be listed.")
+    return JSON.parse(r.out).worktrees.map((t) => { const tab = t.panes && t.panes.length ? tabWith(t.panes[0]) : null; return el("div", { class: "tab" }, el("button", { class: "row", onclick: () => tab ? go("#/tab/" + tab.tab.id) : openTab({ ws: String(((current && tabOf(current.id)) || { space: spaces()[0] }).space.id), cwd: t.path }) }, sign(t.main ? "files" : "trees"), el("span", {}, el("b", { text: t.branch || leaf(t.path) }), el("small", { text: t.main ? "the repository itself" : t.state || t.path })), tab ? el("em", { class: "tag working", text: "open" }) : null),
+      tool("more", "More for " + (t.branch || leaf(t.path)), () => menu(t.branch || leaf(t.path), [{ icon: "history", label: "History", go: () => go("#/log/" + encodeURIComponent(t.path)) }, { icon: "changes", label: "Changes", go: () => go("#/changes/" + encodeURIComponent(t.path)) }, { icon: "files", label: "Files", go: () => go(filesAt(t.path)) },
+        t.main ? null : { icon: "close", label: "Remove…", bad: true, go: async () => { if (!await sure("Remove this worktree?", "Its folder goes, and its tabs close. ttb doesn't remove what is only there.", "Remove", true)) return; const x = await doing(() => run(["@self", "worktree", "rm", t.path, "--close-panes"], cwd, 60000)); if (x) { if (x.code) toast(x.err.trim().replace(/^ttb: /, "")); else toast("It was removed.", "Restore", () => doing(async () => { await must(["@self", "worktree", "restore", leaf(t.path)], cwd, 60000); render() })); render() } } }]))) })
+  })
+  return page("Worktrees", [box], { actions: [tool("plus", "New worktree", () => newTree(cwd, ""))] })
+}
+async function newTree(cwd, ws, name, task) {
+  const list = (await (installed = installed || ask("/api/agents").then((v) => v.agents).catch(() => []))) || []
+  form("New worktree", [{ name: "name", label: "Name", value: name || "", hint: "Of the folder and its branch." }, { name: "agent", label: "Agent", kind: "choice", value: list[0] ? list[0].name : "", choices: [["", "None, only a shell"], ...list.map((a) => [a.name, a.name])] }, { name: "task", label: "Task", kind: "area", value: task || "", hint: "The agent begins with it." }], "Create", async (v) => {
+    const args = ["@self", "worktree", "new"]; if (v.name.trim()) { if (v.name.trim().startsWith("-")) throw new Error("A name can't start with a dash."); args.push(v.name.trim()) }
+    if (v.agent) args.push("--agent", v.agent); if (v.agent && v.task.trim()) args.push("--task", v.task.trim())
+    if (ws) args.push("--ws", ws)
+    const r = await run([...args, "--json"], cwd, 60000); if (r.code) throw new Error(r.err.trim().replace(/^ttb: /, "")); hearAgain()
+    let made = {}; try { made = JSON.parse(r.out.trim().split(LF).pop()) } catch (e) { /* It is in the list. */ }
+    if (made.pane) { await until(() => tabWith(made.pane)); go("#/pane/" + made.pane) } else render()
+  })
+}
+
+function info(pane) {
+  const box = el("div", { class: "list" }); let timer = 0
+  const load = async () => {
+    const [v, s] = await Promise.all([call("pane.procs", { pane }), call("pane.state", { pane })]), p = paneOf(pane) || {}
+    const pair = (k, x) => x ? el("div", { class: "pair" }, el("span", { text: k }), el("b", { text: x })) : null
+    return [pair("Folder", p.cwd), pair("Size", s.cols + " × " + s.rows), pair("Last exit code", s.last_exit === null ? "" : String(s.last_exit)), pair("On", v.context && v.context.remote ? v.context.remote.target : ""),
+      el("h2", { text: "Processes" }), v.procs.map((x) => el("div", { class: "tab" }, el("div", { class: "row", style: "padding-left:" + (16 + x.depth * 14) + "px" }, el("span", {}, el("b", { text: x.name }), el("small", { text: [x.pid, x.rss_kb ? size(x.rss_kb * 1024) : ""].filter(Boolean).join("  ·  ") })), x.foreground ? el("em", { class: "tag working", text: "in front" }) : null), unix(p.cwd || "/") ? tool("close", "End " + x.name, async () => { if (await sure("End " + x.name + "?", "Process " + x.pid + " is asked to stop.", "End", true) && await doing(() => must(["kill", String(x.pid)]))) { await sleep(400); again() } }) : null)),
+      el("h2", { text: "Ports" }), v.ports.length ? v.ports.map((x) => el("div", { class: "row" }, el("span", {}, el("b", { text: String(x.port) }), el("small", { text: x.name + " at " + x.addr })))) : empty("Nothing here listens on a port.")]
+  }
+  const again = () => fill(box, load); again()
+  timer = setInterval(async () => { if (document.hidden || document.querySelector("dialog")) return; try { const v = await load(); box.replaceChildren(...v.flat(3).filter(Boolean)) } catch (e) { /* It shows again when it can. */ } }, 4000)
+  return page("Processes and ports", [box], { stop: () => clearInterval(timer), up: "#/pane/" + pane })
+}
+// Search Everywhere, pairing, and the settings of this device.
+function search() {
+  const list = el("div", { class: "list" }), input = el("input", { type: "search", "aria-label": "Search everywhere", placeholder: "Tabs, actions, sessions, files", autocapitalize: "off", autocorrect: "off", spellcheck: "false" }); let past = [], found = []
+  const cwd = here(), at = encodeURIComponent(cwd), ws = () => String(((current && tabOf(current.id)) || { space: spaces()[0] || {} }).space.id)
+  const things = () => [
+    ...spaces().flatMap((w) => w.tabs.map((t) => { const a = agents().find((x) => leaves(t.root).includes(x.pane)); return { part: "Tabs", icon: a ? "inbox" : "work", label: nameOf(t.id), more: [w.name, a && a.agent, a && SAYS[a.status]].filter(Boolean).join("  ·  "), go: () => go("#/tab/" + t.id) } })),
+    ...[["New Tab…", "plus", () => spaces()[0] && newTab((current && tabOf(current.id) || { space: spaces()[0] }).space)], ["New Workspace…", "plus", newSpace], ["New Worktree…", "trees", () => newTree(cwd, ws())], ["Inbox", "inbox", () => go("#/inbox")], ["Files", "files", () => go("#/files/" + at)], ["Changes", "changes", () => go("#/changes/" + at)], ["History", "history", () => go("#/log/" + at)], ["GitHub", "hub", () => go("#/hub/" + at)], ["Worktrees", "trees", () => go("#/trees/" + at)], ["Find in Files…", "search", () => findText(cwd)], ["On Another Machine…", "hub", () => sshTab(ws())], ["Settings", "settings", () => go("#/settings")]].map(([label, icon, f]) => ({ part: "Actions", icon, label, go: f })),
+    ...past, ...found.map((f) => ({ part: "Files", icon: "file", label: leaf(f), more: f, go: () => go(fileAt(under(cwd, f))) })),
+  ]
+  const draw = () => {
+    const q = input.value.trim().toLowerCase(), everything = things(), names = new Map(everything.map((x, i) => [x.label + "\\0" + (x.more || "") + "\\0" + i, x])), rows = q ? best([...names.keys()], q).slice(0, 60).map((k) => names.get(k)) : everything.filter((x) => x.part === "Tabs" || x.part === "Actions").concat(past.slice(0, 12)); let last = ""
+    const by = q ? ["Tabs", "Actions", "Past sessions", "Files"].flatMap((p) => rows.filter((x) => x.part === p).slice(0, 15)) : rows
+    list.replaceChildren(...(by.length ? by.flatMap((x) => { const h = x.part !== last ? el("h3", { text: x.part }) : null; last = x.part; return [h, el("button", { class: "row", onclick: x.go }, sign(x.icon), el("span", {}, el("b", { text: x.label }), x.more ? el("small", { text: x.more }) : null))].filter(Boolean) }) : [empty("Nothing is called that.")]))
+  }
+  input.addEventListener("input", draw); input.addEventListener("keydown", (e) => { if (e.key === "Enter") { const b = list.querySelector("button"); if (b) b.click() } })
+  run(["@self", "past", cwd], cwd, 30000).then((r) => { past = JSON.parse(r.out).sessions.map((s) => ({ part: "Past sessions", icon: "history", label: s.label, more: s.detail, go: () => menu(s.label, [["Go On With It", ""], ["Fork It", "1"]].map(([label, fork]) => ({ icon: fork ? "branch" : "work", label, go: () => doing(async () => { const v = await ask("/api/resume", { arg: s.arg, fork }); if (!v.line) throw new Error("That agent can't do this."); await openTab({ ws: ws(), cwd: s.arg.split("\\t")[1], type: v.line }) }) }))) })); draw() }).catch(() => {})
+  filesIn(cwd).then((f) => { found = f; if (input.value) draw() })
+  listeners.add(draw); draw(); setTimeout(() => input.focus(), 50)
+  return page("Search everywhere", [input, list], { stop: () => listeners.delete(draw) })
+}
+
+function pairing(why) {
+  for (const d of document.querySelectorAll("dialog")) d.close()
+  if (current) { current.stop(); current = null } if (shown) { shown.stop(); shown = null }
+  const from = /^#[A-Z0-9-]{8,9}$$/i.test(location.hash) ? location.hash.slice(1) : "", apple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  const code = el("input", { name: "code", autocomplete: "off", autocapitalize: "characters", autocorrect: "off", spellcheck: "false", required: true, placeholder: "ABCD-EFGH", value: from })
+  const name = el("input", { name: "name", maxlength: "40", autocomplete: "off", value: /iPad/.test(navigator.userAgent) || (apple && !/iPhone/.test(navigator.userAgent)) ? "iPad" : /iPhone/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? (/Mobile/.test(navigator.userAgent) ? "Android phone" : "Android tablet") : "Browser" })
+  const said = el("p", { class: why ? "bad" : "faint", role: "status", text: why || "Run ttb phone on the computer. It shows a code that works once." })
+  // An app that an iPhone puts on its Home Screen starts with nothing of what Safari knows, so it gets a code of its own.
+  const first = apple && !installedApp() && isSecureContext ? el("p", { class: "hint", text: "To have it as an app, add this page to the Home Screen first (Share, then Add to Home Screen), open it there and type the code " + (from ? from + " " : "") + "in the app." }) : null
+  $$("app").className = "alone"
+  $$("app").replaceChildren(el("main", { class: "pair" }, el("img", { src: "/icon-192.png", alt: "", width: "72", height: "72" }), el("h1", { text: "Pair this device" }), el("form", { onsubmit: async (e) => {
+    e.preventDefault()
+    try {
+      const r = await fetch("/pair?" + new URLSearchParams({ code: code.value, name: name.value }), { method: "POST" }), v = await r.json()
+      if (!r.ok) throw new Error(v.error)
+      setToken(v.token); localStorage.setItem("machine", v.machine || ""); history.replaceState(null, "", "/#/"); start()
+    } catch (x) { said.className = "bad"; said.textContent = offline(x) ? "The computer doesn't answer. Is ttb phone still running?" : x.message }
+  } }, said, el("label", {}, el("span", { text: "Code" }), code), el("label", {}, el("span", { text: "Name of this device" }), name), el("button", { class: "go", text: "Pair" })), first))
+}
+const installedApp = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true
+let offered = null
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); offered = e })
+
+const choice = (label, value, all, set) => el("div", { class: "set" }, el("b", { text: label }), el("div", { class: "choice", role: "group", "aria-label": label }, all.map(([v, t]) => el("button", { text: t, "aria-pressed": String(v === value), onclick: () => { set(v); render() } }))))
+const flip = (label, more, on, set, off) => el("button", { class: "row", role: "switch", "aria-checked": String(!!on), disabled: off, onclick: set }, el("span", {}, el("b", { text: label }), more ? el("small", { text: more }) : null), el("i", { class: "switch" + (on ? " on" : "") }))
+
+function settings(part) {
+  if (part === "keys") return keySettings()
+  const box = el("div", { class: "list pad" }), group = (name, ...rows) => [el("h2", { text: name }), el("div", { class: "sheetcard" }, ...rows)]
+  fill(box, async () => {
+    const v = await ask("/api/devices"), me = v.devices.find((d) => d.this) || {}, secure = isSecureContext, can = secure && "PushManager" in window && "serviceWorker" in navigator
+    const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+    const why = !secure ? "This address isn't encrypted, so the browser allows neither this nor installing. See “On the phone” in the manual" : !can ? (apple ? "Add ttb to the Home Screen first and open it there" : "This browser has none for pages") : Notification.permission === "denied" ? "They are blocked in the settings of the browser" : "Also while ttb is closed"
+    const install = installedApp() ? null : el("button", { class: "row", disabled: !secure, onclick: () => { if (offered) { offered.prompt(); offered = null } else dialog("Install ttb", el("div", { class: "ask" }, el("p", { text: apple ? "Press Share in Safari and choose Add to Home Screen. Open ttb from there, then pair it with a code from Add a Device: an app on the Home Screen starts with nothing of what Safari knows." : "Open the menu of the browser and choose Install app or Add to Home screen." }))) } }, sign("pull"), el("span", {}, el("b", { text: "Install as an App…" }), el("small", { text: secure ? "With its own sign, without the bars of the browser" : "Needs an address with HTTPS" })))
+    return [
+      install ? group("App", install) : null,
+      group("Notifications", flip("When an agent needs you", why, me.push, () => doing(() => me.push ? unsubscribe() : subscribe(kept.done)).then(render), !can || Notification.permission === "denied"), flip("Also when a turn is done", "", me.push && me.done_too, () => doing(async () => { keep("done", !me.done_too); await subscribe(!me.done_too) }).then(render), !me.push), me.push ? el("button", { class: "row", onclick: () => doing(() => ask("/api/push/try", null, ""), "One is on its way.") }, el("span", {}, el("b", { text: "Send One to Try" }))) : null),
+      group("Look", choice("Colors", kept.theme, [["ttb", "As in ttb"], ["dark", "Dark"], ["light", "Light"]], (x) => { keep("theme", x); paint() }), choice("Text of terminals", String(textSize()), ["9", "11", "12", "13", "15", "18"].map((x) => [x, x]), (x) => keep("size", +x))),
+      group("Terminals", choice("Size of this screen", kept.fit, [["free", "If no window has it"], ["always", "Always"], ["ask", "If I ask"]], (x) => keep("fit", x)), el("button", { class: "row", onclick: () => go("#/settings/keys") }, el("span", {}, el("b", { text: "Keys" }), el("small", { text: "The row below a terminal" })), sign("next")), "wakeLock" in navigator ? flip("Keep the screen on", "While a tab is open", kept.awake, () => { keep("awake", !kept.awake); awake(); render() }) : null),
+      group("Paired devices", ...v.devices.map((d) => el("div", { class: "tab" }, el("div", { class: "row" }, el("span", {}, el("b", { text: d.name }), el("small", { text: d.this ? "this one" : ago(d.seen) }))), el("button", { class: "quiet loss", text: "Forget", onclick: async () => { if (await sure("Forget " + d.name + "?", d.this ? "This device is out at once and needs a new code." : "It is out at once and needs a new code.", "Forget", true)) { await doing(() => ask("/api/forget", { name: d.name }, "")); if (d.this) { setToken(""); pairing() } else render() } } }))), el("button", { class: "row", onclick: addDevice }, sign("plus"), el("span", {}, el("b", { text: "Add a Device…" }), el("small", { text: "Shows a code that works once" })))),
+      el("p", { class: "note", text: "ttb " + v.version + " on " + machine() }),
+    ]
+  })
+  return page("Settings", [box], { up: "#/" })
+}
+const addDevice = () => doing(async () => {
+  const v = await ask("/api/code", null, ""), n = v.qr.length, s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS("http://www.w3.org/2000/svg", "path")
+  s.setAttribute("viewBox", "-3 -3 " + (n + 6) + " " + (n + 6)); s.setAttribute("class", "qr"); s.setAttribute("role", "img"); s.setAttribute("aria-label", "QR code")
+  p.setAttribute("d", v.qr.flatMap((r, y) => [...r].map((b, x) => b === "1" ? "M" + x + " " + y + "h1v1h-1z" : "")).join("")); s.append(p)
+  dialog("Add a device", el("div", { class: "ask center" }, s, el("p", { class: "code-big", text: v.code.slice(0, 4) + "-" + v.code.slice(4) }), el("p", { text: "Point the camera of the other device at it, or open " + v.url + " there and type the code. It is for one device and good for ten minutes." })))
+})
+
+async function subscribe(done) {
+  // Asked for first: iPhones only allow it right after a press.
+  if (await Notification.requestPermission() !== "granted") throw new Error("The browser wasn't allowed to show notifications.")
+  const r = await navigator.serviceWorker.ready, { key } = await ask("/api/push"), raw = bytesOf(key.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - key.length % 4) % 4))
+  let s = await r.pushManager.getSubscription()
+  // One made for another computer's key is of no use here.
+  if (s && s.options.applicationServerKey && b64Of(new Uint8Array(s.options.applicationServerKey)) !== b64Of(raw)) { await s.unsubscribe(); s = null }
+  s = s || await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw })
+  await ask("/api/push", null, JSON.stringify({ endpoint: s.endpoint, done: !!done }))
+}
+async function unsubscribe() { await ask("/api/push", null, JSON.stringify({ endpoint: "" })); const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s) await s.unsubscribe() }
+
+function keySettings() {
+  const on = (kept.keys || USUAL_KEYS).slice(), mine = kept.own || [], box = el("div", { class: "keyset" }), row = el("div", { class: "keyset", role: "group", "aria-label": "Your row" })
+  const save = () => { keep("keys", on); draw() }
+  const draw = () => {
+    row.replaceChildren(...on.map((k, i) => el("button", { text: k, "aria-label": (SPOKEN[k] || k) + ", change", onclick: () => menu(k, [i ? { icon: "back", label: "Further Left", go: () => { on.splice(i - 1, 0, on.splice(i, 1)[0]); save() } } : null, i < on.length - 1 ? { icon: "next", label: "Further Right", go: () => { on.splice(i + 1, 0, on.splice(i, 1)[0]); save() } } : null, { icon: "close", label: "Take Out", go: () => { on.splice(i, 1); save() } }]) })))
+    box.replaceChildren(...[...Object.keys(KEYS), ...Object.keys(CTRL), ...PLAIN, ...mine].filter((k) => !on.includes(k)).map((k) => el("button", { text: k, "aria-label": SPOKEN[k], onclick: () => { on.push(k); save() } })))
+  }
+  draw()
+  return page("Keys", [el("h2", { text: "Your row" }), row, el("h2", { text: "Press one to add it" }), box, el("div", { class: "buttons pad" }, el("button", { text: "The Usual Ones", onclick: () => { keep("keys", null); render() } }), el("button", { text: "Text of Your Own…", onclick: () => form("Text of your own", [{ name: "text", label: "Text", place: "git status" }, { name: "enter", label: "Press Enter after it", kind: "tick", value: true }], "Add", async (v) => { if (!v.text) throw new Error("There is no text yet."); const k = v.text + (v.enter ? "⏎" : ""); if (!mine.includes(k)) keep("own", mine.concat(k)); if (!on.includes(k)) on.push(k); keep("keys", on); render() }) }))], { up: "#/settings" })
+}
+let lock = null
+async function awake() { try { if (kept.awake && current && !document.hidden) lock = lock && !lock.released ? lock : await navigator.wakeLock.request("screen"); else if (lock) { await lock.release(); lock = null } } catch (e) { /* The battery is low. */ } }
+document.addEventListener("visibilitychange", () => awake())
+// Where one is, what of it shows, and the beginning.
+let shown = null, steps = 0, side = null
+const route = () => location.hash.replace(/^#\\/?/, "").split("/").map((x) => { try { return decodeURIComponent(x) } catch (e) { return x } })
+async function go(to, instead) {
+  if (shown && shown.guard && shown.guard() && !await sure("Leave without saving?", "What you typed is gone then.", "Leave", true)) return
+  if (shown) shown.guard = null
+  if (location.hash === to) { render(); return }
+  if (instead) history.replaceState(null, "", to); else { history.pushState(null, "", to); steps++ }
+  render()
+}
+function back() { if (steps > 0) { steps--; history.back() } else go((shown && shown.up) || "#/", true) }
+addEventListener("popstate", () => {
+  const d = document.querySelector("dialog[open]"); if (d) d.close()
+  render()
+})
+addEventListener("hashchange", () => render())
+
+// A page beside the terminal on a tablet, in its place on a phone.
+function page(name, kids, more) {
+  const o = more || {}, main = el("main", {}, kids)
+  return { name, up: o.up, main, stop: o.stop || (() => {}), guard: null, node: el("section", { class: "view page", "aria-label": name }, el("header", {}, el("button", { class: "tool back", "aria-label": "Back", onclick: back }, sign("back")), el("h1", { text: name }), ...(o.actions || [])), main) }
+}
+const PAGES = {
+  inbox: () => { const p = page("Inbox", []); p.stop = inbox(p.main); return p }, files: (d) => files(d || here()), file: (p, line) => file(p, +line || 0), changes: (d) => changes(d || here()), diff, log: (d) => log(d || here()), commit: commitPage,
+  hub: (d, k, s) => hub(d || here(), k, s), item, prdiff: prDiff, trees: (d) => trees(d || here()), info: (p) => info(+p), settings, search,
+}
+
+let drawn = ""
+function render() {
+  if (!token) return
+  const r = route(), where = r[0]
+  if (where === "pane" || where === "tab") {
+    if (!all) return
+    const f = where === "pane" ? tabWith(+r[1]) : tabOf(+r[1])
+    if (!f) { toast("That tab is gone."); history.replaceState(null, "", "#/"); render(); return }
+    const pane = where === "pane" ? +r[1] : 0
+    if (!current || current.id !== f.tab.id) { if (current) current.stop(); current = new Tab(f.tab.id, pane); localStorage.setItem("last", f.tab.id); call("tab.select", { tab: f.tab.id }).catch(() => {}) } else if (pane && current.pane !== pane) current.pick(pane)
+    if (where === "pane") history.replaceState(null, "", "#/tab/" + f.tab.id)
+    if (navigator.serviceWorker && navigator.serviceWorker.ready) navigator.serviceWorker.ready.then((s) => s.getNotifications()).then((l) => { for (const n of l) if (leaves(f.tab.root).some((id) => n.tag === "pane-" + id)) n.close() }).catch(() => {})
+  }
+  const same = PAGES[where] && shown && drawn === location.hash, top = same ? shown.main.scrollTop : 0
+  if (shown) { shown.stop(); shown = null }
+  if (PAGES[where]) { shown = PAGES[where](...r.slice(1)); if (top) requestAnimationFrame(() => { shown.main.scrollTop = top }) }
+  drawn = location.hash
+  shape(); awake()
+}
+// What shows where, for the width there is.
+function shape() {
+  if (!$$("stage")) return
+  const wide = broad.matches, where = route()[0], tab = where === "tab" || where === "pane"
+  // On a tablet the last tab stays beside the list.
+  if (wide && !current && !shown && all) { const last = tabOf(+localStorage.getItem("last")) || (spaces()[0] && spaces()[0].tabs.length ? { tab: spaces()[0].tabs.find((t) => t.id === spaces()[0].active_tab) || spaces()[0].tabs[0] } : null); if (last) current = new Tab(last.tab.id) }
+  const app = $$("app"), stage = $$("stage"), pageBox = $$("page")
+  app.className = (wide ? "broad" : "slim") + (shown ? " has-page" : "") + (tab ? " in-tab" : "") + (kept.sidebar ? "" : " no-side")
+  if (stage.firstChild !== (current && current.node)) stage.replaceChildren(...(current ? [current.node] : wide && all ? [empty("No tab is open.", spaces()[0] ? el("button", { class: "go", text: "New Tab", onclick: () => newTab(spaces()[0]) }) : el("button", { class: "go", text: "New Workspace", onclick: newSpace }))] : []))
+  if (pageBox.firstChild !== (shown && shown.node)) pageBox.replaceChildren(...(shown ? [shown.node] : []))
+  if (current) { const see = wide ? !(shown && innerWidth < 1100) : tab; if (current.resting === see || current.resting === undefined) current.rest(!see) }
+  for (const b of document.querySelectorAll("nav.main button")) { const on = b.dataset.to === (where || "work") || (b.dataset.to === "work" && tab); if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current") }
+}
+const navigation = () => el("nav", { class: "main", "aria-label": "Main" }, [["work", "Work", "#/"], ["inbox", "Inbox", "#/inbox"], ["files", "Files", "#/files"], ["changes", "Changes", "#/changes"], ["settings", "Settings", "#/settings"]].map(([icon, name, to]) => el("button", { "data-to": icon, onclick: () => go(to) }, el("span", { class: "mark" }, sign(icon), icon === "inbox" ? el("i", { class: "count", "data-waiting": "", hidden: true }) : null), el("span", { text: name }))))
+
+function start() {
+  const list = el("div", { class: "list work" }), name = el("h1", { text: machine() })
+  $$("app").replaceChildren(el("aside", { id: "side", "aria-label": "Workspaces" }, el("header", {}, name, el("span", { class: "away-sign", text: "No connection" }), tool("search", "Search everywhere", () => go("#/search"))), list, navigation()), el("div", { id: "stage" }), el("div", { id: "page" }))
+  if (side) side(); side = workList(list, () => broad.matches && current && current.id)
+  listeners.delete(first); listeners.add(first)
+  shape(); hear(); render()
+}
+// Once it is known what there is, the address that the app was opened with can be shown.
+function first() { if (!all) return; listeners.delete(first); render(); shared() }
+
+// Text that another app on the phone gave us goes where one picks.
+function shared() {
+  if (location.pathname !== "/share") return
+  const q = new URLSearchParams(location.search), text = [q.get("title"), q.get("text"), q.get("url")].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(LF)
+  history.replaceState(null, "", "/#/")
+  const live = agents().filter((a) => a.status !== "exited")
+  if (text) menu("Give this to", live.length ? live.map((a) => ({ icon: "inbox", label: (tabWith(a.pane) ? nameOf(tabWith(a.pane).tab.id) : a.agent), more: a.agent + " in " + leaf(a.cwd), go: () => { drafts.set(a.pane, text); go("#/pane/" + a.pane) } })) : [{ label: "No agent is running", off: true, go: () => {} }])
+}
+
+// The keyboard of an iPhone lies over the page instead of making it smaller.
+const seen = window.visualViewport
+let tallest = 0
+function room() {
+  const h = seen ? seen.height : innerHeight
+  if (Math.abs((room.wide || 0) - innerWidth) > 1) { room.wide = innerWidth; tallest = 0 }
+  tallest = Math.max(tallest, h); keyboardHigh = tallest - h > 120 ? tallest - h : 0
+  document.documentElement.style.setProperty("--high", h + "px"); document.body.classList.toggle("typing-now", keyboardHigh > 0)
+  if (seen && seen.offsetTop) scrollTo(0, 0)
+  if (current) for (const t of current.terms.values()) if (t.view && t.followed !== false) requestAnimationFrame(() => t.toEnd())
+}
+if (seen) { seen.addEventListener("resize", room); seen.addEventListener("scroll", room) }
+let turning = 0
+addEventListener("resize", () => { room(); clearTimeout(turning); turning = setTimeout(() => { if (!keyboardHigh) { shape(); if (current) current.turned() } }, 200) })
+
+addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+  if (e.key.toLowerCase() === "p" && e.shiftKey || e.key.toLowerCase() === "k" && e.metaKey) { e.preventDefault(); go("#/search") }
+})
+addEventListener("online", () => { hearAgain(); lookAgain() })
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/worker.js").catch(() => {})
+  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.go) go(e.data.go) })
+}
+paint(); room()
+// A code in the address pairs this device, also one that was paired with a computer that has forgotten it.
+if (/^#[A-Z0-9-]{8,9}$$/i.test(location.hash) && !token) pairing(); else if (token) { if (/^#[A-Z0-9-]{8,9}$$/i.test(location.hash)) history.replaceState(null, "", "/#/"); setToken(token); start() } else pairing()
+"""
+
+const STYLE: str = """
+:root { --back: #15171c; --text: #d6dae2; --accent: #7fb4ca; --on: #101216; --bad: #f0868e; --good: #a9d698; --warn: #ebc886; --deep: #000;
+  --frame: color-mix(in srgb, var(--back) 78%, var(--deep)); --card: color-mix(in srgb, var(--back) 92%, var(--text)); --press: color-mix(in srgb, var(--back) 82%, var(--text)); --line: color-mix(in srgb, var(--back) 86%, var(--text)); --edge: color-mix(in srgb, var(--back) 55%, var(--text)); --faint: color-mix(in srgb, var(--back) 24%, var(--text)); --picked: color-mix(in srgb, var(--back) 78%, var(--accent));
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", "Roboto Mono", "DejaVu Sans Mono", Menlo, monospace; --high: 100dvh;
+  --t: env(safe-area-inset-top, 0px); --r: env(safe-area-inset-right, 0px); --b: env(safe-area-inset-bottom, 0px); --l: env(safe-area-inset-left, 0px) }
+:root[style*="light"] { --frame: color-mix(in srgb, var(--back) 95%, var(--text)) }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent }
+[hidden] { display: none !important }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none }
+body { background: var(--frame); color: var(--text); font: 16px/1.4 system-ui, -apple-system, sans-serif; -webkit-text-size-adjust: 100% }
+button, input, textarea, select { font: inherit; color: inherit }
+button { background: var(--card); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 0 16px; touch-action: manipulation; cursor: pointer; font-weight: 500 }
+button:active { background: var(--press) }
+button:disabled { opacity: .45; cursor: default }
+@media (hover: hover) { button:not(:disabled):hover { background: var(--press) } }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.go, .go:not(:disabled):hover { background: var(--accent); border-color: transparent; color: var(--on) } .go:active { filter: brightness(.88) }
+.quiet { background: none; border-color: transparent; color: var(--accent) } .loss { color: var(--bad) }
+.sign { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+.tool { flex: none; width: 44px; padding: 0; background: none; border: 0; display: inline-grid; place-items: center; color: var(--faint) }
+.tool[aria-pressed=true] { color: var(--accent) }
+.round { flex: none; width: 44px; padding: 0; display: grid; place-items: center; border-radius: 22px }
+.faint { color: var(--faint) } .bad { color: var(--bad) } .done { color: var(--good) } .waiting { color: var(--warn) } .working { color: var(--accent) }
+.mono { font-family: var(--mono); font-size: 13px } .pre { white-space: pre-wrap }
+input:not([type=checkbox]), textarea, select { width: 100%; min-height: 44px; padding: 10px 12px; font-size: 16px; background: var(--back); border: 1px solid var(--edge); border-radius: 10px }
+textarea { resize: none; line-height: 1.4 } input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
+::placeholder { color: var(--faint); opacity: 1 }
+
+#app { height: var(--high); display: flex; padding: var(--t) var(--r) 0 var(--l) }
+.view, #side { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100% }
+header { display: flex; align-items: center; min-height: 52px; padding: 0 4px; gap: 0; flex: none }
+h1 { flex: 1; min-width: 0; margin: 0 8px; font-size: 18px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+h2 { margin: 18px 16px 6px; font-size: 13px; font-weight: 650; color: var(--faint) } h3 { margin: 14px 16px 4px; font-size: 13px; font-weight: 600; color: var(--faint); overflow-wrap: anywhere }
+main { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 16px } main > input[type=search] { width: calc(100% - 24px); margin: 4px 12px 8px }
+.list { overflow: auto; overscroll-behavior: contain } .list.pad { padding: 0 0 16px } .pad { padding-left: 16px; padding-right: 16px } main > .list { overflow: visible }
+.away-sign { display: none; font-size: 13px; color: var(--warn) } .away .away-sign { display: inline }
+
+/* A phone: one thing at a time, with the main places below. */
+.slim #stage, .slim #page { display: none } .slim > * { flex: 1; min-width: 0 } .slim.in-tab #stage, .slim.has-page #page { display: block; height: 100% } .slim.in-tab #side { display: none }
+.slim.has-page #side { display: contents } .slim.has-page { flex-direction: column } .slim.has-page #page { order: 0; min-height: 0 } .slim.has-page #side > :not(nav) { display: none } .slim.has-page nav.main { order: 1 }
+.slim .wide { display: none } #side .list.work { flex: 1 }
+nav.main { flex: none; display: flex; border-top: 1px solid var(--line); padding-bottom: var(--b) } .typing-now .slim nav.main { display: none }
+nav.main button { flex: 1; min-width: 0; min-height: 54px; padding: 6px 0 4px; background: none; border: 0; border-radius: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; font-size: 11px; color: var(--faint) } nav.main button[aria-current] { color: var(--accent) }
+.mark { position: relative; display: grid } .count { position: absolute; left: 14px; top: -5px; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: var(--back); font: 700 11px/17px system-ui; text-align: center }
+/* A tablet: the list, the terminals, and a page beside them where there is room. */
+.broad #side { width: 300px; flex: none } .broad.no-side #side { display: none } .broad #stage, .broad #page { flex: 1; min-width: 0; height: calc(100% - 6px); background: var(--back); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 0 6px 0 0 } .broad.no-side #stage { margin-left: 6px } .broad:not(.has-page) #page { display: none } .broad.has-page #page { flex: 0 1 440px } .broad .tabview .back { display: none } .broad nav.main button { min-height: 48px }
+@media (max-width: 1099px) { .broad.has-page #stage { display: none } .broad.has-page #page { flex: 1; margin-left: 0 } }
+
+.row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 16px; background: none; border: 0; border-radius: 0; text-align: left; font-weight: 400 } button.row:active { background: var(--press) } .row.bad { color: var(--bad) }
+.row > span { flex: 1; min-width: 0; display: flex; flex-direction: column } .row b { font-weight: 500 } .row b, .row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .row small { color: var(--faint); font-size: 13px } .row > .sign { color: var(--faint) } .number { min-width: 3ch; text-align: right }
+.tab { display: flex; align-items: center; padding-right: 4px; border-radius: 8px } .tab .row { flex: 1; min-width: 0; padding-right: 4px } .tab.on { background: var(--picked); margin: 0 6px } .tab.on .row { padding-left: 10px }
+.tag { flex: none; font-style: normal; font-size: 13px } .tag:not(.waiting):not(.working):not(.done):not(.bad) { color: var(--faint) } .ref { flex: none; max-width: 40%; font: normal 12px/18px system-ui; padding: 0 6px; border: 1px solid var(--edge); border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.letter { flex: none; width: 24px; height: 24px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); display: grid; place-items: center; font: 650 12px system-ui; color: var(--faint) } .letter.waiting { background: var(--warn); border-color: transparent; color: var(--back) } .letter.working { color: var(--accent); border-color: currentColor } .letter.done { color: var(--good); border-color: currentColor }
+.head { display: flex; align-items: center; padding-right: 4px; margin-top: 8px } .head h2 { flex: 1; min-width: 0; margin: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.group { display: flex; align-items: center; padding-right: 4px } .fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 40px; background: none; border: 0; color: var(--faint); font-size: 14px; text-align: left } .fold span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .fold .sign { width: 16px; height: 16px } .fold.shut .sign { transform: rotate(-90deg) } .dot { width: 10px; height: 10px; border-radius: 5px; flex: none }
+.need { background: color-mix(in srgb, var(--back) 84%, var(--warn)); margin: 4px 12px 8px; width: calc(100% - 24px); border-radius: 10px } .need > .sign { color: var(--warn) } .note { padding: 16px; color: var(--faint) } .note p { margin: 0 0 12px } p.note { margin: 0 }
+
+.tabview { background: var(--back) } .tabview header { background: var(--frame) } .broad .tabview header { border-bottom: 1px solid var(--line) }
+.titles { flex: 1; min-width: 0; background: none; border: 0; padding: 0 8px; text-align: left; display: flex; flex-direction: column; justify-content: center } .titles h1, .titles small { margin: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .titles h1 { flex: none; font-size: 16px; line-height: 1.25 } .titles small { font-size: 12px; font-weight: 400; color: var(--faint) }
+.dots { display: flex; overflow-x: auto; flex: none; padding: 0 8px 6px; gap: 6px; background: var(--frame) } .dots button { flex: none; min-height: 32px; padding: 0 12px; font-size: 13px; background: none; border-color: transparent; color: var(--faint) } .dots button[aria-selected=true] { background: var(--card); border-color: var(--line); color: var(--text) } .dots .waiting { color: var(--warn) }
+.panes { flex: 1; min-height: 0; display: flex } .panes > * { flex: 1; min-width: 0; min-height: 0 } .split { display: flex; height: 100% } .split.down { flex-direction: column } .half { min-width: 0; min-height: 0; overflow: hidden } .bar { flex: none; width: 1px; background: var(--line); position: relative; cursor: col-resize; touch-action: none } .bar::after { content: ""; position: absolute; inset: 0 -10px; z-index: 2 } .down > .bar { width: auto; height: 1px; cursor: row-resize } .down > .bar::after { inset: -10px 0 }
+.term { position: relative; height: 100%; min-height: 0; display: flex } .term.on::before { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: var(--accent); z-index: 1 }
+.screen { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 6px; background: var(--back); font: 12px/1.22 var(--mono); font-variant-ligatures: none; touch-action: pan-x pan-y; outline-offset: -2px } .screen:focus-visible { outline: none } .screen.small { overflow: auto hidden; padding: 8px }
+.page { position: relative } .screen .page { width: max-content; min-width: 100%; user-select: text; -webkit-user-select: text } .line { white-space: pre; height: 1.22em; width: max-content } .line.found, .code > .found { background: var(--picked) } .two { display: inline-block; width: 2ch; overflow: hidden; vertical-align: top } .line a { color: inherit; text-underline-offset: 2px }
+.cursor { background: var(--text) !important; color: var(--back) !important } .low { position: absolute; right: 12px; bottom: 12px; width: 44px; padding: 0; border-radius: 22px; display: grid; place-items: center; box-shadow: 0 2px 10px #0005 }
+.tap { position: absolute; width: 28px; height: 28px; margin: -14px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; animation: tap .4s forwards } @keyframes tap { to { opacity: 0 } }
+.typing { flex: none; background: var(--frame); border-top: 1px solid var(--line); padding-bottom: var(--b); position: relative } .typing-now .typing { padding-bottom: 0 } .keys { display: flex; gap: 6px; overflow-x: auto; padding: 6px 8px; scrollbar-width: none } .keys::-webkit-scrollbar { display: none } .keys button, .answers button, .keyset button { flex: none; min-width: 44px; min-height: 40px; padding: 0 10px; font-size: 14px; border-radius: 8px; border-bottom-width: 2px; user-select: none; -webkit-user-select: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .keys button[aria-pressed=true] { background: var(--accent); color: var(--on) }
+.write { display: flex; align-items: flex-end; gap: 4px; padding: 0 6px 6px } .write textarea { flex: 1; min-width: 0; max-height: 30vh; border-radius: 22px; padding: 10px 16px } .write .go { margin-left: 4px } .direct { flex: 1; min-width: 0; color: transparent !important; caret-color: var(--accent); background: var(--back)  } .write .direct { border-radius: 22px }
+.offers { position: absolute; left: 8px; right: 8px; bottom: 100%; max-width: 480px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px #0006; overflow: hidden; z-index: 3 } .offers .row { min-height: 44px } .offers b { direction: rtl; unicode-bidi: plaintext }
+
+.cards { display: flex; flex-direction: column; gap: 10px; padding: 0 12px } .cards section { display: flex; flex-direction: column; gap: 10px } .cards h2 { margin: 14px 4px 0 } .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden } .card, .top { color: var(--text) } .card > p { margin: 0; padding: 12px 14px 0 } .card .prose { padding: 0 14px 12px } .card.waiting { border-color: color-mix(in srgb, var(--line) 40%, var(--warn)) }
+.top { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 14px; background: none; border: 0; text-align: left; font-weight: 400 } .top span { flex: 1; min-width: 0; display: flex; flex-direction: column } .top b { font-weight: 600 } .top b, .top small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .top small { font-size: 13px; color: var(--faint) } .said { padding: 0 14px 4px !important; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden }
+.card .term { height: auto; margin: 8px 0; border: solid var(--line); border-width: 1px 0 } .answers { display: flex; gap: 6px; overflow-x: auto; padding: 0 12px 8px } .card .buttons { padding: 0 8px 8px } .card .write { padding: 0 12px 8px }
+.board { display: flex; gap: 10px; overflow-x: auto; padding: 0 12px; scroll-snap-type: x proximity } .board section { flex: 0 0 min(300px, 82vw); scroll-snap-align: center; display: flex; flex-direction: column; gap: 10px } .board h2 { margin: 14px 4px 0 }
+.buttons { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap } .buttons.pad { padding-top: 12px } .stuck { position: sticky; bottom: 0; padding: 8px 12px; background: var(--back); border-top: 1px solid var(--line) } .commit { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px } .branch { display: flex; align-items: center; gap: 8px; padding: 8px 16px; flex-wrap: wrap } .branch button { display: flex; align-items: center; gap: 8px; max-width: 100% } .branch button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.box[role=checkbox] { flex: none; width: 24px; min-height: 24px; height: 24px; margin: 10px 0 10px 16px; padding: 0; border: 2px solid var(--edge); border-radius: 5px; background: none; display: grid; place-items: center; position: relative } .box[role=checkbox]::after { content: ""; position: absolute; inset: -12px } .box.on { background: var(--accent); border-color: var(--accent); color: var(--on) } .box .sign { width: 16px; height: 16px; stroke-width: 3 }
+.choice { display: flex; gap: 2px; padding: 3px; margin: 8px 16px; background: var(--card); border-radius: 10px; overflow-x: auto } .choice button { flex: 1 0 auto; min-height: 38px; padding: 0 12px; background: none; border: 0; font-size: 14px; border-radius: 8px; color: var(--faint) } .choice button[aria-pressed=true] { background: var(--back); color: var(--text); box-shadow: 0 0 0 1px var(--line) }
+.crumbs { display: flex; overflow-x: auto; padding: 0 12px; scrollbar-width: none } .crumbs::-webkit-scrollbar { display: none } .crumbs button { flex: none; min-height: 36px; padding: 0 6px; background: none; border: 0; font-size: 14px; font-weight: 400; color: var(--faint) } .crumbs button:last-child { color: var(--text) } .crumbs button + button::before { content: "/"; margin-right: 10px; color: var(--edge) } .crumbs button:first-child + button::before { content: none }
+.code { font: 13px/1.5 var(--mono); tab-size: 4; white-space: pre; overflow-x: auto; counter-reset: n; padding: 8px 0; user-select: text; -webkit-user-select: text } .code > div { width: max-content; min-width: 100%; padding-right: 16px } .reader > .code:not(.diff) > div::before { counter-increment: n; content: counter(n); display: inline-block; width: calc(var(--wide) + 12px); padding-right: 12px; margin-left: 8px; text-align: right; color: var(--edge); user-select: none } .code .c { color: var(--faint); font-style: italic } .code .s { color: var(--good) } .code .n { color: var(--warn) } .code .k { color: var(--accent); font-weight: 600 } .code .t { color: var(--warn) } .code .f { color: var(--accent) }
+textarea.code { width: 100%; height: calc(100% - 62px); min-height: 200px; border: 0; border-radius: 0; padding: 12px; font-size: 16px; white-space: pre; overflow: auto } textarea.code:focus { box-shadow: none } .reader { height: 100%; display: flex; flex-direction: column } .reader > * { flex: none } .reader > .code { min-height: 0; flex: 0 1 auto } main > .reader:has(.prose), main > .reader:has(.diff) { height: auto }
+.diff > div::before { content: attr(data-n); display: inline-block; width: 5ch; margin-right: 10px; text-align: right; color: var(--edge); user-select: none } .diff .add { background: color-mix(in srgb, var(--back) 84%, var(--good)) } .diff .del { background: color-mix(in srgb, var(--back) 84%, var(--bad)) } .diff .at, .diff .file { color: var(--faint); padding: 8px 12px 4px; font-family: system-ui } .diff .at::before, .diff .file::before { content: none } .diff .file { display: block; color: var(--text); font-weight: 600; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; text-align: left; position: sticky; left: 0 }
+.prose { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text } .reader > .prose { padding: 0 16px } .prose h2, .prose h3, .prose h4, .prose h5 { margin: 1.1em 0 .4em; color: var(--text); font-size: 18px } .prose h3 { font-size: 16px } .prose h4, .prose h5 { font-size: 15px } .prose p { margin: .6em 0 } .prose a { color: var(--accent) } .prose code { font: .88em var(--mono); background: var(--press); padding: 1px 4px; border-radius: 4px } .prose .code { background: var(--card); border-radius: 8px; padding: 10px 12px } .prose blockquote { margin: .6em 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--faint) } .prose ul, .prose ol { padding-left: 24px; margin: .5em 0 } .ticked { list-style: none; margin-left: -20px } .table { overflow-x: auto } table { border-collapse: collapse } td, th { border: 1px solid var(--line); padding: 6px 10px; text-align: left; overflow-wrap: normal } .picture { max-width: 100%; display: block; margin: 0 auto; background: repeating-conic-gradient(var(--card) 0 25%, var(--back) 0 50%) 0 0 / 20px 20px }
+.sheetcard { margin: 0 12px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden } .sheetcard > * + * { border-top: 1px solid var(--line) } .set { padding: 12px 0 4px } .set b { font-weight: 500; margin: 0 16px } .sheetcard .row small { white-space: normal } .sheetcard .choice { background: var(--press) } .switch { flex: none; width: 46px; height: 28px; border-radius: 14px; background: var(--edge); position: relative } .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 11px; background: var(--back) } .switch.on { background: var(--accent) } .switch.on::after { left: 21px } .pair { display: flex; gap: 16px; padding: 8px 16px } .pair > span { color: var(--faint); flex: none } .pair > b { font-weight: 500; margin-left: auto; text-align: right; overflow-wrap: anywhere }
+.keyset { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 16px }
+
+dialog { color: var(--text); background: var(--card); border: 1px solid var(--line); padding: 0; max-width: 100vw } dialog::backdrop { background: #0008 } dialog > h2 { margin: 4px 20px 8px; font-size: 16px; color: var(--text); overflow-wrap: anywhere }
+.sheet { width: 100%; margin: auto 0 0; border-radius: 16px 16px 0 0; border-width: 1px 0 0; padding-bottom: calc(8px + var(--b)) } .sheet[open] { display: flex; flex-direction: column; max-height: min(85dvh, calc(var(--high) - 20px)) } .sheet > :last-child { overflow: auto; min-height: 0 } .grip { flex: none; width: 36px; height: 4px; border-radius: 2px; background: var(--edge); margin: 10px auto 8px } .sheet input[type=search] { width: calc(100% - 32px); margin: 0 16px 8px }
+.box:is(dialog) { width: min(440px, calc(100vw - 32px)); border-radius: 14px; padding: 16px 0; max-height: calc(var(--high) - 24px) } .box > .grip { display: none } .ask { padding: 0 20px } .ask p { margin: 4px 0 16px; overflow-wrap: anywhere } .center { text-align: center } dialog form { padding: 0 20px } form { display: flex; flex-direction: column; gap: 14px } .sheet form { gap: 0; padding: 0 } label { display: flex; flex-direction: column; gap: 6px; font-size: 14px } label > span { color: var(--faint) } label small { color: var(--faint); font-size: 13px } label.tick { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 12px; min-height: 44px; font-size: 16px } .tick span { color: var(--text) } input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent) } form p { margin: 0 }
+@media (min-width: 760px) { .sheet { width: min(480px, 90vw); margin: auto; border-radius: 14px; border-width: 1px } .grip { display: none } .sheet > h2 { margin-top: 16px } }
+#toasts { position: fixed; left: 12px; right: 12px; bottom: calc(76px + var(--b)); display: grid; justify-items: center; pointer-events: none; z-index: 9 } .typing-now #toasts { bottom: auto; top: calc(60px + var(--t)) } .toast { pointer-events: auto; display: flex; align-items: center; gap: 8px; max-width: 480px; min-height: 44px; padding: 8px 16px; background: var(--card); border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 6px 24px #0006; overflow-wrap: anywhere }
+.qr { width: 220px; height: 220px; background: #fff; border-radius: 10px; fill: #000 } .code-big { font: 600 26px var(--mono); letter-spacing: 1px; margin: 14px 0 6px !important }
+.alone { overflow: auto } main.pair { width: min(420px, 100%); margin: auto; padding: 24px 20px calc(24px + var(--b)); flex: none; display: flex; flex-direction: column; gap: 16px; max-height: 100% } main.pair img { border-radius: 16px } main.pair h1 { margin: 0; flex: none; font-size: 24px } .hint { margin: 0; padding: 12px 14px; background: var(--card); border-radius: 10px; font-size: 14px }
+@media (prefers-reduced-motion: no-preference) { .sheet { animation: rise .18s ease-out } @keyframes rise { from { transform: translateY(24px); opacity: 0 } } .switch::after { transition: left .12s } }
+"""
+
+const MANIFEST: str = """
+{"id":"/","name":"ttb","short_name":"ttb","description":"The terminals and agents of your computer","start_url":"/","scope":"/","display":"standalone","orientation":"any","background_color":"#111318","theme_color":"#111318","categories":["developer","productivity"],
+"icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/icon-512.png","sizes":"512x512","type":"image/png"},{"src":"/icon-mask.png","sizes":"512x512","type":"image/png","purpose":"maskable"}],
+"shortcuts":[{"name":"Inbox","short_name":"Inbox","url":"/#/inbox","icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"}]},{"name":"Search","short_name":"Search","url":"/#/search","icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"}]}],
+"share_target":{"action":"/share","method":"GET","params":{"title":"title","text":"text","url":"url"}}}
+"""
+
+const WORKER: str = """
+"use strict"
+// Keeps the app itself, so that it opens without a connection, and shows notifications. What is in the terminals is never kept.
+const NAME = "ttb-ca75eddb94ee", FILES = ["/", "/app.js", "/app.css", "/app.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-apple.png", "/badge.png"]
+
+addEventListener("install", (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES)).then(() => skipWaiting())))
+addEventListener("activate", (e) => e.waitUntil((async () => {
+  for (const k of await caches.keys()) if (k !== NAME) await caches.delete(k)
+  await clients.claim()
+})()))
+
+addEventListener("fetch", (e) => {
+  const at = new URL(e.request.url)
+  if (e.request.method !== "GET" || at.origin !== location.origin) return
+  const path = at.pathname === "/share" ? "/" : at.pathname
+  if (!FILES.includes(path)) return
+  // The computer's own is newest; what was kept is for when it can't be reached or takes long.
+  e.respondWith((async () => {
+    const kept = await caches.match(path)
+    const fresh = fetch(path, { cache: "no-store" }).then((r) => { if (r.ok) { const c = r.clone(); caches.open(NAME).then((x) => x.put(path, c)) } return r })
+    if (!kept) return fresh
+    return Promise.race([fresh.then((r) => r.ok ? r : kept).catch(() => kept), new Promise((r) => setTimeout(r, 2500, kept))])
+  })())
+})
+
+function token() {
+  return new Promise((done) => {
+    const r = indexedDB.open("ttb", 1)
+    r.onupgradeneeded = () => r.result.createObjectStore("kept")
+    r.onerror = () => done("")
+    r.onsuccess = () => { const q = r.result.transaction("kept").objectStore("kept").get("token"); q.onsuccess = () => done(q.result || ""); q.onerror = () => done("") }
+  })
+}
+
+// The message itself is empty: what happened is asked of the computer, so nobody in between learns it.
+addEventListener("push", (e) => e.waitUntil((async () => {
+  let shown = 0
+  try {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 8000)
+    const r = await fetch("/api/all", { headers: { Authorization: "Bearer " + await token() }, signal: stop.signal })
+    clearTimeout(timer)
+    if (r.ok) {
+      const all = (await r.json()).agents.agents.filter((a) => !a.handled)
+      const waits = all.filter((a) => a.status === "waiting"), news = waits.length ? waits : all.filter((a) => a.status === "done").sort((a, b) => b.since - a.since).slice(0, 1)
+      if (self.navigator.setAppBadge) waits.length ? navigator.setAppBadge(waits.length) : navigator.clearAppBadge()
+      for (const a of news.slice(0, 4)) {
+        const where = a.cwd.split(/[\\\\/]/).pop()
+        await registration.showNotification(a.agent + (a.status === "waiting" ? " needs you" : " is done") + (where ? " in " + where : ""), { body: (a.prompt || a.message || a.title || "").slice(0, 300), tag: "pane-" + a.pane, renotify: true, icon: "/icon-192.png", badge: "/badge.png", data: "#/pane/" + a.pane })
+        shown++
+      }
+    }
+  } catch (x) { /* The computer is out of reach. */ }
+  if (!shown) await registration.showNotification("An agent has news for you", { body: "Open ttb to see what it is.", tag: "news", icon: "/icon-192.png", badge: "/badge.png", data: "#/inbox" })
+})()))
+
+addEventListener("notificationclick", (e) => {
+  e.notification.close()
+  e.waitUntil((async () => {
+    for (const c of await clients.matchAll({ type: "window", includeUncontrolled: true })) { await c.focus(); c.postMessage({ go: e.notification.data }); return }
+    await clients.openWindow("/" + e.notification.data)
+  })())
+})
+"""
+
+const ICON_192: str = "iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAABmJLR0QA/wD/AP+gvaeTAAALBUlEQVR4nO3dXXBU5R3H8d//nATCiyQIDFhesiYxtIOTpKRWrBbCy/TG6QyoqBfVm3b66rS2M1gFXyK+tXW0LaV02ruqM7VF7EVn2pnyFmzRdGggoaVDYBM3ARVqgMSKhGz2PL2AHSHmnD1n95yz2ef5fW53z7PPxf+bPZucnAWIiIiIiIiIiEh/UuwNXLLeXlhzfKllSQOUWqwE9RakRkFNAzATwDQAk4q8SQpmBMB5AOcEct6B6rUUupXIMcdB14neukPA9kyxN1m0AObXNSwoh3WXAlYDWA5gRrH2QkUxJJA3HFG7HVGvnTzW9U4xNhFrAAsW3DLFqhi+S5S6H4JVAKw4X58mrIwAexyol6zRma+lUm3Dcb1wLAHMWbJk+pSR8q+KwkMAPhXHa1LJel+AbZZj/7S3t2Mo6heLNIDm5ubygQ8yD0LhYQDXRvlapJ2zUPLs7CprS0dHRzqqF4ksgIX1DV+0HGsbgBujeg0ygEK3suWB/mOHdkWxfOgBJBItFaps8AUA34pifTKSgqit5er8hmQyeTHMhUMd0MSnmxJqFK8CuDnMdYkukYMZJfec7DmYDG3FsBZaVP/ZNeKoHeCvMylaQ1DOHX09h/eEsVgov4asrm1cJ47zJ3D4KXqVEOsvidrGe8JYzC50gUW1TV8XkZcAKQ9jQ0Q+2BC5o3LmvPeGzp06WNhCBUjUNq2F4LeFrkOUBxHB7ZXXzj06dPb0kbwXyffA6tqGVRDrzwAm57sGUQhGLKgvv53s+ms+B+cVwIKaphtsC/8Ez/lpYhhyYDefSHb0BD0w8Ifgurq6ybYlr4LDTxNHpYXM7+vq6gKfjQQOII3pLwJqadDjiCLWnJZpzwc9KNAp0OXLG/YFPY4oJkogK1PJQ/v8HuD/HaClpcxS1lZw+GniEgW1tbm52fev5H0HUP3O4Peh0JDfvohic+OZodEH/D7Z10/zOUuWTJ96sTwFYFa+uyKK0ZmPJqcT7x858mGuJ/p6B5hysew74PBT6Zg1dXjSN/w8Mec7QCLRUqHswV4Irit8X0RxUacyw1NrTp5864LXs3K+Azj20N0cfio9Ms+ecmFdrmflDECg7gtnQ0QxU7ln1/MUaEF943zbkT7wYjcqTU7GUou8brni+Q5Q5sh6cPipdFl2Bp6nQZ4BXL5pFVHpsmSV58PuD623AdwW8naI4qWw8vIsj8s1gIU1x5cCqIpkU0TxqVpU29Pk9qBrAJaFxmj2QxQvy8q4XsLjfgqkUB/Jbohi5njMsmsAIlgczXaI4iUirrPsGoASJCLZDVHcFK53e8jrFKgyks0Qxc91lr3+DnBNBBshKgbXWfYKYHoEGyEqhrwC4HdykS5c7xbBrygiozEAMhoDIKMxADIaAyCjMQAyGgMgozEAMhoDIKMxADIaAyCjGRFAU2MDyst5aRN9kvYBtKxYjl9seQE/+dHTmDSJ3+RKV9M6gJYVy/HU5sdQVlaGZctuwo+fe4YR0FW0DeDK4c9iBDSWlgGMN/xZjICupF0AXsOfxQgoS6sA/Ax/FiMgQKMAggx/FiMgLQLIZ/izGIHZSj6AQoY/ixGYq6QDCGP4sxiBmUo2gNmzZ+HJ1k2hDH/WsmU34dlnNvOyCYOUbAADA2ew+annMJrJhLrurV9YxssmDFKyAQDA7j1taG19OvQIeDpkjpIOAGAEVJiSDwBgBJQ/LQIAGAHlR5sAAEZAwWkVAMAIKBjtAgAYAfmnZQAAIyB/tA0AYASUm9YBAIyAvGkfAMAIyJ0RAQCMgMZnTAAAI6BPMioAgBHQ1YwLAGAE9DEjAwAYAV1ibAAAIyDDAwAYgemMDwBgBCZjAJcxAjMxgCswAvMwgDEYgVkYwDgYgTkYgIvde9rw5OZnkMk4oa7Lm29NLAzAw65de/FE61O8+ZbGGEAOPB3SGwPwgRHoiwH4xAj0xAAC4Adj/TCAgJSjoKBCX9e2bIiEvy55YwABrF7VgtbWR1Fm26Gu295+AD98ZBNGRtKhrku5MQCfOPx6YgA+cPj1xQBy4PDrjQF4WLNmJZ5sfSz04d//ZjseevhRDv8EEN43zGlm9aoWPPH4Jth2uD8j2tsPYOOmx5FOc/gnAr4DjIOnPeZgAGNw+M3CAK7A4TcPA7iMw28mBgAOv8mMD4DDbzajA+Dwk7EBcPgJMDQADj9lGRcAh5+uZFQAHH4ay5gAOPw0HiMC4PCTG+0D4PCTF60D4PBTLtoGwOEnP7QMgMNPfmn3H2G6DP9b+/fG8jpRueXWlcXegi9avQPoMvwUH20C4PBTPrQIgMNP+Sr5ADj8VIiSDoDDT4Uq2QBmz56Fxx97hDetooKUbAADA2ewcdMTSKdHQlvz45tWhbcmTWwlGwBw6af1IxvDiYCnPWYq6QCAcCLg8Jur5AMACouAw282LQIA8ouAw0/aBAAEi4DDT4BmAQD+IuDwU5Z2AQDeEXD46UpaBgCMHwGHn8bSNgDg6gg4/DQe7f4hZqz9b7bju9/bgCP/OcqvJaJPELcHquua+LXlpI2+ZOe4s671KRBRLgyAjMYAyGgMgIzGAMhoDICMxgDIaAyAjMYAyGgMgIzGAMhoXgHw3iCki4tuD3gF8GEEGyEqhv+5PeAVgOtBRCUmjwAEQ5FshSh+rrPsGoAopCLZClHcBG+7PeQagFLojmY3RPFSSrnOsscpkDAA0oLlMcuuATiOOhzNdojipZTjOsuuAZzoveEggMFIdkQUn8G+5OIutwc9fg26PSOQv0WxI6LYCPYC2zNuD3teCuGI2h3+johipOA5w54BKEu2A3Cth2iCy8ho+Q6vJ3gGcKL70LsC7Al3T0RxUTtTqQOnvJ6R82pQB/JyeBsiipHknt2cAVijldsBvBvKhohio05lLkz5Y65n5QwglWobhuBn4WyKKDbPnzz51oVcT/L1DzHDU5xtAAYK3hJRPM58NHn0N36e6Otbps+fPp2umnmdA8GXCtsXUfSUYON7R//l629Yvv8lsm9h5c8BuP5FjWiC+PecGfY2v092vT36eBbVNN4mlrwR9DiimCiBrEwlD+3ze4CvU6CsoXOn+6tmzZ0FyM3B90YULVHYkurp/HWQYwLfFaJcnd8AoCPocURREsGBaRXphwIfl8+LLaxrrrWQ6QBQmc/xRCEbhO0s7es+7PqfX27yui/QiWRHjwBrATWcz/FEIRpRgrvzGX6ggBtjpZKdbQK5F7xYjorHUcBX+o937sx3gUAfgscaPHuqu3LmvPdEcDv4myGKVwbAN/uTna8UskgoQ5uobVqrRP0OkIow1iPK4aKCur8/2fWHQhcK7ad2dW3DKoj1OvjBmKI1KMC6VLKzLYzFQrs5bl/P4T1WRhoB1R7WmkRjdDiwPxfW8AMFfgYYa3Dw1NCca695xZHySkA+D34uoHAoUdgyvSJ9b7K7K9SLMiMb0EU1jbeJLb+EQkNUr0EGEBxWDr7d39O5P4rlI/t+gP7err/3za9qFqgfgJdSU3ADSvBg3/yq5qiGH4jpFGVuQ8O0yResr4nCBgDz43hNKln/FeBXZZj8YjL5jw+ifrFYz9ETiZYKVTZ4p4LcJ1BrEPJnECpZGUDthMjLkq56PZVqi+0Kg6J9SK3+TPN1GBm9EyKrAawAMLNYe6GiOAdgH4BdMlq+I9fdG6IyQX5Ls96urutuBKRJYNUrUfVQuB7ADABVAKYDmFTcPVJAI7j0LUODAD6A4G1RcgzidCului7drtD9jm1ERERERERERETh+T9sXOeY3xA8lwAAAABJRU5ErkJggg=="
+
+const ICON_512: str = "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"
+
+const ICON_MASK: str = "iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAIAAAB7GkOtAAAABmJLR0QA/wD/AP+gvaeTAAALJElEQVR4nO3dy26cBx2H4UniiIpKBbGiJG3SNk223aPuOC5p04NQF72MpiWKBAVxIQhVCJBYgpBI6qT0CiCbciHE2Cwmak6O48PMfIf3eW7g+y/s3+v5LMunLlx6YwFAz+mhDwBgGAIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQLAQba2zn7w8/e3traGPgRYvTPf/s53h76BkdraOvubT29cvfqzK1cu/+Pm9u7u/4a+CFglAWB/y/V/883vLxaLl186f/ny6xoAMyMA7OPh9V/SAJgfAeBxT67/kgbAzAgAj3ja+i9pAMyJAPDAweu/pAEwGwLAfYdZ/yUNgHkQABaLo6z/kgbADAgAR17/JQ2AqROAuuOt/5IGwKQJQNpJ1n9JA2C6BKDr5Ou/pAEwUQIQtar1X9IAmCIBKFrt+i9pAEyOAOSsY/2XNACmRQBa1rf+SxoAEyIAIete/yUNgKkQgIrNrP+SBsAkCEDCJtd/SQNg/ARg/ja//ksaACMnAPP3ztW33nv37UEe/fJL51995eLNW9u7u7uDHAAcQADm7+7duy+++L3XL702yNMvXrzgf8rDOAnA/O3t7d2+c2fABngXBOMkAAkaADxJACo0AHiMAIRoAPAwAWjRAOBrApCjAcCSABRpALAQgCwNAASgSwMgTgDSNADKBKBOAyBLANAAiBIAFgsNgCQB4D4NgBoB4AENgBQB4BEaAB0CwOM0ACIEgH1oABQIAPvTAJg9AeCpNADmTQA4iAbAjAkAz6ABMFcCwLNpAMySAHAoGgDzIwAclgbAzAgAR6ABMCcCwNFoAMyGAHBkGgDzIAAchwbADAgAx6QBMHUCwPFpAEyaAHAiGgDTJQCclAbARAkAK6ABMEUCwGpoAEyOALAyGgDTIgCskgbAhAgAK6YBMBUCwOppAEyCALAWGgDjJwCsiwbAyAkAa6QBMGYCwHppAIyWALB2GgDjJABsggbACAkAG6IBMDYCwOYsG3Du3LlLr706yAEvv3T+1Vcu3ry1vbu7O8gBMCoCwEbt7e1t3x7yc8DFixeuXLnscwAsBIDN8y4IRkIAGIAGwBgIAMPQABicADAYDYBhCQBD0gAYkAAwMA2AoQgAw9MAGIQAMAoaAJsnAIyFvxOGDTs99AHwiN3dvQGfvnX27KlTvimo8LXOWJw5c/qTjz/66U9+ONQBd7748trHN+7d++9QB8CGCQCjYP1h8wSA4Vl/GIQAMDDrD0MRAIZk/WFAAsBgrD8MSwAYhvWHwQkAA7D+MAYCwKZZfxgJAWCjzpw5ff0X1wZc/1u3tj+6dt36w0IA2KTlz/4//tEPhjrgzhdfXr/x6c7OzlAHwKgIABvizQ+MjQCwCdYfRkgAWDvrD+MkAKyX9YfREgDWyPrDmAkA62L9YeQEgLWw/jB+AsDqWX+YBAFgxaw/TIUAsErWHyZEAFgZ6w/TIgCshvWHyREAVsD6wxQJACdl/WGiBIATsf4wXQLA8Vl/mDQB4JisP0ydAHAc1h9mQAA4MusP8yAAHI31h9kQAI7A+sOcCACHZf1hZgSAQ7H+MD8CwLNZf5glAeAZrD/MlQBwEOsPMyYAPJX1h3kTAPZn/WH2BIB9WH8oEAAeZ/0hQgB4hPWHDgHgAesPKQLAfdYfagSAxcL6Q9LW0AcwPOt/gPffe+fDDz8Y+opxuXP7n7/69W+HvoIVEIA663+w5577xrdeeGHoK8bl+ee/OfQJrIZXQGnWH8oEoMv6Q5wARFl/QACKrD+wEIAg6w8sCUCL9Qe+JgAh1h94mABUWH/gMQKQYP2BJwnA/Fl/YF8CMH9X335rwPW/dWv7o2vXrT+MkADM35/+/JfPP789yKPvfPHl9Ruf7uzsDPJ04GACMH87O/c+uf7LzTfAmx8YOQFI2HwDrD+MnwBUbLIB1h8mQQBCNtMA6w9TIQAt626A9YcJEYCc9TXA+sO0CEDROhpg/WFyBCBqtQ2w/jBFAtC1qgZYf5goAUg7eQOsP0yXANSdpAHWHyZNADhmA6w/TJ0AsFgcvQHWH2ZAALjv8A2w/jAPAsADh2mA9YfZEAAecXADrD/MiQDwuKc1wPrDzAgA+3iyAdYf5kcA2N/DDbD+MEtbQx/AeC0b8P67b3/2hz/6v74wPwLAQXZ27v3u958NfcWQvvrqP3/929+HvmJc/v2vu0OfwGqcunDpjaFvAGAAfgcAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUQIAECUAAFECABAlAABRAgAQJQAAUf8HlT6wpB2zjIcAAAAASUVORK5CYII="
+
+const ICON_APPLE: str = "iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAAABmJLR0QA/wD/AP+gvaeTAAAEcUlEQVR4nO3cvWoUURiH8VezyeKuilgJBtIkSzCs8QIkJnsjggh6EX5r4VeIxK8odqKSGwhYKcEqGyNqqaVWYUttEqPFNor5x+w4c857Js+vPzMvw8OcYdmZXUPDxwzYzO7YA8Av4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oBEHJCIAxJxQCIOSMQBiTggEQck4oDkPY7W1ImzZ07HnmKHqsQeYCtTkxOXL52rVCr9/f137z2MPc6O03fg4KHYM2xuanLiyuXzlUrFzJrNsVqttrS0HHuoncVpHL+X0UUf4XmM4+8yuugjMHdxqDK66CMkX3FsXUYXfQTjKI7tlNFFH2F4iWP7ZXTRRwAu4ui1jC76KFr8OOr12uzsdG3Pngxrm82x6kC1vfw296lgHuJYW1trL6+0Wieq1WqG5ePjTe4fBYkfh5l1Op12O3sf7C8FcRGH0YdLXuIw+vDHURxGH874isPowxN3cRh9uOExDqMPH5zGYfThgN84jD5icx2H0UdU3uMw+ogngTiMPiJJIw6jjxiSicPoI7iU4jD6CCuxOIw+AkovDqOPUJKMw+gjiFTjMPooXsJxGH0ULO04jD6KlHwcZtbpdN6tfGi1JgcGBjIs5/0GpQxxmNnq6upSe5n3G/JVkjiM/aUA5YnD6CNvpYrD6CNXZYvDeD7Nj/dPTWbzY2P958ZG5uW7+8p5WXpVwqswOtqYnbm9b/++bMufPZ+/d38u35ESVbY4KCNHpYqDMvJVnjgoI3euP2+9fWNHjtyZubl3bz3b8qdPXzyYe5zvSCVQhjvH6GhjZvp65jKePZ+njE0lHwe7SXHSjoMyCpVwHJRRtFTjoIwAkoyDMsJILw7KCCaxOCgjpJTioIzAkomDMsJLIw7KiCKBOCgjFu9xUEZEruOgjLj8xkEZ0TmNgzI88PhnHz9ljIwMT0wcz+VQ/+PTp8+Li2/Cn9ddHH7KMLPGyPDpUyfzOlpmCwsvo8Tha1txVQYcxUEZ3niJgzIcchEHZfgU/4G0Xq/dmbmVuQzeKihO/DvHt2/fb9yYXl9fz7CWtwoKFT8OM3v1evHCxau99sFuUjQXcVjvfVBGAF7isF76oIwwHMVh2+uDMoLxFYf9qw/KCMldHKb7oIzAPMZhm/VBGeE5jcP+7IMyooj/C+kWXr1evHjpWqMxMvfoSexZdqJdQ8PHYs/g1+Dg4fGjzdhT2JevX9+//xj+vMQBye8zB6IjDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUAiDkjEAYk4IBEHJOKARByQiAMScUD6BcbXYcto1W4fAAAAAElFTkSuQmCC"
+
+const ICON_BADGE: str = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAABmJLR0QA/wD/AP+gvaeTAAAB/ElEQVR4nO3bMW4TQRjF8fchunAQCmiAE8AdKMgVInENOuipaXIATkEHBScgEm7pEulRkEgmcvDM7Njft+T/K1fy7Pi9XY/lHUsAAAAAAAAAgEa2H2XP4d6y/dr2D9tPs+dy71yHf+k/flLCEd0K35RwRHeETwnHsCd8SjikxvAp4RA6w6eEmQbDp4QZbL+wfTUY/nYJT7Lfy2rZfrewgJsSuBNGUUIBlFAAJRRACQVQQgGUUAAlFEAJBVBCAZRQACUUQAkFUEIBlFAAJRRACQVQQgGUkMx22P4wqQSeMY8yd0I+SiiAEpKZNUEPsicwUWRPYFUmX/18BPUg/ESEn2hy+KtcdNNMDp8rvwfhJyL8RISfiPATEX4iwk9E+IkIPxHhJyL8RISfiPATEf483Y/xbIek95LeLjz3RtKriPi6cJy/2H4s6dPMMSc6jYjv2wce9ry6evjXTiQ9O8C4M5zcPtD8UH4l4a9OUwGEfzh7CyD8w2pZA55LOlt4no2klxHxbeE4/529d0BEfJH0RtLV4DlurnzC36FpDYiIc0mn6i+Bj509mr8FDZRA+A269oZ2lED4jbo35zaUQPgdhnZH/6MEwu80vD19RwmEP2DR/wO2SrgQ4Q/p+jFul4g4t/05In7NmNAEG0kfsydxh032BAAAAAAAAAAgx28XRDvGgRDrNwAAAABJRU5ErkJggg=="
