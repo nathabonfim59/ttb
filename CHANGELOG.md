@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.9 (2027-01-01)
+
+0.3.7 and 0.3.8 were never published; what they would have brought is here.
 
 - `ttb phone` is an app now. Over HTTPS a phone, a tablet or a browser can install it, with its own icon and without the bars of the browser, and it opens without a connection too.
 - Notifications on the phone when an agent needs you, and if you like when a turn is done, also while the app is closed. They are sent empty, and the phone asks your computer what happened, so nobody in between learns it.
@@ -11,11 +13,6 @@
 - Files can be edited, made, renamed, deleted, and carried to the phone and back. Changes can be staged, discarded, committed, pushed and pulled, with branches and the history. Pull requests, issues, worktrees, processes and ports are there as well.
 - Tabs can be opened with an agent, in a worktree or on another machine, and grouped, put to sleep and reopened. A search finds tabs, actions, past sessions and files.
 - A paired device can show a code for one more, and forget others.
-
-## 0.3.8 (2026-12-31)
-
-0.3.7 was never published; what it would have brought is here.
-
 - A module *Worktrees*, off at first, adds a page to the panel with every checkout of the repository: which agents are in it, what isn't committed, what is to push, and whether its work was merged, also when it was squashed. A click opens a row with its tabs, Enter shows its history. When a repository has five worktrees or more, ttb offers it once.
 - *Clean Up…* removes the worktrees that are finished, after showing which and why, and *Undo* brings them back. What was removed stays on the page and can be restored with what wasn't committed.
 - With the module, the history has rows for what isn't committed in each worktree, their names, and *Clean Up* where one was merged. *Changes* says when other worktrees have changes, and the menu of branches leads to the worktree that has one.
