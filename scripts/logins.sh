@@ -56,7 +56,8 @@ check "without another login" "$(logins)" 2
 check "the way is as private as the rest" "$(stat -c %a "$dir"/near/by-*)" 600
 far send $q "python3 -m http.server --bind 127.0.0.1 $((port + 1)) >/dev/null 2>&1 &" --enter
 see "a port there comes out here" "is at http://localhost:"
-held() { ss -ltnp 2>/dev/null | grep -c '"ssh"'; }
+# Only ours: another script beside this one may have ports open too. Each ssh here names a file of this folder.
+held() { local n=0 i; for i in $(ss -ltnp 2>/dev/null | grep -oP '"ssh",pid=\K[0-9]+' | sort -u); do tr '\0' ' ' 2>/dev/null < "/proc/$i/cmdline" | grep -qF "$dir/" && n=$((n + 1)); done; echo $n; }
 if command -v ss >/dev/null; then
   check "over that login" "$([ "$(held)" -gt 0 ] && echo yes)" yes
   near send $p --key C-b; near send $p d; for _ in $(seq 30); do [ "$(held)" = 0 ] && break; sleep 0.1; done
