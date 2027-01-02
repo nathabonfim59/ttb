@@ -7,13 +7,23 @@ ttb was called ttb59 up to 0.1.0: see [what becomes of what you have](update.md#
 ttb runs on 64-bit Linux: glibc 2.34 or newer, on an x86-64-v3 processor (AVX2, most since 2013) or on arm64.
 
 ```sh
-v=0.3.6; f=ttb-$v-linux-x86_64.tar.gz       # or linux-arm64
-curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
-curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf $f
-install -Dm755 ttb-$v/ttb ~/.local/bin/ttb
-ttb doctor
+(
+  set -e
+  repo=https://github.com/nathabonfim59/ttb/releases
+  url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repo/latest")
+  v=${url#"$repo/tag/v"}
+  case "$v" in
+    ''|*[!0-9.]*) echo "Could not find the latest ttb release." >&2; exit 1 ;;
+  esac
+  f=ttb-$v-linux-x86_64.tar.gz       # or linux-arm64
+  u=$repo/download/v$v
+  curl -fLO "$u/$f"
+  curl -fLO "$u/SHA256SUMS"
+  awk -v file="$f" '$2 == file' SHA256SUMS | sha256sum -c
+  tar -xzf "$f"
+  install -Dm755 "ttb-$v/ttb" "$HOME/.local/bin/ttb"
+  ttb doctor
+)
 ```
 
 If `ttb` isn't found afterwards, `~/.local/bin` isn't in your `PATH`: add it in the start file of your shell, or call
