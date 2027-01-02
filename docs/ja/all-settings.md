@@ -118,7 +118,7 @@
 | `editor_git_gutter` | `true` | git と違う行に印を付ける |
 | `editor_sticky_names` | `true` | 最初の行が入っている関数やクラスがファイルの上に残る。三つまで |
 | `editor_neovim` | `false` | ここにインストールされた Neovim（0.10 以降）で、そのモードと自分の設定のままファイルを編集する。[Neovim](neovim.md) を参照 |
-| `diff_view` | `"split"` | または `unified` |
+| `diff_view` | `"split"` | または `ribbons`、`unified` |
 | `scm_tree_view` | `false` | 変更したファイルをフォルダーの下にまとめる |
 | `scm_graph_expanded` | `false` | 変更の下の履歴 |
 

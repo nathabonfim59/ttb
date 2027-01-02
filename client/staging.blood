@@ -113,8 +113,7 @@ fn Doc.step_change(mut d: Doc, on: bool) -> bool {
         to = i
         break
     } } } else { for i in all { if i < from { to = i } } }
-    d.row = to
-    d.col = 0
+    d.go_to_change(to)
     d.mark = .None
     true
 }
@@ -135,7 +134,9 @@ fn Ui.diff_key(mut u: Ui, mut l: Link, s: str) -> bool needs { ttb.sys.Sys, std.
 fn Ui.swap_sides(mut u: Ui) {
     if !u.doc.diff.two { return }
     u.doc.diff.old_side = !u.doc.diff.old_side
+    u.doc.diff.lent = false
     u.say_diff()
+    u.doc.land(true)
     u.doc.mark = .None
     u.doc.col = u.doc.lines[u.doc.row].floor_char_boundary(std.num.min(u.doc.col, u.doc.lines[u.doc.row].len()))
 }
@@ -230,10 +231,7 @@ fn Ui.did_to_diff(mut u: Ui, mut l: Link, r: ttb.sys.Done, done: str) needs { tt
     if !u.doc.open || !u.doc.is_diff() { return }
     if u.doc.about != "" && u.doc.diff.sort == "all" && done == "staged" && r.code == 0 {
         // It shows what is staged as well, so what was done is still there: on to the next one that isn't.
-        if u.doc.diff.next_free(u.doc.row) is .Some(i) {
-            u.doc.row = i
-            u.doc.col = 0
-        }
+        if u.doc.diff.next_free(u.doc.row) is .Some(i) { u.doc.go_to_change(i) }
         return
     }
     if u.doc.patch == was { return }
@@ -244,8 +242,7 @@ fn Ui.did_to_diff(mut u: Ui, mut l: Link, r: ttb.sys.Done, done: str) needs { tt
         if nth == 0 { break }
         nth -= 1
     } }
-    u.doc.row = last ?? 0
-    u.doc.col = 0
+    u.doc.go_to_change(last ?? 0)
 }
 
 /// The actions about one change; false for others.
@@ -277,8 +274,7 @@ fn Ui.hunk_act(mut u: Ui, mut l: Link, name: str, arg: str) -> bool needs { ttb.
 fn Ui.press_diff(mut u: Ui, mut l: Link, row: u64, col: u64, count: u32) -> bool needs { ttb.sys.Sys, std.sys.Host } fails { Fail } {
     if !u.doc.is_diff() || row == 0 { return false }
     let (y, c) = u.doc_spot(row, col)
-    let i: u64 = u.doc.top + y.saturating_sub(1)
-    if y == 0 || i >= u.doc.diff.rows.len() { return false }
+    let .Some((i, old)) = u.diff_spot(row, col) else { return false }
     for k in u.doc.diff.knobs.clone() { if k.0 == y && c >= k.1 && c < k.2 {
         u.doc.row = i
         u.doc.col = 0
@@ -294,9 +290,18 @@ fn Ui.press_diff(mut u: Ui, mut l: Link, row: u64, col: u64, count: u32) -> bool
         if count == 1 { if r.kind == DIFF_FOLD { u.open_same(mut l) } else { u.fold_file(false) } }
         return true
     }
-    let (x, w) = u.half()
-    if u.doc.diff.two && r.is_code() && (c < x + (w - 1) / 2) != u.doc.diff.old_side { u.swap_sides() }
+    if u.doc.diff.two && r.is_code() && old != u.doc.diff.old_side { u.swap_sides() }
     false
+}
+
+/// The row of the diff at a place of the screen, and whether that is in the old text, when that is beside the new one.
+fn Ui.diff_spot(u: Ui, row: u64, col: u64) -> Option<(u64, bool)> {
+    let (y, c) = u.doc_spot(row, col)
+    if y == 0 { return .None }
+    let (x, w) = u.half()
+    let old: bool = u.doc.diff.two && c < x + (w - 1) / 2
+    let .Some(i) = u.doc.diff.row_at(u.doc.top, y - 1, old) else { return .None }
+    .Some((i, old))
 }
 
 /// Notes which change the pointer is on, whose buttons show then.
@@ -304,8 +309,7 @@ fn Ui.rest_on_diff(mut u: Ui, row: u64, col: u64) {
     if !u.doc.open || !u.doc.is_diff() { return }
     let on: Option<(u64, u64)> = .None
     if row > 0 && row + 1 < u.rows && u.over_text(row, col) && !u.finder.open {
-        let i: u64 = u.doc.top + u.doc_spot(row, col).0.saturating_sub(1)
-        if i < u.doc.diff.rows.len() && u.doc.diff.rows[i].block != 0 { on = .Some((u.doc.diff.rows[i].file, u.doc.diff.rows[i].block)) }
+        if u.diff_spot(row, col) is .Some(s) && u.doc.diff.rows[s.0].block != 0 { on = .Some((u.doc.diff.rows[s.0].file, u.doc.diff.rows[s.0].block)) }
     }
     if on == u.doc.diff.over { return }
     u.doc.diff.over = on
@@ -326,6 +330,6 @@ fn Ui.diff_menu(mut u: Ui) {
         }
         if status == "staged" { all.push((if file { "Unstage File" } else { "Unstage This Change" }, "ScmHunk", "")) }
     }
-    for x in [("Next Change", "NextChange"), ("Previous Change", "PrevChange"), ("Toggle Unified and Split Diff", "ToggleDiffViewMode"), ("Close File", "CloseDocument")] { all.push((x.0.clone(), x.1.clone(), "")) }
+    for x in [("Next Change", "NextChange"), ("Previous Change", "PrevChange"), ("Change Diff View", "ToggleDiffViewMode"), ("Close File", "CloseDocument")] { all.push((x.0.clone(), x.1.clone(), "")) }
     u.menu(u.doc.title.clone(), all)
 }

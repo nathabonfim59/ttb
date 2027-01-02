@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A third look for diffs, *ribbons*: old and new beside each other, each without gaps, and ribbons between them that show what became of what. Both sides scroll together, and one stands still while the other passes lines that it doesn't have. In the window the ribbons are smooth, in a terminal they are drawn with characters. Ctrl-O or *Change Diff View* goes from one look to the next, and *Diffs* in the settings says which one a diff opens with; side by side stays the default.
+
 ## 0.3.9 (2027-01-01)
 
 0.3.7 and 0.3.8 were never published; what they would have brought is here.

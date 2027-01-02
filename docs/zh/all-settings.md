@@ -118,7 +118,7 @@
 | `editor_git_gutter` | `true` | 标记与 git 中不同的行 |
 | `editor_sticky_names` | `true` | 第一行所在的函数和类留在文件顶部，最多三个 |
 | `editor_neovim` | `false` | 用本机安装的 Neovim（0.10 或更高版本）编辑文件，带有它的模式和你的配置；见 [Neovim](neovim.md) |
-| `diff_view` | `"split"` | 或 `unified` |
+| `diff_view` | `"split"` | 或 `ribbons`、`unified` |
 | `scm_tree_view` | `false` | 把更改的文件放在各自的文件夹下 |
 | `scm_graph_expanded` | `false` | 更改下方的历史 |
 

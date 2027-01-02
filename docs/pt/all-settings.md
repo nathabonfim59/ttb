@@ -119,7 +119,7 @@ O que começa em um painel novo só está no arquivo:
 | `editor_git_gutter` | `true` | marca linhas que diferem do git |
 | `editor_sticky_names` | `true` | as funções e classes que contêm a primeira linha ficam no topo do arquivo, no máximo três |
 | `editor_neovim` | `false` | edita arquivos com o Neovim instalado aqui, 0.10 ou mais novo, com os modos dele e a sua configuração; veja [Neovim](neovim.md) |
-| `diff_view` | `"split"` | ou `unified` |
+| `diff_view` | `"split"` | ou `ribbons`, `unified` |
 | `scm_tree_view` | `false` | arquivos alterados sob suas pastas |
 | `scm_graph_expanded` | `false` | o histórico abaixo das alterações |
 

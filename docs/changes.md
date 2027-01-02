@@ -61,8 +61,28 @@ signs.
 The change at the cursor or under the pointer has buttons for the same. The diff of a commit or a pull request can only
 be read. An open diff keeps up with the files.
 
-*Toggle Unified and Split Diff* switches between two columns and one. Two need room for 100 characters; with less, there
-is one until there is room again. A click on the `+5 −1` of a tab in the sidebar opens the same diff.
+A click on the `+5 −1` of a tab in the sidebar opens the same diff.
+
+### Side by side, with ribbons, or in one column
+
+Ctrl-O, or *Change Diff View* in Search Everywhere, goes from one look to the next:
+
+- **Side by side** has the old and the new text in two columns with the same rows. Where one side has more lines, the other
+  has a gap.
+- **Ribbons** leaves both sides as they are, without gaps. Ribbons between them show what became of what: green is new, red
+  is gone, blue was changed. Where a side has nothing for it, a line shows the place.
+- **One column** has the old lines above the new ones.
+
+![A diff with ribbons: new lines at the right, lines that are gone at the left, and changed ones on both sides, each joined to its place on the other side.](assets/manual/ribbons-light.webp "Ribbons. The new function at the right goes between lines 7 and 8 at the left.")
+
+With ribbons both sides scroll together. One stands still while the other passes lines that it doesn't have. `n` and `p`
+bring a change to the same height on both sides, and go to the old text for lines that are gone. In a terminal the ribbons
+are drawn with characters:
+
+![The same diff in a terminal, with ribbons in small steps.](assets/manual/ribbons-terminal-light.webp "The same in a terminal.")
+
+Two columns, with ribbons or without, need room for 100 characters; with less, there is one until there is room again. What
+a diff opens with is *Diffs* in the settings, or `diff_view`.
 
 ## Many files
 
