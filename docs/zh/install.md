@@ -8,12 +8,13 @@ ttb 在 0.1.0 及以前叫 ttb59：见[你已有的东西会怎样](update.md#fr
 ttb 运行在 64 位 Linux 上：需要 glibc 2.34 或更高版本，处理器为 x86-64-v3（支持 AVX2，2013 年以后的大多如此）或 arm64。
 
 ```sh
-v={{ site.version }}; f=ttb-$v-linux-x86_64.tar.gz       # 或 linux-arm64
-curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
-curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf $f
-install -Dm755 ttb-$v/ttb ~/.local/bin/ttb
+repo=https://github.com/nathabonfim59/ttb/releases
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repo/latest") &&
+v=${url##*/v} && f=ttb-$v-linux-x86_64.tar.gz &&       # 或 linux-arm64
+u=$repo/download/v$v &&
+curl --fail-early -fLO "$u/$f" -O "$u/SHA256SUMS" &&
+awk -v file="$f" '$2 == file' SHA256SUMS | sha256sum -c && tar -xzf "$f" &&
+install -Dm755 "ttb-$v/ttb" ~/.local/bin/ttb &&
 ttb doctor
 ```
 

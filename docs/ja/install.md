@@ -8,12 +8,13 @@ ttb は 0.1.0 まで ttb59 という名前でした。[今あるものがどう�
 ttb は 64 ビットの Linux で動きます。glibc 2.34 以降と、x86-64-v3 のプロセッサー（AVX2、2013 年以降のほとんど）または arm64 が必要です。
 
 ```sh
-v={{ site.version }}; f=ttb-$v-linux-x86_64.tar.gz       # または linux-arm64
-curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/$f
-curl -fLO https://github.com/nathabonfim59/ttb/releases/download/v$v/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf $f
-install -Dm755 ttb-$v/ttb ~/.local/bin/ttb
+repo=https://github.com/nathabonfim59/ttb/releases
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repo/latest") &&
+v=${url##*/v} && f=ttb-$v-linux-x86_64.tar.gz &&       # または linux-arm64
+u=$repo/download/v$v &&
+curl --fail-early -fLO "$u/$f" -O "$u/SHA256SUMS" &&
+awk -v file="$f" '$2 == file' SHA256SUMS | sha256sum -c && tar -xzf "$f" &&
+install -Dm755 "ttb-$v/ttb" ~/.local/bin/ttb &&
 ttb doctor
 ```
 

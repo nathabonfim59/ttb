@@ -2,8 +2,8 @@
 """Checks the site after a change or a translation. Usage: scripts/site-check.py docs BUILT-SITE
 
 For every language that has a file in docs/_data/lang: that the file has the keys of en.yml, that all pages are there,
-with the same headings (and their ids), code, tables, rows and pictures as in English, the same `code` in the text, and
-the version. In the built site: that every link, picture and #fragment leads somewhere, and that links of a page stay in
+with the same headings (and their ids), code, tables, rows and pictures as in English, and the same `code` in the text.
+In the built site: that every link, picture and #fragment leads somewhere, and that links of a page stay in
 its language, and that _data/moved.yml leads to places that exist. It only reads.
 """
 import html.parser, pathlib, re, sys, urllib.parse
@@ -52,8 +52,6 @@ def page(file):
 
 
 config = (docs / "_config.yml").read_text()
-version = re.search(r"^version: (\S+)", config, re.M)[1]
-if f"v={version};" not in (docs / "install.md").read_text(): bad("install.md", f"doesn't have version {version} of _config.yml")
 names = [n for pages in re.findall(r"- \{ group: \w+, pages: \[([^\]]+)\]", config) for n in pages.split(", ")]
 # Addresses from before: {page: {part: new place}}. A page with a place for "" only leads on, and isn't in the menu.
 moved = {}
@@ -78,8 +76,6 @@ for lang in langs:
         if not file.exists(): bad(lang, f"no {n}.md"); continue
         own = page(file)
         for what, value in english[n].items():
-            if what == "code":
-                value = [[l.replace(f"v={version};", "v={{ site.version }};") for l in block] for block in value]
             if own[what] != value:
                 if isinstance(value, list):
                     more, less = [x for x in own[what] if x not in value], [x for x in value if x not in own[what]]
