@@ -9,23 +9,14 @@ ttb работает на 64-разрядном Linux: нужны glibc 2.34 и�
 или arm64.
 
 ```sh
-(
-  set -e
-  repo=https://github.com/nathabonfim59/ttb/releases
-  url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repo/latest")
-  v=${url#"$repo/tag/v"}
-  case "$v" in
-    ''|*[!0-9.]*) echo "Could not find the latest ttb release." >&2; exit 1 ;;
-  esac
-  f=ttb-$v-linux-x86_64.tar.gz       # или linux-arm64
-  u=$repo/download/v$v
-  curl -fLO "$u/$f"
-  curl -fLO "$u/SHA256SUMS"
-  awk -v file="$f" '$2 == file' SHA256SUMS | sha256sum -c
-  tar -xzf "$f"
-  install -Dm755 "ttb-$v/ttb" "$HOME/.local/bin/ttb"
-  ttb doctor
-)
+repo=https://github.com/nathabonfim59/ttb/releases
+url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$repo/latest") &&
+v=${url##*/v} && f=ttb-$v-linux-x86_64.tar.gz &&       # или linux-arm64
+u=$repo/download/v$v &&
+curl --fail-early -fLO "$u/$f" -O "$u/SHA256SUMS" &&
+awk -v file="$f" '$2 == file' SHA256SUMS | sha256sum -c && tar -xzf "$f" &&
+install -Dm755 "ttb-$v/ttb" ~/.local/bin/ttb &&
+ttb doctor
 ```
 
 Если после этого `ttb` не находится, значит, `~/.local/bin` нет в вашем `PATH`: добавьте его в файле запуска оболочки
