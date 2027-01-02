@@ -119,7 +119,7 @@
 | `editor_git_gutter` | `true` | отмечать строки, которые отличаются от git |
 | `editor_sticky_names` | `true` | функции и классы, в которых первая строка, остаются вверху файла, не больше трёх |
 | `editor_neovim` | `false` | править файлы в установленном здесь Neovim, 0.10 или новее, с его режимами и вашей конфигурацией; см. [Neovim](neovim.md) |
-| `diff_view` | `"split"` | или `unified` |
+| `diff_view` | `"split"` | или `ribbons`, `unified` |
 | `scm_tree_view` | `false` | изменённые файлы под своими папками |
 | `scm_graph_expanded` | `false` | история под изменениями |
 

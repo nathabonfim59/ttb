@@ -178,7 +178,7 @@ bar and its signs are those of the program: `.github/workflows/site.yml` brings 
 
 Pictures are of the real program with made-up projects, each in dark and light: `scripts/site-pictures.sh`,
 `scripts/far-pictures.sh`, `scripts/work-pictures.sh`,
-`scripts/tab-pictures.sh`, `scripts/fork-pictures.sh`, `scripts/port-pictures.sh` and `scripts/docs-pictures.sh` take them. After a change to how something looks, take them again.
+`scripts/tab-pictures.sh`, `scripts/fork-pictures.sh`, `scripts/port-pictures.sh`, `scripts/diff-pictures.sh` and `scripts/docs-pictures.sh` take them. After a change to how something looks, take them again.
 
 ## Checking a change
 

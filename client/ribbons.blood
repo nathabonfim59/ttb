@@ -1,0 +1,296 @@
+/// Old and new beside each other, each as it is: no side has gaps for lines that only the other one has, and ribbons
+/// between them show what became of what. The rows of a diff in two columns are the way both go along: one of them is
+/// at the same height on both sides, a third down the page, and what is above and below follows from that. A side
+/// stands still while the other one passes lines that it doesn't have.
+namespace ttb.client
+
+/// What joins lines of the old side to lines of the new one, for the one who paints it.
+@derive(Copy, Eq)
+pub struct Ribbon {
+    /// In cells of the text: where the old side begins, the columns between both, and where the new side ends.
+    pub start: u64
+    pub from: u64
+    pub to: u64
+    pub end: u64
+    /// The first row on each side and the one after the last, counted from the top of the page. They can be outside
+    /// of it, and both are the same where a side has nothing.
+    pub old: (i64, i64)
+    pub new: (i64, i64)
+    pub fill: u32
+    /// Of the line where a side has nothing: a thin one is hard to see in `fill`.
+    pub line: u32
+}
+
+/// How far along a ribbon has gone from one side to the other: it leaves and arrives level.
+pub fn eased(t: f64) -> f64 { t * t * (3.0 - t * 2.0) }
+
+/// Whether a side has something in a row.
+fn DiffRow.has(r: DiffRow, old: bool) -> bool { r.kind != DIFF_PAIR || (if old { r.line.is_some() } else { r.mate.is_some() }) }
+
+/// Whether it is drawn like this now.
+fn Diff.apart(d: Diff) -> bool { d.ribbons && d.two && d.olds.len() == d.rows.len() + 1 }
+
+/// Counts the lines that each side has before every row.
+fn Diff.count_sides(mut d: Diff) {
+    let (olds, news): (Vec<u64>, Vec<u64>) = ([], [])
+    if d.two {
+        let (a, b): (u64, u64) = (0, 0)
+        for r in d.rows {
+            olds.push(a)
+            news.push(b)
+            if r.has(true) { a += 1 }
+            if r.has(false) { b += 1 }
+        }
+        olds.push(a)
+        news.push(b)
+    }
+    d.olds = olds
+    d.news = news
+    d.top_old = 0
+    d.top_new = 0
+}
+
+/// How many lines a side has before a row.
+fn Diff.spot(d: Diff, row: u64, old: bool) -> u64 { if old { d.olds[row] } else { d.news[row] } }
+
+/// The row of a line of one side; the last one that there is for those after the end.
+fn Diff.row_of(d: Diff, line: u64, old: bool) -> u64 {
+    let n: u64 = d.rows.len()
+    let want: u64 = std.num.min(line, d.spot(n, old).saturating_sub(1))
+    let (low, high): (u64, u64) = (0, n)
+    while high - low > 1 {
+        let mid: u64 = (low + high) / 2
+        if d.spot(mid, old) <= want { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// The first line of a side on a page that begins with a row.
+fn Diff.top_at(d: Diff, top: u64, old: bool) -> u64 { d.spot(std.num.min(top + d.meet, d.rows.len()), old).saturating_sub(d.meet) }
+
+fn Diff.top_of(d: Diff, old: bool) -> u64 { if old { d.top_old } else { d.top_new } }
+
+/// Whether a row is at the same height on both sides.
+fn Diff.level(d: Diff, row: u64) -> bool { d.olds[row] + d.top_new == d.news[row] + d.top_old }
+
+/// The rows of the change that a row is in: the first one, and the one after the last.
+fn Diff.change_around(d: Diff, row: u64) -> (u64, u64) {
+    let (a, b): (u64, u64) = (row, row + 1)
+    while a > 0 && !d.rows[a].first { a -= 1 }
+    while b < d.rows.len() && d.rows[b].block == d.rows[row].block && d.rows[b].file == d.rows[row].file && !d.rows[b].first { b += 1 }
+    (a, b)
+}
+
+/// The color of the theme for a change: the one that the marks beside an open file have.
+fn Diff.hue(d: Diff, span: (u64, u64)) -> u32 { if d.olds[span.1] == d.olds[span.0] { 2 } else if d.news[span.1] == d.news[span.0] { 1 } else { 4 } }
+
+/// The row of the diff that many rows below the top of the page, on one side.
+fn Diff.row_at(d: Diff, top: u64, y: u64, old: bool) -> Option<u64> {
+    if !d.apart() { return if top + y < d.rows.len() { .Some(top + y) } else { .None } }
+    let line: u64 = d.top_of(old) + y
+    if line < d.spot(d.rows.len(), old) { .Some(d.row_of(line, old)) } else { .None }
+}
+
+/// The line that many rows below the top of the text.
+fn Doc.line_at(d: Doc, y: u64) -> u64 { if d.is_diff() && d.diff.apart() { d.diff.row_of(d.diff.top_of(d.diff.old_side) + y, d.diff.old_side) } else { d.top + y } }
+
+/// Goes on from a row that this side has nothing in, to the next one below or above it.
+fn Doc.land(mut d: Doc, down: bool) {
+    if !d.is_diff() || !d.diff.apart() || d.diff.rows[d.row].has(d.diff.old_side) { return }
+    let (old, at): (bool, u64) = (d.diff.old_side, d.diff.spot(d.row, d.diff.old_side))
+    // So many lines are before it: the next one has that number, and the one above it one less.
+    d.row = d.diff.row_of(if down { at } else { at.saturating_sub(1) }, old)
+    d.col = d.lines[d.row].floor_char_boundary(std.num.min(d.col, d.lines[d.row].len()))
+}
+
+/// Goes up or down by lines of this side; false when both sides share their rows.
+fn Doc.move_apart(mut d: Doc, down: bool, by: u64) -> bool {
+    if !d.is_diff() || !d.diff.apart() { return false }
+    let at: u64 = d.diff.spot(d.row, d.diff.old_side)
+    d.row = d.diff.row_of(if down { at + by } else { at.saturating_sub(by) }, d.diff.old_side)
+    d.col = d.lines[d.row].floor_char_boundary(std.num.min(d.col, d.lines[d.row].len()))
+    true
+}
+
+/// Takes the cursor to the other side. Only what changed reads differently there.
+fn Doc.turn_side(mut d: Doc) {
+    d.diff.old_side = !d.diff.old_side
+    for i in 0..d.diff.rows.len() { if d.diff.rows[i].kind == DIFF_PAIR { d.lines[i] = d.diff.code(d.diff.rows[i], d.diff.old_side) ?? "" } }
+    d.edits += 1
+    d.col = 0
+}
+
+/// Goes to the change that begins with a row: to its first line on this side, if it has one here. Its beginning is
+/// level on both sides then. After a change that only the other side had it is back on the side it came from.
+fn Doc.go_to_change(mut d: Doc, row: u64) {
+    d.row = row
+    d.col = 0
+    if !d.diff.apart() { return }
+    let (from, to) = d.diff.change_around(row)
+    if d.diff.lent { for i in from..to { if d.diff.rows[i].has(!d.diff.old_side) {
+        d.turn_side()
+        d.diff.lent = false
+        break
+    } } }
+    for i in from..to { if d.diff.rows[i].has(d.diff.old_side) {
+        d.row = i
+        break
+    } }
+    d.top = std.num.min(from.saturating_sub(d.diff.meet), d.diff.rows.len().saturating_sub(d.diff.tall))
+}
+
+/// Turns both sides by rows, and takes the cursor along when it would be out of sight; false when they share their rows.
+fn Ui.wheel_apart(mut u: Ui, up: bool, by: u64) -> bool {
+    if !u.doc.is_diff() || !u.doc.diff.apart() { return false }
+    let old: bool = u.doc.diff.old_side
+    let most: u64 = u.doc.diff.rows.len().saturating_sub(u.doc.diff.tall)
+    u.doc.top = if up { u.doc.top.saturating_sub(by) } else { std.num.min(u.doc.top + by, most) }
+    let first: u64 = u.doc.diff.top_at(u.doc.top, old)
+    let at: u64 = u.doc.diff.spot(u.doc.row, old)
+    let to: u64 = std.num.clamp(at, first, first + u.doc.diff.tall - 1)
+    if to != at { let _ = u.doc.move_apart(to > at, if to > at { to - at } else { at - to }) }
+    true
+}
+
+/// Draws both sides and what joins them; answers where the cursor is.
+fn Ui.draw_apart(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, h: u64) -> (u64, u64) {
+    let n: u64 = u.doc.diff.rows.len()
+    u.doc.diff.meet = h / 3
+    u.doc.diff.tall = std.num.max(h, 1)
+    // A line that only the other side has is looked at there.
+    if !u.doc.diff.rows[u.doc.row].has(u.doc.diff.old_side) { if u.doc.mark.is_none() {
+        u.doc.turn_side()
+        u.doc.diff.lent = !u.doc.diff.lent
+    } else { u.doc.land(true) } }
+    let front: bool = u.doc.diff.old_side
+    let line: u64 = u.doc.diff.spot(u.doc.row, front)
+    let top: u64 = std.num.min(u.doc.top, n.saturating_sub(h))
+    while top > 0 && line < u.doc.diff.top_at(top, front) { top -= 1 }
+    while top < n && line >= u.doc.diff.top_at(top, front) + h { top += 1 }
+    u.doc.top = top
+    u.doc.diff.top_old = u.doc.diff.top_at(top, true)
+    u.doc.diff.top_new = u.doc.diff.top_at(top, false)
+    let digits: u64 = u.doc.diff.digits()
+    // The numbers are at the ribbons: after the old text and before the new one.
+    let half: u64 = (w - RIBBON_COLS) / 2
+    let (after, gutter): (u64, u64) = (digits + 2, digits + 3)
+    u.doc.diff.half = w - half
+    u.doc.gutter = if front { 1 } else { w - half + gutter }
+    u.doc.map.clear()
+    u.doc.diff.knobs.clear()
+    let at: u64 = u.settle_diff_column(std.num.max(half.saturating_sub(gutter + 1), 1))
+    let marked: Vec<(u64, u64, u64, u64)> = u.doc.all_ends()
+    let inks: Map<(u32, u32), u32> = Map.new()
+    let now: DiffRow = u.doc.diff.rows[u.doc.row].clone()
+    // All rows that show on a side, or whose ribbon could pass.
+    let (begin, end): (u64, u64) = (n, 0)
+    for old in [true, false] {
+        let from: u64 = u.doc.diff.top_of(old)
+        let first: u64 = u.doc.diff.row_of(from, old)
+        let last: u64 = u.doc.diff.row_of(from + h - 1, old) + 1
+        begin = std.num.min(begin, first)
+        end = std.num.max(end, last)
+        let left: u64 = if old { x } else { x + w - half }
+        let tones: Vec<(Vec<u32>, Vec<u32>)> = u.doc.diff.tones(first, last - first, old, !old)
+        let (change, hue, knob): ((u64, u64), u32, u64) = ((0, 0), 0, n)
+        for i in first..last {
+            let r: DiffRow = u.doc.diff.rows[i].clone()
+            if !r.has(old) || u.doc.diff.spot(i, old) < from { continue }
+            let y: u64 = u.doc.diff.spot(i, old) - from + 1
+            let here: bool = i == u.doc.row && u.doc.focus && marked.is_empty()
+            if !r.is_code() {
+                u.draw_band(mut rows, y, x, w, left, half, i, old, here, marked)
+                continue
+            }
+            if r.block != 0 && i >= change.1 {
+                change = u.doc.diff.change_around(i)
+                hue = u.doc.diff.hue(change)
+                // Its buttons are in its first line, on the new side where that has any.
+                knob = n
+                if old == (hue == 1) { for k in change.0..change.1 { if u.doc.diff.rows[k].has(old) {
+                    knob = k
+                    break
+                } } }
+            }
+            let text: str = u.doc.diff.code(r, old) ?? ""
+            let words: Vec<(u64, u64)> = []
+            if r.block != 0 && u.doc.diff.code(r, !old) is .Some(other) { words = if old { words_changed(text, other).0 } else { words_changed(other, text).1 } }
+            let side: OneSide = if old { OneSide { row: y, x: left, w: half, gutter: 1, after, numbers: [(r.old, left + half - 1)], sign: if r.block == 0 { ' ' } else { '-' }, hue } } else { OneSide { row: y, x: left, w: half, gutter, numbers: [(r.new, left + 1 + digits)], sign: if r.block == 0 { ' ' } else { '+' }, hue } }
+            let colors: Vec<u32> = if old { tones[i - first].0.clone() } else { tones[i - first].1.clone() }
+            u.draw_side_line(mut rows, side, text, colors, words, i, if old == front { marked.clone() } else { [] }, here && old == front, mut inks)
+            let mine: (u64, u64) = (r.file, r.block)
+            if i == knob && ((u.doc.focus && now.block != 0 && mine == (now.file, now.block)) || u.doc.diff.over == .Some(mine)) { u.draw_knobs(mut rows, y, if old { left + half - after } else { x + w - 1 }, u.knobs_of(r.file, r.block)) }
+        }
+    }
+    u.join_sides(mut rows, x, w, half, h, begin, end)
+    (line - u.doc.diff.top_of(front) + 1, x + u.doc.gutter_at(u.doc.row) + at - u.doc.left)
+}
+
+/// Draws the part of a row without code that one side has: a header, a fold, or what is said about a file.
+fn Ui.draw_band(mut u: Ui, mut rows: Vec<ttb.vt.Row>, y: u64, x: u64, w: u64, left: u64, half: u64, i: u64, old: bool, here: bool, marked: Vec<(u64, u64, u64, u64)>) {
+    let r: DiffRow = u.doc.diff.rows[i].clone()
+    let level: bool = u.doc.diff.level(i)
+    let (grey, faint): (u32, u16) = u.quiet_ink()
+    let back: u32 = u.band_color(r.kind, here)
+    for c in left..left + half { rows[y].cells[c].bg = back }
+    let line: str = u.doc.lines[i].clone()
+    match r.kind {
+        DIFF_HEAD => u.draw_file_head(mut rows, y, left, half, r.file, grey, faint, if old { HEAD_OLD } else { HEAD_NEW }),
+        DIFF_FOLD => { let _ = put(mut rows, y, left + half.saturating_sub(breadth(line)) / 2, half, line, grey, faint) },
+        DIFF_NOTE => if !old { let _ = put(mut rows, y, left + 1, half - 1, line, grey, faint) },
+        // Text before the first file goes over both sides, as long as they are level there.
+        _ => if !level { u.draw_plain(mut rows, y, left, half, line, back, i, marked) } else if old { u.draw_plain(mut rows, y, x, w, line, back, i, marked) },
+    }
+    if here && !u.paints() { for c in left..left + half { rows[y].cells[c].attr |= ttb.vt.INVERSE } }
+}
+
+/// The ribbons of all changes, headers and folds among some rows.
+fn Ui.join_sides(mut u: Ui, mut rows: Vec<ttb.vt.Row>, x: u64, w: u64, half: u64, h: u64, begin: u64, end: u64) {
+    let all: Vec<Ribbon> = []
+    let i: u64 = begin
+    while i < end {
+        let r: DiffRow = u.doc.diff.rows[i].clone()
+        let (from, to): (u64, u64) = if r.block != 0 { u.doc.diff.change_around(i) } else { (i, i + 1) }
+        i = to
+        let (fill, line): (u32, u32) = if r.block != 0 {
+            let hue: u32 = u.doc.diff.hue((from, to))
+            if u.tints() { (ttb.vt.RGB | hue_tint(u.theme, hue.to_u64(), false), ttb.vt.RGB | hue_tint(u.theme, hue.to_u64(), true)) } else { (ttb.vt.PALETTE + hue, ttb.vt.PALETTE + hue) }
+        } else if r.kind == DIFF_HEAD || r.kind == DIFF_FOLD {
+            let back: u32 = u.band_color(r.kind, from == u.doc.row && u.doc.focus && u.doc.mark.is_none())
+            (back, back)
+        } else { (0, 0) }
+        if fill == 0 { continue }
+        let (a, b): (u64, u64) = (u.doc.diff.top_old, u.doc.diff.top_new)
+        let one: Ribbon = Ribbon { start: x, from: x + half, to: x + w - half, end: x + w, old: (u.doc.diff.olds[from].to_i64() - a.to_i64(), u.doc.diff.olds[to].to_i64() - a.to_i64()), new: (u.doc.diff.news[from].to_i64() - b.to_i64(), u.doc.diff.news[to].to_i64() - b.to_i64()), fill, line }
+        // Above or below the page on both sides.
+        let tall: i64 = h.to_i64()
+        if (one.old.1 < 0 && one.new.1 < 0) || (one.old.0 > tall && one.new.0 > tall) { continue }
+        all.push(one)
+    }
+    if u.magnified() {
+        u.ribbons = all
+        return
+    }
+    for one in all { lay_ribbon(mut rows, one, h) }
+}
+
+/// A ribbon in cells, in steps of an eighth of a row. Each column has all that the ribbon passes on its way through
+/// it, so that a steep one doesn't come apart.
+fn lay_ribbon(mut rows: Vec<ttb.vt.Row>, r: Ribbon, h: u64) {
+    let wide: f64 = (r.to - r.from).to_f64()
+    for c in r.from..r.to {
+        let (s, t): (f64, f64) = (eased((c - r.from).to_f64() / wide), eased((c + 1 - r.from).to_f64() / wide))
+        let (up, down): (f64, f64) = (r.old.0.to_f64(), r.old.1.to_f64())
+        let (rise, fall): (f64, f64) = (r.new.0.to_f64() - up, r.new.1.to_f64() - down)
+        let top: f64 = (up + rise * s).min(up + rise * t)
+        let end: f64 = (down + fall * s).max(down + fall * t).max(top + 0.125)
+        for y in 0..h {
+            let a: u64 = (((top - y.to_f64()).max(0.0).min(1.0)) * 8.0).round().to_u64()
+            let b: u64 = (((end - y.to_f64()).max(0.0).min(1.0)) * 8.0).round().to_u64()
+            if b <= a { continue }
+            // There are signs for the lower part of a cell only: the upper one is what a lower one leaves. Of a piece
+            // in the middle the nearer edge is taken.
+            rows[y + 1].cells[c] = if a == 0 && b == 8 { ttb.vt.Cell { bg: r.fill } } else if a <= 8 - b { ttb.vt.Cell { ch: 0x2580 + (8 - b).to_u32(), fg: r.fill, attr: ttb.vt.INVERSE } } else { ttb.vt.Cell { ch: 0x2580 + (8 - a).to_u32(), fg: r.fill } }
+        }
+    }
+}

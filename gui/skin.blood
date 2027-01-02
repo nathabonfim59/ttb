@@ -21,6 +21,8 @@ struct Skin {
     ring: u8 = 0
     /// The bars beside it.
     bars: Vec<ttb.client.FileBar> = []
+    /// What joins both sides of a diff.
+    ribbons: Vec<ttb.client.Ribbon> = []
     /// The thumbs of lists.
     thumbs: Vec<ttb.client.Thumb> = []
     /// The shape of the cursor there.
@@ -1565,7 +1567,8 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     let turned_shape: bool = shape != s.shape
     s.shape = shape.clone()
     let bars: Vec<ttb.client.FileBar> = std.mem.replace(mut u.bars, [])
-    let anew: bool = bars != s.bars || deep.len() != s.deep.len() || deep_cursor != s.deep_cursor || (turned_shape && deep_cursor.is_some())
+    let ribbons: Vec<ttb.client.Ribbon> = std.mem.replace(mut u.ribbons, [])
+    let anew: bool = bars != s.bars || ribbons != s.ribbons || deep.len() != s.deep.len() || deep_cursor != s.deep_cursor || (turned_shape && deep_cursor.is_some())
     if !anew { for i in 0..deep.len() { if deep[i].cells != s.deep[i].cells { anew = true } } }
     if deep.is_empty() != s.deep.is_empty() || (anew && !cards.is_empty()) { moved = true }
     let turned: Vec<bool> = []
@@ -1682,6 +1685,12 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
                 for k in bars { cv.p.block(x + u.inset + k * zw + zw / 2, y, std.num.max(u.px(1.0), 1), zh, tint(u.theme).edge) }
                 cv.p.pieces(glass[0], mut u, line, x + inside, y)
             }
+            // They end where the rows do, as the lines that they join.
+            cv.p.clip_top = top + u.above
+            cv.p.clip_end = std.num.min(end, top + u.above + deep.len() * zh)
+            for b in ribbons { cv.p.ribbon(b, (x, x + inside, x + wide), doc_box_cols(deep), (top + u.above).to_i64(), (zw, zh), u.unit) }
+            cv.p.clip_top = top
+            cv.p.clip_end = end
             // The sheet that all of it lies on has its edge a little before that of the window.
             let edge: u64 = if u.conf.framed { std.num.min(x + wide, cv.p.w - PAD - std.num.max(u.px(1.0), 1)) } else { x + wide }
             // Below the names that stay above a text.
@@ -1696,6 +1705,7 @@ fn Canvas.skinned(mut cv: Canvas, mut s: Skin, mut u: ttb.client.Ui, mut f: Face
     s.deep = deep
     s.deep_cursor = deep_cursor
     s.bars = bars
+    s.ribbons = ribbons
     {
         let x: u64 = PAD + o.side * cw
         let end: u64 = if o.panel > 0 { PAD + rows[0].cells.len().saturating_sub(o.panel) * cw } else { cv.p.w.saturating_sub(PAD) }
@@ -1874,6 +1884,50 @@ fn Picture.rail_sign(mut p: Picture, mut ui: Vec<Face>, r: ttb.vt.Row, from: u64
 fn doc_box_cols(deep: Vec<ttb.vt.Row>) -> u64 { if deep.is_empty() { 0 } else { deep[0].cells.len() } }
 
 fn ledge_color(t: ttb.client.Theme) -> u32 { mixed(t.back, tint(t).tone, ttb.client.TINT_LEDGE) }
+
+/// A ribbon between both sides of a diff, and a line through the side that has nothing for it. `at` is where the page
+/// begins, where its first cell does, and where it ends; `cell` is the size of one.
+fn Picture.ribbon(mut p: Picture, b: ttb.client.Ribbon, at: (u64, u64, u64), cols: u64, top: i64, cell: (u64, u64), unit: f64) {
+    let (left, right): (u64, u64) = (at.1 + b.from * cell.0, at.1 + b.to * cell.0)
+    let wide: f64 = (right - left).to_f64()
+    let high: f64 = cell.1.to_f64()
+    let (a0, a1): (f64, f64) = (top.to_f64() + b.old.0.to_f64() * high, top.to_f64() + b.old.1.to_f64() * high)
+    let (b0, b1): (f64, f64) = (top.to_f64() + b.new.0.to_f64() * high, top.to_f64() + b.new.1.to_f64() * high)
+    let thick: f64 = (ttb.client.RIBBON_LINE * unit).max(1.0).round()
+    let (fill, line): (u32, u32) = (b.fill & 0xffffff, b.line & 0xffffff)
+    let over: i64 = (thick / 2.0).floor().to_i64()
+    let empty: bool = b.old.0 == b.old.1 || b.new.0 == b.new.1
+    for x in left..right {
+        let t: f64 = ((x - left).to_f64() + 0.5) / wide
+        let s: f64 = ttb.client.eased(t)
+        let (up, down): (f64, f64) = (a0 + (b0 - a0) * s, a1 + (b1 - a1) * s)
+        // Towards a side that has nothing it gets no thinner than the line there, which is higher the steeper it is.
+        let slope: f64 = ((b0 + b1 - a0 - a1) / 2.0) * t * (1.0 - t) * 6.0 / wide
+        let least: f64 = if empty { thick * (1.0 + slope * slope).sqrt() } else { 0.0 }
+        if down - up < least {
+            let from: f64 = (up + down - least) / 2.0 + thick / 2.0 - over.to_f64()
+            p.upright(x, from, from + least, line)
+        } else { p.upright(x, up, down, fill) }
+    }
+    if b.old.0 == b.old.1 {
+        let from: u64 = if b.start == 0 { at.0 } else { at.1 + b.start * cell.0 }
+        p.block(from, a0.to_i64() - over, left - from, thick.to_u64(), line)
+    }
+    if b.new.0 == b.new.1 {
+        let to: u64 = if b.end >= cols { at.2 } else { at.1 + b.end * cell.0 }
+        p.block(right, b0.to_i64() - over, to - right, thick.to_u64(), line)
+    }
+}
+
+/// A piece of one column of pixels, which may begin and end within one.
+fn Picture.upright(mut p: Picture, x: u64, from: f64, to: f64, color: u32) {
+    let (a, b): (f64, f64) = (from.max(p.clip_top.to_f64()), to.min(std.num.min(p.clip_end, p.h).to_f64()))
+    if b <= a { return }
+    for y in a.floor().to_u64()..b.ceil().to_u64() {
+        let part: f64 = (y.to_f64() + 1.0).min(b) - y.to_f64().max(a)
+        p.dot(x.to_i64(), y.to_i64(), color, (part.max(0.0) * 255.0).round().to_u32())
+    }
+}
 
 /// A thumb, up to the pixel `end`.
 fn Picture.thumb(mut p: Picture, end: u64, y: u64, high: u64, u: ttb.client.Ui) {

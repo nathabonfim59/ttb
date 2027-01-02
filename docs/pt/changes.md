@@ -65,8 +65,29 @@ copia é o código, sem números nem sinais.
 A alteração no cursor ou sob o ponteiro tem botões para o mesmo. O diff de um commit ou de um pull request é só para
 leitura. Um diff aberto acompanha os arquivos.
 
-*Alternar tipo de diff* alterna entre duas colunas e uma. Duas precisam de espaço para 100 caracteres; com menos, há uma
-até haver espaço de novo. Um clique no `+5 −1` de uma aba na barra lateral abre o mesmo diff.
+Um clique no `+5 −1` de uma aba na barra lateral abre o mesmo diff.
+
+### Lado a lado, com faixas ou em uma coluna
+{: #side-by-side-with-ribbons-or-in-one-column}
+
+Ctrl-O, ou *Alternar tipo de diff* em *Buscar em tudo*, passa de um tipo ao próximo:
+
+- **Lado a lado** tem o texto antigo e o novo em duas colunas com as mesmas linhas. Onde um lado tem mais linhas, o outro
+  tem um espaço vazio.
+- **Faixas** deixa os dois lados como são, sem espaços vazios. As faixas entre eles mostram o que virou o quê: verde é novo,
+  vermelho saiu, azul foi alterado. Onde um lado não tem nada, uma linha mostra o lugar.
+- **Uma coluna** tem as linhas antigas acima das novas.
+
+![Um diff com faixas: linhas novas à direita, linhas removidas à esquerda e alteradas nos dois lados, cada uma ligada ao seu lugar no outro lado.](../assets/manual/ribbons-light.webp "Faixas. A função nova à direita entra entre as linhas 7 e 8 da esquerda.")
+
+Com faixas, os dois lados rolam juntos. Um fica parado enquanto o outro passa por linhas que ele não tem. `n` e `p` põem uma
+alteração na mesma altura nos dois lados e vão ao texto antigo para linhas removidas. Em um terminal, as faixas são
+desenhadas com caracteres:
+
+![O mesmo diff em um terminal, com as faixas em degraus pequenos.](../assets/manual/ribbons-terminal-light.webp "O mesmo em um terminal.")
+
+Duas colunas, com faixas ou sem, precisam de espaço para 100 caracteres; com menos, há uma até haver espaço de novo. O tipo
+com que um diff abre é *Diffs* nas configurações, ou `diff_view`.
 
 ## Muitos arquivos
 {: #many-files}

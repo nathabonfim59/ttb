@@ -113,7 +113,7 @@ What starts in a new pane is only in the file:
 | `editor_git_gutter` | `true` | mark lines that differ from git |
 | `editor_sticky_names` | `true` | functions and classes that the first line is in stay at the top of a file, at most three |
 | `editor_neovim` | `false` | edit files with the Neovim installed here, 0.10 or newer, with its modes and your configuration; see [Neovim](neovim.md) |
-| `diff_view` | `"split"` | or `unified` |
+| `diff_view` | `"split"` | or `ribbons`, `unified` |
 | `scm_tree_view` | `false` | changed files under their folders |
 | `scm_graph_expanded` | `false` | the history below the changes |
 

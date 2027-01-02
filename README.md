@@ -64,7 +64,7 @@ ttb -m devbox attach           # the same on another machine, after `ttb machine
 - Search Everywhere (Ctrl-Shift-P, or Ctrl-B Space): actions, tabs, past sessions of 13 coding agents, ssh hosts
 - Sidebar by repository or in pinned groups, with branch and agent status, or only the agents; find in the scrollback
 - Side panel: processes and ports, files, find in files, git changes (stage, discard, commit, push, history), GitHub issues and pull requests
-- A small editor, or your own Neovim in its place; undo and find, diffs in one or two columns, rendered Markdown with Mermaid diagrams, pictures, and any file byte by byte
+- A small editor, or your own Neovim in its place; undo and find, diffs in two columns, with ribbons between old and new if you like, or in one, rendered Markdown with Mermaid diagrams, pictures, and any file byte by byte
 - At the prompt (bash, zsh, PowerShell): lines of several lines, suggestions from the history, colors, completion with descriptions, Ctrl-R search; fish and nushell bring their own
 - Themes (15, your own YAML with gradients and pictures, or `.itermcolors`), `config.json`, settings and shortcut pages; English, Portuguese, Chinese, Japanese and Russian
 - Mouse, selection, copy and paste, scrolling back, Ctrl-click on addresses and files, notifications, a tray icon with the agents, input methods
